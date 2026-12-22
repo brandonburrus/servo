@@ -122,11 +122,12 @@ components:
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
 > neither is restated or overruled here. The role table and the five built-in
 > themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
-> [`sdk/src/palette/themes.rs`](../sdk/src/palette/themes.rs), and the drawing from
+> [`sdk/src/palette/themes.rs`](../sdk/src/theme/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
 > [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
-> [`cli/src/sink.rs`](../cli/src/sink.rs). The frontmatter tokens and the tables
+> [`cli/src/sink.rs`](../cli/src/sink.rs) and
+> [`cli/src/style.rs`](../cli/src/style.rs). The frontmatter tokens and the tables
 > below are the `dark` and `light` themes; the other built-ins and user themes
 > are described under [Themes](#themes). The theme is the user-only top-level
 > `theme` key, and a user theme is `~/.servo/themes/<name>.json`
@@ -162,12 +163,12 @@ the row under the completion cursor.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Motion is one 120 ms wedge on a 60 ms tick, and nothing else moves.
+- Motion is one wedge that turns every 132 ms, four 33 ms ticks, and nothing else moves.
 
 ## Colors
 
 Sixteen roles, each resolved once per process by `Palette::for_terminal` from
-the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
+the active theme, `COLORTERM` (`truecolor`/`24bit`) and a non-empty
 `NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
 `theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
 through config. Nothing behind a role's back picks a color: a new
@@ -326,7 +327,9 @@ Nothing is ever larger than one cell tall.
 - **Every word the surface writes about itself starts with a capital.** The
   readout's `Thinking`, `Working`, `Executing` and `Stopping`, the send control's
   `Steer` and `Queue`, a retry's
-  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`, a
+  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`
+  (`Thought for 1.5s, 420 tokens` when the provider reports the reasoning
+  split), a
   command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
   These are the surface speaking in its own voice, and its voice is the one that
   makes a command's answer a sentence — a label that is a fragment is still the
@@ -436,9 +439,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **A scrolled view is frozen.** Moving up off the bottom stops following and
   snapshots the rows as the reader left them, so a fast turn or a large block
-  arriving below can neither scroll nor reflow what is being read. A resize drops
-  the snapshot and rebuilds at the new width while keeping the scroll position
-  and the unseen count. Returning to the bottom of the frozen snapshot — by
+  arriving below can neither scroll nor reflow what is being read. A new width
+  drops the snapshot and rebuilds, and that or a new verbosity holds the reader
+  on the same message and row within it, not the same row number. The unseen
+  count is kept. Returning to the bottom of the frozen snapshot — by
   scrolling down, paging down, or `Ctrl+End` — follows the live transcript again
   in the same frame.
 - **Following only moves up.** While following, the view keeps the highest top
@@ -446,15 +450,17 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   it, and when it settles or folds those rows stay where they rose rather than
   dropping back down. A shrink leaves blank rows below the anchored view unless
   the transcript no longer reaches the anchor, in which case the top is clamped
-  so the newest row stays visible. Because a live block is clamped to the lower
+  so the newest row stays visible. A new width or verbosity has reached no row
+  yet, so a following view shows the newest ones. Because a live block is clamped to the lower
   half, the anchor normally leaves room for the compact result.
 - **New rows are counted, not shown.** While frozen, rows that arrive below the
   snapshot are counted on the transcript's bottom edge over the row already
   there: `↓ 7 new rows · Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.
   The counter never inserts a row or moves the view; when the terminal is too
   narrow for the key hint it keeps `↓ 7 new rows`. Reaching the bottom or
-  pressing `Ctrl+End` clears it. The `⋯ N earlier rows` marker at the top of a
-  scrolled transcript remains separate.
+  pressing `Ctrl+End` clears it. The `⋯` marker at the top of a scrolled
+  transcript remains separate. It says there is something to scroll back to and
+  not how much: counting it would mean laying out every row above the window.
 - **A live block is clamped; an expanded one is not.** While a thought, a
   command or a command's output is still arriving, its block takes at most
   `max(8, floor(terminal height / 2))` rows, including the leading `…` omission
@@ -653,7 +659,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   adds the tokens the model spent thinking after the window: `Thought for 1.5s,
   420 tokens`, `1 token` at one, and the counts the title row uses above a
   thousand (`1.2k tokens`) (`S417`). A reply that reported none, or zero, keeps
-  `Thought for 1.5s`: a zero is not a cost, and the line never invents one. The
+  `Thought for 1.5s`: a zero is not a cost, and the line never invents one. While
+  duration timers are hidden the duration goes and the count, which is not a
+  clock, stays: `Thought, 420 tokens`. The
   live `Thinking…` form never carries it, because a thought that has not stopped
   cannot yet say what it will have spent. The count travels on the reply's
   response, as the window does, so a resumed session draws the same line.
@@ -738,7 +746,10 @@ inferred from the words, and the two never trade places.
   surface from `plugins/tui/src/notice.rs`, each through a single function, so no
   site spells the line itself. Both take the same colour decision the failure
   lines take — a pipe, `NO_COLOR`, `dumb`, or a test binary gets no escape — and
-  the accent is the cyan the surface's `ACCENT` already degrades to.
+  both paint from the theme's roles: `Error:` in `ALERT`, `Hint:` in `DIM`, the
+  command in `ACCENT`. The command line uses the configured theme once a run or
+  the surface has read it; before that, and in every other verb, it uses `ansi`,
+  the terminal's own 16 colours.
 - **Inline values are cyan, not backticked.** Prose marks a value the reader
   identifies or copies — a secret name, a command, a flag, a config key, an
   example — with backticks, and the command line renders each span in `ACCENT`
@@ -1474,7 +1485,7 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
   `resume with: servo session resume <id>` keeps its words plain and puts the
   command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
-  that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
+  that stream is a terminal and `NO_COLOR` is unset or empty, so a redirected log gets no
   escape sequences at all. A stream has no cell to fill, so it never paints the
   page, the band or the selected row, whatever the theme.
 - **The reply is plain, and arrives early:** the answer stream gets the deltas as
@@ -1513,6 +1524,7 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
   `◆`, the settled `●`, a command's `$`, the title row's `⤷` — and to
   states; never to the branch name, a state word, or a command's own text.
 - **Don't** emit an escape sequence on a stream that is not a terminal, or write
-  one from a call site instead of the stream's renderer — `cli/src/style.rs` for
-  command-line prose and the run stream's `Ink` for event blocks.
+  one from a call site instead of the stream's renderer — the `Ink` of
+  `cli/src/style.rs`, for command-line prose and the run stream's event blocks
+  alike.
 - **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

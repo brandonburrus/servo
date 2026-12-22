@@ -36,7 +36,7 @@ expect:
   processes:
     - exit: 0
       stdout_contains:
-        - '"reasoning":"weighed the first"'
+        - '{"type":"reasoning","text":"weighed the first"}'
         - '"reasoning_field":"reasoning"'
     - exit: 0
       stdout_contains: ["second answer"]

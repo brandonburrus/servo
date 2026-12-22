@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0041: Capabilities are declared in config or read from the catalog, never probed"
 description: A model's capabilities come from config first, then the models.dev catalog cache per model, then a default that sends; Servo never probes an endpoint to learn them.
 tags: [spec, adr, providers, config]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0041: Capabilities are declared in config or read from the catalog, never probed
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)

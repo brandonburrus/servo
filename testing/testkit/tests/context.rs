@@ -13,8 +13,9 @@ use servo_agent_core::{
     Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::{
-    ContextEdit, ContextInfo, EditContextPolicy, Error, Hook, HookEvent, HookOutcome, HookPoint,
-    Message, ModelDelta, PromptEnv, RegisteredHook, Result, SessionCtx, SessionHandle, Usage,
+    ContextEdit, ContextInfo, EditContextPolicy, Error, Message, ModelDelta, PromptEnv,
+    RegisteredHook, Result, SessionCtx, SessionOps, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, Usage,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
@@ -34,7 +35,7 @@ impl ChildHost for NoChildren {
 /// A hosted command is handed the same `CurrentSession` handle, so a hook that
 /// calls it from `ToolBefore` is calling it from where a command runs.
 struct Commander {
-    handle: Arc<dyn SessionHandle>,
+    handle: Arc<dyn SessionOps>,
     /// The edits to make, worked out from what the command reads.
     plan: Plan,
     seen: Arc<Mutex<Seen>>,
@@ -51,14 +52,10 @@ struct Seen {
 }
 
 #[async_trait]
-impl Hook for Commander {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
+impl ToolBeforeHook for Commander {
+    async fn call(&self, _input: ToolBeforeInput, _ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
         if std::mem::replace(&mut self.seen.lock().unwrap().ran, true) {
-            return Ok(HookOutcome::Continue);
+            return Ok(ToolBeforeAnswer::unchanged());
         }
         let context = self.handle.context().await?;
         let edits = (self.plan)(&context);
@@ -68,7 +65,7 @@ impl Hook for Commander {
                 self.seen.lock().unwrap().refusals.push(error.to_string());
             }
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
@@ -119,12 +116,13 @@ fn shell(cwd: &Path) -> Shell {
 }
 
 fn prompt(cwd: &Path) -> Prompt {
-    render(
+    futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 fn call_arguments(dir: &Path) -> String {
@@ -158,7 +156,7 @@ fn rig(plan: Plan) -> Rig {
         Children::new(),
     );
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let hooks = vec![RegisteredHook::new(
+    let hooks = vec![RegisteredHook::tool_before(
         "commander",
         Arc::new(Commander {
             handle,
@@ -198,13 +196,7 @@ fn rig(plan: Plan) -> Rig {
 fn used(mut deltas: Vec<ModelDelta>) -> Vec<ModelDelta> {
     for delta in &mut deltas {
         if let ModelDelta::Finish { usage, .. } = delta {
-            *usage = Usage {
-                input_tokens: 1234,
-                output_tokens: 5,
-                cached_tokens: None,
-                cache_write_tokens: None,
-                reasoning_tokens: None,
-            };
+            *usage = Usage::new(1234, 5, None, None);
         }
     }
     deltas
@@ -242,12 +234,10 @@ fn texts(messages: &[Message]) -> Vec<String> {
     messages
         .iter()
         .map(|message| match message {
-            Message::Tool { content, .. } => format!("[tool] {content}"),
-            Message::Assistant {
-                content,
-                tool_calls,
-                ..
-            } if !tool_calls.is_empty() => format!("[calls] {content}"),
+            Message::Tool { .. } => format!("[tool] {}", message.text()),
+            Message::Assistant { .. } if !message.tool_calls().is_empty() => {
+                format!("[calls] {}", message.text())
+            }
             other => other.text(),
         })
         .collect()
@@ -377,7 +367,7 @@ async fn a_command_reads_the_ids_the_usage_and_the_limit_its_session_published()
 
     let seen = rig.seen.lock().unwrap();
     let context = seen.context.as_ref().expect("the command read the context");
-    let roles: Vec<&str> = context.entries.iter().map(|entry| entry.role).collect();
+    let roles: Vec<&str> = context.entries.iter().map(|entry| &*entry.role).collect();
     assert_eq!(roles, ["user", "assistant", "user", "assistant"]);
     assert!(
         context.entries.iter().all(|entry| entry.bytes > 0),

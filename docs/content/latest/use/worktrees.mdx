@@ -71,8 +71,12 @@ take a branch another worktree has checked out.
 
 Servo records [trust](/docs/customize/configuration-and-trust/) per project
 root, and a linked worktree is a root of its own. Instead of asking you to trust
-each worktree it creates, Servo copies the decision from the source checkout. A
-worktree of a trusted project is trusted, and you are asked once for the source.
+each worktree it creates, Servo copies the decision from the source checkout
+when the new worktree's `.servo.json` and `SKILL.md` files match the source's.
+
+If they differ, the worktree starts untrusted and Servo asks for it. An
+untracked `.servo.json` in the source is the usual cause, because a fresh
+checkout does not contain it. Removing a worktree also removes its trust.
 
 ## Clean up a worktree
 
@@ -90,7 +94,8 @@ A worktree you made yourself with `git worktree add` is yours to remove with
 - A worktree is a separate checkout and branch for one session.
 - Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
 - `/worktree ls` and `servo session ls` show where each session works.
-- Servo copies trust from the source checkout to the new worktree.
+- Servo copies trust to a new worktree when its config and skill files match the
+  source's.
 - `/worktree rm` removes only clean worktrees with no live session.
 
 ## Next

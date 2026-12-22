@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
 """Enforce the plugin dependency rule.
 
-A plugin is only supposed to reach the harness through published contracts, so it
-may depend on the MIT crate and anything third-party, but never on
-``servo-agent-core`` or another plugin. The test-only fixture plugin is held to the same
-rule, so it cannot quietly reach past the contract the real ones are limited to. The rule is what keeps the desktop surface from
-dragging the terminal one in, and what keeps the MIT/FSL split honest
+A plugin may depend on ``servo-agent-sdk`` and third-party crates, but never on
+``servo-agent-core``, the CLI, another plugin, or any other ``servo-agent-*``
+crate. The test-only fixture plugin is held to the same rule. The check uses the
+resolved dependency graph from ``cargo metadata`` so target-specific tables,
+renamed packages, optional and feature-gated edges, dev/build dependencies, and
+transitive paths cannot hide a forbidden dependency.
+
+The rule keeps a frontend plugin from linking the terminal frontend into the
+desktop surface, and keeps the MIT/FSL split honest
 (spec/adr/0010-publishable-crates.md).
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import subprocess
 import sys
-import tomllib
+from collections import deque
 from pathlib import Path
+from typing import Any
 
 ALLOWED = {"servo-agent-sdk"}
-TABLE_KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
-PLUGIN_GLOBS = ("plugins/*/Cargo.toml", "testing/fixture-plugin/Cargo.toml")
+PREFIX = "servo-agent"
 
 
 def workspace_root(start: Path) -> Path:
@@ -27,30 +34,93 @@ def workspace_root(start: Path) -> Path:
     raise SystemExit("check-plugin-deps: no workspace root found")
 
 
-def offenders(manifest: Path, root: Path) -> list[str]:
-    data = tomllib.loads(manifest.read_text())
-    where = manifest.relative_to(root).parent
-    found = []
-    for kind in TABLE_KINDS:
-        for name in data.get(kind, {}):
-            if name.startswith("servo") and name not in ALLOWED:
-                found.append(f"{where}: {kind} {name}")
-    return found
+def is_plugin_manifest(manifest: Path, root: Path) -> bool:
+    try:
+        relative = manifest.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    parts = relative.parts
+    return (len(parts) == 3 and parts[0] == "plugins" and parts[2] == "Cargo.toml") or parts == (
+        "testing",
+        "fixture-plugin",
+        "Cargo.toml",
+    )
 
 
-def main() -> int:
-    root = workspace_root(Path(__file__).resolve().parent)
-    problems = []
-    manifests = [manifest for glob in PLUGIN_GLOBS for manifest in sorted(root.glob(glob))]
-    for manifest in manifests:
-        problems.extend(offenders(manifest, root))
+def metadata_for(root: Path) -> dict[str, Any]:
+    command = ["cargo", "metadata", "--format-version", "1"]
+    if (root / "Cargo.lock").is_file():
+        command.append("--locked")
+    completed = subprocess.run(
+        command,
+        cwd=root,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        sys.stderr.write(completed.stderr)
+        raise SystemExit("check-plugin-deps: cargo metadata failed")
+    return json.loads(completed.stdout)
+
+
+def forbidden(name: str) -> bool:
+    return name.startswith(PREFIX) and name not in ALLOWED
+
+
+def offenders(metadata: dict[str, Any], root: Path) -> tuple[int, list[str]]:
+    packages = {package["id"]: package for package in metadata["packages"]}
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for package in packages.values():
+        by_name.setdefault(package["name"], []).append(package)
+
+    plugins = [
+        package
+        for package in packages.values()
+        if package["id"] in metadata["workspace_members"]
+        and is_plugin_manifest(Path(package["manifest_path"]), root)
+    ]
+    plugins.sort(key=lambda package: package["name"])
+
+    problems: list[str] = []
+    for plugin in plugins:
+        start = plugin["name"]
+        # BFS over every declared dependency edge, not only the edges active on
+        # the host: optional, target-specific, dev, and build edges all count.
+        queue: deque[tuple[str, tuple[str, ...]]] = deque([(start, (start,))])
+        seen: set[str] = {start}
+        while queue:
+            current, path = queue.popleft()
+            for package in by_name.get(current, ()):
+                for dependency in package.get("dependencies", ()):
+                    name = dependency["name"]
+                    next_path = (*path, name)
+                    if forbidden(name):
+                        problems.append(
+                            f"{plugin['name']}: forbidden dependency {' -> '.join(next_path)}"
+                        )
+                        continue
+                    if name not in seen:
+                        seen.add(name)
+                        queue.append((name, next_path))
+    # Deduplicate while preserving order.
+    unique = list(dict.fromkeys(problems))
+    return len(plugins), unique
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Enforce the plugin dependency rule")
+    parser.add_argument("--root", type=Path, help="workspace root (defaults to this checkout)")
+    args = parser.parse_args(argv)
+    root = args.root.resolve() if args.root else workspace_root(Path(__file__).resolve().parent)
+    count, problems = offenders(metadata_for(root), root)
     if problems:
         print("plugin dependency rule violated:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         print(f"allowed servo crates: {', '.join(sorted(ALLOWED))}", file=sys.stderr)
         return 1
-    print(f"plugin dependency rule: ok ({len(manifests)} plugins)")
+    print(f"plugin dependency rule: ok ({count} plugins)")
     return 0
 
 

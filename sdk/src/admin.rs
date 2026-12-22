@@ -12,17 +12,30 @@ use serde_json::Value;
 
 use crate::plugin::ConfigScope;
 
-/// One hook contribution: its point and chain priority.
+/// One hook contribution: its point and chain phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HookListing {
     /// The hook point name, e.g. `session.start`.
     pub point: String,
-    /// Order within the point, lower first.
-    pub priority: i32,
+    /// Phase within the point, lower runs first.
+    pub phase: String,
+}
+
+impl HookListing {
+    /// A hook at `point`, running in `phase`.
+    #[must_use]
+    pub fn new(point: impl Into<String>, phase: impl Into<String>) -> Self {
+        Self {
+            point: point.into(),
+            phase: phase.into(),
+        }
+    }
 }
 
 /// One prompt-block contribution: its id and order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginPromptListing {
     /// The block id inside its plugin.
     pub id: String,
@@ -30,8 +43,20 @@ pub struct PluginPromptListing {
     pub order: i32,
 }
 
+impl PluginPromptListing {
+    /// The prompt block `id`, drawn at `order`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, order: i32) -> Self {
+        Self {
+            id: id.into(),
+            order,
+        }
+    }
+}
+
 /// One prompt-adornment contribution: its id, slot, and order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginAdornmentListing {
     /// The adornment id inside its plugin.
     pub id: String,
@@ -41,8 +66,21 @@ pub struct PluginAdornmentListing {
     pub order: i32,
 }
 
+impl PluginAdornmentListing {
+    /// The adornment `id`, drawn in `slot` at `order`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, slot: PromptAdornmentSlot, order: i32) -> Self {
+        Self {
+            id: id.into(),
+            slot,
+            order,
+        }
+    }
+}
+
 /// One live status contribution: its id and plugin priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginStatusListing {
     /// The status id inside its plugin.
     pub id: String,
@@ -50,12 +88,24 @@ pub struct PluginStatusListing {
     pub priority: i32,
 }
 
+impl PluginStatusListing {
+    /// The status `id` at `priority`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, priority: i32) -> Self {
+        Self {
+            id: id.into(),
+            priority,
+        }
+    }
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginContributionsListing {
     /// Model-facing command names.
     pub commands: Vec<String>,
-    /// Hooks with their point and priority.
+    /// Hooks with their point and phase.
     pub hooks: Vec<HookListing>,
     /// Prompt blocks with their id and order.
     pub prompts: Vec<PluginPromptListing>,
@@ -81,8 +131,27 @@ pub struct PluginContributionsListing {
     pub external_commands: Vec<String>,
 }
 
+impl PluginContributionsListing {
+    with_fields!(
+        with_commands => commands: Vec<String>,
+        with_hooks => hooks: Vec<HookListing>,
+        with_prompts => prompts: Vec<PluginPromptListing>,
+        with_frontends => frontends: Vec<String>,
+        with_slash_commands => slash_commands: Vec<String>,
+        with_prompt_adornments => prompt_adornments: Vec<PluginAdornmentListing>,
+        with_statuses => statuses: Vec<PluginStatusListing>,
+        with_secret_stores => secret_stores: Vec<String>,
+        with_redactors => redactors: Vec<String>,
+        with_executors => executors: Vec<String>,
+        with_providers => providers: Vec<String>,
+        with_context_policies => context_policies: Vec<String>,
+        with_external_commands => external_commands: Vec<String>,
+    );
+}
+
 /// One installed plugin as an administration listing shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginListing {
     /// The plugin id from its manifest.
     pub id: String,
@@ -118,10 +187,36 @@ impl PluginListing {
             PluginApply::Reload
         }
     }
+
+    /// A disabled, optional plugin with no contributions yet.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        version: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            version: version.into(),
+            description: description.into(),
+            enabled: false,
+            required: false,
+            owns_frontend: false,
+            contributions: PluginContributionsListing::default(),
+        }
+    }
+
+    with_fields!(
+        with_enabled => enabled: bool,
+        with_required => required: bool,
+        with_owns_frontend => owns_frontend: bool,
+        with_contributions => contributions: PluginContributionsListing,
+    );
 }
 
 /// When a plugin state change reaches the running session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PluginApply {
     /// Config is written now; rebuilt contributions arrive on the next `/reload`.
     Reload,
@@ -142,6 +237,7 @@ impl PluginApply {
 
 /// What the running session currently depends on, for refusal and applicability.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginRuntimeView {
     /// The frontend id this surface started.
     pub active_frontend: Option<String>,
@@ -153,11 +249,21 @@ pub struct PluginRuntimeView {
     pub context_policy: Option<String>,
 }
 
+impl PluginRuntimeView {
+    with_fields!(
+        with_active_frontend => active_frontend: Option<String>,
+        with_provider_api => provider_api: Option<String>,
+        with_executor => executor: Option<String>,
+        with_context_policy => context_policy: Option<String>,
+    );
+}
+
 /// When a change to one user-config key reaches a running `servo`.
 ///
 /// Ordered from soonest to latest, so the latest of several keys is their
 /// maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum ConfigApply {
     /// A running session picks it up on its next `/reload`.
     Reload,
@@ -190,6 +296,7 @@ impl From<PluginApply> for ConfigApply {
 
 /// One leaf of the user config, as a listing reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigEntry {
     /// The key path as it is typed, with a segment holding a dot quoted.
     pub key: String,
@@ -197,8 +304,20 @@ pub struct ConfigEntry {
     pub value: serde_json::Value,
 }
 
+impl ConfigEntry {
+    /// The value stored under `key`.
+    #[must_use]
+    pub fn new(key: impl Into<String>, value: serde_json::Value) -> Self {
+        Self {
+            key: key.into(),
+            value,
+        }
+    }
+}
+
 /// The result of setting or removing one user-config key.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigChange {
     /// The key path as it is typed.
     pub key: String,
@@ -210,8 +329,27 @@ pub struct ConfigChange {
     pub apply: ConfigApply,
 }
 
+impl ConfigChange {
+    /// A write to `key` that changed nothing and names no file.
+    #[must_use]
+    pub fn new(key: impl Into<String>, apply: ConfigApply) -> Self {
+        Self {
+            key: key.into(),
+            config_path: None,
+            changed: false,
+            apply,
+        }
+    }
+
+    with_fields!(
+        with_config_path => config_path: Option<String>,
+        with_changed => changed: bool,
+    );
+}
+
 /// One theme a person can select, as a listing reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThemeEntry {
     /// The name it is selected by: a built-in's own, or the stem of its file.
     pub name: String,
@@ -222,8 +360,26 @@ pub struct ThemeEntry {
     pub error: Option<String>,
 }
 
+impl ThemeEntry {
+    /// A theme with no file of its own.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            path: None,
+            error: None,
+        }
+    }
+
+    with_fields!(
+        with_path => path: Option<PathBuf>,
+        with_error => error: Option<String>,
+    );
+}
+
 /// The themes a person can select.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThemeList {
     /// The built-ins in their own order, then the user files by name.
     pub entries: Vec<ThemeEntry>,
@@ -233,8 +389,16 @@ pub struct ThemeList {
     pub overridden_by: Option<String>,
 }
 
+impl ThemeList {
+    with_fields!(
+        with_entries => entries: Vec<ThemeEntry>,
+        with_overridden_by => overridden_by: Option<String>,
+    );
+}
+
 /// The result of enabling or disabling one plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PluginToggle {
     /// The plugin's resulting row after the config write.
     pub plugin: PluginListing,
@@ -246,8 +410,27 @@ pub struct PluginToggle {
     pub apply: PluginApply,
 }
 
+impl PluginToggle {
+    /// A toggle that changed nothing and names no file.
+    #[must_use]
+    pub fn new(plugin: PluginListing, apply: PluginApply) -> Self {
+        Self {
+            plugin,
+            config_path: None,
+            changed: false,
+            apply,
+        }
+    }
+
+    with_fields!(
+        with_config_path => config_path: Option<String>,
+        with_changed => changed: bool,
+    );
+}
+
 /// A change to one key below a plugin's block in a config file.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum SettingChange {
     /// Store this value, replacing any value already at the path.
     Set(Value),
@@ -260,6 +443,7 @@ pub enum SettingChange {
 /// The host owns the write because it knows where each file is, which project is
 /// trusted, and how to edit a file without disturbing its comments.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SettingEdit {
     /// The plugin whose block changes.
     pub plugin: String,
@@ -276,8 +460,30 @@ pub struct SettingEdit {
     pub file: Option<PathBuf>,
 }
 
+impl SettingEdit {
+    /// An edit to the file `scope` names by default.
+    #[must_use]
+    pub fn new(
+        plugin: impl Into<String>,
+        path: Vec<String>,
+        change: SettingChange,
+        scope: ConfigScope,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            path,
+            change,
+            scope,
+            file: None,
+        }
+    }
+
+    with_fields!(with_file => file: Option<PathBuf>);
+}
+
 /// What an edit did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SettingEditReport {
     /// The file that was written, or would have been.
     pub file: PathBuf,
@@ -285,98 +491,18 @@ pub struct SettingEditReport {
     pub changed: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn edit(change: SettingChange, scope: ConfigScope, file: Option<&str>) -> SettingEdit {
-        SettingEdit {
-            plugin: "mcp".to_owned(),
-            path: vec!["servers".to_owned(), "github".to_owned()],
-            change,
-            scope,
-            file: file.map(PathBuf::from),
+impl SettingEditReport {
+    /// A report that `file` was left as it was.
+    #[must_use]
+    pub fn new(file: impl Into<PathBuf>) -> Self {
+        Self {
+            file: file.into(),
+            changed: false,
         }
     }
 
-    /// Every field is part of what is asked of the host, so a difference in any one
-    /// of them is a different request.
-    #[test]
-    fn edits_differing_in_any_field_are_different_requests() {
-        let base = edit(SettingChange::Remove, ConfigScope::User, None);
-
-        assert_ne!(
-            base,
-            edit(SettingChange::Remove, ConfigScope::Project, None)
-        );
-        assert_ne!(
-            base,
-            edit(SettingChange::Remove, ConfigScope::User, Some("/u.json"))
-        );
-        assert_ne!(
-            base,
-            edit(SettingChange::Set(json!(null)), ConfigScope::User, None)
-        );
-        let mut other_path = base.clone();
-        other_path.path.pop();
-        assert_ne!(base, other_path);
-        let mut other_plugin = base.clone();
-        other_plugin.plugin = "jobs".to_owned();
-        assert_ne!(base, other_plugin);
-    }
-
-    /// `Set` carries the value as written, including values that look empty.
-    #[test]
-    fn setting_to_null_is_not_removing() {
-        assert_ne!(SettingChange::Set(Value::Null), SettingChange::Remove);
-        assert_eq!(
-            SettingChange::Set(json!({ "a": [1, 2] })),
-            SettingChange::Set(json!({ "a": [1, 2] }))
-        );
-    }
-
-    #[test]
-    fn a_report_names_the_file_and_whether_it_changed() {
-        let report = SettingEditReport {
-            file: PathBuf::from("/repo/.servo.json"),
-            changed: true,
-        };
-        assert_eq!(report.clone(), report);
-        assert_ne!(
-            report,
-            SettingEditReport {
-                changed: false,
-                ..report.clone()
-            }
-        );
-    }
-
-    #[test]
-    fn each_config_timing_names_itself() {
-        assert_eq!(ConfigApply::Reload.as_str(), "after /reload");
-        assert_eq!(ConfigApply::NextSession.as_str(), "next session");
-        assert_eq!(ConfigApply::Restart.as_str(), "restart");
-    }
-
-    #[test]
-    fn the_latest_timing_is_the_largest() {
-        let timings = [
-            ConfigApply::NextSession,
-            ConfigApply::Reload,
-            ConfigApply::Restart,
-        ];
-        assert_eq!(timings.iter().max(), Some(&ConfigApply::Restart));
-        assert!(ConfigApply::Reload < ConfigApply::NextSession);
-    }
-
-    #[test]
-    fn a_plugin_timing_maps_onto_the_config_one() {
-        assert_eq!(ConfigApply::from(PluginApply::Reload), ConfigApply::Reload);
-        assert_eq!(
-            ConfigApply::from(PluginApply::NextSession),
-            ConfigApply::NextSession
-        );
-    }
+    with_fields!(with_changed => changed: bool);
 }
+
+#[cfg(test)]
+mod tests;

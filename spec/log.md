@@ -2,6 +2,43 @@
 
 ## 2026-12-22
 
+- [ADR-0058](adr/0058-shadow-takes-the-checkouts-object-format.md) amends
+  ADR-0034: a new checkpoint shadow takes the checkout's object format, so a
+  SHA-256 checkout's objects are borrowed instead of copied into every session.
+  `extensions.objectFormat` is the one thing read from the checkout's config.
+- The code review remediation is closed. The roadmap checks `S495`, `S496`,
+  `S498` to `S503`, `F122`, `F123`, and `E12`; `S173` stays open until the owner
+  records an evaluation baseline. [ADR-0050](adr/0050-accepted-review-risks.md)
+  adds the remainders the owner accepted and the visible differences of the
+  virtualized transcript, [ADR-0052](adr/0052-sdk-contract-shape.md) is
+  accepted with its approved signature extensions, and the review document is
+  deleted. The plugin system spec, the registration reference, and the config
+  spec now describe the split session handle, the public manifest fields, and
+  the CST config edit.
+- Session titles are folded through `display_safe` like other metadata, and the
+  CLI spells bidirectional formatting characters in listings and inspection and
+  escapes them in `--json` output (`SEC-25`). The verified request body
+  `session inspect request` prints is still verbatim.
+- [ADR-0050](adr/0050-accepted-review-risks.md) records the review findings left
+  as they are, each with its trigger. [ADR-0051](adr/0051-stop-kind-and-plugin-cli-verbs.md)
+  (stop kind and plugin CLI verbs) and [ADR-0052](adr/0052-sdk-contract-shape.md)
+  (SDK contract shape) are proposed and not yet built.
+- Merged `main` into the review remediation branch. `main` holds ADR-0041, so the
+  branch's records are renumbered 0042 to 0049.
+- [ADR-0049](adr/0049-tool-after-redaction-faults-and-inline-replies.md) amends
+  ADR-0045 and ADR-0048: a faulting redaction hook does not deny a tool result,
+  and schema v4 stores the reply inline with `reply_sha256`. The session docs no
+  longer say each committed event is synced on its own.
+- Every config key states its project scope and its apply timing on its entry in
+  the key tree (`ARCH-32`, reduced scope): the top-level roots, the project-file
+  refusal and trust list, and `applies` are read from the tree, so a new key
+  cannot be project-settable by omission. No key changed scope or timing. A
+  project file that sets several user-only keys in one provider block is now told
+  about the first in key order.
+- A resumed session reads its context size from the last reply in its log
+  (`ARCH-38`, reduced scope), unless a context edit or a model change followed
+  it. Automatic compaction may now run on the first turn after a resume
+  ([sessions](tech/sessions.md#resume-and-recovery)).
 - Review fixes to the Chat Completions field coverage (`F112`). Entries of
   `reasoning_details` that arrive together are kept as sent, and a later delta's
   entry keeps the fields it first supplies. The refusals for a request about to be
@@ -17,6 +54,11 @@
 
 ## 2026-12-21
 
+- Split the session manager contract (`ARCH-26`): `Sessions` is the required
+  lifecycle, `SessionControl` and `SessionSurfaces` are optional beside the admin
+  traits, `create` and `resume` take `OpenOptions` in place of the values the
+  terminal surface needed, and `EventSink` moved to the SDK. `-c` overrides are
+  passed to each config read instead of being held in a process-wide value.
 - Merged the Chat Completions field coverage (`F112`) with the work that landed
   beside it. Its ADR is renumbered to
   [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md), because
@@ -66,10 +108,12 @@
   [config](tech/config.md), [protocols](tech/protocols.md), the
   [roadmap](ROADMAP.md), and
   [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
-- Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
+- Publish `servo-agent-plugin-jobs` (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
-  unconditionally, so the release script and skill now publish it between
-  checkpoints and `servo-agent`.
+  unconditionally, so its manifest sets `publish = true` and the release tooling
+  derives the published set and its order from the workspace manifests
+  ([ADR-0042](adr/0042-published-set-from-manifests.md)).
+
 ## 2026-12-20
 
 - Implemented environment diagnostics (`F90`: `S288`, `S289`, `S326`) and the
@@ -133,7 +177,7 @@
   roadmap, requirements, plugin system, extensions, executors, sessions, config,
   surfaces, and quality specs, the architecture, the ADR index, and the docs.
 - Recorded the owner's decisions on the review's open drift in
-  [the code review](CODE_REVIEW.md). None is implemented yet.
+  the 2026-12-19 code review. None is implemented yet.
 
 ## 2026-12-19
 
@@ -176,7 +220,7 @@
   answers the open question about `/btw` fitting in a plugin.
 - Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,
   and recorded which checks the ruleset on `main` requires.
-- Resolved the spec drift that [the code review](CODE_REVIEW.md) confirmed. Four slice
+- Resolved the spec drift that the 2026-12-19 code review confirmed. Four slice
   IDs that were issued twice are unique again (`S469` to `S472`), `F48`, `F50`, `S467`,
   and three `M4` exit-gate items are checked against their evidence, the benches,
   testkit, `jobs`, hook-priority, and ADR-0022 lines now say what is built, and the
@@ -785,7 +829,7 @@
   fingerprints only when the bytes and length agree. Every way the record can
   fail to replay is its own refusal with no body printed: no event at that `seq`,
   an event that is not a `model.request`, an `api` this build has no encoder for,
-  an `encoder_version` it does not write, a missing, altered, or non-text prompt
+  an `encoder_version` it has no frozen encoder for, a missing, altered, or non-text prompt
   blob, a cite the log disagrees with, and a fingerprint or length mismatch. The
   reading takes no writer lock and leaves a torn tail alone, so a session another
   process is running is inspectable; the encoder's `extra_body` is the one input

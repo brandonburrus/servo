@@ -76,6 +76,11 @@ A command you run with `!` before the first prompt does the same, so it runs in
 the worktree and the model reads what it printed. `servo run` creates the
 worktree before it sends the task, and says so on stderr.
 
+In the terminal interface, a `worktree_create`
+[hook](/reference/built-in-plugins/hooks/) is asked about an automatic worktree
+and can block it; with `worktree.auto` off it is not asked. `servo run` makes its
+worktree before the session exists, so the hook is not asked there.
+
 The session stays where it is, with one note saying why, when its directory:
 
 - is not a git checkout;
@@ -92,17 +97,17 @@ The session stays where it is, with one note saying why, when its directory:
 
 ## Trust
 
-Trust is kept per project root, and a worktree is a root of its own (see
-[`servo trust`](/reference/commands/trust/)).
+Trust is kept per project root and content digest, and a worktree is a root of
+its own (see [`servo trust`](/reference/commands/trust/)).
 
-When Servo creates a worktree, it gives the new root the same decision as the
-checkout it came from: a trusted source makes a trusted worktree, and any other
-source makes a worktree that is not trusted, replacing whatever an earlier
-worktree at the same path left in the trust store.
+When Servo creates a worktree, it gives the new root a grant only when the
+source is trusted and the new worktree's `.servo.json` and `SKILL.md` content
+matches the source's digest; otherwise it revokes any trust entry for that root,
+replacing whatever an earlier worktree at the same path left in the store.
 
-A fresh worktree of a trusted project therefore loads its project config without
-the terminal interface asking again, and `servo run` in it is not refused for
-project config the source was trusted to set.
+A fresh worktree of a trusted project with tracked project config therefore
+loads that config without the terminal interface asking again, while an
+untracked `.servo.json` in the source leaves the worktree untrusted and asks.
 
 Removing a worktree with `/worktree rm` revokes its root. A worktree you create
 yourself with `git worktree add` gets no decision from Servo; trust it with

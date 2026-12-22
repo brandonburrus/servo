@@ -45,6 +45,10 @@ pub(crate) struct Chrome {
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
     pub code: [Style; 14],
+    /// Lay code out without reading its syntax. The rows are the same ones,
+    /// which is what lets a transcript be measured without paying for the
+    /// colours of rows nobody is looking at.
+    pub unhighlighted: bool,
 }
 
 impl Chrome {
@@ -60,6 +64,7 @@ impl Chrome {
             key: palette.style(Role::Key),
             shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
+            unhighlighted: false,
         }
     }
 
@@ -79,6 +84,7 @@ impl Chrome {
             key: Style::new(),
             shell: Style::new(),
             code: [Style::new(); 14],
+            unhighlighted: self.unhighlighted,
         }
     }
 }
@@ -109,6 +115,7 @@ pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'stat
 
 /// A reply as lines that fit in `width` cells, with `margin` cells kept clear
 /// on the right of every table so its frame does not run into the edge.
+#[cfg(test)]
 pub(crate) fn render_with_margin(
     text: &str,
     width: usize,
@@ -123,6 +130,16 @@ pub(crate) fn render_with_margin(
 /// Used for the thought, whose markdown keeps its shapes and modifiers but
 /// sits in the thought's `DIM` italic instead of the reply's palette.
 pub(crate) fn render_styled(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    base: Style,
+    right_margin: usize,
+) -> Vec<Line<'static>> {
+    render_chunk(text, width, chrome, base, right_margin)
+}
+
+fn render_chunk(
     text: &str,
     width: usize,
     chrome: Chrome,
@@ -144,14 +161,16 @@ pub(crate) fn render_styled(
     );
     logicals
         .into_iter()
-        .map(|line| {
-            let mut spans = line.spans;
-            for span in &mut spans {
-                span.style = base.patch(span.style);
-            }
-            Line::from(spans)
-        })
+        .map(|line| to_line(line, base))
         .collect()
+}
+
+fn to_line(line: Logical, base: Style) -> Line<'static> {
+    let mut spans = line.spans;
+    for span in &mut spans {
+        span.style = base.patch(span.style);
+    }
+    Line::from(spans)
 }
 
 enum Block {
@@ -1146,7 +1165,9 @@ fn render_code(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let source_lines = split_code_lines(text);
-    let highlighted: Vec<Vec<Span<'static>>> =
+    let highlighted: Vec<Vec<Span<'static>>> = if chrome.unhighlighted {
+        source_lines.iter().map(|line| plain_code(line)).collect()
+    } else {
         crate::highlight::lines(syntaxes(), lang, &source_lines)
             .into_iter()
             .enumerate()
@@ -1154,10 +1175,11 @@ fn render_code(
                 Some(tokens) => styled_spans(&tokens, chrome),
                 None => vec![Span::styled(source_lines[index].clone(), Style::new())],
             })
-            .collect();
+            .collect()
+    };
 
-    let base = clamp_indent(ctx.indent);
-    if width < 5 {
+    let Some(frame) = CodeBox::new(width, chrome, ctx) else {
+        let base = clamp_indent(ctx.indent);
         let mut out = Vec::new();
         for spans in highlighted {
             if spans.is_empty() {
@@ -1180,84 +1202,145 @@ fn render_code(
             ));
         }
         return out;
-    }
-
-    let box_left = base.min(width.saturating_sub(5));
-    let box_width = width.saturating_sub(box_left).max(2);
-    let content_width = box_width.saturating_sub(4).max(1);
-    let border_style = chrome.dim.add_modifier(Modifier::DIM);
-    let border = |text: &str| Span::styled(text.to_owned(), border_style);
+    };
 
     let mut lines = Vec::new();
-
-    let mut top = Vec::new();
-    if let Some(spaces) = spaces_span(box_left) {
-        top.push(spaces);
+    lines.push(frame.top(lang, chrome));
+    for spans in highlighted {
+        lines.extend(frame.rows(&spans));
     }
-    top.push(border("╭"));
-    let inner = box_width.saturating_sub(2);
-    let mut labeled = false;
-    if !lang.is_empty() && inner >= 5 {
-        let label = clip_spans(
-            &[Span::styled(lang.to_owned(), chrome.dim)],
-            inner.saturating_sub(4),
-        );
-        let label_width = spans_width(&label);
-        let left = inner.saturating_sub(label_width + 3);
-        if label_width > 0 && left >= 1 {
-            top.push(border(&"─".repeat(left)));
-            top.push(border(" "));
-            top.extend(label);
-            top.push(border(" "));
-            top.push(border("─"));
-            top.push(border("╮"));
-            labeled = true;
+    lines.push(frame.bottom());
+    lines
+}
+
+/// The outline of a fenced code block: where it sits, how wide its content is,
+/// and the style its border is drawn in. Keeping it apart from the rows lets a
+/// streaming block draw only the code lines that changed.
+#[derive(Clone, Copy)]
+struct CodeBox {
+    box_left: usize,
+    box_width: usize,
+    content_width: usize,
+    border_style: Style,
+}
+
+impl CodeBox {
+    fn new(width: usize, chrome: Chrome, ctx: RenderContext) -> Option<Self> {
+        if width < 5 {
+            return None;
         }
+        let base = clamp_indent(ctx.indent);
+        let box_left = base.min(width.saturating_sub(5));
+        let box_width = width.saturating_sub(box_left).max(2);
+        let content_width = box_width.saturating_sub(4).max(1);
+        Some(Self {
+            box_left,
+            box_width,
+            content_width,
+            border_style: chrome.dim.add_modifier(Modifier::DIM),
+        })
     }
-    if !labeled {
-        top.push(border(&"─".repeat(inner)));
-        top.push(border("╮"));
-    }
-    lines.push(final_line(top));
 
-    let mut outlined_row = |content: Vec<Span<'static>>| {
+    fn border(&self, text: &str) -> Span<'static> {
+        Span::styled(text.to_owned(), self.border_style)
+    }
+
+    fn top(&self, lang: &str, chrome: Chrome) -> Logical {
+        let mut top = Vec::new();
+        if let Some(spaces) = spaces_span(self.box_left) {
+            top.push(spaces);
+        }
+        top.push(self.border("╭"));
+        let inner = self.box_width.saturating_sub(2);
+        let mut labeled = false;
+        if !lang.is_empty() && inner >= 5 {
+            let label = clip_spans(
+                &[Span::styled(lang.to_owned(), chrome.dim)],
+                inner.saturating_sub(4),
+            );
+            let label_width = spans_width(&label);
+            let left = inner.saturating_sub(label_width + 3);
+            if label_width > 0 && left >= 1 {
+                top.push(self.border(&"─".repeat(left)));
+                top.push(self.border(" "));
+                top.extend(label);
+                top.push(self.border(" "));
+                top.push(self.border("─"));
+                top.push(self.border("╮"));
+                labeled = true;
+            }
+        }
+        if !labeled {
+            top.push(self.border(&"─".repeat(inner)));
+            top.push(self.border("╮"));
+        }
+        final_line(top)
+    }
+
+    fn bottom(&self) -> Logical {
+        let mut bottom = Vec::new();
+        if let Some(spaces) = spaces_span(self.box_left) {
+            bottom.push(spaces);
+        }
+        bottom.push(self.border(&format!(
+            "╰{}╯",
+            "─".repeat(self.box_width.saturating_sub(2))
+        )));
+        final_line(bottom)
+    }
+
+    fn row(&self, content: Vec<Span<'static>>) -> Logical {
         let mut spans = Vec::new();
-        if let Some(spaces) = spaces_span(box_left) {
+        if let Some(spaces) = spaces_span(self.box_left) {
             spans.push(spaces);
         }
-        spans.push(border("│"));
+        spans.push(self.border("│"));
         spans.push(Span::raw(" "));
         let content_width_drawn = spans_width(&content);
         spans.extend(content);
-        let pad = content_width.saturating_sub(content_width_drawn);
+        let pad = self.content_width.saturating_sub(content_width_drawn);
         if pad > 0 {
             spans.push(Span::raw(" ".repeat(pad)));
         }
         spans.push(Span::raw(" "));
-        spans.push(border("│"));
-        lines.push(final_line(spans));
-    };
+        spans.push(self.border("│"));
+        final_line(spans)
+    }
 
-    for spans in highlighted {
+    fn rows(&self, spans: &[Span<'static>]) -> Vec<Logical> {
         if spans.is_empty() {
-            outlined_row(Vec::new());
-            continue;
+            return vec![self.row(Vec::new())];
         }
-        for chunk in split_spans_by_cells(&spans, content_width) {
-            outlined_row(chunk);
-        }
+        split_spans_by_cells(spans, self.content_width)
+            .into_iter()
+            .map(|chunk| self.row(chunk))
+            .collect()
     }
+}
 
-    let mut bottom = Vec::new();
-    if let Some(spaces) = spaces_span(box_left) {
-        bottom.push(spaces);
+/// One line of code as it is drawn without its syntax: the text it holds, and
+/// nothing at all for a line that holds none, which is what the highlighter
+/// gives for one.
+fn plain_code(line: &str) -> Vec<Span<'static>> {
+    if line.is_empty() {
+        return Vec::new();
     }
-    bottom.push(border(&format!(
-        "╰{}╯",
-        "─".repeat(box_width.saturating_sub(2))
-    )));
-    lines.push(final_line(bottom));
-    lines
+    vec![Span::styled(line.to_owned(), Style::new())]
+}
+
+/// The next line of a fence that is still open.
+fn code_line(
+    highlighter: &mut crate::highlight::Highlighter,
+    line: &str,
+    chrome: Chrome,
+) -> Vec<Span<'static>> {
+    if chrome.unhighlighted {
+        return plain_code(line);
+    }
+    match highlighter.line(line, syntaxes()) {
+        Some(tokens) => styled_spans(&tokens, chrome),
+        None => vec![Span::styled(line.to_owned(), Style::new())],
+    }
 }
 
 fn styled_spans(tokens: &[crate::highlight::Styled], chrome: Chrome) -> Vec<Span<'static>> {
@@ -1889,6 +1972,454 @@ fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static
         .collect()
 }
 
+/// Loads the syntax set away from the UI task, so the first fenced block in a
+/// reply does not pay for building it while a frame is due.
+pub(crate) fn warm_syntaxes() {
+    let set = syntaxes();
+    let _ = crate::highlight::lines(set, "rust", &["fn main() {}".to_owned()]);
+}
+
+/// A growing markdown document rendered incrementally.
+///
+/// The prefix up to the last blank line followed by a top-level block is
+/// stable: appending text cannot change how it parses, so its rendered rows
+/// are kept. Only the tail after it is parsed again. An open fence at the tail
+/// goes further and keeps its highlighter state, so only its final partial
+/// line is highlighted anew.
+#[derive(Default)]
+pub(crate) struct MarkdownCache {
+    state: Option<MarkdownState>,
+}
+
+impl MarkdownCache {
+    pub(crate) fn render(
+        &mut self,
+        text: &str,
+        width: usize,
+        chrome: Chrome,
+        base: Style,
+        right_margin: usize,
+    ) -> &[Line<'static>] {
+        let width = width.max(1);
+        let reuse = match self.state.as_ref() {
+            Some(state) => {
+                state.width == width
+                    && state.chrome == chrome
+                    && state.base == base
+                    && state.right_margin == right_margin
+                    && text.starts_with(&state.source)
+            }
+            None => false,
+        };
+        if !reuse {
+            let mut state = MarkdownState::new(width, chrome, base, right_margin);
+            state.absorb(text);
+            self.state = Some(state);
+        } else if let Some(state) = self.state.as_mut() {
+            state.absorb(text);
+        }
+        self.state
+            .as_ref()
+            .map(|state| state.lines.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+struct MarkdownState {
+    width: usize,
+    chrome: Chrome,
+    base: Style,
+    /// Cells kept clear on the right of every table.
+    right_margin: usize,
+    source: String,
+    prefix_end: usize,
+    prefix: Vec<Line<'static>>,
+    scan_offset: usize,
+    scan_pending: String,
+    scan_fence: Option<ScanFence>,
+    boundary: Option<usize>,
+    unsafe_doc: bool,
+    open: Option<OpenFence>,
+    open_blocked: Option<usize>,
+    lines: Vec<Line<'static>>,
+    #[cfg(test)]
+    parsed_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ScanFence {
+    marker: char,
+    len: usize,
+}
+
+struct OpenFence {
+    marker: char,
+    len: usize,
+    frame: CodeBox,
+    chrome: Chrome,
+    base: Style,
+    highlighter: crate::highlight::Highlighter,
+    header: Line<'static>,
+    body: Vec<Line<'static>>,
+    footer: Line<'static>,
+    pending: String,
+    #[cfg(test)]
+    highlighted: usize,
+}
+
+impl MarkdownState {
+    fn new(width: usize, chrome: Chrome, base: Style, right_margin: usize) -> Self {
+        Self {
+            width,
+            chrome,
+            base,
+            right_margin,
+            source: String::new(),
+            prefix_end: 0,
+            prefix: Vec::new(),
+            scan_offset: 0,
+            scan_pending: String::new(),
+            scan_fence: None,
+            boundary: None,
+            unsafe_doc: false,
+            open: None,
+            open_blocked: None,
+            lines: Vec::new(),
+            #[cfg(test)]
+            parsed_bytes: 0,
+        }
+    }
+
+    fn absorb(&mut self, text: &str) {
+        let old_len = self.source.len();
+        let delta = &text[old_len..];
+        if !self.unsafe_doc {
+            self.scan_pending.push_str(delta);
+            self.drain_scan(text);
+        }
+        if let Some(open) = self.open.as_mut() {
+            open.pending.push_str(delta);
+        }
+        self.drain_open();
+        if self.open.is_none() && !self.unsafe_doc && self.open_blocked != Some(self.prefix_end) {
+            self.try_start_open(text);
+        }
+        // The cache is only reused when `text` starts with `source`, so the
+        // source only ever grows: appending the new bytes avoids copying the
+        // whole reply into the cache on every frame.
+        self.source.push_str(delta);
+        self.lines = self.compose(text);
+    }
+
+    fn drain_scan(&mut self, text: &str) {
+        let pending = std::mem::take(&mut self.scan_pending);
+        let mut rest = pending.as_str();
+        while !self.unsafe_doc {
+            let Some(pos) = rest.find('\n') else {
+                break;
+            };
+            let piece = &rest[..=pos];
+            let end = self.scan_offset + piece.len();
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            self.scan_line(text, line, end);
+            self.scan_offset = end;
+            rest = &rest[pos + 1..];
+        }
+        if self.unsafe_doc {
+            self.scan_pending.clear();
+            self.scan_offset = text.len();
+        } else {
+            self.scan_pending = rest.to_owned();
+        }
+    }
+
+    fn scan_line(&mut self, text: &str, line: &str, end: usize) {
+        if let Some(fence) = self.scan_fence {
+            if is_fence_close(line, fence.marker, fence.len) {
+                self.scan_fence = None;
+            }
+            return;
+        }
+        if line.trim().is_empty() {
+            self.boundary = Some(end);
+            return;
+        }
+        if is_unsafe_block(line) {
+            self.unsafe_doc = true;
+            self.prefix.clear();
+            self.prefix_end = 0;
+            self.boundary = None;
+            self.open = None;
+            self.open_blocked = None;
+            return;
+        }
+        if let Some((marker, len, _)) = fence_open_line(line) {
+            if let Some(boundary) = self.boundary.take()
+                && is_safe_block_start(line)
+            {
+                self.promote(text, boundary);
+            }
+            self.scan_fence = Some(ScanFence { marker, len });
+            return;
+        }
+        if is_safe_block_start(line) {
+            if let Some(boundary) = self.boundary.take() {
+                self.promote(text, boundary);
+            }
+        } else {
+            self.boundary = None;
+        }
+    }
+
+    fn promote(&mut self, text: &str, boundary: usize) {
+        if boundary <= self.prefix_end || boundary > text.len() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.parsed_bytes += boundary - self.prefix_end;
+        }
+        let chunk = render_chunk(
+            &text[self.prefix_end..boundary],
+            self.width,
+            self.chrome,
+            self.base,
+            self.right_margin,
+        );
+        if !chunk.is_empty() {
+            if !self.prefix.is_empty() {
+                self.prefix.push(Line::default());
+            }
+            self.prefix.extend(chunk);
+        }
+        self.prefix_end = boundary;
+        if self.open_blocked.is_some_and(|at| at != boundary) {
+            self.open_blocked = None;
+        }
+    }
+
+    fn drain_open(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (marker, len) = (open.marker, open.len);
+        let pending = std::mem::take(&mut self.open.as_mut().expect("open").pending);
+        let mut rest = pending.as_str();
+        let mut closed = false;
+        while let Some(pos) = rest.find('\n') {
+            let piece = &rest[..=pos];
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            if is_fence_close(line, marker, len) {
+                closed = true;
+                break;
+            }
+            self.open
+                .as_mut()
+                .expect("open")
+                .push_line(line, marker, len);
+            rest = &rest[pos + 1..];
+        }
+        if closed {
+            self.open = None;
+            self.open_blocked = Some(self.prefix_end);
+        } else if let Some(open) = self.open.as_mut() {
+            open.pending = rest.to_owned();
+        }
+    }
+
+    fn try_start_open(&mut self, text: &str) {
+        let tail = &text[self.prefix_end..];
+        let Some(nl) = tail.find('\n') else {
+            return;
+        };
+        let first = &tail[..nl];
+        let first = first.strip_suffix('\r').unwrap_or(first);
+        if first.starts_with([' ', '\t']) {
+            return;
+        }
+        let Some((marker, len, info)) = fence_open_line(first) else {
+            return;
+        };
+        let Some(frame) = CodeBox::new(
+            self.width,
+            self.chrome,
+            RenderContext {
+                indent: 0,
+                italic_prose: false,
+                right_margin: self.right_margin,
+            },
+        ) else {
+            return;
+        };
+        let language = language_name(&info);
+        let header = to_line(frame.top(&language, self.chrome), self.base);
+        let footer = to_line(frame.bottom(), self.base);
+        let mut open = OpenFence {
+            marker,
+            len,
+            frame,
+            chrome: self.chrome,
+            base: self.base,
+            highlighter: crate::highlight::Highlighter::new(syntaxes(), &language),
+            header,
+            body: Vec::new(),
+            footer,
+            pending: String::new(),
+            #[cfg(test)]
+            highlighted: 0,
+        };
+        let mut rest = &tail[nl + 1..];
+        while let Some(pos) = rest.find('\n') {
+            let piece = &rest[..=pos];
+            let raw = &piece[..pos];
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            if is_fence_close(line, marker, len) {
+                self.open_blocked = Some(self.prefix_end);
+                return;
+            }
+            open.push_line(line, marker, len);
+            rest = &rest[pos + 1..];
+        }
+        let pending_line = rest.strip_suffix('\r').unwrap_or(rest);
+        if is_fence_close(pending_line, marker, len) {
+            return;
+        }
+        open.pending = rest.to_owned();
+        self.open = Some(open);
+    }
+
+    fn compose(&mut self, text: &str) -> Vec<Line<'static>> {
+        let mut out = self.prefix.clone();
+        if let Some(open) = self.open.as_ref() {
+            let pending_line = open.pending.strip_suffix('\r').unwrap_or(&open.pending);
+            if !is_fence_close(pending_line, open.marker, open.len) {
+                if !out.is_empty() {
+                    out.push(Line::default());
+                }
+                out.push(open.header.clone());
+                out.extend(open.body.iter().cloned());
+                open.preview_into(&mut out);
+                out.push(open.footer.clone());
+                return out;
+            }
+        }
+        let tail = &text[self.prefix_end..];
+        #[cfg(test)]
+        {
+            self.parsed_bytes += tail.len();
+        }
+        let tail_lines = render_chunk(tail, self.width, self.chrome, self.base, self.right_margin);
+        if !tail_lines.is_empty() {
+            if !out.is_empty() {
+                out.push(Line::default());
+            }
+            out.extend(tail_lines);
+        }
+        out
+    }
+}
+
+impl OpenFence {
+    fn push_line(&mut self, line: &str, _marker: char, _len: usize) {
+        let spans = code_line(&mut self.highlighter, line, self.chrome);
+        #[cfg(test)]
+        {
+            self.highlighted += 1;
+        }
+        for row in self.frame.rows(&spans) {
+            self.body.push(to_line(row, self.base));
+        }
+    }
+
+    fn preview_into(&self, out: &mut Vec<Line<'static>>) {
+        let line = self.pending.strip_suffix('\r').unwrap_or(&self.pending);
+        // The parser does not emit a final line that is only up to three
+        // spaces wide at the end of the document; it waits for the line to
+        // complete first.
+        if line.len() <= 3 && line.chars().all(|ch| ch == ' ' || ch == '\t') {
+            return;
+        }
+        let spans = code_line(&mut self.highlighter.clone(), line, self.chrome);
+        for row in self.frame.rows(&spans) {
+            out.push(to_line(row, self.base));
+        }
+    }
+}
+
+fn fence_open_line(line: &str) -> Option<(char, usize, String)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let marker @ ('`' | '~') = trimmed.chars().next()? else {
+        return None;
+    };
+    let run = trimmed.chars().take_while(|ch| *ch == marker).count();
+    if run < 3 {
+        return None;
+    }
+    let info = trimmed[run..].trim();
+    if marker == '`' && info.contains('`') {
+        return None;
+    }
+    Some((marker, run, info.to_owned()))
+}
+
+fn is_fence_close(line: &str, marker: char, len: usize) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    if !trimmed.starts_with(marker) {
+        return false;
+    }
+    let run = trimmed.chars().take_while(|ch| *ch == marker).count();
+    run >= len && trimmed[run..].trim().is_empty()
+}
+
+fn is_unsafe_block(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() <= 3 && trimmed.starts_with('<') {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some(close) = rest.find(']')
+        && rest[close + 1..].starts_with(':')
+    {
+        return true;
+    }
+    false
+}
+
+fn is_safe_block_start(line: &str) -> bool {
+    let Some(first) = line.chars().next() else {
+        return false;
+    };
+    if line.starts_with(char::is_whitespace) {
+        return false;
+    }
+    if matches!(first, '>' | '<') {
+        return false;
+    }
+    if matches!(first, '-' | '*' | '+') {
+        let mut chars = line.chars();
+        chars.next();
+        if matches!(chars.next(), Some(' ' | '\t')) {
+            return false;
+        }
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0
+        && matches!(line.as_bytes().get(digits), Some(b'.' | b')'))
+        && matches!(line.as_bytes().get(digits + 1), Some(b' ' | b'\t'))
+    {
+        return false;
+    }
+    true
+}
+
 fn syntaxes() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
     // Highlighted a line at a time, so the set is the one without newlines: a set
@@ -2160,1049 +2691,4 @@ fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ratatui::style::Color;
-    use servo_agent_sdk::palette::Role;
-
-    /// One palette for every test: what a line says does not depend on the
-    /// terminal it will be said on, and a test that checks a hue checks the hue
-    /// a dark 24-bit terminal gets.
-    fn palette() -> &'static servo_agent_sdk::palette::Palette {
-        static ONCE: OnceLock<servo_agent_sdk::palette::Palette> = OnceLock::new();
-        ONCE.get_or_init(|| {
-            servo_agent_sdk::palette::Palette::new(
-                servo_agent_sdk::palette::Theme::dark(),
-                true,
-                false,
-            )
-        })
-    }
-
-    /// The render every layout test wants: the palette is the frame's problem.
-    fn render(text: &str, width: usize) -> Vec<Line<'static>> {
-        super::render(text, width, Chrome::new(palette()))
-    }
-
-    /// The frame's chrome, resolved the way a dark 24-bit terminal resolves it.
-    fn chrome() -> Chrome {
-        Chrome::new(palette())
-    }
-
-    fn display_width(text: &str) -> usize {
-        width_of(std::iter::once(text))
-    }
-
-    fn text(lines: &[Line<'static>]) -> Vec<String> {
-        lines
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_owned()
-            })
-            .collect()
-    }
-
-    /// The highlighter is handed one line at a time, so it uses the set built for
-    /// that. The set built for whole newline-terminated files reads each missing
-    /// newline as a scope that has not ended, and a line comment left open colours
-    /// the code under it.
-    #[test]
-    fn a_line_comment_does_not_colour_the_line_after_it() {
-        let lines = highlight("// note\nlet x = 1;", "javascript", chrome());
-        let colour = |line: &Vec<Span<'static>>, of: &str| {
-            line.iter()
-                .find(|span| span.content.contains(of))
-                .and_then(|span| span.style.fg)
-        };
-        let comment = colour(&lines[0], "//").expect("the comment is coloured");
-        let code = colour(&lines[1], "let").expect("the code under it is coloured");
-        assert_ne!(
-            comment, code,
-            "the code under a comment is not comment-coloured"
-        );
-    }
-
-    /// The scheme is the author's editor, not a stock theme: a keyword is its
-    /// own violet-pink and italic, a string is red. A regression to a bundled
-    /// theme fails this on the first token.
-    #[test]
-    fn a_fenced_block_is_highlighted_in_the_neonchalk_groups() {
-        let lines = highlight("let s = \"hi\"; // note", "rust", chrome());
-        let find = |of: &str| {
-            lines[0]
-                .iter()
-                .find(|span| span.content.contains(of))
-                .unwrap_or_else(|| panic!("`{of}` is on the line"))
-        };
-        let keyword = find("let").style;
-        let string = find("hi").style;
-        let comment = find("note").style;
-        assert_eq!(keyword.fg, Some(Color::Rgb(0xda, 0x0c, 0xaa)), "keyword");
-        assert_eq!(string.fg, Some(Color::Rgb(0xe8, 0x21, 0x2f)), "string");
-        assert_eq!(comment.fg, Some(Color::Rgb(0x41, 0xb6, 0x45)), "comment");
-        assert!(
-            keyword.add_modifier.contains(Modifier::ITALIC),
-            "the scheme carries its keyword weight as an attribute, which is the\
-             only half that survives a terminal with no colour"
-        );
-        assert_ne!(keyword, string);
-    }
-
-    /// A snippet's hues are the active theme's: a keyword in the light
-    /// high-contrast theme is that theme's keyword tone, in the same highlighter's
-    /// classification as the dark one, and on a terminal with sixteen colours it is
-    /// the slot the keyword belongs to.
-    #[test]
-    fn a_snippet_is_drawn_in_the_tones_of_the_theme() {
-        let keyword = |palette: servo_agent_sdk::palette::Palette| {
-            let lines = highlight("let s = 1;", "rust", Chrome::new(&palette));
-            lines[0]
-                .iter()
-                .find(|span| span.content.contains("let"))
-                .expect("the keyword is on the line")
-                .style
-        };
-        let theme =
-            |name: &str| servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in");
-        let exact = keyword(servo_agent_sdk::palette::Palette::new(
-            theme("light-high-contrast"),
-            true,
-            false,
-        ));
-        assert_eq!(exact.fg, Some(Color::Rgb(0xa2, 0x06, 0x7e)));
-        assert!(exact.add_modifier.contains(Modifier::ITALIC));
-        let slots = keyword(servo_agent_sdk::palette::Palette::new(
-            theme("dark"),
-            false,
-            false,
-        ));
-        assert_eq!(
-            slots.fg,
-            Some(Color::Magenta),
-            "a slot, not a guess at a tone"
-        );
-        let ansi = keyword(servo_agent_sdk::palette::Palette::new(
-            theme("ansi"),
-            true,
-            false,
-        ));
-        assert_eq!(
-            ansi.fg,
-            Some(Color::Magenta),
-            "ansi never asks for an exact tone"
-        );
-    }
-
-    /// A frame with no colour keeps the scheme's attributes, because an italic
-    /// keyword is still a keyword when the hue is gone.
-    #[test]
-    fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
-        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-            servo_agent_sdk::palette::Theme::dark(),
-            false,
-            true,
-        ));
-        let lines = highlight("let s = 1;", "rust", plain);
-        let keyword = lines[0]
-            .iter()
-            .find(|span| span.content.contains("let"))
-            .expect("the keyword is on the line");
-        assert_eq!(keyword.style.fg, None, "no hue is asked for");
-        assert!(keyword.style.add_modifier.contains(Modifier::ITALIC));
-    }
-
-    /// A fence on paper is drawn in the scheme's hues brought down to read
-    /// against the page. Its unlabelled case is the one that has no language to
-    /// hand it a colour, so it takes the prose tone — which on the dark scheme is
-    /// a near-white and on paper has to be ink.
-    #[test]
-    fn a_block_on_paper_is_drawn_in_ink() {
-        let paper = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-            servo_agent_sdk::palette::Theme::builtin("light").expect("a built-in"),
-            true,
-            false,
-        ));
-        let lines = highlight("echo plain", "", paper);
-        let span = lines[0].first().expect("the line has text");
-        let fg = span.style.fg.expect("a coloured frame asks for a hue");
-        let luminance = match fg {
-            ratatui::style::Color::Rgb(r, g, b) => {
-                let channel = |v: u8| {
-                    let v = f64::from(v) / 255.0;
-                    if v <= 0.039_28 {
-                        v / 12.92
-                    } else {
-                        ((v + 0.055) / 1.055).powf(2.4)
-                    }
-                };
-                0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-            }
-            other => panic!("a snippet is drawn in 24-bit colour, not {other:?}"),
-        };
-        // `#201d26` is the dark page's ink, so a tone that reads on paper is far
-        // above it: the defect was a near-white landing here instead.
-        assert!(
-            luminance > 0.05,
-            "the prose tone holds {luminance:.3} of luminance, which is white-on-white"
-        );
-    }
-
-    /// Ending an inner emphasis puts back the one it was nested in, so the rest
-    /// of a bold run stays bold.
-    #[test]
-    fn an_inner_emphasis_does_not_end_the_bold_around_it() {
-        let lines = render("**bold *italic* still bold**", 80);
-        let spans: Vec<&Span<'static>> = lines.iter().flat_map(|line| line.spans.iter()).collect();
-        let said: String = spans.iter().map(|span| span.content.as_ref()).collect();
-        assert_eq!(said, "bold italic still bold");
-        let last = spans.last().expect("the run ends in a span");
-        assert!(
-            last.style.add_modifier.contains(Modifier::BOLD),
-            "the run after the inner emphasis is still bold"
-        );
-        let italic = spans
-            .iter()
-            .find(|span| span.content.as_ref() == "italic")
-            .expect("the emphasis is a span of its own");
-        assert!(
-            italic.style.add_modifier.contains(Modifier::ITALIC),
-            "the emphasis is italic"
-        );
-    }
-
-    /// A style change is not a break in the word it happens in: `abcdef` written
-    /// half in bold is one word, so a row too narrow for it moves the whole word
-    /// rather than folding it at the seam.
-    #[test]
-    fn a_word_carries_on_across_the_style_it_changes_in() {
-        assert_eq!(text(&render("go abc**def**", 8)), ["go", "abcdef"]);
-        // Where it does not fit either, it still breaks by cell, and each row
-        // keeps the style its own cells were written in.
-        let lines = render("**abcdef**ghij", 6);
-        assert_eq!(text(&lines), ["abcdef", "ghij"]);
-        // A word whose style changes early is still one word: it breaks where
-        // the plain text of it would, not where the room the styled part left
-        // behind happens to end.
-        assert_eq!(
-            text(&render("**ab**cdefghijklmnop", 6)),
-            text(&render("abcdefghijklmnop", 6))
-        );
-        let bold = |line: &Line<'static>| {
-            line.spans
-                .first()
-                .map(|span| span.style.add_modifier.contains(Modifier::BOLD))
-        };
-        assert_eq!(bold(&lines[0]), Some(true));
-        assert_eq!(bold(&lines[1]), Some(false));
-    }
-
-    /// A word that fills the row exactly is the last thing on it: the space after
-    /// it is the gap to the next word, not a row of its own to wrap onto.
-    #[test]
-    fn an_exact_fit_word_does_not_wrap_on_its_own_space() {
-        assert_eq!(text(&render("hello world", 5)), ["hello", "world"]);
-        assert_eq!(text(&render("ab cd", 2)), ["ab", "cd"]);
-        // Spaces inside a code block are literal and stay where they were typed.
-        assert_eq!(
-            text(&render("```\na  b\n```\n", 10)),
-            ["╭────────╮", "│ a  b   │", "╰────────╯"]
-        );
-    }
-
-    /// A hard break is a line break inside one block, so the line it starts is
-    /// drawn where the one before it was: a quoted line's break does not leave
-    /// the quote, and an item's continuation stays under its text.
-    #[test]
-    fn a_hard_break_keeps_the_line_it_breaks_out_of() {
-        assert_eq!(
-            text(&render("> first  \n> second", 80)),
-            ["│ first", "│ second"]
-        );
-        assert_eq!(
-            text(&render("- a\n  - one  \n  two", 80)),
-            ["• a", "  • one", "    two"]
-        );
-    }
-
-    /// Code is cells, not words: a run of spaces in it is the text, so a wrap
-    /// neither drops one nor turns one into a gap, and the rows after the first
-    /// keep the block's margin -- the indent is the line's, not its text's.
-    #[test]
-    fn a_fenced_block_wraps_its_cells_and_keeps_its_margin() {
-        assert_eq!(
-            text(&render("```\nabcdefghij\n```\n", 10)),
-            ["╭────────╮", "│ abcdef │", "│ ghij   │", "╰────────╯"]
-        );
-        let rows: Vec<String> = render("```\na  b\n```\n", 4)
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect()
-            })
-            .collect();
-        assert!(
-            rows.iter().all(|row| display_width(row) <= 4),
-            "no row is drawn past its width: {rows:?}"
-        );
-        let said: String = rows.join("\n");
-        assert_eq!(
-            said, "a  b",
-            "a box too narrow to draw is plain code: {rows:?}"
-        );
-    }
-
-    /// A fenced block is drawn as an outlined box whose language sits in the
-    /// top border at the right, interrupting it, and whose border is half the
-    /// prompt field's opacity: the field's dim role taken down with DIM.
-    #[test]
-    fn a_fenced_block_is_outlined_with_its_language_in_the_top_border() {
-        let lines = render("```rust\nfn main() {}\n```\n", 30);
-        let rows = text(&lines);
-        assert_eq!(rows[0], format!("╭{} rust ─╮", "─".repeat(21)), "{rows:?}");
-        assert_eq!(rows.last().unwrap(), &format!("╰{}╯", "─".repeat(28)));
-        let border = span_of(&lines, "╭");
-        assert_eq!(border.style.fg, hue(Role::Dim));
-        assert!(
-            border.style.add_modifier.contains(Modifier::DIM),
-            "the outline is dimmer than the prompt field"
-        );
-        let label = span_of(&lines, "rust");
-        assert_eq!(label.style.fg, hue(Role::Dim));
-        assert!(!label.style.add_modifier.contains(Modifier::DIM));
-
-        // A label longer than the room left in the border is clipped, and one
-        // that would leave no dash on the left is dropped rather than crowding
-        // the corner.
-        let clipped = text(&render("```javascript\nx\n```\n", 10));
-        assert_eq!(clipped[0], "╭─ java ─╮", "{clipped:?}");
-        let too_narrow = text(&render("```rust\nx\n```\n", 5));
-        assert_eq!(too_narrow[0], "╭───╮", "{too_narrow:?}");
-    }
-
-    /// An empty fenced block still has an outline; it has no rows between the
-    /// top and bottom rules.
-    #[test]
-    fn an_empty_fenced_block_is_only_its_outline() {
-        assert_eq!(
-            text(&render("```\n```\n", 10)),
-            ["╭────────╮", "╰────────╯"]
-        );
-    }
-
-    /// Task items show a checkmark when done and a hollow circle when not, in
-    /// place of the bullet.
-    #[test]
-    fn a_task_list_uses_check_and_circle_glyphs() {
-        let lines = render("- [x] done\n- [ ] todo\n", 80);
-        assert_eq!(text(&lines), ["✓ done", "○ todo"]);
-        assert_eq!(span_of(&lines, "✓").style.fg, hue(Role::Accent));
-        assert_eq!(span_of(&lines, "○").style.fg, hue(Role::Dim));
-    }
-
-    /// An indent wider than the row leaves no cell for the text, so the indent
-    /// gives way: a nested item a reader can read beats a nesting they cannot.
-    #[test]
-    fn an_indent_too_wide_for_the_row_gives_way() {
-        let rows = wrap(
-            vec![Logical {
-                indent: MAX_INDENT,
-                spans: vec![Span::raw("a b")],
-                literal: false,
-                hangs: None,
-            }],
-            10,
-        );
-        let drawn: Vec<String> = rows
-            .iter()
-            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
-            .collect();
-        assert_eq!(drawn, ["         a", "         b"]);
-        for row in &drawn {
-            assert!(
-                display_width(row) <= 10,
-                "no row is drawn past its width: {row:?}"
-            );
-        }
-    }
-
-    /// A table's cells need a gap between them and its rows a line of their
-    /// own, or the cells of a row read as one run of text.
-    ///
-    /// The gap is the column's: the second column starts at the same cell on
-    /// every row, which is the whole of what a table says that prose does not.
-    #[test]
-    fn a_table_keeps_its_rows_and_its_cells_apart() {
-        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 11));
-        assert_eq!(
-            lines,
-            [
-                "╭───┬─────╮",
-                "│ a │ b   │",
-                "├───┼─────┤",
-                "│ 1 │ two │",
-                "╰───┴─────╯",
-            ]
-        );
-    }
-
-    /// A table spans the width it is given, its last column taking what the
-    /// cells do not need, and a right margin keeps its frame off the edge while
-    /// leaving prose's room alone.
-    #[test]
-    fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
-        let rows = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 20));
-        assert_eq!(
-            rows,
-            [
-                "╭───┬──────────────╮",
-                "│ a │ b            │",
-                "├───┼──────────────┤",
-                "│ 1 │ two          │",
-                "╰───┴──────────────╯",
-            ],
-            "{rows:?}"
-        );
-        assert!(rows.iter().all(|row| display_width(row) == 20));
-        let rows = text(&render_with_margin(
-            "| a | b |\n| - | - |\n| 1 | two |\n",
-            20,
-            chrome(),
-            3,
-        ));
-        assert_eq!(
-            rows,
-            [
-                "╭───┬───────────╮",
-                "│ a │ b         │",
-                "├───┼───────────┤",
-                "│ 1 │ two       │",
-                "╰───┴───────────╯",
-            ],
-            "{rows:?}"
-        );
-        assert!(rows.iter().all(|row| display_width(row) == 17));
-        let prose = text(&render_with_margin(&"x".repeat(20), 20, chrome(), 3));
-        assert_eq!(display_width(&prose[0]), 20);
-    }
-
-    /// A tight nested list breaks where each item starts and indents the first
-    /// row of one, so a child reads under its parent rather than beside it.
-    #[test]
-    fn a_tight_nested_list_indents_its_children() {
-        let lines = text(&render("- parent\n  - child\n", 80));
-        assert_eq!(lines, ["• parent", "  • child"]);
-    }
-
-    /// A quote is not a paragraph: its spine is drawn at the indent its depth
-    /// sets, and nested quotes add a spine of their own.
-    #[test]
-    fn a_quote_is_indented_by_its_depth() {
-        let lines = text(&render("plain\n\n> quoted\n>\n> > nested\n", 80));
-        assert_eq!(lines, ["plain", "", "│ quoted", "│", "│ │ nested"]);
-    }
-
-    /// A quote's spine is the faint rule, and only its prose turns italic: code
-    /// and metadata inside it keep their own faces.
-    #[test]
-    fn a_quote_sets_its_prose_in_italic_and_leaves_the_rest_alone() {
-        let lines = render("> prose and `code` and [a link](https://x)\n", 80);
-        let spine = span_of(&lines, "│");
-        assert_eq!(spine.style.fg, hue(Role::Faint));
-        assert!(!spine.style.add_modifier.contains(Modifier::ITALIC));
-        let prose = span_of(&lines, "prose");
-        assert_eq!(prose.style.fg, None);
-        assert!(prose.style.add_modifier.contains(Modifier::ITALIC));
-        let code = span_of(&lines, "code");
-        assert_eq!(code.style.fg, hue(Role::Accent));
-        assert!(!code.style.add_modifier.contains(Modifier::ITALIC));
-        let target = span_of(&lines, "(https://x)");
-        assert_eq!(target.style.fg, hue(Role::Dim));
-        assert!(!target.style.add_modifier.contains(Modifier::ITALIC));
-    }
-
-    /// A blank line inside a fenced block is one of its lines, not spacing.
-    #[test]
-    fn a_blank_line_is_kept_inside_a_code_block() {
-        let lines = text(&render("```\na\n\nb\n```\n", 10));
-        assert_eq!(
-            lines,
-            [
-                "╭────────╮",
-                "│ a      │",
-                "│        │",
-                "│ b      │",
-                "╰────────╯"
-            ]
-        );
-    }
-
-    /// The span that says `needle`, with the style it carries the first time.
-    fn span_of<'a>(lines: &'a [Line<'static>], needle: &str) -> &'a Span<'static> {
-        lines
-            .iter()
-            .flat_map(|line| line.spans.iter())
-            .find(|span| span.content == needle)
-            .unwrap_or_else(|| {
-                let said: Vec<&str> = lines
-                    .iter()
-                    .flat_map(|line| line.spans.iter())
-                    .map(|span| span.content.as_ref())
-                    .collect();
-                panic!("no span saying {needle:?} in {said:?}")
-            })
-    }
-
-    fn hue(role: Role) -> Option<Color> {
-        palette().style(role).fg
-    }
-
-    /// What an inline code span takes after its name is dim: the name is typed,
-    /// the placeholder stands for what is typed after it, so only the name is
-    /// the accent.
-    #[test]
-    fn an_arguments_placeholder_is_dim_where_the_name_is_the_accent() {
-        let lines = render("`/resume [session-id]`", 80);
-        let said: String = lines
-            .iter()
-            .flat_map(|line| line.spans.iter())
-            .map(|span| span.content.as_ref())
-            .collect();
-        assert_eq!(said, "/resume [session-id]");
-        assert_eq!(span_of(&lines, "/resume").style.fg, hue(Role::Accent));
-        assert_eq!(
-            span_of(&lines, "[session-id]").style.fg,
-            hue(Role::Dim),
-            "the placeholder is machinery rather than something to type"
-        );
-        // Code that is not a name and a placeholder keeps its accent whole.
-        for code in ["arr[0]", "grep [a-z] out"] {
-            let lines = render(&format!("`{code}`"), 80);
-            for span in lines.iter().flat_map(|line| line.spans.iter()) {
-                assert_eq!(span.style.fg, hue(Role::Accent), "{}", span.content);
-            }
-        }
-    }
-
-    /// A reply's furniture is the surface's furniture: every piece of chrome
-    /// asks the palette for a role rather than picking a colour.
-    #[test]
-    fn a_replys_chrome_is_drawn_in_the_palettes_roles() {
-        let lines = render(
-            "# title\n\n## section\n\n- one\n\n> quoted\n\nsee [the spec](spec/index.md) and `x`\n",
-            80,
-        );
-        assert_eq!(span_of(&lines, "title").style.fg, hue(Role::Steer));
-        assert_eq!(span_of(&lines, "section").style.fg, hue(Role::Heading));
-        assert_eq!(span_of(&lines, "•").style.fg, hue(Role::Dim));
-        assert_eq!(span_of(&lines, "x").style.fg, hue(Role::Accent));
-        assert_eq!(
-            span_of(&lines, "(spec/index.md)").style.fg,
-            hue(Role::Dim),
-            "a link's target is metadata"
-        );
-        let quoted = span_of(&lines, "quoted").style;
-        assert_eq!(quoted.fg, None, "quoted prose draws in the terminal's ink");
-        assert!(
-            quoted.add_modifier.contains(Modifier::ITALIC),
-            "quoted prose is set in italic"
-        );
-    }
-
-    /// An ordered list counts its own items, and an indented block is code
-    /// without a fence and keeps its cells the same way.
-    #[test]
-    fn an_ordered_list_numbers_its_items_and_an_indented_block_is_literal() {
-        assert_eq!(
-            text(&render("1. first\n2. second\n", 80)),
-            ["1. first", "2. second"],
-            "a numbered item says its own number"
-        );
-        // The number counts the items rather than reading the source's: a list
-        // written `1.` twice is still numbered in order.
-        assert_eq!(
-            text(&render("1. first\n1. second\n3. third\n", 80)),
-            ["1. first", "2. second", "3. third"]
-        );
-        let code = text(&render("text\n\n    a  b\n", 10));
-        assert_eq!(
-            code,
-            ["text", "", "╭────────╮", "│ a  b   │", "╰────────╯"],
-            "the indented block is drawn as a code box"
-        );
-    }
-
-    /// Strikethrough is a modifier and nothing else: a struck word is one run of
-    /// text, so the run after it is not struck.
-    #[test]
-    fn a_struck_run_is_marked_through_and_the_run_after_it_is_not() {
-        let lines = render("~~gone~~ and kept", 80);
-        let struck = span_of(&lines, "gone");
-        assert!(
-            struck.style.add_modifier.contains(Modifier::CROSSED_OUT),
-            "the struck run is struck"
-        );
-        assert!(
-            !span_of(&lines, "kept")
-                .style
-                .add_modifier
-                .contains(Modifier::CROSSED_OUT),
-            "the run after it is not"
-        );
-    }
-
-    /// An image cannot be drawn, so it is named and its source is said dim: the
-    /// reader still learns the reply had one.
-    #[test]
-    fn an_image_says_what_it_is_and_where_it_is() {
-        let lines = render("see ![a chart](chart.png) here", 80);
-        let said = text(&lines).join("\n");
-        assert_eq!(said, "see a chart (chart.png) here");
-        assert_eq!(
-            span_of(&lines, "(chart.png)").style.fg,
-            hue(Role::Dim),
-            "a thing that was not drawn is metadata"
-        );
-    }
-
-    /// One break is a space and two are a line, because that is the difference the
-    /// markdown made; a rule across the page is drawn as one.
-    #[test]
-    fn a_soft_break_joins_and_a_hard_break_breaks() {
-        assert_eq!(text(&render("one\ntwo", 80)), ["one two"]);
-        assert_eq!(text(&render("one  \ntwo", 80)), ["one", "two"]);
-        let ruled = text(&render("above\n\n---\n\nbelow", 80));
-        assert!(
-            ruled.iter().any(|line| line == &"─".repeat(40)),
-            "the rule is drawn across the page: {ruled:?}"
-        );
-        assert!(
-            ruled.iter().any(|line| line == "above") && ruled.iter().any(|line| line == "below"),
-            "the rule did not swallow the text around it: {ruled:?}"
-        );
-    }
-
-    /// Raw HTML is not rendered, so it is shown as it was written rather than
-    /// dropped: a reply that says `<br>` said something.
-    #[test]
-    fn markup_is_shown_as_it_was_written() {
-        let said = text(&render("a <b>bold</b> word", 80)).join("\n");
-        assert_eq!(said, "a <b>bold</b> word");
-    }
-
-    /// The top heading is underlined as well as bold, which is what tells it from
-    /// the levels under it.
-    #[test]
-    fn the_top_heading_is_underlined_and_the_levels_below_are_not() {
-        let lines = render("# Title\n\n## Section\n", 80);
-        let title = span_of(&lines, "Title").style;
-        let section = span_of(&lines, "Section").style;
-        assert!(title.add_modifier.contains(Modifier::UNDERLINED));
-        assert!(title.add_modifier.contains(Modifier::BOLD));
-        assert!(section.add_modifier.contains(Modifier::BOLD));
-        assert!(!section.add_modifier.contains(Modifier::UNDERLINED));
-    }
-
-    /// Headings alternate blue and green down the levels, and none carries a
-    /// hash on the page: the colour and weight are the hierarchy.
-    #[test]
-    fn heading_levels_alternate_blue_and_green_without_hashes() {
-        let lines = render("# One\n\n## Two\n\n### Three\n\n#### Four\n", 80);
-        assert_eq!(text(&lines), ["One", "", "Two", "", "Three", "", "Four"]);
-        for (title, role) in [
-            ("One", Role::Steer),
-            ("Two", Role::Heading),
-            ("Three", Role::Steer),
-            ("Four", Role::Heading),
-        ] {
-            assert_eq!(span_of(&lines, title).style.fg, hue(role), "{title}");
-        }
-    }
-
-    /// A table can say it has no headers: GFM wants a header row, so the row is
-    /// written as empty cells, and drawing it would leave a row of gaps above a
-    /// table that is all body.
-    #[test]
-    fn a_table_with_an_empty_header_draws_no_header_row() {
-        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 20);
-        let said = text(&lines);
-        assert_eq!(
-            said,
-            [
-                "╭───────┬──────────╮",
-                "│ /help │ say what │",
-                "╰───────┴──────────╯",
-            ],
-            "{said:?}"
-        );
-    }
-
-    /// A table is a rounded grid whose header row is bold and whose body rows
-    /// are not.
-    #[test]
-    fn a_table_aligns_its_columns_and_bolds_the_header() {
-        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 15);
-        assert_eq!(
-            text(&lines),
-            [
-                "╭──────┬──────╮",
-                "│ name │ cost │",
-                "├──────┼──────┤",
-                "│ a    │ two  │",
-                "╰──────┴──────╯",
-            ]
-        );
-        assert!(
-            span_of(&lines, "name")
-                .style
-                .add_modifier
-                .contains(Modifier::BOLD)
-        );
-        assert!(
-            !span_of(&lines, "a")
-                .style
-                .add_modifier
-                .contains(Modifier::BOLD)
-        );
-    }
-
-    /// Formatting nest inside a table cell as it does in a paragraph: a bold
-    /// code span keeps its weight and hue, and a code span used as link text keeps
-    /// the underline as well as its hue.
-    #[test]
-    fn nested_formatting_survives_in_table_cells() {
-        let lines = render(
-            "| **`name`** | **[link](u)** | [`code`](u) |\n| - | - | - |\n| **`body`** | **<b>tag</b>** | ~~gone~~ |\n",
-            80,
-        );
-        let header_code = span_of(&lines, "name");
-        assert_eq!(header_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
-        assert!(header_code.style.add_modifier.contains(Modifier::BOLD));
-        let header_link = span_of(&lines, "link");
-        assert!(header_link.style.add_modifier.contains(Modifier::BOLD));
-        assert!(
-            header_link
-                .style
-                .add_modifier
-                .contains(Modifier::UNDERLINED)
-        );
-        let link_code = span_of(&lines, "code");
-        assert_eq!(link_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
-        assert!(link_code.style.add_modifier.contains(Modifier::UNDERLINED));
-        let body_code = span_of(&lines, "body");
-        assert_eq!(body_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
-        assert!(body_code.style.add_modifier.contains(Modifier::BOLD));
-        let tag = span_of(&lines, "<b>");
-        assert!(tag.style.add_modifier.contains(Modifier::BOLD));
-        let gone = span_of(&lines, "gone");
-        assert!(gone.style.add_modifier.contains(Modifier::CROSSED_OUT));
-    }
-
-    /// A hard break inside bold text keeps the bold on the line it breaks to, and
-    /// inline HTML nested in emphasis keeps its emphasis.
-    #[test]
-    fn nested_formatting_survives_a_hard_break_and_inline_html() {
-        let lines = render("**bold\\\nnext**\n\n**<b>tag</b>**", 80);
-        assert_eq!(text(&lines), ["bold", "next", "", "<b>tag</b>"]);
-        assert!(
-            span_of(&lines, "next")
-                .style
-                .add_modifier
-                .contains(Modifier::BOLD)
-        );
-        let tag = span_of(&lines, "<b>");
-        assert!(tag.style.add_modifier.contains(Modifier::BOLD));
-        assert_eq!(tag.style.fg, hue(Role::Dim));
-    }
-
-    /// Column alignment pads each cell on the side its rule asks for.
-    #[test]
-    fn a_table_honours_left_center_and_right_alignment() {
-        let lines = render(
-            "| left | center | right |\n| :--- | :---: | ---: |\n| a | b | c |\n",
-            25,
-        );
-        assert_eq!(
-            text(&lines),
-            [
-                "╭──────┬────────┬───────╮",
-                "│ left │ center │ right │",
-                "├──────┼────────┼───────┤",
-                "│ a    │   b    │     c │",
-                "╰──────┴────────┴───────╯",
-            ]
-        );
-    }
-
-    /// Every column starts where the widest row of the columns before it ends, so
-    /// a cell is measured from its own row rather than from how far the row had
-    /// reached: a third column whose row narrows in the middle still lines up with
-    /// the third column of a row that widens there.
-    #[test]
-    fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
-        let lines = render(
-            "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
-            19,
-        );
-        assert_eq!(
-            text(&lines),
-            [
-                "╭──────┬──────┬───╮",
-                "│ a    │ b    │ c │",
-                "├──────┼──────┼───┤",
-                "│ aaaa │ b    │ c │",
-                "│ a    │ bbbb │ c │",
-                "╰──────┴──────┴───╯",
-            ]
-        );
-    }
-
-    /// A row too wide for the terminal breaks, and what is left of it goes on
-    /// under the cell it broke in: a summary wraps in its own column instead of
-    /// running back under the names, which is the shape `/help` is drawn in.
-    #[test]
-    fn a_table_row_that_wraps_goes_on_under_the_cell_it_broke_in() {
-        let lines = render(
-            "| command | description |\n| - | - |\n| `/new` | Start a new session |\n| `/resume` | Resume a session, the list of which is drawn beside it |\n",
-            30,
-        );
-        assert_eq!(
-            text(&lines),
-            [
-                "╭─────────┬──────────────────╮",
-                "│ command │ description      │",
-                "├─────────┼──────────────────┤",
-                "│ /new    │ Start a new      │",
-                "│         │ session          │",
-                "│ /resume │ Resume a         │",
-                "│         │ session, the     │",
-                "│         │ list of which is │",
-                "│         │ drawn beside it  │",
-                "╰─────────┴──────────────────╯",
-            ]
-        );
-    }
-
-    /// A table wider than the terminal shrinks its widest columns until the
-    /// grid fits, then wraps each cell in its own column so the rows stay within
-    /// the margin.
-    #[test]
-    fn a_table_column_past_the_edge_wraps_at_the_margin() {
-        let table = "| command | description |\n| - | - |\n| `/a-command-with-a-long-name` | Start a session |\n";
-        let rows = text(&render(table, 30));
-        assert_eq!(
-            rows,
-            [
-                "╭─────────────┬──────────────╮",
-                "│ command     │ description  │",
-                "├─────────────┼──────────────┤",
-                "│ /a-command- │ Start a      │",
-                "│ with-a-long │ session      │",
-                "│ -name       │              │",
-                "╰─────────────┴──────────────╯",
-            ],
-            "{rows:?}"
-        );
-        let rows = text(&render(table, 40));
-        assert_eq!(
-            rows,
-            [
-                "╭────────────────────┬─────────────────╮",
-                "│ command            │ description     │",
-                "├────────────────────┼─────────────────┤",
-                "│ /a-command-with-a- │ Start a session │",
-                "│ long-name          │                 │",
-                "╰────────────────────┴─────────────────╯",
-            ],
-            "{rows:?}"
-        );
-    }
-    /// Combining marks have no display width, so a cell wrap keeps one with the
-    /// character it modifies rather than moving it to a row of its own.
-    #[test]
-    fn a_combining_mark_stays_with_its_base_character_when_code_wraps() {
-        let rows = text(&render("```\nabcdef\u{0301}\n```\n", 10));
-        assert_eq!(
-            rows,
-            ["╭────────╮", "│ abcdef\u{0301} │", "╰────────╯"],
-            "{rows:?}"
-        );
-    }
-
-    /// Quote italics belong to prose by role, not to whatever happened to have no
-    /// foreground colour: a no-colour frame still leaves code, HTML and
-    /// placeholders upright like a coloured one does.
-    #[test]
-    fn a_quote_keeps_code_html_and_placeholders_out_of_italics_without_colour() {
-        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(
-            servo_agent_sdk::palette::Theme::dark(),
-            false,
-            true,
-        ));
-        let lines = super::render(
-            "> prose and `code` and <b>tag</b> and `/run [arg]`\n",
-            80,
-            plain,
-        );
-        let style_of = |needle: &str| {
-            lines
-                .iter()
-                .flat_map(|line| line.spans.iter())
-                .find(|span| span.content.contains(needle))
-                .unwrap_or_else(|| panic!("no span containing {needle:?}"))
-                .style
-        };
-        assert!(style_of("prose").add_modifier.contains(Modifier::ITALIC));
-        for needle in ["code", "<b>", "/run", "[arg]"] {
-            assert!(
-                !style_of(needle).add_modifier.contains(Modifier::ITALIC),
-                "{needle:?} keeps its role face without colour"
-            );
-        }
-    }
-
-    /// A hard break inside a link label or image alt split its container rather
-    /// than turning into a space, and the target still follows the last line.
-    #[test]
-    fn a_hard_break_inside_a_link_or_image_keeps_both_lines() {
-        let lines = render("[first\\\nsecond](https://x)", 80);
-        assert_eq!(text(&lines), ["first", "second (https://x)"]);
-        assert!(
-            span_of(&lines, "first")
-                .style
-                .add_modifier
-                .contains(Modifier::UNDERLINED)
-        );
-        assert!(
-            span_of(&lines, "second")
-                .style
-                .add_modifier
-                .contains(Modifier::UNDERLINED)
-        );
-        assert_eq!(span_of(&lines, "(https://x)").style.fg, hue(Role::Dim));
-
-        let alt = render("![first\\\nsecond](chart.png)", 80);
-        assert_eq!(text(&alt), ["first", "second (chart.png)"]);
-    }
-
-    /// A quote at a margin too narrow for its indent and two-cell spine collapses
-    /// its furniture until the prose still has a cell to sit in.
-    #[test]
-    fn a_quote_collapses_its_furniture_when_the_margin_is_too_narrow() {
-        let rows = text(&render("> > nested", 4));
-        assert_eq!(
-            rows,
-            ["│ │n", "│ │e", "│ │s", "│ │t", "│ │e", "│ │d"],
-            "{rows:?}"
-        );
-        for row in &rows {
-            assert!(
-                display_width(row) <= 4,
-                "no row is drawn past its width: {row:?}"
-            );
-        }
-        let list_quote = text(&render("- > quoted", 4));
-        for row in &list_quote {
-            assert!(
-                display_width(row) <= 4,
-                "no row is drawn past its width: {row:?}"
-            );
-        }
-    }
-
-    /// A list item whose first block is not a paragraph still says it is an item:
-    /// a heading takes the marker inline, and a structural block follows a marker
-    /// row of its own.
-    #[test]
-    fn a_list_item_starting_with_a_non_paragraph_keeps_its_marker() {
-        assert_eq!(text(&render("1. # First", 80)), ["1. First"]);
-        assert_eq!(
-            text(&render("- > quoted", 80)),
-            ["•", "  │ quoted"],
-            "a quote starts on the row after the marker"
-        );
-        let code = text(&render("- ```\n  let x = 1;\n  ```", 30));
-        assert_eq!(code[0], "•");
-        assert!(code[1].starts_with("  ╭"), "{code:?}");
-        assert!(
-            code.iter().any(|row| row.contains("let x = 1;")),
-            "{code:?}"
-        );
-        assert_eq!(text(&render("- - child", 80)), ["•", "  • child"]);
-    }
-
-    /// A table whose border grid cannot fit its minimum width falls back to a
-    /// borderless layout, and to stacked cells when even that cannot fit.
-    #[test]
-    fn a_table_too_narrow_for_borders_falls_back_without_clipping() {
-        let lines = render("| a | b |\n| - | - |\n| 1 | two |\n", 8);
-        assert_eq!(text(&lines), ["a  b", "1  two"]);
-        for line in &lines {
-            let row: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            assert!(
-                display_width(&row) <= 8,
-                "no row is drawn past its width: {row:?}"
-            );
-        }
-
-        let stacked = render(
-            "| a | b | c | d |\n| - | - | - | - |\n| 1 | 2 | 3 | 4 |\n",
-            5,
-        );
-        let rows = text(&stacked);
-        assert_eq!(
-            rows,
-            ["a", "b", "c", "d", "", "1", "2", "3", "4"],
-            "{rows:?}"
-        );
-        for line in &stacked {
-            let row: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            assert!(
-                display_width(&row) <= 5,
-                "no row is drawn past its width: {row:?}"
-            );
-        }
-    }
-
-    /// Inline code in the shortcut list reads as what each gesture is: `@` is a
-    /// mention, `!` a shell command, `/` the accent, and a key chord is green with
-    /// its `+` and `/` left in the prose ink.
-    #[test]
-    fn shortcut_keys_are_coloured_by_what_they_do() {
-        let lines = render(
-            "`@` mentions, `!` shell, `/` commands, `Ctrl+E` edit, `Up / Down` move",
-            120,
-        );
-        let style_of = |text: &str| {
-            lines
-                .iter()
-                .flat_map(|line| line.spans.iter())
-                .find(|span| span.content == text)
-                .unwrap_or_else(|| panic!("no span {text:?}: {lines:#?}"))
-                .style
-        };
-        let chrome = chrome();
-        assert_eq!(style_of("@").fg, chrome.steer.fg);
-        assert_eq!(style_of("!").fg, chrome.shell.fg);
-        assert_eq!(style_of("/").fg, chrome.accent.fg);
-        assert_eq!(style_of("Ctrl").fg, chrome.key.fg);
-        assert_eq!(style_of("E").fg, chrome.key.fg);
-        assert_eq!(style_of("+").fg, chrome.prose.fg);
-        assert_eq!(style_of("Up").fg, chrome.key.fg);
-        assert_eq!(style_of("Down").fg, chrome.key.fg);
-    }
-}
+mod tests;

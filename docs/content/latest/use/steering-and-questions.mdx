@@ -57,9 +57,13 @@ command.
 When the sandbox refuses a command, a question replaces the prompt and lists
 what was refused. Nothing runs again until you choose.
 
-Move with the arrow keys and choose with `Enter`. You can allow the named access
-for one more run, run the command once without the sandbox, or deny it. If you
-approve, Servo runs the whole command again.
+Move with the arrow keys and choose with `Enter`. You can run the command once
+without the sandbox or deny it. When Servo can grant just the refused access,
+you can allow that for one more run instead. If you approve, Servo runs the
+whole command again.
+
+A long command scrolls with `PageUp` and `PageDown`, and running it without the
+sandbox is offered only after you reach the end.
 
 The question ignores `Enter` briefly after it opens, so a stray keystroke cannot
 approve anything by accident. `Esc` denies, and `Ctrl+C` interrupts the turn.

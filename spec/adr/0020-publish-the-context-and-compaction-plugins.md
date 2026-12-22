@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0020: Publish the context and compaction plugins as the seventh and eighth crates"
+title: "ADR-0020: Publish the context and compaction plugins"
 description: Publish servo-agent-plugin-context and servo-agent-plugin-compaction alongside the ADR-0013 and ADR-0016 crates because the CLI links them unconditionally.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0020: Publish the context and compaction plugins as the seventh and eighth crates
+# ADR-0020: Publish the context and compaction plugins
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md)
@@ -30,19 +30,18 @@ neither can stay `publish = false`.
 Publish both crates, keeping the `servo-agent` prefix, the FSL-1.1-MIT license,
 and a `LICENSE.md` in each.
 
-- **Published set:** both set `publish = true`. The six earlier crates stay
+- **Published set:** both set `publish = true`. The previously published crates stay
   published with the same names and licenses; the SDK remains the only MIT crate.
   Each plugin depends only on `servo-agent-sdk` (the compaction plugin wraps the
   SDK's `EditContextPolicy` rather than the context plugin), and its
   dev-dependencies are published crates.
-- **Order:** `scripts/publish-crates.sh` publishes `servo-agent-sdk`,
-  `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`,
-  `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`,
-  `servo-agent-plugin-compaction`, then `servo-agent`. The release skill checks the
-  same crates in the crates.io sparse index.
+- **Order:** [ADR-0042](0042-published-set-from-manifests.md) derives the
+  published set and dependency order from the manifests. The release skill
+  checks the derived published set in the crates.io sparse index.
 - **Release procedure:** the local flow in
-  [ADR-0014](0014-local-releases-with-the-release-skill.md) is unchanged; only its
-  crate list and count move. Nothing in this change publishes anything.
+  [ADR-0014](0014-local-releases-with-the-release-skill.md) is unchanged; its
+  crate list is derived from the manifests. Nothing in this change publishes
+  anything.
 
 ## Alternatives Considered
 
@@ -60,7 +59,7 @@ and a `LICENSE.md` in each.
 ## Consequences
 
 - **Easier:** `cargo install servo-agent` resolves both plugins from crates.io.
-- **Harder:** eight crates move in step on each version bump; adding another
+- **Harder:** every published crate moves in step on each version bump; adding another
   default built-in plugin means repeating this ADR.
 
 ## Related

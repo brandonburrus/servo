@@ -103,9 +103,13 @@ it is dropped and the session ends.
 - The first snapshot of a session reads every file the checkout does not ignore,
   so in a very large checkout it can take a while. Later snapshots are quicker,
   because git rereads only the files that look changed. The plugin's hooks have
-  30 seconds; raise that with `checkpoints.hook_timeout_s`. A hook that runs out
-  of time turns the plugin off for the rest of the session and records a
-  `plugin.error` event, like any plugin.
+  30 seconds; raise that with `checkpoints.hook_timeout_s`.
+
+  The checkpoint hooks override the gating-point default to fail open: a hook
+  that runs out of time turns only itself off for the rest of the session and
+  records the plugin's first `plugin.error` event, while other hooks and plugins
+  stay active. Because not every checkpoint hook remains active, `/undo` refuses
+  until the session is resumed or a new one starts.
 - Restore points reuse your repository's objects. If you run `git gc` in your
   repository and it removes an object a point needs, `/undo` refuses that point
   and changes nothing.

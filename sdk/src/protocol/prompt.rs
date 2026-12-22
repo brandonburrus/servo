@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 /// Paths are strings rather than `PathBuf` because the prompt is text and a
 /// contribution may render it for a human as readily as for the model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct PromptEnv {
     /// The operating system, as `std::env::consts::OS` names it, e.g. `macos`.
     pub os: String,
@@ -41,22 +43,4 @@ impl PromptEnv {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_field_round_trips_through_json() {
-        let env = PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09");
-        let json = serde_json::to_value(&env).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "os": "linux",
-                "arch": "x86_64",
-                "workspace_root": "/repo",
-                "date": "2026-12-09"
-            })
-        );
-        assert_eq!(serde_json::from_value::<PromptEnv>(json).unwrap(), env);
-    }
-}
+mod tests;

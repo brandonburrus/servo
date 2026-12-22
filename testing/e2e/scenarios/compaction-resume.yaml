@@ -1,0 +1,32 @@
+# Automatic compaction acts on the first turn after a resume: the session reads
+# the size its last reply reported from its own log. The window is a thousand
+# tokens, the second reply reports nine hundred of them, and the third process
+# summarizes the earlier messages before it asks the model anything else.
+reply:
+  - text: "the first answer"
+  - assert:
+      body_not: "the summary of the earlier work"
+    text: "the second answer"
+    usage: { prompt_tokens: 900, completion_tokens: 1 }
+  # The summarizer's request.
+  - text: "the summary of the earlier work"
+  - assert:
+      body: "the summary of the earlier work"
+    text: "the third answer"
+actions:
+  - run: ["run", "--json", "the first task"]
+    write:
+      .servo/config.json: |
+        { "compaction": { "auto": true, "auto_threshold_percent": 60 },
+          "providers": { "mock": { "models": { "scenario": { "context_window": 1000 } } } } }
+  - run: ["run", "-r", "--json", "the second task"]
+  - run: ["run", "-r", "--json", "the third task"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - '"context.edit"'
+        - the third answer

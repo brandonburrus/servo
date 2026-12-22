@@ -23,14 +23,31 @@ const ESC: char = '\u{1b}';
 /// line of text, and a tab stays because it is the one that lines text up.
 #[must_use]
 pub fn without_escapes(text: &str) -> Cow<'_, str> {
-    if !text.contains(ESC) && !text.contains(|c: char| is_control(c)) {
+    clean(text, false)
+}
+
+/// `text` as a terminal surface may safely draw it: [`without_escapes`], with
+/// bidirectional formatting characters removed too.
+///
+/// The direction overrides control the order the words are drawn in without
+/// changing the words themselves, so the screen can show one thing while the
+/// text is another. A surface draws the text it was given, in the direction it
+/// lays out, and never carries these through.
+#[must_use]
+pub fn display_safe(text: &str) -> Cow<'_, str> {
+    clean(text, true)
+}
+
+fn clean(text: &str, strip_bidi: bool) -> Cow<'_, str> {
+    let unsafe_char = |c: char| is_control(c) || (strip_bidi && is_bidi(c));
+    if !text.contains(ESC) && !text.contains(unsafe_char) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c != ESC {
-            if !is_control(c) {
+            if !unsafe_char(c) {
                 out.push(c);
             }
             continue;
@@ -83,68 +100,10 @@ fn is_control(c: char) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::without_escapes;
-
-    #[test]
-    fn text_without_escapes_is_the_same_text() {
-        assert_eq!(without_escapes("plain\ntext\there"), "plain\ntext\there");
-        assert!(matches!(
-            without_escapes("plain"),
-            std::borrow::Cow::Borrowed(_)
-        ));
-    }
-
-    /// The colour a program set is an instruction, and the word it coloured is the
-    /// output: the model reads the word, the way a person's eye does.
-    #[test]
-    fn a_colour_is_taken_out_and_the_words_it_coloured_are_kept() {
-        assert_eq!(without_escapes("\u{1b}[32;1mgreen\u{1b}[0m"), "green");
-        assert_eq!(
-            without_escapes("fail: \u{1b}[1;31mone test\u{1b}[0m failed\n"),
-            "fail: one test failed\n"
-        );
-        // `38;5;n` and `38;2;r;g;b` are parameters like any other.
-        assert_eq!(without_escapes("\u{1b}[38;5;208mx\u{1b}[0m"), "x");
-        assert_eq!(without_escapes("\u{1b}[38;2;1;2;3mx\u{1b}[0m"), "x");
-    }
-
-    /// A title is set for the terminal rather than for the reader, and a progress
-    /// bar's redraws are the same line over and over: neither is news.
-    #[test]
-    fn a_string_the_terminal_writes_elsewhere_goes_whole() {
-        assert_eq!(without_escapes("\u{1b}]0;cargo test\u{7}done"), "done");
-        assert_eq!(without_escapes("\u{1b}]0;title\u{1b}\\done"), "done");
-        let progress = "\u{1b}[2K\r 10%\u{1b}[2K\r100%";
-        assert_eq!(without_escapes(progress), " 10%100%");
-    }
-
-    /// A sequence that was cut off by the end of the output ends there: drawing
-    /// what is left of it would put the parameters on the screen as text.
-    #[test]
-    fn a_sequence_cut_short_takes_nothing_after_it() {
-        assert_eq!(without_escapes("one\u{1b}[32"), "one");
-        assert_eq!(without_escapes("one\u{1b}"), "one");
-        assert_eq!(without_escapes("one\u{1b}]8;;http://"), "one");
-    }
-
-    /// A sequence that names a character set carries its intermediate bytes before
-    /// the byte that ends it, and every one of them goes: a program that resets the
-    /// charset leaves no letter behind on the line.
-    #[test]
-    fn an_intermediate_byte_run_goes_with_its_sequence() {
-        assert_eq!(without_escapes("one\u{1b}(Btwo"), "onetwo");
-        assert_eq!(without_escapes("one\u{1b}$(Btwo"), "onetwo");
-        assert_eq!(without_escapes("one\u{1b}#8two"), "onetwo");
-        assert_eq!(without_escapes("one\u{1b}("), "one");
-    }
-
-    /// A `\r` is a cart return rather than a character, and a line that ends `\r\n`
-    /// is a line: the newline it came with is kept.
-    #[test]
-    fn a_carriage_return_is_not_part_of_the_line() {
-        assert_eq!(without_escapes("one\r\ntwo\r\n"), "one\ntwo\n");
-        assert_eq!(without_escapes("a\u{7}b"), "ab");
-    }
+/// Directional formatting characters that reorder what the reader sees.
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
+
+#[cfg(test)]
+mod tests;

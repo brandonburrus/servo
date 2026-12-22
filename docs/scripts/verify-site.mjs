@@ -32,7 +32,8 @@ function localTarget(dist, raw) {
   return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile()) ?? null;
 }
 
-export function verifySite(dist, root = DOCS_ROOT) {
+export function verifySite(dist, root = DOCS_ROOT, options = {}) {
+  const archives = options.archives ?? process.env.SERVO_DOCS_ARCHIVES !== '0';
   const errors = [];
   const htmlFiles = walk(dist).filter((file) => file.endsWith('.html'));
   if (htmlFiles.length === 0) errors.push('dist contains no HTML pages');
@@ -56,7 +57,7 @@ export function verifySite(dist, root = DOCS_ROOT) {
   for (const release of manifest.releases) {
     if (release.version === manifest.current) {
       if (!existsSync(join(dist, 'docs', 'index.html'))) errors.push('missing /docs/index.html');
-    } else if (release.archived) {
+    } else if (archives && release.archived) {
       if (!existsSync(join(dist, 'v', release.version, 'index.html'))) {
         errors.push(`missing archive entry /v/${release.version}/index.html`);
       }

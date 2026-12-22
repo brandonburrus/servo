@@ -1,0 +1,355 @@
+use servo_agent_sdk::{CallId, ToolCallDelta};
+
+use super::{Composing, ComposingCall};
+
+fn fragment(name: Option<&str>, arguments: &str) -> ToolCallDelta {
+    ToolCallDelta::new(
+        0,
+        name.map(CallId::new),
+        name.map(str::to_owned),
+        Some(arguments.to_owned()),
+    )
+}
+
+fn feed(fragments: &[&str]) -> Composing {
+    let mut composing = Composing::default();
+    for fragment in fragments {
+        composing.merge(&ToolCallDelta::new(
+            0,
+            None,
+            None,
+            Some((*fragment).to_owned()),
+        ));
+    }
+    composing
+}
+
+#[test]
+fn the_arguments_arrive_in_fragments_of_their_own() {
+    let mut composing = Composing::default();
+    composing.merge(&ToolCallDelta::new(
+        0,
+        Some(CallId::new("call_1")),
+        Some("bash".to_owned()),
+        Some(String::new()),
+    ));
+    composing.merge(&ToolCallDelta::new(
+        0,
+        None,
+        None,
+        Some(r#"{"command":"ls"}"#.to_owned()),
+    ));
+    assert_eq!(composing.command().as_deref(), Some("ls"));
+}
+
+/// The head of the row is what the model says the command does, read the
+/// same way the command is, and never the tool's name: `bash` says which
+/// tool, not what the call does.
+#[test]
+fn the_description_is_read_as_it_arrives() {
+    let mut composing = ComposingCall::new(0);
+    composing.merge(&fragment(Some("bash"), r#"{"command":""#));
+    assert_eq!(composing.said(), None);
+    assert_eq!(composing.description(), "Writing bash command...");
+    assert!(composing.placeholder());
+    composing.merge(&fragment(None, r#"ls","description":"Lists the"#));
+    assert_eq!(composing.said().as_deref(), Some("Lists the"));
+    composing.merge(&fragment(None, r#" files"}"#));
+    assert_eq!(composing.description(), "Lists the files");
+    assert!(!composing.placeholder());
+    assert_eq!(composing.call.command().as_deref(), Some("ls"));
+}
+
+/// Another tool has no `bash` placeholder: the surface only knows the name
+/// `bash`, so anything else keeps the generic stand-in.
+#[test]
+fn a_non_bash_call_keeps_the_generic_placeholder() {
+    let mut composing = ComposingCall::new(0);
+    composing.merge(&fragment(Some("read"), r#"{"command":""#));
+    assert_eq!(composing.description(), "Writing a command");
+    assert!(composing.placeholder());
+}
+
+/// A description that has opened but says nothing yet is a sentence still on
+/// its way, not an empty head.
+#[test]
+fn an_empty_description_is_not_a_description() {
+    let open = feed(&[r#"{"command":"ls","description":""#]);
+    assert_eq!(open.description(), None);
+    let blank = feed(&[r#"{"command":"ls","description":" "}"#]);
+    assert_eq!(blank.description(), None);
+}
+
+/// A key's spelling can arrive first inside another argument's value, and the
+/// second time it appears it is the key: a call whose description is the word
+/// `command` would otherwise draw its description as the command it runs.
+#[test]
+fn a_key_named_inside_another_arguments_value_is_not_that_key() {
+    let mut composing = ComposingCall::new(0);
+    composing.merge(&fragment(
+        Some("bash"),
+        r#"{"description":"command","command":"ls"}"#,
+    ));
+    assert_eq!(composing.call.command().as_deref(), Some("ls"));
+    assert_eq!(composing.said().as_deref(), Some("command"));
+}
+
+/// A character past the basic plane is two escapes that only mean anything
+/// together, and the model writes them one after the other: a filename with an
+/// emoji in it would lose half the character and draw the broken half.
+#[test]
+fn a_character_outside_the_basic_plane_is_read_from_both_of_its_escapes() {
+    assert_eq!(
+        feed(&[r#"{"command":"ls \ud83d\ude80.txt"}"#])
+            .command()
+            .as_deref(),
+        Some("ls \u{1f680}.txt")
+    );
+    // Half of the pair is not the character, and drawing the half the model has
+    // said so far would put a box in the middle of a filename.
+    assert_eq!(
+        feed(&[r#"{"command":"ls \ud83d"#]).command().as_deref(),
+        Some("ls ")
+    );
+}
+
+#[test]
+fn nothing_is_drawn_before_the_key_arrives() {
+    assert_eq!(feed(&[""]).command(), None);
+    assert_eq!(feed(&[r#"{"comm"#]).command(), None);
+    assert_eq!(feed(&[r#"{"command""#]).command(), None);
+    assert_eq!(feed(&[r#"{"command":"#]).command(), None);
+    assert_eq!(feed(&[r#"{"command": "#]).command(), None);
+}
+
+/// The command is drawn the moment its opening quote lands, and it grows with
+/// each fragment after that, because that is the whole wait being shown.
+#[test]
+fn a_half_written_command_is_drawn_as_far_as_it_got() {
+    assert_eq!(feed(&[r#"{"command":""#]).command().as_deref(), Some(""));
+    assert_eq!(
+        feed(&[r#"{"command":"ls -"#, "la /tmp"])
+            .command()
+            .as_deref(),
+        Some("ls -la /tmp")
+    );
+    assert_eq!(
+        feed(&[r#"{"command":"ls"}"#]).command().as_deref(),
+        Some("ls")
+    );
+}
+
+#[test]
+fn escapes_are_unwrapped_including_one_that_is_still_being_written() {
+    assert_eq!(
+        feed(&[r#"{"command":"printf \"a\\b\"\n"#])
+            .command()
+            .as_deref(),
+        Some("printf \"a\\b\"\n")
+    );
+    assert_eq!(
+        feed(&[r#"{"command":"a\tb"}"#]).command().as_deref(),
+        Some("a\tb")
+    );
+    // A `\u` without its four digits is a character that has not arrived: it
+    // is dropped rather than drawn as the letter `u`.
+    assert_eq!(
+        feed(&[r#"{"command":"a\u00"#]).command().as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        feed(&[r#"{"command":"a\u00e9b"}"#]).command().as_deref(),
+        Some("aéb")
+    );
+    // A trailing backslash is likewise a byte still on its way.
+    assert_eq!(feed(&[r#"{"command":"a\"#]).command().as_deref(), Some("a"));
+}
+
+#[test]
+fn arguments_that_are_not_a_bash_command_are_not_drawn() {
+    assert_eq!(feed(&[r#"{"path":"/tmp"}"#]).command(), None);
+    assert_eq!(feed(&[r#"{"command":7}"#]).command(), None);
+    assert_eq!(feed(&[r#"{"description":"command"}"#]).command(), None);
+}
+
+/// A `description` that says `command` comes before the key being looked for,
+/// so the search cannot stop at the first match it finds anywhere.
+#[test]
+fn a_growing_command_keeps_up_with_its_own_escapes() {
+    let whole = r#"{"command":"echo hi","description":"Says <hi>"}"#;
+    assert_eq!(feed(&[whole]).command().as_deref(), Some("echo hi"));
+}
+
+/// The whole-buffer reader the incremental one must agree with, kept here as
+/// the oracle for every prefix and every split.
+fn reference_arg(arguments: &str, key: &str) -> Option<String> {
+    let quoted = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(offset) = arguments[from..].find(&quoted) {
+        let at = from + offset;
+        let rest = &arguments[at + quoted.len()..];
+        let rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix(':') {
+            let rest = after.trim_start().strip_prefix('"')?;
+            return Some(reference_unescape(rest));
+        }
+        from = at + quoted.len();
+    }
+    None
+}
+
+fn reference_unescape(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('b') => out.push('\u{8}'),
+                Some('f') => out.push('\u{c}'),
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if hex.len() < 4 {
+                        break;
+                    }
+                    let Ok(code) = u32::from_str_radix(&hex, 16) else {
+                        continue;
+                    };
+                    if let Some(decoded) = char::from_u32(code) {
+                        out.push(decoded);
+                        continue;
+                    }
+                    if !(0xd800..=0xdbff).contains(&code) {
+                        continue;
+                    }
+                    let mut rest = chars.clone();
+                    if rest.next() != Some('\\') || rest.next() != Some('u') {
+                        continue;
+                    }
+                    let low_hex: String = rest.by_ref().take(4).collect();
+                    if low_hex.len() < 4 {
+                        continue;
+                    }
+                    let Ok(low) = u32::from_str_radix(&low_hex, 16) else {
+                        continue;
+                    };
+                    if !(0xdc00..=0xdfff).contains(&low) {
+                        continue;
+                    }
+                    let combined = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    if let Some(decoded) = char::from_u32(combined) {
+                        out.push(decoded);
+                        chars = rest;
+                    }
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn reference(composing: &Composing) -> (Option<String>, Option<String>) {
+    let command = reference_arg(&composing.arguments, "command");
+    let description =
+        reference_arg(&composing.arguments, "description").filter(|said| !said.trim().is_empty());
+    (command, description)
+}
+
+/// A fragment arriving a byte or a chunk at a time produces exactly what reading
+/// the whole accumulated buffer from scratch would, for every prefix and every
+/// split: the incremental reader may not change what the call says at any point.
+#[test]
+fn incremental_reading_matches_reading_the_whole_buffer_at_every_prefix() {
+    let corpus = [
+        r#"{"command":"ls -la /tmp","description":"Lists files"}"#,
+        r#"{"description":"command","command":"ls"}"#,
+        r#"{"command":"printf \"a\\b\"\n\t\r\/\b\f"}"#,
+        r#"{"command":"echo \u00e9 \ud83d\ude80 \ud83d","description":"emoji \ud83d\ude00"}"#,
+        r#"{"command":"a\u00"}"#,
+        r#"{"command":"a\"#,
+        r#"{"command":  "  \" spaced \"  " , "description" : "  said  "}"#,
+        r#"{"command":"bad\qescape","description":"weird \x\y"}"#,
+        r#"{"command":"surrogate \ud83d\u0041 then \ude80"}"#,
+        r#"{"command":"\ud83d\ud83d\ude80"}"#,
+        r#"{"command":"\uD83D\uDE80","description":"\u00e9"}"#,
+        r#"{"command":"unterminated\ud83d\ud"#,
+        r#"{"command":"one","description":"two","command":"ignored"}"#,
+        r#"{"description":"","command":"","other":"\"command\""}"#,
+        r#"{"command":7,"description":"x"}"#,
+        r#"{"command" : "value"}"#,
+        r#"{"command"
+:"value"}"#,
+        r#"{"command"   "#,
+        r#"{"description"   :   "#,
+    ];
+    for whole in corpus {
+        let boundaries: Vec<usize> = whole
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain(std::iter::once(whole.len()))
+            .collect();
+        for &end in &boundaries {
+            let prefix = &whole[..end];
+            let one_shot = feed(&[prefix]);
+            let expected = reference(&one_shot);
+            assert_eq!(
+                (one_shot.command(), one_shot.description()),
+                expected,
+                "one-shot prefix {prefix:?}"
+            );
+            for &split in &boundaries {
+                if split > end {
+                    continue;
+                }
+                let mut pieces = feed(&[&prefix[..split], &prefix[split..]]);
+                assert_eq!(
+                    (pieces.command(), pieces.description()),
+                    expected,
+                    "split {prefix:?} at {split}"
+                );
+                let mut single = Composing::default();
+                for ch in prefix.chars() {
+                    single.merge(&ToolCallDelta::new(0, None, None, Some(ch.to_string())));
+                    let expected_here = reference(&single);
+                    assert_eq!(
+                        (single.command(), single.description()),
+                        expected_here,
+                        "char split {prefix:?} after {ch:?}"
+                    );
+                }
+                pieces.merge(&fragment(None, ""));
+                assert_eq!(
+                    (pieces.command(), pieces.description()),
+                    expected,
+                    "empty fragment after split"
+                );
+            }
+        }
+    }
+}
+
+/// The incremental reader only visits the fragment that arrived: a long command
+/// written one character at a time reads the buffer once rather than once per
+/// character.
+#[test]
+fn a_long_command_written_in_small_fragments_reads_each_byte_once() {
+    let mut composing = Composing::default();
+    let text = "x".repeat(4096);
+    let whole = format!(r#"{{"command":"{text}"}}"#);
+    for ch in whole.chars() {
+        composing.merge(&ToolCallDelta::new(0, None, None, Some(ch.to_string())));
+    }
+    assert_eq!(composing.command().as_deref(), Some(text.as_str()));
+}

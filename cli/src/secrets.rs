@@ -12,17 +12,20 @@ use std::sync::Mutex;
 #[cfg(unix)]
 use std::thread::JoinHandle;
 
-use servo_agent_core::PluginSet;
+use servo_agent_core::{ConfigOverride, PluginSet};
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
 
 use crate::args::{Fail, SecretArgs};
 use crate::style;
+use crate::verbs::Verb;
 
 /// Run one `servo secret` form. Usage, configuration, and keychain failures
 /// use the CLI's two-line error and exit 2; a missing secret on `get` exits 1
 /// after printing the same two-line error shape.
-pub(crate) fn run(args: SecretArgs) -> Result<u8, Fail> {
-    let plugins = crate::app::load_plugins()?;
+pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
+    let (_, plugins) = crate::app::load(verb, &sources)?;
     let store = store_of(&plugins)?;
     let mut stdout = io::stdout().lock();
     match args {
@@ -38,34 +41,21 @@ pub(crate) fn run(args: SecretArgs) -> Result<u8, Fail> {
     }
 }
 
-/// The registered store, or a two-line error naming a disabled plugin and how
-/// to turn it back on.
+/// The registered store, or a two-line error for a build that links none. A
+/// disabled plugin is refused before this, by the loader.
 fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
-    if let Some(store) = set.secret_store() {
-        return Ok(store);
-    }
-    let disabled = set
-        .installed()
-        .iter()
-        .find(|installed| installed.manifest.id == "secrets")
-        .is_some_and(|installed| !installed.enabled);
-    if disabled {
-        Err(Fail::new(
-            "the `secrets` plugin is disabled, so no secret store is available",
-            "remove `secrets.disabled` from your config to enable it",
-        ))
-    } else {
-        Err(Fail::new(
+    set.secret_store().ok_or_else(|| {
+        Fail::new(
             "this build has no `secrets` plugin, so no secret store is available",
             "build with the `secrets` plugin linked",
-        ))
-    }
+        )
+    })
 }
 
 fn store_error(error: SdkError) -> Fail {
-    match error {
-        SdkError::Secret { problem, hint } => Fail::new(problem, hint),
-        other => Fail::new(
+    match servo_agent_sdk::SecretError::try_from(error) {
+        Ok(secret) => Fail::new(secret.problem, secret.hint),
+        Err(other) => Fail::new(
             format!("the secret store failed: {other}"),
             "check that the system keychain is available",
         ),
@@ -238,7 +228,8 @@ fn trim_value(mut raw: String) -> Result<String, Fail> {
     Ok(raw)
 }
 
-/// Restore terminal settings however the read ends, including on Ctrl-C.
+/// Restore terminal settings however the read ends, including on a termination
+/// signal.
 struct EchoGuard {
     #[cfg(unix)]
     active: Option<ActiveEcho>,
@@ -364,14 +355,15 @@ impl InterruptWatcher {
                     return;
                 };
                 runtime.block_on(async move {
-                    let Ok(mut interrupt) =
-                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-                    else {
+                    let Some(mut signals) = SignalWatcher::install() else {
                         return;
                     };
                     let _ = ready.send(());
                     tokio::select! {
-                        _ = interrupt.recv() => {
+                        arrived = signals.recv() => {
+                            if arrived.is_none() {
+                                return;
+                            }
                             restore.restore();
                             let mut stderr = io::stderr();
                             let _ = writeln!(stderr);
@@ -410,416 +402,4 @@ impl Drop for InterruptWatcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-    use std::io::Cursor;
-    use std::sync::{Arc, Mutex};
-
-    use servo_agent_sdk::{Result as SdkResult, SecretEntry};
-
-    use super::*;
-    use crate::plugins;
-
-    #[derive(Default)]
-    struct MemoryStore {
-        entries: Mutex<BTreeMap<String, (String, Option<String>)>>,
-    }
-
-    impl MemoryStore {
-        fn with(name: &str, value: &str) -> Self {
-            Self::with_updated(name, value, None)
-        }
-
-        fn with_updated(name: &str, value: &str, updated_at: Option<&str>) -> Self {
-            Self {
-                entries: Mutex::new(BTreeMap::from([(
-                    name.to_owned(),
-                    (value.to_owned(), updated_at.map(str::to_owned)),
-                )])),
-            }
-        }
-    }
-
-    impl SecretStore for MemoryStore {
-        fn id(&self) -> &'static str {
-            "memory"
-        }
-
-        fn get(&self, name: &str) -> SdkResult<Option<SecretValue>> {
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .get(name)
-                .map(|(value, _)| SecretValue::new(value)))
-        }
-
-        fn set(&self, name: &str, value: &SecretValue) -> SdkResult<()> {
-            if value.expose_secret().chars().any(char::is_control) {
-                return Err(SdkError::Secret {
-                    problem: "the secret value contains a control character".to_owned(),
-                    hint: "store plain text without newlines or control characters".to_owned(),
-                });
-            }
-            self.entries
-                .lock()
-                .expect("store lock")
-                .insert(name.to_owned(), (value.expose_secret().to_owned(), None));
-            Ok(())
-        }
-
-        fn remove(&self, name: &str) -> SdkResult<bool> {
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .remove(name)
-                .is_some())
-        }
-
-        fn list(&self) -> SdkResult<Vec<SecretEntry>> {
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .iter()
-                .map(|(name, (_, updated_at))| SecretEntry {
-                    name: name.clone(),
-                    updated_at: updated_at.clone(),
-                })
-                .collect())
-        }
-    }
-
-    struct FailingStore;
-
-    impl SecretStore for FailingStore {
-        fn id(&self) -> &'static str {
-            "failing"
-        }
-
-        fn get(&self, _: &str) -> SdkResult<Option<SecretValue>> {
-            Err(SdkError::Secret {
-                problem: "the keychain is locked".to_owned(),
-                hint: "unlock it and try again".to_owned(),
-            })
-        }
-
-        fn set(&self, _: &str, _: &SecretValue) -> SdkResult<()> {
-            Err(SdkError::Invalid("not used".to_owned()))
-        }
-
-        fn remove(&self, _: &str) -> SdkResult<bool> {
-            Ok(false)
-        }
-
-        fn list(&self) -> SdkResult<Vec<SecretEntry>> {
-            Err(SdkError::Invalid("something broke".to_owned()))
-        }
-    }
-
-    struct BrokenOut;
-
-    impl Write for BrokenOut {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn settings(
-        value: serde_json::Value,
-    ) -> BTreeMap<String, serde_json::Map<String, serde_json::Value>> {
-        value
-            .as_object()
-            .map(|object| {
-                object
-                    .iter()
-                    .map(|(id, config)| {
-                        (id.clone(), config.as_object().cloned().unwrap_or_default())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    #[test]
-    fn an_input_keeps_its_inner_text_and_loses_one_trailing_newline() {
-        assert_eq!(trim_value("value\n".to_owned()).unwrap(), "value");
-        assert_eq!(trim_value("value\r\n".to_owned()).unwrap(), "value");
-        assert_eq!(trim_value("value".to_owned()).unwrap(), "value");
-        assert_eq!(
-            trim_value(" a value \n\n".to_owned()).unwrap(),
-            " a value \n"
-        );
-        assert!(trim_value(String::new()).is_err());
-        assert!(trim_value("\n".to_owned()).is_err());
-        assert!(trim_value("\r\n".to_owned()).is_err());
-    }
-
-    #[test]
-    fn tty_reading_prompts_on_the_error_writer_and_stores_the_first_line() {
-        let mut input = Cursor::new("sk-live\nsecond line\n");
-        let mut prompt = Vec::new();
-        let raw = read_value_from("provider/openai", &mut input, true, &mut prompt).unwrap();
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
-        assert_eq!(
-            store.get("provider/openai").unwrap(),
-            Some(SecretValue::new("sk-live"))
-        );
-        let prompt = String::from_utf8(prompt).unwrap();
-        assert!(prompt.contains("provider/openai"), "{prompt}");
-        assert!(!prompt.contains('`'), "{prompt}");
-        assert!(prompt.ends_with('\n'), "{prompt}");
-    }
-
-    #[test]
-    fn piped_reading_writes_no_prompt_and_normalizes_once() {
-        let mut input = Cursor::new("sk-live\n");
-        let mut prompt = Vec::new();
-        let raw = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
-        assert!(prompt.is_empty());
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
-        assert_eq!(
-            store.get("provider/openai").unwrap(),
-            Some(SecretValue::new("sk-live"))
-        );
-    }
-
-    #[test]
-    fn piped_input_that_keeps_a_control_character_is_rejected_on_the_read_and_store_path() {
-        let mut input = Cursor::new("value\n\n");
-        let mut prompt = Vec::new();
-        let raw = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        let fail = set(&store, "provider/openai", raw, &mut out).unwrap_err();
-        assert!(fail.message().contains("control character"), "{fail}");
-        assert_eq!(store.get("provider/openai").unwrap(), None);
-    }
-
-    #[test]
-    fn list_prints_a_table_with_last_updated_and_json_with_the_timestamp() {
-        let store = MemoryStore::default();
-        {
-            let mut entries = store.entries.lock().expect("store lock");
-            entries.insert(
-                "provider/openai".to_owned(),
-                (
-                    "sk-value".to_owned(),
-                    Some("2026-12-14T12:00:00.000Z".to_owned()),
-                ),
-            );
-            entries.insert(
-                "provider/anthropic".to_owned(),
-                (
-                    "sk-other".to_owned(),
-                    Some("2026-12-10T09:05:00.000Z".to_owned()),
-                ),
-            );
-        }
-        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
-
-        let mut out = Vec::new();
-        assert_eq!(ls_at(&store, false, &mut out, now).unwrap(), 0);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "LAST UPDATED                       NAME\n\
-             2026-12-10 09:05 UTC (4 days ago)  provider/anthropic\n\
-             2026-12-14 12:00 UTC (0 days ago)  provider/openai\n"
-        );
-
-        let mut out = Vec::new();
-        assert_eq!(ls_at(&store, true, &mut out, now).unwrap(), 0);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "{\"name\":\"provider/anthropic\",\"updated_at\":\"2026-12-10T09:05:00.000Z\"}\n\
-             {\"name\":\"provider/openai\",\"updated_at\":\"2026-12-14T12:00:00.000Z\"}\n"
-        );
-    }
-
-    #[test]
-    fn json_listing_writes_store_strings_without_style_markup() {
-        let store = MemoryStore::with_updated(
-            "provider/`tick`",
-            "sk-value",
-            Some("2026-12-14T12:00:00.000Z"),
-        );
-        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
-        let mut out = Vec::new();
-        assert_eq!(ls_at(&store, true, &mut out, now).unwrap(), 0);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "{\"name\":\"provider/`tick`\",\"updated_at\":\"2026-12-14T12:00:00.000Z\"}\n"
-        );
-    }
-
-    #[test]
-    fn an_empty_listing_still_shows_the_table_header() {
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        assert_eq!(ls(&store, false, &mut out).unwrap(), 0);
-        assert_eq!(String::from_utf8(out).unwrap(), "LAST UPDATED  NAME\n");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn restoring_terminal_settings_consumes_the_saved_state_once() {
-        let restore = TerminalRestore {
-            saved: Arc::new(Mutex::new(Some("500:5:bf:8a3b".to_owned()))),
-        };
-        assert_eq!(restore.take().as_deref(), Some("500:5:bf:8a3b"));
-        assert!(restore.take().is_none());
-    }
-
-    #[test]
-    fn update_times_show_utc_date_time_and_whole_days_ago() {
-        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
-        assert_eq!(
-            updated_cell(Some("2026-12-13T16:34:00.000Z"), now),
-            "2026-12-13 16:34 UTC (1 day ago)"
-        );
-        assert_eq!(
-            updated_cell(Some("2026-12-14T17:00:00.000Z"), now),
-            "2026-12-14 17:00 UTC (0 days ago)"
-        );
-        assert_eq!(updated_cell(Some("yesterday"), now), "yesterday");
-        assert_eq!(updated_cell(None, now), "unknown");
-    }
-
-    #[test]
-    fn set_stores_the_trimmed_value_and_prints_only_the_name() {
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        assert_eq!(
-            set(&store, "provider/openai", "sk-value\n".to_owned(), &mut out).unwrap(),
-            0
-        );
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "Stored secret provider/openai.\n"
-        );
-        assert_eq!(
-            store.get("provider/openai").unwrap(),
-            Some(SecretValue::new("sk-value"))
-        );
-    }
-
-    #[test]
-    fn get_prints_only_the_value() {
-        let store = MemoryStore::with("provider/openai", "sk-value");
-        let mut out = Vec::new();
-        assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 0);
-        assert_eq!(String::from_utf8(out).unwrap(), "sk-value");
-    }
-
-    #[test]
-    fn a_missing_secret_on_get_exits_one_without_writing_stdout() {
-        let store = MemoryStore::default();
-        let mut out = Vec::new();
-        assert_eq!(get(&store, "provider/openai", &mut out).unwrap(), 1);
-        assert!(out.is_empty());
-    }
-
-    #[test]
-    fn remove_reports_whether_the_secret_existed() {
-        let store = MemoryStore::with("provider/openai", "sk-value");
-        let mut out = Vec::new();
-        assert_eq!(rm(&store, "provider/openai", &mut out).unwrap(), 0);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "Removed secret provider/openai.\n"
-        );
-
-        let mut out = Vec::new();
-        assert_eq!(rm(&store, "provider/openai", &mut out).unwrap(), 0);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "No secret named provider/openai.\n"
-        );
-    }
-
-    #[test]
-    fn store_errors_map_to_the_two_line_shape_without_a_value() {
-        let fail = ls(&FailingStore, false, &mut Vec::new()).unwrap_err();
-        assert!(fail.message().contains("something broke"), "{fail}");
-        assert!(fail.message().contains("keychain"), "{fail}");
-
-        let fail = get(&FailingStore, "provider/openai", &mut Vec::new()).unwrap_err();
-        assert_eq!(
-            fail.message(),
-            "the keychain is locked (unlock it and try again)"
-        );
-    }
-
-    #[test]
-    fn a_closed_stdout_is_a_clean_error() {
-        let store = MemoryStore::with("provider/openai", "sk-value");
-        let fail = get(&store, "provider/openai", &mut BrokenOut).unwrap_err();
-        assert!(fail.message().contains("could not be written"), "{fail}");
-        assert!(fail.message().contains("redirect stdout"), "{fail}");
-    }
-
-    #[test]
-    fn the_keychain_store_is_lazy_and_registered_by_default() {
-        let set = PluginSet::load(
-            &plugins::builtins(),
-            &settings(serde_json::json!({})),
-            plugins::REQUIRED,
-            "servo",
-        )
-        .expect("loads");
-        let store = store_of(&set).expect("the default build has the secrets plugin");
-        assert_eq!(store.id(), "keychain");
-        // Unit tests compose an isolated in-memory store, so round-tripping a
-        // secret cannot read the developer's real index or open the OS keychain.
-        store
-            .set("provider/test", &SecretValue::new("fixture-secret-value"))
-            .expect("the test build stores secrets in memory");
-        assert_eq!(
-            store
-                .get("provider/test")
-                .expect("the test build reads secrets from memory")
-                .expect("the stored value")
-                .expose_secret(),
-            "fixture-secret-value"
-        );
-    }
-
-    #[test]
-    fn a_disabled_secrets_plugin_reports_how_to_enable_it() {
-        let set = PluginSet::load(
-            &plugins::builtins(),
-            &settings(serde_json::json!({ "secrets": { "disabled": true } })),
-            plugins::REQUIRED,
-            "servo",
-        )
-        .expect("loads with secrets disabled");
-        let fail = store_of(&set).err().expect("no store");
-        assert!(
-            fail.message().contains("`secrets` plugin is disabled"),
-            "{fail}"
-        );
-        assert!(fail.message().contains("secrets.disabled"), "{fail}");
-    }
-
-    #[test]
-    fn a_missing_secrets_plugin_names_the_build() {
-        let set = PluginSet::load(
-            &[Arc::new(servo_agent_core::CorePlugin) as Arc<dyn servo_agent_sdk::Plugin>],
-            &settings(serde_json::json!({})),
-            &[],
-            "servo",
-        )
-        .expect("loads without secrets");
-        let fail = store_of(&set).err().expect("no store");
-        assert!(fail.message().contains("no `secrets` plugin"), "{fail}");
-    }
-}
+mod tests;

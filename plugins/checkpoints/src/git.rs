@@ -201,15 +201,47 @@ fn isolated(command: &mut Command) {
         .env("GIT_CONFIG_NOSYSTEM", "1");
 }
 
-/// Create the bare repository `dir`, with no template, so nothing the machine
-/// ships for new repositories (hooks, ignore rules) comes with it.
-pub(crate) fn init_bare(dir: &Path) -> Result<(), Refusal> {
+/// The object format of the repository whose git directory is `common`:
+/// `sha256` when its config says so, and `sha1` otherwise.
+///
+/// This is the one thing read from the checkout's configuration. `--file` reads
+/// that file alone, with no include followed and nothing in it run, and the
+/// command runs from `/`, so git never takes the checkout as its repository.
+pub(crate) fn object_format(common: &Path) -> Result<&'static str, Refusal> {
+    let mut command = Command::new("git");
+    command
+        .current_dir("/")
+        .args(["config", "--no-includes", "--file"])
+        .arg(common.join("config"))
+        .args(["--get", "extensions.objectFormat"]);
+    isolated(&mut command);
+    let output = execute(command, "config", b"")?;
+    // A missing key exits non-zero, and so does a git that cannot answer.
+    let sha256 = output.success && output.stdout.trim_ascii() == b"sha256";
+    Ok(if sha256 { "sha256" } else { "sha1" })
+}
+
+/// Create the bare repository `dir` with the object format `format`, and with no
+/// template, so nothing the machine ships for new repositories (hooks, ignore
+/// rules) comes with it.
+pub(crate) fn init_bare(dir: &Path, format: &str) -> Result<(), Refusal> {
+    execute(init_command(dir, format), "init", b"")?
+        .bytes()
+        .map(drop)
+}
+
+/// The command [`init_bare`] runs.
+fn init_command(dir: &Path, format: &str) -> Command {
     let mut command = Command::new("git");
     command
         .args(["init", "--quiet", "--bare", "--template="])
         .arg(dir);
     isolated(&mut command);
-    execute(command, "init", b"")?.bytes().map(drop)
+    // Set either way, so the person's environment cannot choose. A variable
+    // rather than `--object-format`, which a Git before 2.29 would refuse: one
+    // that old ignores this and makes SHA-1, all it has.
+    command.env("GIT_DEFAULT_HASH", format);
+    command
 }
 
 /// The git repository a shadow command is pinned to: its own git directory, the
@@ -399,286 +431,4 @@ pub(crate) mod testing {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::testing::{repository, run};
-    use super::*;
-
-    #[test]
-    fn a_missing_git_binary_is_a_hinted_refusal() {
-        let mut command = Command::new("git");
-        command.arg("--version").env("PATH", "");
-        let refusal = execute(command, "--version", b"").expect_err("git cannot be found");
-        assert_eq!(refusal.problem, "git is not installed");
-        assert_eq!(
-            refusal.hint.as_deref(),
-            Some("install git and put it on `PATH`")
-        );
-    }
-
-    #[test]
-    fn a_failing_command_says_its_verb_and_the_first_line_git_wrote() {
-        let temp = tempfile::tempdir().expect("temp");
-        let mut command = Command::new("git");
-        command
-            .args(["rev-parse", "--verify", "no-such-ref"])
-            .current_dir(temp.path())
-            .env(
-                "GIT_CEILING_DIRECTORIES",
-                temp.path().parent().expect("parent"),
-            )
-            .env("LC_ALL", "C");
-        let output = execute(command, "rev-parse", b"").expect("git runs");
-        assert!(!output.success);
-        let refusal = output
-            .text()
-            .expect_err("rev-parse fails outside a repository");
-        assert!(
-            refusal.problem.starts_with("git rev-parse failed: "),
-            "{refusal}"
-        );
-        assert!(!refusal.problem.contains("fatal:"), "{refusal}");
-        assert!(!refusal.problem.contains('\n'), "{refusal}");
-    }
-
-    #[test]
-    fn a_success_gives_back_what_git_wrote() {
-        let temp = tempfile::tempdir().expect("temp");
-        repository(temp.path(), false);
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(temp.path())
-            .args(["rev-parse", "--git-dir"]);
-        let text = execute(command, "rev-parse", b"")
-            .expect("git runs")
-            .text()
-            .expect("succeeds");
-        assert_eq!(text.trim(), ".git");
-    }
-
-    #[test]
-    fn stdin_larger_than_a_pipe_is_fed_while_the_output_is_read() {
-        let temp = tempfile::tempdir().expect("temp");
-        repository(temp.path(), false);
-        let ids: String = (0..30_000).map(|n| format!("{n:040x}\n")).collect();
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(temp.path())
-            .args(["cat-file", "--batch-check"]);
-        let text = execute(command, "cat-file", ids.as_bytes())
-            .expect("git runs")
-            .text()
-            .expect("succeeds");
-        assert_eq!(text.lines().count(), 30_000);
-        assert!(text.lines().all(|line| line.ends_with(" missing")));
-    }
-
-    /// A bare repository, an empty work tree, and the `Repo` pinned to them.
-    fn pinned(base: &Path, excludes: Option<PathBuf>) -> Repo {
-        let work = base.join("work");
-        std::fs::create_dir_all(&work).expect("work");
-        run(
-            base,
-            &["init", "--quiet", "--bare", "--template=", "shadow"],
-        );
-        Repo::new(base.join("shadow"), work, base.join("index"), excludes)
-    }
-
-    #[test]
-    fn a_repo_command_reads_its_own_work_tree_and_writes_its_own_index() {
-        let temp = tempfile::tempdir().expect("temp");
-        let repo = pinned(temp.path(), None);
-        std::fs::write(temp.path().join("work/a.txt"), "a").expect("write");
-        repo.run(&["add", "-A"]).expect("add");
-        assert_eq!(repo.run(&["ls-files"]).expect("ls-files"), "a.txt\n");
-        assert!(temp.path().join("index").is_file());
-        assert!(!temp.path().join("work/.git").exists());
-    }
-
-    #[test]
-    fn a_repo_command_honours_the_ignore_file_it_was_given() {
-        let temp = tempfile::tempdir().expect("temp");
-        let ignore = temp.path().join("ignore");
-        std::fs::write(&ignore, "*.log\n").expect("ignore");
-        let repo = pinned(temp.path(), Some(ignore));
-        std::fs::write(temp.path().join("work/a.txt"), "a").expect("write");
-        std::fs::write(temp.path().join("work/a.log"), "a").expect("write");
-        repo.run(&["add", "-A"]).expect("add");
-        assert_eq!(repo.run(&["ls-files"]).expect("ls-files"), "a.txt\n");
-    }
-
-    #[test]
-    fn a_repo_command_runs_with_git_isolated_from_the_machine() {
-        let temp = tempfile::tempdir().expect("temp");
-        let repo = pinned(temp.path(), None);
-        let command = repo.command(&["status"]);
-        let envs: std::collections::HashMap<_, _> = command
-            .get_envs()
-            .map(|(key, value)| {
-                (
-                    key.to_string_lossy().into_owned(),
-                    value.map(|v| v.to_string_lossy().into_owned()),
-                )
-            })
-            .collect();
-        let set = |name: &str| envs.get(name).cloned().flatten();
-        assert_eq!(set("GIT_CONFIG_GLOBAL").as_deref(), Some("/dev/null"));
-        assert_eq!(set("GIT_CONFIG_NOSYSTEM").as_deref(), Some("1"));
-        assert_eq!(set("GIT_AUTHOR_NAME").as_deref(), Some("Servo checkpoints"));
-        assert_eq!(
-            set("GIT_COMMITTER_EMAIL").as_deref(),
-            Some("checkpoints@servo.invalid")
-        );
-        assert_eq!(
-            set("GIT_INDEX_FILE"),
-            Some(temp.path().join("index").display().to_string())
-        );
-        for name in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            assert_eq!(envs.get(name), Some(&None), "{name} is removed");
-        }
-    }
-
-    #[test]
-    fn ambient_variables_that_redirect_git_or_forge_an_identity_are_found() {
-        let names = [
-            "PATH",
-            "GIT_CONFIG_COUNT",
-            "GIT_CONFIG_KEY_0",
-            "GIT_AUTHOR_NAME",
-            "GIT_COMMITTER_DATE",
-            "HOME",
-            "GIT_TRACE",
-        ]
-        .map(OsString::from);
-        let found = ambient_git_vars(names.into_iter());
-        assert_eq!(
-            found,
-            [
-                "GIT_CONFIG_COUNT",
-                "GIT_CONFIG_KEY_0",
-                "GIT_AUTHOR_NAME",
-                "GIT_COMMITTER_DATE"
-            ]
-            .map(OsString::from)
-        );
-    }
-
-    #[test]
-    fn a_command_in_a_work_tree_that_is_gone_is_not_blamed_on_git() {
-        let temp = tempfile::tempdir().expect("temp");
-        let repo = pinned(temp.path(), None);
-        std::fs::remove_dir(temp.path().join("work")).expect("remove");
-        let refusal = repo.run(&["status"]).expect_err("the work tree is gone");
-        assert!(refusal.problem.contains("work"), "{refusal}");
-        assert_ne!(refusal.problem, "git is not installed");
-    }
-
-    fn config(base: &Path, body: &str) -> PathBuf {
-        let path = base.join("gitconfig");
-        std::fs::write(&path, body).expect("config");
-        path
-    }
-
-    #[test]
-    fn the_configured_global_ignore_file_is_found() {
-        let temp = tempfile::tempdir().expect("temp");
-        let ignore = temp.path().join("global-ignore");
-        std::fs::write(&ignore, "*.log\n").expect("ignore");
-        let settings = config(
-            temp.path(),
-            &format!("[core]\n\texcludesFile = {}\n", ignore.display()),
-        );
-        let found =
-            user_excludes_file(temp.path(), &[("GIT_CONFIG_GLOBAL", &settings)]).expect("lookup");
-        assert_eq!(found, Some(ignore));
-    }
-
-    #[test]
-    fn a_tilde_in_the_configured_ignore_file_is_expanded() {
-        let temp = tempfile::tempdir().expect("temp");
-        let home = temp.path().join("home");
-        std::fs::create_dir_all(&home).expect("home");
-        std::fs::write(home.join("ignored"), "*.log\n").expect("ignore");
-        let settings = config(temp.path(), "[core]\n\texcludesFile = ~/ignored\n");
-        let found = user_excludes_file(
-            temp.path(),
-            &[("GIT_CONFIG_GLOBAL", &settings), ("HOME", &home)],
-        )
-        .expect("lookup");
-        assert_eq!(found, Some(home.join("ignored")));
-    }
-
-    #[test]
-    fn a_configured_ignore_file_that_does_not_exist_is_left_out() {
-        let temp = tempfile::tempdir().expect("temp");
-        let xdg = temp.path().join("xdg");
-        std::fs::create_dir_all(xdg.join("git")).expect("xdg");
-        std::fs::write(xdg.join("git/ignore"), "*.log\n").expect("ignore");
-        let settings = config(temp.path(), "[core]\n\texcludesFile = /no/such/ignore\n");
-        let found = user_excludes_file(
-            temp.path(),
-            &[("GIT_CONFIG_GLOBAL", &settings), ("XDG_CONFIG_HOME", &xdg)],
-        )
-        .expect("lookup");
-        assert_eq!(
-            found, None,
-            "a setting git would use is not replaced by the default"
-        );
-    }
-
-    #[test]
-    fn without_a_setting_the_default_ignore_file_under_xdg_config_home_is_found() {
-        let temp = tempfile::tempdir().expect("temp");
-        let xdg = temp.path().join("xdg");
-        std::fs::create_dir_all(xdg.join("git")).expect("xdg");
-        std::fs::write(xdg.join("git/ignore"), "*.log\n").expect("ignore");
-        let settings = config(temp.path(), "");
-        let found = user_excludes_file(
-            temp.path(),
-            &[("GIT_CONFIG_GLOBAL", &settings), ("XDG_CONFIG_HOME", &xdg)],
-        )
-        .expect("lookup");
-        assert_eq!(found, Some(xdg.join("git/ignore")));
-    }
-
-    #[test]
-    fn without_a_setting_or_xdg_config_home_the_default_ignore_file_is_under_home() {
-        let temp = tempfile::tempdir().expect("temp");
-        let home = temp.path().join("home");
-        std::fs::create_dir_all(home.join(".config/git")).expect("home");
-        std::fs::write(home.join(".config/git/ignore"), "*.log\n").expect("ignore");
-        let settings = config(temp.path(), "");
-        let found = user_excludes_file(
-            temp.path(),
-            &[
-                ("GIT_CONFIG_GLOBAL", &settings),
-                ("XDG_CONFIG_HOME", Path::new("")),
-                ("HOME", &home),
-            ],
-        )
-        .expect("lookup");
-        assert_eq!(found, Some(home.join(".config/git/ignore")));
-    }
-
-    #[test]
-    fn with_no_ignore_file_anywhere_there_is_none() {
-        let temp = tempfile::tempdir().expect("temp");
-        let settings = config(temp.path(), "");
-        let found = user_excludes_file(
-            temp.path(),
-            &[
-                ("GIT_CONFIG_GLOBAL", &settings),
-                ("XDG_CONFIG_HOME", Path::new("")),
-                ("HOME", temp.path()),
-            ],
-        )
-        .expect("lookup");
-        assert_eq!(found, None);
-    }
-}
+mod tests;

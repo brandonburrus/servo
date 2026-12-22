@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0027: Resuming a session settles the work its descendants left running"
 description: The session that is resumed stops, records, and closes the orphaned work of every session below it, and "latest" never picks a child.
 tags: [spec, adr, sessions, recovery]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0027: Resuming a session settles the work its descendants left running
 
-**Status**: Proposed, amended by [ADR-0036](0036-session-owned-background-jobs.md)
+**Status**: Accepted, amended by [ADR-0036](0036-session-owned-background-jobs.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md)

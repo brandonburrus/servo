@@ -1,0 +1,483 @@
+{
+  "cases": [
+    {
+      "name": "text turns keep historical reasoning field",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "hello",
+            "reasoning": "plan first",
+            "tool_calls": []
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "params, effort, cache markers, tools, and a stream override",
+      "request": {
+        "system_prompt": "System prompt.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "list files"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "call_id": "call_1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "a.txt\n"
+          },
+          {
+            "role": "assistant",
+            "content": "one file"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "thanks"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {
+          "stream": false,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.2
+        },
+        "reasoning_effort": "high",
+        "cache_markers": true
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"stream_options\":{\"include_usage\":true},\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        }
+      }
+    },
+    {
+      "name": "image and pdf attachments",
+      "request": {
+        "system_prompt": "Read attachments.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "what are these?"
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "name": "shot.png"
+              },
+              {
+                "type": "document",
+                "media_type": "application/pdf",
+                "blob": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "name": "report.pdf"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "base64": "iVBORw0KGgoAAAANSUhEUg=="
+        },
+        {
+          "blob": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "base64": "JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK"
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "2": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "3": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "an image without its attachment bytes",
+      "request": {
+        "system_prompt": "Read the image.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                "name": "missing.png"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "2": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "3": {
+          "error": "Invalid: image/png image input is not supported by this encoder yet"
+        },
+        "4": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        },
+        "5": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        },
+        "6": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        }
+      }
+    },
+    {
+      "name": "a document that is not a pdf",
+      "request": {
+        "system_prompt": "Read the document.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "document",
+                "media_type": "text/plain",
+                "blob": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+                "name": "notes.txt"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "base64": "cGxhaW4gdGV4dA=="
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: this kind of content is not supported by this encoder version"
+        },
+        "2": {
+          "error": "Invalid: this kind of content is not supported by this encoder version"
+        },
+        "3": {
+          "error": "Invalid: this kind of content is not supported by this encoder version"
+        },
+        "4": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "5": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "6": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        }
+      }
+    },
+    {
+      "name": "n above one is refused by the current encoder",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {
+          "n": 2
+        }
+      },
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "error": "Invalid: this encoder returns only one choice; `n` above 1 is refused"
+        },
+        "6": {
+          "error": "Invalid: this encoder returns only one choice; `n` above 1 is refused"
+        }
+      }
+    },
+    {
+      "name": "a multi-part tool result is flattened",
+      "request": {
+        "system_prompt": "System prompt.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "list files"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "call_1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt\n"
+              },
+              {
+                "type": "text",
+                "text": "one file"
+              }
+            ],
+            "is_error": true
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "expected": {
+        "1": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "2": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "3": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "4": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "5": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "a tool result image is refused by the current encoder",
+      "request": {
+        "system_prompt": "System prompt.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "show it"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "call_1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "see "
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+              }
+            ],
+            "is_error": false
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "base64": "iVBORw0KGgo="
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "2": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "3": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "4": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "5": {
+          "error": "Invalid: this encoder version writes a tool result as one text part"
+        },
+        "6": {
+          "error": "Invalid: this encoder writes a tool result's text parts only"
+        }
+      }
+    }
+  ]
+}

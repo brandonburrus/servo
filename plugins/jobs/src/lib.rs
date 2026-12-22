@@ -36,6 +36,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Jobs;
 
+#[async_trait::async_trait]
 impl Plugin for Jobs {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -46,68 +47,16 @@ impl Plugin for Jobs {
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.command(Arc::new(JobCommand::new(settings.clone())));
         registry.slash_command(Arc::new(JobsSlash));
         for hook in hooks::all(settings) {
-            registry.hook(hook);
+            registry.register(hook);
         }
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use servo_agent_sdk::{Contributions, HookPoint};
-
-    use super::*;
-
-    fn registered(settings: serde_json::Value) -> Result<Contributions> {
-        let serde_json::Value::Object(map) = settings else {
-            panic!("settings are an object");
-        };
-        let mut registry = Registry::new(ID);
-        plugin().register(&mut registry, &PluginConfig::new(map))?;
-        Ok(registry.into_contributions())
-    }
-
-    #[test]
-    fn manifest_names_the_plugin_and_asks_for_a_longer_hook_timeout() {
-        let manifest = plugin().manifest();
-        assert_eq!(manifest.id, "jobs");
-        assert!(Manifest::is_valid_id(manifest.id));
-        assert_eq!(manifest.hook_timeout_s, Some(30));
-    }
-
-    #[test]
-    fn registers_one_model_command_one_slash_command_and_lifecycle_hooks() {
-        let contributions = registered(serde_json::json!({})).expect("registers");
-        let commands: Vec<String> = contributions
-            .commands()
-            .iter()
-            .map(|registered| registered.command().spec().name)
-            .collect();
-        assert_eq!(commands, ["job"]);
-        let slash: Vec<&str> = contributions
-            .slash_commands()
-            .iter()
-            .map(|registered| registered.command().name())
-            .collect();
-        assert_eq!(slash, ["jobs"]);
-        let mut points: Vec<HookPoint> = contributions
-            .hooks()
-            .iter()
-            .map(|registered| registered.hook().point())
-            .collect();
-        points.sort_by_key(|point| point.as_str());
-        let mut expected = vec![HookPoint::SessionEnd, HookPoint::SessionStart];
-        expected.sort_by_key(|point| point.as_str());
-        assert_eq!(points, expected);
-    }
-
-    #[test]
-    fn bad_settings_refuse_registration() {
-        assert!(registered(serde_json::json!({"max_log_bytes": "big"})).is_err());
-    }
-}
+mod tests;

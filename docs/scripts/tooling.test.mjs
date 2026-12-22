@@ -213,3 +213,30 @@ test('verifySite warns about missing archived release pages', (t) => {
   const { errors } = verifySite(dist, root);
   assert.ok(errors.some((error) => error.includes('/v/0.1.0/index.html')));
 });
+
+test('verifySite can verify the current edition without archive pages', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  writeFileSync(
+    join(root, 'versions.json'),
+    JSON.stringify({
+      current: '0.2.0',
+      releases: [
+        { version: '0.1.0', released: '2026-01-01', archived: true, cratesPublished: false },
+        { version: '0.2.0', released: '2026-02-01', archived: false, cratesPublished: false },
+      ],
+    }),
+  );
+  const dist = join(root, 'dist');
+  mkdirSync(join(dist, 'docs'), { recursive: true });
+  mkdirSync(join(dist, 'pagefind'), { recursive: true });
+  writeFileSync(join(dist, 'docs', 'index.html'), '<a href="/">home</a>');
+  writeFileSync(join(dist, 'index.html'), '<a href="/docs/">docs</a>');
+  writeFileSync(join(dist, 'CNAME'), 'getservo.dev\n');
+  writeFileSync(join(dist, 'sitemap-index.xml'), '<urlset/>');
+  writeFileSync(join(dist, 'pagefind', 'pagefind.js'), '');
+  assert.deepEqual(verifySite(dist, root, { archives: false }).errors, []);
+  assert.ok(verifySite(dist, root, { archives: true }).errors.some((error) => error.includes('/v/0.1.0/index.html')));
+  rmSync(join(dist, 'docs', 'index.html'));
+  assert.ok(verifySite(dist, root, { archives: false }).errors.some((error) => error.includes('/docs/index.html')));
+});

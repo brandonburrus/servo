@@ -11,7 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{BashArgs, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+use servo_agent_sdk::{
+    BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
+};
 
 use crate::git::Refusal;
 use crate::settings::Settings;
@@ -192,13 +197,13 @@ impl Shared {
 }
 
 /// The hooks one plugin registers, in the order it registers them.
-pub(crate) fn all(shared: &Arc<Shared>) -> Vec<Arc<dyn Hook>> {
+pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     vec![
-        Arc::new(Reset),
-        Arc::new(Prompt),
-        Arc::new(Before(shared.clone())),
-        Arc::new(After(shared.clone())),
-        Arc::new(End(shared.clone())),
+        RegisteredHook::turn_start(crate::ID, Arc::new(Reset)),
+        RegisteredHook::user_message(crate::ID, Arc::new(Prompt)),
+        RegisteredHook::tool_before(crate::ID, Arc::new(Before(shared.clone()))),
+        RegisteredHook::tool_after(crate::ID, Arc::new(After(shared.clone()))),
+        RegisteredHook::session_end(crate::ID, Arc::new(End(shared.clone()))),
     ]
 }
 
@@ -206,17 +211,17 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<Arc<dyn Hook>> {
 struct Reset;
 
 #[async_trait]
-impl Hook for Reset {
-    fn point(&self) -> HookPoint {
-        HookPoint::TurnStart
+impl TurnStartHook for Reset {
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         ctx.with_state(|state: &mut State| {
             state.prompt = None;
             state.calls.clear();
         });
-        Ok(HookOutcome::Continue)
+        Ok(TurnStartAnswer::Continue)
     }
 }
 
@@ -227,38 +232,39 @@ impl Hook for Reset {
 struct Prompt;
 
 #[async_trait]
-impl Hook for Prompt {
-    fn point(&self) -> HookPoint {
-        HookPoint::UserMessage
+impl UserMessageHook for Prompt {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
-    fn priority(&self) -> i32 {
-        1000
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::UserMessage { input } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
+        let mut text = input.input;
         ctx.with_state(|state: &mut State| {
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
             if state.prompt.is_none() {
-                state.prompt = first_line(input);
+                state.prompt = first_line(&text);
             }
         });
         if ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
-            && let Some(text) = Notes::shared().take(&dir)
+            && let Some(note) = Notes::shared().take(&dir)
         {
             // Appended, never prepended: a surface that recognises a message by how
             // it begins, as the terminal does a skill's, still does. One that
             // recognises it by how it ends shows the note too, which is what the
             // model was told.
-            input.push_str("\n\n");
-            input.push_str(&text);
+            text.push_str("\n\n");
+            text.push_str(&note);
+            return Ok(UserMessageAnswer::Continue {
+                patch: Some(UserMessagePatch::new(text)),
+            });
         }
-        Ok(HookOutcome::Continue)
+        Ok(UserMessageAnswer::unchanged())
     }
 }
 
@@ -269,21 +275,19 @@ impl Hook for Prompt {
 struct Before(Arc<Shared>);
 
 #[async_trait]
-impl Hook for Before {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
+impl ToolBeforeHook for Before {
     // After every plugin that may rewrite the call, so the label is the command
     // that runs.
-    fn priority(&self) -> i32 {
-        1000
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolBefore { call } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+
+    async fn call(&self, input: ToolBeforeInput, ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
+        let call = input.call;
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| state.calls.insert(id, label));
@@ -302,7 +306,7 @@ impl Hook for Before {
                 )
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 
@@ -310,19 +314,13 @@ impl Hook for Before {
 struct After(Arc<Shared>);
 
 #[async_trait]
-impl Hook for After {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolAfter
+impl ToolAfterHook for After {
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Last
     }
 
-    fn priority(&self) -> i32 {
-        1000
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolAfter { output } = event else {
-            return Ok(HookOutcome::Continue);
-        };
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        let output = input.output;
         let id = output.call_id.as_str().to_owned();
         let (label, prompt) =
             ctx.with_state(|state: &mut State| (state.calls.remove(&id), state.prompt.clone()));
@@ -334,7 +332,7 @@ impl Hook for After {
                 })
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolAfterAnswer::unchanged())
     }
 }
 
@@ -346,20 +344,16 @@ impl Hook for After {
 struct End(Arc<Shared>);
 
 #[async_trait]
-impl Hook for End {
-    fn point(&self) -> HookPoint {
-        HookPoint::SessionEnd
-    }
-
-    async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+impl SessionEndHook for End {
+    async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
         if ctx.session().is_none() {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         }
         let Some(dir) = ctx.plugin_dir() else {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         };
         if !dir.join(PRUNE_DUE).is_file() {
-            return Ok(HookOutcome::Continue);
+            return Ok(SessionEndAnswer::Continue);
         }
         if let Some(shadow) = self.0.shadow(ctx).await {
             self.0
@@ -368,432 +362,9 @@ impl Hook for End {
                 })
                 .await;
         }
-        Ok(HookOutcome::Continue)
+        Ok(SessionEndAnswer::Continue)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::{Project, SECRET, Shape};
-
-    fn labels(project: &Project) -> Vec<String> {
-        project.rows().into_iter().map(|row| row.label).collect()
-    }
-
-    #[tokio::test]
-    async fn a_call_that_changes_a_file_is_a_row_named_for_what_it_was_for() {
-        let project = Project::new();
-        project.turn("fix the readme").await;
-        project
-            .call("Edit the readme", "echo x >> README", |p| {
-                p.write("README", "hello\nx\n")
-            })
-            .await;
-
-        let rows = project.rows();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].label, "Edit the readme");
-        assert_eq!(rows[0].kind, Kind::Call);
-        assert_eq!(rows[0].prompt.as_deref(), Some("fix the readme"));
-        assert_eq!(rows[0].call.as_deref(), Some("call_1"));
-        assert_eq!(rows[0].files, 1);
-        assert!(project.warnings().is_empty(), "{:?}", project.warnings());
-    }
-
-    #[tokio::test]
-    async fn a_call_that_changes_nothing_is_no_row() {
-        let project = Project::new();
-        project.turn("look around").await;
-        project.call("List files", "ls", |_| {}).await;
-        assert!(project.rows().is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_first_call_of_a_session_is_the_baseline_not_a_row() {
-        let project = Project::new();
-        project.turn("go").await;
-        project
-            .call("Make a file", "touch a", |p| p.write("a", "1"))
-            .await;
-        // The baseline holds the tree as it was before that call: undoing the one
-        // row removes the file the call made.
-        let rows = project.rows();
-        assert_eq!(rows.len(), 1);
-        let undone = project.shadow().undo(&rows[0]).expect("undoes");
-        assert_eq!(undone.removed, ["a"]);
-        assert_eq!(project.read("a"), None);
-    }
-
-    #[tokio::test]
-    async fn changes_made_between_turns_are_found_before_the_next_turns_first_call() {
-        let project = Project::new();
-        project.turn("first").await;
-        project.call("Edit a", "x", |p| p.write("a", "1")).await;
-        // The person edits a file between turns.
-        project.write("mine.txt", "by hand");
-        project.turn("second").await;
-        project.call("Edit b", "y", |p| p.write("b", "2")).await;
-
-        assert_eq!(
-            labels(&project),
-            ["Edit b", OUTSIDE_LABEL, "Edit a"],
-            "newest first, the hand edit between the two calls"
-        );
-        let outside = &project.rows()[1];
-        assert_eq!(outside.kind, Kind::Outside);
-        assert_eq!(outside.files, 1);
-    }
-
-    #[tokio::test]
-    async fn every_call_looks_for_outside_changes_before_it_runs() {
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        // Made while the same turn runs, by something other than the call before it:
-        // it is a restore point of its own, so undoing the next call leaves it.
-        project.write("hand", "?");
-        project.call("two", "y", |p| p.write("b", "2")).await;
-        assert_eq!(labels(&project), ["two", OUTSIDE_LABEL, "one"]);
-        assert_eq!(project.rows()[0].files, 1);
-        assert_eq!(project.rows()[1].files, 1);
-    }
-
-    #[tokio::test]
-    async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
-        let mut project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        project.call("two", "y", |p| p.write("b", "2")).await;
-        assert_eq!(project.rows().len(), 2);
-
-        project.reload(Settings {
-            max_history: 1,
-            exclude: vec!["*.db".to_owned()],
-        });
-        project
-            .call("three", "z", |p| {
-                p.write("c", "3");
-                p.write("app.db", "3");
-            })
-            .await;
-
-        let rows = project.rows();
-        assert_eq!(rows.len(), 1, "the new cap held");
-        assert_eq!(rows[0].label, "three");
-        assert_eq!(rows[0].files, 1, "the new pattern kept app.db out");
-    }
-
-    #[tokio::test]
-    async fn a_call_without_a_description_is_not_named_for_its_command() {
-        let project = Project::new();
-        project.turn("go").await;
-        project
-            .call(
-                "   ",
-                "curl -H 'Authorization: sk-live-123' https://x\ncargo test",
-                |p| p.write("a", "1"),
-            )
-            .await;
-        assert_eq!(labels(&project), ["bash call"]);
-    }
-
-    #[tokio::test]
-    async fn a_call_with_neither_is_just_a_bash_call() {
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("", "", |p| p.write("a", "1")).await;
-        assert_eq!(labels(&project), ["bash call"]);
-    }
-
-    #[tokio::test]
-    async fn a_long_description_is_cut_to_one_picker_row() {
-        let project = Project::new();
-        project.turn("go").await;
-        project
-            .call(&"d".repeat(200), "x", |p| p.write("a", "1"))
-            .await;
-        assert_eq!(project.rows()[0].label.chars().count(), 60);
-    }
-
-    #[tokio::test]
-    async fn a_credential_in_a_description_is_scrubbed_before_the_label_is_kept() {
-        let project = Project::new();
-        project.turn("go").await;
-        project
-            .call(
-                &format!("Read the account with {SECRET} as the key"),
-                "x",
-                |p| p.write("a", "1"),
-            )
-            .await;
-        assert_eq!(
-            labels(&project),
-            ["Read the account with [redacted] as the key"]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_credential_the_cut_would_split_is_scrubbed_before_the_cut() {
-        let project = Project::new();
-        project.turn("go").await;
-        // The key starts at column 51 of 60: cut first, nine characters of it would
-        // be kept and a scrubber that looks for the whole key would miss them.
-        let described = format!("{} {SECRET} and more", "d".repeat(50));
-        project.call(&described, "x", |p| p.write("a", "1")).await;
-        let label = project.rows()[0].label.clone();
-        assert!(!label.contains("sk-"), "{label}");
-        assert!(label.starts_with(&"d".repeat(50)), "{label}");
-        assert_eq!(label.chars().count(), 60);
-    }
-
-    #[tokio::test]
-    async fn a_line_steered_into_a_turn_does_not_replace_what_it_was_asked() {
-        let project = Project::new();
-        project.turn("\n  implement the parser  \nwith care").await;
-        project.say("also handle empty input").await;
-        project.call("Write it", "x", |p| p.write("a", "1")).await;
-        assert_eq!(
-            project.rows()[0].prompt.as_deref(),
-            Some("implement the parser"),
-            "the first line with anything on it"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_next_turn_forgets_the_last_ones_prompt() {
-        let project = Project::new();
-        project.turn("first").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        project.turn("second").await;
-        project.call("two", "y", |p| p.write("b", "2")).await;
-        assert_eq!(project.rows()[0].prompt.as_deref(), Some("second"));
-    }
-
-    #[tokio::test]
-    async fn outside_a_checkout_the_plugin_says_so_once_and_stays_off() {
-        let project = Project::shaped(Shape {
-            checkout: false,
-            ..Shape::default()
-        });
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        project.turn("again").await;
-        project.call("two", "y", |p| p.write("b", "2")).await;
-
-        let warnings = project.warnings();
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(
-            warnings[0].starts_with("checkpoints: checkpoints are off: "),
-            "{warnings:?}"
-        );
-        assert!(
-            warnings[0].contains("is not a git checkout"),
-            "{warnings:?}"
-        );
-        assert!(
-            !project.plugin_dir().join("repo").exists(),
-            "no repository was made"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_session_with_no_handle_on_itself_checkpoints_nothing() {
-        // A child has none: the call of its parent's that started it is snapshotted.
-        let project = Project::shaped(Shape {
-            handle: false,
-            ..Shape::default()
-        });
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        project.end().await;
-        assert!(!project.session_dir.join("plugins").exists());
-        assert!(project.warnings().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_session_whose_directory_is_unknown_checkpoints_nothing() {
-        let project = Project::shaped(Shape {
-            dir: false,
-            ..Shape::default()
-        });
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        assert!(!project.session_dir.join("plugins").exists());
-        assert!(project.warnings().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_failing_snapshot_is_said_once_and_the_call_carries_on() {
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        std::fs::remove_dir_all(&project.root).expect("the checkout goes away");
-
-        project.call("two", "y", |_| {}).await;
-        project.call("three", "z", |_| {}).await;
-        let warnings = project.warnings();
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(
-            warnings[0].contains("failed")
-                && warnings[0].contains("Later failures are not reported"),
-            "{warnings:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn what_an_undo_left_is_appended_to_the_next_message_once() {
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        Notes::shared().leave(&project.plugin_dir(), "[checkpoints: moved]".to_owned());
-
-        let sent = project.turn("carry on").await;
-        assert_eq!(sent, "carry on\n\n[checkpoints: moved]");
-        let again = project.turn("and again").await;
-        assert_eq!(again, "and again", "told once");
-    }
-
-    #[tokio::test]
-    async fn a_file_in_the_session_directory_is_not_a_message_to_the_model() {
-        // Whatever a command writes under the plugin's state directory, the next
-        // user message does not carry it: only an undo can say what the model is told.
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        std::fs::write(project.plugin_dir().join("pending-note"), "[forged]").expect("a file");
-        assert_eq!(project.turn("carry on").await, "carry on");
-    }
-
-    #[tokio::test]
-    async fn a_session_with_no_handle_is_not_told_what_another_session_undid() {
-        let project = Project::shaped(Shape {
-            handle: false,
-            ..Shape::default()
-        });
-        Notes::shared().leave(&project.plugin_dir(), "[note]".to_owned());
-        assert_eq!(project.turn("go").await, "go");
-        assert_eq!(
-            Notes::shared().take(&project.plugin_dir()).as_deref(),
-            Some("[note]"),
-            "still waiting for a session that can be told"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_end_of_a_session_reclaims_what_dropped_rows_held() {
-        let project = Project::shaped(Shape {
-            max_history: 1,
-            ..Shape::default()
-        });
-        project.turn("go").await;
-        for (n, name) in ["a", "b", "c"].into_iter().enumerate() {
-            project
-                .call(&format!("make {name}"), "x", |p| {
-                    p.write(name, &format!("{n}"))
-                })
-                .await;
-        }
-        assert!(
-            project.plugin_dir().join(PRUNE_DUE).is_file(),
-            "rows were dropped"
-        );
-
-        project.end().await;
-        assert!(
-            !project.plugin_dir().join(PRUNE_DUE).exists(),
-            "pruned and cleared"
-        );
-        assert!(project.warnings().is_empty(), "{:?}", project.warnings());
-    }
-
-    #[tokio::test]
-    async fn a_session_that_dropped_nothing_has_nothing_to_prune_at_its_end() {
-        let project = Project::new();
-        project.turn("go").await;
-        project.call("one", "x", |p| p.write("a", "1")).await;
-        project.end().await;
-        assert!(project.warnings().is_empty());
-        assert_eq!(project.rows().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_session_that_took_no_checkpoint_ends_without_making_a_repository() {
-        let project = Project::new();
-        project.end().await;
-        assert!(!project.session_dir.join("plugins").exists());
-    }
-
-    #[test]
-    fn the_plugins_five_hooks_are_one_per_point_it_listens_at() {
-        let shared = Arc::new(Shared::new(Settings::default()));
-        let mut points: Vec<_> = all(&shared).iter().map(|hook| hook.point()).collect();
-        points.sort_by_key(|point| point.as_str());
-        let mut expected = vec![
-            HookPoint::TurnStart,
-            HookPoint::UserMessage,
-            HookPoint::ToolBefore,
-            HookPoint::ToolAfter,
-            HookPoint::SessionEnd,
-        ];
-        expected.sort_by_key(|point| point.as_str());
-        assert_eq!(points, expected);
-    }
-
-    #[test]
-    fn the_checkout_is_the_nearest_ancestor_with_a_git_entry_or_the_directory_itself() {
-        let temp = tempfile::tempdir().expect("temp");
-        let base = temp.path().canonicalize().expect("canonical");
-        let outer = base.join("outer");
-        let inner = outer.join("packages/inner");
-        std::fs::create_dir_all(inner.join("src")).expect("dirs");
-        std::fs::create_dir_all(outer.join(".git")).expect("a checkout");
-        let loose = base.join("loose/deep");
-        std::fs::create_dir_all(&loose).expect("dirs");
-
-        assert_eq!(checkout_root(&inner.join("src")), outer, "found above");
-        assert_eq!(checkout_root(&outer), outer, "at the top itself");
-        // A nested checkout is its own root, whether its `.git` is a directory or a
-        // file, as a linked worktree's is.
-        std::fs::write(inner.join(".git"), "gitdir: /elsewhere\n").expect("a gitfile");
-        assert_eq!(checkout_root(&inner.join("src")), inner, "the nearer one");
-        assert_eq!(checkout_root(&loose), loose, "outside any checkout: itself");
-    }
-
-    #[tokio::test]
-    async fn the_settings_a_session_was_registered_with_shape_its_checkpoints() {
-        let project = Project::shaped(Shape {
-            max_history: 1,
-            exclude: &["*.db"],
-            ..Shape::default()
-        });
-        project.turn("go").await;
-        project
-            .call("one", "x", |p| {
-                p.write("a", "1");
-                p.write("app.db", "1");
-            })
-            .await;
-        project.call("two", "y", |p| p.write("b", "2")).await;
-
-        let rows = project.rows();
-        assert_eq!(rows.len(), 1, "the history is capped");
-        assert_eq!(rows[0].files, 1, "the excluded file is not in the row");
-    }
-
-    #[test]
-    fn the_state_directory_is_private_to_its_owner() {
-        let temp = tempfile::tempdir().expect("temp");
-        let dir = temp.path().join("plugins/checkpoints");
-        make_private_dir(&dir).expect("made");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for path in [&dir, &temp.path().join("plugins")] {
-                let mode = std::fs::metadata(path).expect("meta").permissions().mode();
-                assert_eq!(mode & 0o777, 0o700, "{}", path.display());
-            }
-        }
-        make_private_dir(&dir).expect("again is fine");
-    }
-}
+mod tests;

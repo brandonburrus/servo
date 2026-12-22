@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0032: Side questions are a published plugin over an ephemeral fork and an aside box"
-description: Ship F55 as servo-agent-plugin-btw, the fourteenth published crate, asking an in-memory fork that keeps the tool schema and refuses every call, and showing the answer through a new aside seam instead of the conversation.
+description: Ship F55 as servo-agent-plugin-btw, a published crate, asking an in-memory fork that keeps the tool schema and refuses every call, and showing the answer through a new aside seam instead of the conversation.
 tags: [spec, adr, plugins, sessions, frontends]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-19T00:00:00Z" }
 ---
 
 # ADR-0032: Side questions are a published plugin over an ephemeral fork and an aside box
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md)
@@ -44,11 +44,12 @@ Five constraints meet here:
 
 `servo-agent-plugin-btw` (plugin id `btw`) registers `/btw <question>` and nothing
 else. It depends only on `servo-agent-sdk`. The CLI links it, so it joins the
-published set as the fourteenth crate, under the `servo-agent` prefix and
-FSL-1.1-MIT with a `LICENSE.md`. `scripts/publish-crates.sh` publishes it after
-`servo-agent-plugin-worktree` and before `servo-agent`, and the release skill
-checks it in the sparse index with the others. Disabling the plugin removes
-`/btw`.
+published set, under the `servo-agent` prefix and
+FSL-1.1-MIT with a `LICENSE.md`.
+[ADR-0042](0042-published-set-from-manifests.md) derives its membership and
+order from the manifests, placing it before `servo-agent`; the release skill
+checks it in the sparse index with the rest of the derived published set.
+Disabling the plugin removes `/btw`.
 
 ### The question is asked of an ephemeral fork
 
@@ -155,7 +156,7 @@ One more handle method that sends a single request, as the title does.
   ephemeral fork is a seam later features can reuse. The `/btw` plugin needed no
   change to the loop's control flow: core gained a fork constructor and a flag that
   refuses calls, which is the evidence `spec/product/open-questions.md` asked for.
-- **Harder:** fourteen crates move in step at each release. A fork runs no hooks,
+- **Harder:** every published crate moves in step at each release. A fork runs no hooks,
   so a `ModelRequest` hook that rewrote the session's last request leaves the fork's
   prefix different and costs a cache miss, not a wrong answer. The box is modal:
   typing into the prompt waits until it closes. A fork has no round cap, so a model

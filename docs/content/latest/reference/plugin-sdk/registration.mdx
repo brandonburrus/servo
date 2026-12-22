@@ -10,12 +10,39 @@ into a registry during startup.
 ## Manifest
 
 ```rust
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 3;
 
-pub struct Manifest { /* private */ }
+pub enum NarrowCheck {
+    Limit,
+    DefaultOn,
+}
+
+#[non_exhaustive]
+pub struct NarrowRule {
+    pub key: Cow<'static, str>,
+    pub check: NarrowCheck,
+}
+
+impl NarrowRule {
+    pub const fn limit(key: &'static str) -> Self;
+    pub const fn default_on(key: &'static str) -> Self;
+}
+
+#[non_exhaustive]
+pub struct Manifest {
+    pub id: Cow<'static, str>,
+    pub version: Cow<'static, str>,
+    pub api_version: u32,
+    pub description: Cow<'static, str>,
+    pub priority: PluginPriority,
+    pub hook_timeout_s: Option<u64>,
+    pub narrow: Cow<'static, [NarrowRule]>,
+}
 
 impl Manifest {
-    pub fn new(id: &str, version: &str, description: &str) -> Self;
+    pub fn new(id: &'static str, version: &'static str, description: &'static str) -> Self;
+    pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self;
+    pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self;
 }
 ```
 
@@ -24,21 +51,78 @@ impl Manifest {
 | `id` | `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2 to 32 characters: lower-case words joined by underscores, because the id is also the plugin's top-level config key. |
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
-| `api_version` | `API_VERSION` (`1`). |
+| `api_version` | `API_VERSION` (`3`). |
+| `priority` | Load order; lower runs first. Defaults to `0`. |
+| `hook_timeout_s` | Optional per-plugin hook timeout, set with `with_hook_timeout_s`. |
+| `narrow` | Optional manifest-declared rules a project layer may only keep or tighten, set with `with_narrow`. Defaults to none. |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
 names. Command names, slash command names, and frontend ids are a separate shape
 and stay hyphenated.
 
+### Narrowing project layers
+
+A plugin that owns a cap or safeguard declares it with `with_narrow`, naming
+keys relative to its own settings block:
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+
+const NARROW: &[NarrowRule] = &[
+    NarrowRule::limit("limits.requests"),
+    NarrowRule::default_on("guard"),
+];
+
+struct Example;
+
+#[async_trait]
+impl Plugin for Example {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("example", env!("CARGO_PKG_VERSION"), "Example plugin")
+            .with_narrow(NARROW)
+    }
+
+    async fn register(&self, _registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+        Ok(())
+    }
+}
+```
+
+The host enforces these rules over every parsed config layer before it decides
+which plugins are enabled, including for a disabled plugin:
+
+- `Limit` marks a numeric cap. A project layer may add one where the effective
+  value is unset or not a number, or set one no greater than the effective
+  number. Raising the cap, replacing a non-empty parent object with a
+  non-object, or erasing a numeric cap with `null` or another non-number is an
+  error.
+- `DefaultOn` marks a safeguard that is on unless explicitly disabled. Unset,
+  `null`, and non-boolean values count as on. A project layer may leave it on
+  or set it to `true`; setting it to `false` while it is on is an error.
+
+User layers establish the effective base unchecked. Each project layer is
+compared against the effective value so far, so a nearer project file can only
+tighten what a farther one left. `-c` overrides are the person's own command
+line and are not narrowed. A refusal names the project file, the plugin id, and
+the key, and hints to remove the setting from the project file or set it in
+`~/.servo/config.json`. A `PluginConfig` built manually without layers has no
+layered scope to check.
+
 ## Plugin contract
 
 ```rust
+#[async_trait]
 pub trait Plugin: Send + Sync + 'static {
     fn manifest(&self) -> Manifest;
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 ```
+
+Plugins register one at a time in list order, each finishing before the next
+starts. Some commands run a registration on a short-lived runtime, so `register`
+must not leave behind a task or an I/O handle that a session needs later.
 
 `PluginConfig` carries the plugin's own settings block, with host-owned keys
 (`disabled`, `hook_timeout_s`) already removed.
@@ -81,8 +165,17 @@ way.
 and a plugin given none should contribute as if nothing were there. Read the
 workspace from it, never from the process: a resumed or child session runs
 somewhere other than where the process started. `project_trusted()` is the trust
-store's answer for the project root; register content from the project's own
-files only when it is true.
+store's answer for the project root and its current content digest; register
+content from the project's own files only when it is true.
+
+The host also attaches per-entry approvals for the trusted project's current
+content: `approvals()` returns `ProjectApproval { root, plugin, entry,
+definition_sha256 }` values, and `approves(plugin, entry, definition_sha256)` checks
+exact plugin id, entry name, and digest. A different project root, an untrusted
+project, or a malformed trust store clears them. A plugin that starts host programs
+(such as `mcp`) compares a digest of its complete effective definition and refuses to
+load or start the entry unless `approves(...)` is true; a digest change therefore
+invalidates the approval.
 
 `HostContext::pricing()` returns the `PriceTable` the user's config and the
 cached models.dev catalog state, empty when neither states a price. Prices are
@@ -123,17 +216,28 @@ so a plugin that keeps it sees a price change after `/reload`.
 ```rust
 impl Registry {
     pub fn new(plugin: impl Into<String>) -> Self;
-    pub fn with_priority(self, priority: i32) -> Self;
+    pub fn with_priority(self, priority: PluginPriority) -> Self;
     pub fn plugin_id(&self) -> &str;
     pub fn command(&mut self, command: Arc<dyn Command>);
-    pub fn hook(&mut self, hook: Arc<dyn Hook>);
+    pub fn hook_session_start(&mut self, hook: Arc<dyn SessionStartHook>);
+    pub fn hook_session_end(&mut self, hook: Arc<dyn SessionEndHook>);
+    pub fn hook_turn_start(&mut self, hook: Arc<dyn TurnStartHook>);
+    pub fn hook_user_message(&mut self, hook: Arc<dyn UserMessageHook>);
+    pub fn hook_model_request(&mut self, hook: Arc<dyn ModelRequestHook>);
+    pub fn hook_model_response(&mut self, hook: Arc<dyn ModelResponseHook>);
+    pub fn hook_tool_before(&mut self, hook: Arc<dyn ToolBeforeHook>);
+    pub fn hook_tool_after(&mut self, hook: Arc<dyn ToolAfterHook>);
+    pub fn hook_configured(&mut self, hook: Arc<dyn ConfiguredHook>);
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
+    pub fn slash_command_with(
+        &mut self,
+        command: Arc<dyn SlashCommand>,
+        options: SlashCommandOptions,
+    );
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
-    pub fn secrets(&self) -> SecretsHandle;
-    pub fn with_secrets(self, secrets: SecretsHandle) -> Self;
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
     pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
@@ -229,7 +333,7 @@ directory, effective network policy, and optional audit path and sink. See
 ### Reading secrets after registration
 
 A plugin registers before the secrets plugin may have, so asking for the secret
-store inside `register` finds nothing. `Registry::secrets()` returns a
+store inside `register` finds nothing. `config.host().secrets()` returns a
 `SecretsHandle` for the plugin to keep and read later, when a command runs or a
 connection opens:
 
@@ -246,8 +350,8 @@ second call. `store()` returns `None` when no enabled plugin contributed a
 store, or while the set is still registering. A reload builds a fresh set and a
 fresh handle, so a plugin that registers again keeps the new one.
 
-`Registry::with_secrets` gives a registry the handle the host fills; a registry
-made without one holds an empty handle, as a build with no secret store does.
+The host attaches the handle to the `HostContext`; a context made without one
+returns an empty handle, as a build with no secret store does.
 `SecretStore::get(name)` returns the stored value as a `SecretValue`, or `None`
 ; the value prints as `<redacted>` under `Debug`, and `expose_secret()` is the
 explicit read.
@@ -265,12 +369,14 @@ A plugin with no settings that adds one system prompt block:
 ```rust
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, PromptContribution, PromptEnv, Registry, Result,
+    Manifest, Plugin, PluginConfig, PromptBlock, PromptContribution, PromptEnv, Registry, Result,
 };
 
 struct GreetingPlugin;
 
+#[async_trait]
 impl Plugin for GreetingPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -280,7 +386,7 @@ impl Plugin for GreetingPlugin {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(Greeting));
         Ok(())
@@ -289,6 +395,7 @@ impl Plugin for GreetingPlugin {
 
 struct Greeting;
 
+#[async_trait]
 impl PromptContribution for Greeting {
     fn id(&self) -> &'static str {
         "greeting"
@@ -298,8 +405,8 @@ impl PromptContribution for Greeting {
         50
     }
 
-    fn render(&self, _env: &PromptEnv) -> Option<String> {
-        Some("Keep the opening reply brief.".to_owned())
+    async fn render(&self, _env: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new("Keep the opening reply brief."))
     }
 }
 ```

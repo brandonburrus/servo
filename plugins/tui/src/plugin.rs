@@ -11,6 +11,7 @@ use crate::frontend::Interactive;
 #[derive(Debug)]
 pub(crate) struct Tui;
 
+#[async_trait::async_trait]
 impl Plugin for Tui {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -20,12 +21,12 @@ impl Plugin for Tui {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.frontend(Arc::new(Interactive::default()));
         let build_info = config.host().build_info().cloned();
         for command in commands::builtins_with(build_info) {
-            registry.slash_command(command);
+            registry.slash_command(command.command());
         }
         Ok(())
     }

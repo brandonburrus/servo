@@ -7,14 +7,18 @@ mod command;
 mod config;
 mod connection;
 mod error;
+pub use escape::escape_json;
+mod escape;
 mod http;
 mod oauth;
+mod pids;
 mod plugin;
 mod remote;
 mod render;
 mod slash;
 mod sse;
 mod stdio;
+mod surface;
 #[cfg(test)]
 mod testing;
 
@@ -27,6 +31,6 @@ pub use config::{
 };
 pub use error::{Kind, McpError};
 pub use plugin::plugin;
-pub use slash::{
+pub use surface::{
     AddRequest, forget_removed_login, login_report, parse_scope, status_text, tool_listing,
 };

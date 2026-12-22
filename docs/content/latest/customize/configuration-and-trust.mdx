@@ -60,16 +60,21 @@ A project `.servo.json` can set:
 
 - `model` and `budgets`.
 - `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`,
-  and `bash.inline_output_lines`.
+  `bash.inline_output_lines`, and `bash.max_output_bytes`, only to keep or lower
+  the effective value. A project cannot raise a limit set by your config, the
+  defaults, or an earlier project file. `-c` is not narrowed.
 - `tui.bash_verbosity` and `tui.transcript_verbosity`.
 - `sandbox`, only to narrow the policy. A project cannot weaken the mode, widen
-  `sandbox.network.mode`, add an allowed destination outside your list, or
-  remove your deny rules. Its rules are added to yours.
+  `sandbox.network.mode`, add an allowed destination outside your list, remove
+  your deny or `read_deny` entries, or add an environment variable your
+  `env_allow` does not cover. Its deny rules are added to yours.
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
   or erase a limit or turn predictive stopping off. Your own `-c` overrides are
   not narrowed.
-- Plugin and built-in settings, after you trust the project root.
+- Plugin and built-in settings, after you trust the project root. A plugin can
+  mark settings that a project may only tighten, and Servo enforces that before
+  any plugin starts. The budget limits above work this way.
 
 Security settings stay user-only even for a trusted project: `providers`
 (including `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`,
@@ -91,8 +96,14 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ## Trust a project
 
 A `.servo.json` that sets plugin or built-in entries needs your trust first.
-Trust applies to one project root and is stored outside the repository, in
-Servo's home directory. A missing trust store trusts nothing. Manage it with
+Trust covers one project root together with the contents of its `.servo.json`
+and `SKILL.md` files. Editing, checking out, or pulling a change to any of them
+ends the grant, and Servo asks again. That includes a change Servo writes for
+you into the project's config.
+
+The decision is stored outside the repository, in Servo's home directory. A
+missing trust store trusts nothing, and a store written by an earlier Servo
+grants nothing until you grant each project again. Manage it with
 [`servo trust`](/reference/commands/trust/):
 
 ```sh
@@ -110,20 +121,21 @@ and offers `Trust` and `Decline`. Move with `j` and `k` or the arrow keys, choos
 with Enter or Space, and decline with Esc or Ctrl-C. Servo asks for any
 untrusted project workspace, even one whose config sets no gated keys.
 
-Accepting records the root and loads the project's settings. Declining follows
-`trust.deny_behavior`: `quit` is the default and exits without a session;
+Accepting records the project's current files and loads its settings. Declining
+follows `trust.deny_behavior`: `quit` is the default and exits without a session;
 `no_config` starts with the project's settings skipped and a notice naming them.
 A child session inherits its parent's choice. Trusting a project never unlocks
-the user-only keys above, and a worktree Servo creates inherits its source's
-trust so it does not ask again.
+the user-only keys above. A worktree Servo creates inherits its source's trust
+when its `.servo.json` and `SKILL.md` files match, so it does not ask again.
 
 ### What trust unlocks
 
-- **MCP servers**: a project's `mcp.servers` load only after the grant. Trusting
-  a project with servers lets those programs run on your machine, with your
-  rights, outside the sandbox. Read `.servo.json` before trusting it.
-  `servo mcp add --scope project` also needs the project trusted. See
-  [MCP Servers](/docs/customize/mcp/).
+- **MCP servers**: a project's `mcp.servers` load only after the grant, and each
+  one also needs `servo mcp approve <name>` for its exact definition. Changing
+  the definition cancels the approval, and revoking trust removes approvals. An
+  approved server runs with your rights, outside the sandbox, so read the
+  definition first. `servo mcp add --scope project` needs the project trusted.
+  See [MCP Servers](/docs/customize/mcp/).
 - **Hooks**: a project's `hooks.handlers` load only after the grant. Their
   commands and HTTP requests then run on your machine, outside the sandbox.
   Project files cannot set `hooks.disabled` or `hooks.hook_timeout_s`. See
@@ -150,9 +162,9 @@ from command output before the model sees it, and from messages you send and
 answers the model returns. See [Secrets](/docs/customize/secrets/) for the store
 and the redaction rules.
 
-Variables named by `api_key_env` are removed from every shell command Servo
-starts, along with names in `bash.env_strip`. Commands can still read files your
-account can read. The model cannot run `servo secret` or `servo trust`. These
+Shell commands inherit only the environment variables `sandbox.env_allow`
+names. Variables named by `api_key_env` are then removed, along with names in
+`bash.env_strip`. Commands can still read files your account can read. The model cannot run `servo secret` or `servo trust`. These
 refusals are guardrails, not security boundaries. The real boundaries are the
 sandbox and your OS keychain's access controls.
 
@@ -183,7 +195,8 @@ session starts or resumes; `/reload` does not apply them.
 - User config applies everywhere; project config can set only safe keys, and
   some only to make limits tighter.
 - Project plugin settings, MCP servers, hooks, and skills wait for
-  `servo trust grant`.
+  `servo trust grant`, and a change to `.servo.json` or a `SKILL.md` asks again.
+- A project MCP server also needs `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.
 

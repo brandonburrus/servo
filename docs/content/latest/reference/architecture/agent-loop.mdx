@@ -37,9 +37,13 @@ blocks; they do not replace it or run a loop of their own.
    request.
 5. **The loop repeats or closes.** A reply with no tool calls is the answer,
    unless input was steered into the turn while the model was writing it: then
-   the turn continues and the model answers that input too. The turn closes with
-   `turn.finished` and one of four reasons: `completed`, `interrupted`, `error`,
-   or `stopped`.
+   the turn continues and the model answers that input too. A reply ending with
+   an unenumerated finish reason such as `content_filter` commits a
+   `finish_reason` warning naming it, answers any announced calls as interrupted
+   without running them, and closes the turn. A stream that sends `[DONE]`
+   without a finish reason is broken, not a stop: it fails without a retry. The
+   turn closes with `turn.finished` and one of four reasons: `completed`,
+   `interrupted`, `error`, or `stopped`.
 
 </Steps>
 
@@ -70,9 +74,11 @@ spreading features across a tool list the model must learn.
 A command contributed by a plugin has a name, a one-line summary for the prompt
 index, and full `--help` text. At session start, Servo installs one symlink per
 command in `<session>/bin/` pointing at the `servo` binary, then prepends that
-directory to the session's `PATH`. `argv[0]` 's basename selects the command,
-and the shim forwards the invocation to the running Servo process over a local
-Unix socket. The plugin implementation runs inside the host process.
+directory to the session's `PATH`. `argv[0]`'s basename selects the command only
+when `SERVO_SOCKET` is set and `argv[0]` resolves into that first `PATH`
+directory, so a renamed or symlinked install elsewhere still runs the normal CLI.
+The shim forwards the invocation to the running Servo process over a local Unix
+socket. The plugin implementation runs inside the host process.
 
 More details follow:
 
@@ -107,8 +113,10 @@ Limits apply per command:
 - A command runs with the session's timeout; `bash.default_timeout_s` is 120
   seconds and `bash.max_timeout_s` is 3600 seconds.
 - Output is shown inline up to `bash.inline_output_bytes` (16384) and
-  `bash.inline_output_lines` (400). Beyond that, the full output is written to
-  `outputs/bash-<n>.txt` and the tool result points at the path.
+  `bash.inline_output_lines` (400). Beyond that, the output is streamed to
+  `outputs/bash-<n>.txt` and the tool result points at the path. A spill saves at
+  most `bash.max_output_bytes` (64 MiB); past that the command keeps running and
+  its bytes are still counted, while the result names the cap warning.
 - Binary output is detected and reported rather than pasted into the transcript.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the
@@ -146,12 +154,20 @@ sentence, so its stated intent stays visible next to the command.
 | Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
 
-Hooks at one point run in ascending priority, then by plugin id. A hook that
-returns `Err`, panics, or exceeds its timeout disables every hook owned by that
-plugin for the rest of the session, and the loop continues as if the hook
-returned `Continue`. `Deny` is valid at `ToolBefore`; `Stop` is valid at points
-inside a turn. A model's reply is read-only to hooks, because rewriting it would
-put words in the model's mouth in the transcript.
+Hooks at one point run by phase (`Early`, `Normal`, `Late`, then `Last`), then
+by plugin id. Each hook gets a scratch copy of the event; its changes are committed only on a valid `Continue`,
+`Stop` where allowed, or `Deny` at `ToolBefore`, and dropped on an error, panic,
+timeout, invalid answer, or cancellation.
+
+Gating points (`TurnStart`, `UserMessage`, `ModelRequest`, `ToolBefore`) fail
+closed: the hook stays active and returns `Stop` or `Deny` with reason
+`the hook faulted: <message>`. Observer and bookkeeping points fail open: only
+that hook is turned off for the session and the loop continues. The first fault
+from a plugin records `plugin.error`.
+
+`Deny` is valid at `ToolBefore`; `Stop` is valid at points inside a turn. A
+model's reply is read-only to hooks, because rewriting it would put words in the
+model's mouth in the transcript.
 
 A `ModelRequest` hook can change `params` or set and clear the canonical
 `reasoning_effort`. The loop validates the post-hook effort before encoding. If
@@ -163,7 +179,8 @@ turn ends with an error and no request is sent.
 A session can spawn a child through the session API. A child starts with its own
 log, working directory, and depth in the session tree. `child.spawned` records
 the child ID and the task spec on the parent. A session cannot ask itself
-reentrantly; `ask` on its own session returns an error.
+reentrantly: the handle a command or hook holds has no `ask`, and a child's
+handle returns an error when the caller is running inside that child.
 
 Interrupting a turn also interrupts the child turn it is waiting on, at every
 level of the tree. The child's log closes that turn as `interrupted`. A child
@@ -178,11 +195,12 @@ parent's explicit reasoning-effort override.
 
 ## Surfaces call the same session API
 
-The TUI and `servo run` are frontends that use `SessionManager` and
-`SessionHandle` from the SDK. `create` or `resume` yields a handle; the frontend
-sends messages, subscribes to events, interrupts, and waits for the turn to
-finish. Keeping that API as the single entry point is what makes a new frontend
-a plugin rather than a second loop.
+The TUI is a frontend that uses `Sessions` and `SessionHandle` from the SDK.
+`create` or `resume` yields a handle; the frontend sends messages, subscribes to
+events, interrupts, and waits for the turn to finish. Keeping that API as the
+single entry point is what makes a new frontend a plugin rather than a second
+loop. `servo run` opens its session through the same host manager and drives the
+handle itself.
 
 ## Next
 

@@ -7,18 +7,15 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
 use serde_json::{Value, json};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
 
 /// The smallest PNG there is: one transparent pixel.
 const PNG: &[u8] = &[
@@ -338,7 +335,7 @@ fn a_file_already_in_the_history_becomes_a_note_for_a_model_that_takes_text_only
 
     let [session] = sessions(scratch.path()).try_into().expect("one session");
     let log = events(&session);
-    let warnings: Vec<&Value> = of_type(&log, "warning")
+    let warnings: Vec<&Value> = of_type(&log, "session.warning")
         .into_iter()
         .filter(|event| event["code"] == "attachments")
         .collect();
@@ -384,7 +381,7 @@ fn an_endpoint_refusing_a_file_points_at_the_declaration() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let [session] = sessions(scratch.path()).try_into().expect("one session");
     let log = events(&session);
-    let hints: Vec<&Value> = of_type(&log, "warning")
+    let hints: Vec<&Value> = of_type(&log, "session.warning")
         .into_iter()
         .filter(|event| event["code"] == "attachments")
         .collect();

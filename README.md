@@ -12,9 +12,9 @@ Get the latest release by installing from crates.io:
 cargo install servo-agent
 ```
 
-This installs the `servo` binary with the default-on terminal UI, you can verify installation by calling `servo --version` and get started with `servo help` .
+This installs the `servo` binary with the default-on terminal UI and OTLP trace export. You can verify installation by calling `servo --version` and get started with `servo help`.
 
-To install without the built-in TUI:
+To install without the built-in TUI and OTLP export:
 ```bash
 cargo install servo-agent --no-default-features
 ```

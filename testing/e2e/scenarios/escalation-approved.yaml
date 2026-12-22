@@ -13,6 +13,9 @@ reply:
 actions:
   - run: ["run", "--json", "--approve", "always", "write outside"]
     wait_ms: 30000
+    write:
+      .servo/config.json: |
+        { "permissions": { "approval": { "roots": ["/Users/Shared"] } } }
 expect:
   requests: 2
   processes:

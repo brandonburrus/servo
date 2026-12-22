@@ -5,7 +5,7 @@
 
 use servo_agent_sdk::ApprovalPolicy;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path as FsPath, PathBuf};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
@@ -14,6 +14,9 @@ use servo_agent_sdk::{
     ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
+use crate::provider::reserved_headers;
+
+use super::TRANSPORT_HEADERS;
 use super::ToolChoice;
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
@@ -24,12 +27,12 @@ use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities, RequestKnobs,
-    RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig,
-    TrustDenyBehavior, TuiConfig,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
+    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
+#[derive(Clone)]
 pub(super) struct Settings {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub sandbox: SandboxConfig,
@@ -116,17 +119,17 @@ fn extract_providers(
                     ));
                 };
                 let header = header.to_ascii_lowercase();
-                if RESERVED_HEADERS.contains(&header.as_str()) {
+                let (reserved, why) = reserved_headers(&api);
+                if TRANSPORT_HEADERS.contains(&header.as_str())
+                    || reserved.contains(&header.as_str())
+                {
                     return Err(located(
                         origins,
                         &field("headers"),
                         format!(
                             "provider `{name}` sets the {header} header, which servo sets itself"
                         ),
-                        format!(
-                            "remove providers.{name}.headers.{header}; servo sends authorization, \
-                             content-type, and accept, and a different auth scheme is not supported yet"
-                        ),
+                        format!("remove providers.{name}.headers.{header}; {why}"),
                     ));
                 }
                 headers.insert(header, header_value.to_owned());
@@ -186,7 +189,7 @@ fn extract_caching(
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
     };
-    let mode_path = append(path, "mode");
+    let mode_path = append(path, &["mode"]);
     let Some(text) = mode.as_str() else {
         return Err(wrong_type(
             origins,
@@ -226,7 +229,7 @@ fn extract_cache_rates(
         return Ok(CacheRates::default());
     };
     let rate = |field: &str| -> Result<Option<f64>, ConfigError> {
-        let field_path = append(path, field);
+        let field_path = append(path, &[field]);
         match block.get(field) {
             None => Ok(None),
             Some(value) => value.as_f64().map(Some).ok_or_else(|| {
@@ -249,7 +252,7 @@ fn extract_cache_rates(
         };
         located(
             origins,
-            &append(path, field),
+            &append(path, &[field]),
             format!("{owner}.caching.{field} is invalid: {error}"),
             CACHE_RATES_HINT,
         )
@@ -266,7 +269,7 @@ fn extract_capabilities(
     };
     Ok(ProviderCapabilities {
         reasoning: reasoning_from(block.get("reasoning"), origins, path)?,
-        parts: parts_from(block.get("parts"), origins, &append(path, "parts"))?,
+        parts: parts_from(block.get("parts"), origins, &append(path, &["parts"]))?,
         system_role: system_role_from(block.get("system_role"), origins, path)?,
         request_params: request_params_from(block.get("request_params"), origins, path)?,
     })
@@ -287,13 +290,13 @@ fn reasoning_from(
         Some(efforts) => Some(efforts_from(
             Some(efforts),
             origins,
-            &append(path, "reasoning.efforts"),
+            &append(path, &["reasoning", "efforts"]),
         )?),
     };
     let echo = echo_from(
         reasoning.get("echo"),
         origins,
-        &append(path, "reasoning.echo"),
+        &append(path, &["reasoning", "echo"]),
     )?;
     Ok(Some(ReasoningCapabilities { efforts, echo }))
 }
@@ -343,7 +346,7 @@ fn system_role_from(
     let Some(value) = value else {
         return Ok(None);
     };
-    let path = append(path, "system_role");
+    let path = append(path, &["system_role"]);
     match value.as_str() {
         Some("system") => Ok(Some(SystemRole::System)),
         Some("developer") => Ok(Some(SystemRole::Developer)),
@@ -370,7 +373,7 @@ fn request_params_from(
     let Some(value) = value else {
         return Ok(None);
     };
-    let path = append(path, "request_params");
+    let path = append(path, &["request_params"]);
     let mut declared = BTreeSet::new();
     for item in value.as_array().into_iter().flatten() {
         let param = item.as_str().and_then(RequestParam::parse).ok_or_else(|| {
@@ -412,164 +415,202 @@ fn extract_models(
     let Some(models) = value.and_then(Value::as_object) else {
         return Ok(BTreeMap::new());
     };
-    let mut result = BTreeMap::new();
-    for (id, profile) in models {
-        let model_path = append(path, id);
-        // A model's own capabilities replace its provider's one by one: each of
-        // efforts, echo, parts, system role, and request params is declared or it
-        // inherits.
-        let capabilities = match profile.get("capabilities") {
-            None => None,
-            Some(block) => {
-                let capabilities = append(&model_path, "capabilities");
-                Some(ModelCapabilities {
-                    reasoning: reasoning_from(block.get("reasoning"), origins, &capabilities)?,
-                    parts: parts_from(
-                        block.get("parts"),
-                        origins,
-                        &append(&capabilities, "parts"),
-                    )?,
-                    system_role: system_role_from(
-                        block.get("system_role"),
-                        origins,
-                        &capabilities,
-                    )?,
-                    request_params: request_params_from(
-                        block.get("request_params"),
-                        origins,
-                        &capabilities,
-                    )?,
-                })
-            }
-        };
-        let request = request_from(
-            profile.get("request"),
-            origins,
-            &append(&model_path, "request"),
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        refuse_undeclared_knobs(
-            &request,
-            capabilities
-                .as_ref()
-                .and_then(|capabilities| capabilities.request_params.as_ref())
-                .or(provider_capabilities.request_params.as_ref()),
-            origins,
-            &model_path,
-            (provider, id),
-        )?;
-        let default_reasoning_effort = match profile.get("default_reasoning_effort") {
-            None => None,
-            Some(Value::String(value)) => {
-                let default_path = append(&model_path, "default_reasoning_effort");
-                let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
-                    located(
-                        origins,
-                        &default_path,
-                        format!(
-                            "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {error}"
-                        ),
-                        REASONING_CAPABILITIES_HINT,
-                    )
-                })?;
-                fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
-                    capabilities.efforts.as_deref()
-                }
-                let supported = capabilities
-                    .as_ref()
-                    .and_then(|capabilities| capabilities.reasoning.as_ref())
-                    .and_then(declared)
-                    .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
-                    .unwrap_or(&[]);
-                if !supported.contains(&effort) {
-                    let hint = if supported.is_empty() {
-                        REASONING_CAPABILITIES_HINT.to_owned()
-                    } else {
-                        format!(
-                            "use one of: {}, or declare `{effort}` in \
-                             providers.{provider}.capabilities.reasoning.efforts",
-                            supported
-                                .iter()
-                                .map(ReasoningEffort::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                    };
-                    return Err(located(
-                        origins,
-                        &default_path,
-                        format!(
-                            "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
-                             which {provider}/{id} does not support"
-                        ),
-                        hint,
-                    ));
-                }
-                Some(effort)
-            }
-            Some(_) => {
-                return Err(wrong_type(
+    models
+        .iter()
+        .map(|(id, profile)| {
+            let model_path = append(path, &[id]);
+            let model = extract_model(
+                profile,
+                origins,
+                &model_path,
+                (provider, id),
+                provider_capabilities,
+            )?;
+            Ok((id.clone(), model))
+        })
+        .collect()
+}
+
+fn extract_model(
+    profile: &Value,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+    provider_capabilities: &ProviderCapabilities,
+) -> Result<ModelProfile, ConfigError> {
+    let owner = format!("providers.{provider}.models.{id}");
+    let capabilities = model_capabilities_from(profile.get("capabilities"), origins, model_path)?;
+    let request = request_from(
+        profile.get("request"),
+        origins,
+        &append(model_path, &["request"]),
+        &owner,
+    )?;
+    refuse_undeclared_knobs(
+        &request,
+        capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.request_params.as_ref())
+            .or(provider_capabilities.request_params.as_ref()),
+        origins,
+        model_path,
+        (provider, id),
+    )?;
+    let default_reasoning_effort = default_effort_from(
+        profile.get("default_reasoning_effort"),
+        origins,
+        model_path,
+        (provider, id),
+        capabilities.as_ref(),
+        provider_capabilities,
+    )?;
+    let context_window = context_window_from(
+        profile.get("context_window"),
+        origins,
+        model_path,
+        (provider, id),
+    )?;
+    let pricing = extract_pricing(
+        profile.get("pricing"),
+        origins,
+        &append(model_path, &["pricing"]),
+    )?;
+    let caching_path = append(model_path, &["caching"]);
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
+    Ok(ModelProfile {
+        default_reasoning_effort,
+        capabilities,
+        context_window,
+        pricing,
+        cache_rates,
+        caching,
+        request,
+    })
+}
+
+/// A model's own capabilities replace its provider's one by one: each of
+/// efforts, echo, parts, system role, and request params is declared or it
+/// inherits.
+fn model_capabilities_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+) -> Result<Option<ModelCapabilities>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(block) => {
+            let capabilities = append(model_path, &["capabilities"]);
+            Some(ModelCapabilities {
+                reasoning: reasoning_from(block.get("reasoning"), origins, &capabilities)?,
+                parts: parts_from(
+                    block.get("parts"),
                     origins,
-                    &append(&model_path, "default_reasoning_effort"),
-                    &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
-                    "a string",
-                ));
+                    &append(&capabilities, &["parts"]),
+                )?,
+                system_role: system_role_from(block.get("system_role"), origins, &capabilities)?,
+                request_params: request_params_from(
+                    block.get("request_params"),
+                    origins,
+                    &capabilities,
+                )?,
+            })
+        }
+    })
+}
+
+fn default_effort_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+    capabilities: Option<&ModelCapabilities>,
+    provider_capabilities: &ProviderCapabilities,
+) -> Result<Option<ReasoningEffort>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(Value::String(value)) => {
+            let default_path = append(model_path, &["default_reasoning_effort"]);
+            let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
+                located(
+                    origins,
+                    &default_path,
+                    format!(
+                        "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {}",
+                        error.message()
+                    ),
+                    REASONING_CAPABILITIES_HINT,
+                )
+            })?;
+            fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
+                capabilities.efforts.as_deref()
             }
-        };
-        let context_window = match profile.get("context_window") {
-            None => None,
-            Some(Value::Number(number)) if number.as_u64().is_some_and(|tokens| tokens > 0) => {
-                number.as_u64()
-            }
-            Some(_) => {
+            let supported = capabilities
+                .and_then(|capabilities| capabilities.reasoning.as_ref())
+                .and_then(declared)
+                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
+                .unwrap_or(&[]);
+            if !supported.contains(&effort) {
+                let hint = if supported.is_empty() {
+                    REASONING_CAPABILITIES_HINT.to_owned()
+                } else {
+                    format!(
+                        "use one of: {}, or declare `{effort}` in \
+                         providers.{provider}.capabilities.reasoning.efforts",
+                        supported
+                            .iter()
+                            .map(ReasoningEffort::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 return Err(located(
                     origins,
-                    &append(&model_path, "context_window"),
+                    &default_path,
                     format!(
-                        "providers.{provider}.models.{id}.context_window must be a positive \
-                         whole number of tokens"
+                        "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
+                         which {provider}/{id} does not support"
                     ),
-                    "write the model's context window as a whole number of tokens, \
-                     such as 200000",
+                    hint,
                 ));
             }
-        };
-        // Built from the id as one segment: `append` would split a dotted id such
-        // as `gpt-4.1` into two, and the file that set the price could not be found.
-        let mut pricing_path = path.clone();
-        pricing_path.push(id.clone());
-        pricing_path.push("pricing".to_owned());
-        let pricing = extract_pricing(profile.get("pricing"), origins, &pricing_path)?;
-        let caching = extract_caching(
-            profile.get("caching"),
-            origins,
-            &append(&model_path, "caching"),
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        // Built from the id as one segment, as the price's is: see above.
-        let mut caching_path = path.clone();
-        caching_path.push(id.clone());
-        caching_path.push("caching".to_owned());
-        let cache_rates = extract_cache_rates(
-            profile.get("caching"),
-            origins,
-            &caching_path,
-            &format!("providers.{provider}.models.{id}"),
-        )?;
-        result.insert(
-            id.clone(),
-            ModelProfile {
-                default_reasoning_effort,
-                capabilities,
-                context_window,
-                pricing,
-                cache_rates,
-                caching,
-                request,
-            },
-        );
-    }
-    Ok(result)
+            Some(effort)
+        }
+        Some(_) => {
+            return Err(wrong_type(
+                origins,
+                &append(model_path, &["default_reasoning_effort"]),
+                &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
+                "a string",
+            ));
+        }
+    })
+}
+
+fn context_window_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+) -> Result<Option<u64>, ConfigError> {
+    Ok(match value {
+        None => None,
+        Some(Value::Number(number)) if number.as_u64().is_some_and(|tokens| tokens > 0) => {
+            number.as_u64()
+        }
+        Some(_) => {
+            return Err(located(
+                origins,
+                &append(model_path, &["context_window"]),
+                format!(
+                    "providers.{provider}.models.{id}.context_window must be a positive \
+                     whole number of tokens"
+                ),
+                "write the model's context window as a whole number of tokens, \
+                 such as 200000",
+            ));
+        }
+    })
 }
 
 /// What a refused price block points at, so the fix is a paste away.
@@ -591,7 +632,7 @@ fn extract_pricing(
         return Err(wrong_type(origins, path, &display, "an object"));
     };
     let rate = |field: &str| -> Result<f64, ConfigError> {
-        let field_path = append(path, field);
+        let field_path = append(path, &[field]);
         match block.get(field) {
             None => Err(located(
                 origins,
@@ -621,7 +662,7 @@ fn extract_pricing(
         let field = format!("{}_per_mtok", error.rate());
         located(
             origins,
-            &append(path, &field),
+            &append(path, &[&field]),
             format!("{display}.{field} is invalid: {error}"),
             PRICING_HINT,
         )
@@ -658,7 +699,7 @@ fn efforts_from(
             located(
                 origins,
                 path,
-                format!("{} is invalid: {error}", join_path(path)),
+                format!("{} is invalid: {}", join_path(path), error.message()),
                 REASONING_CAPABILITIES_HINT,
             )
         })?;
@@ -732,7 +773,7 @@ fn request_from(
     let refuse = |knob: &str, problem: String, hint: String| {
         located(
             origins,
-            &append(path, knob),
+            &append(path, &[knob]),
             format!("{owner}.request.{knob} {problem}"),
             hint,
         )
@@ -869,7 +910,7 @@ fn refuse_undeclared_knobs(
             let model = format!("providers.{provider}.models.{id}");
             Err(located(
                 origins,
-                &append(model_path, &format!("request.{token}")),
+                &append(model_path, &["request", token]),
                 format!(
                     "{model}.request.{token} is set, but {provider}/{id} does not declare \
                      `{token}` in capabilities.request_params"
@@ -896,7 +937,7 @@ fn refuse_undeclared_knobs(
 pub(super) fn check_request_against_catalog(
     providers: &BTreeMap<String, ProviderConfig>,
     catalog: &ModelCatalog,
-    cache: Option<&Path>,
+    cache: Option<&FsPath>,
     origins: &Origins,
 ) -> Result<(), ConfigError> {
     for (provider_name, provider) in providers {
@@ -934,7 +975,10 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    &key(&format!("{model}.request.{token}")),
+                    // Segments, not a dotted string: an id may hold a dot.
+                    &["providers", provider_name, "models", id, "request", token]
+                        .map(str::to_owned)
+                        .to_vec(),
                     format!(
                         "{model}.request.{token} is set, but the models.dev catalog lists \
                          {provider_name}/{id} without {lacks}"
@@ -951,9 +995,9 @@ pub(super) fn check_request_against_catalog(
     Ok(())
 }
 
-fn append(path: &KeyPath, suffix: &str) -> KeyPath {
+fn append(path: &KeyPath, suffix: &[&str]) -> KeyPath {
     let mut result = path.clone();
-    result.extend(suffix.split('.').map(str::to_owned));
+    result.extend(suffix.iter().map(|segment| (*segment).to_owned()));
     result
 }
 
@@ -1031,7 +1075,80 @@ pub(super) fn extract_sandbox(
             "use `allowlist` mode to enforce deny rules, or remove sandbox.network.deny",
         ));
     }
-    Ok(SandboxConfig { mode, network })
+    let read_deny = match sandbox.and_then(|value| value.get("read_deny")) {
+        None => servo_agent_sdk::default_read_deny(),
+        Some(values) => extract_strings(values, origins, &key("sandbox.read_deny"))?,
+    };
+    for entry in &read_deny {
+        let path = std::path::Path::new(entry);
+        let valid = entry == "~" || entry.starts_with("~/") || path.is_absolute();
+        if entry.trim().is_empty()
+            || entry.chars().any(char::is_control)
+            || !valid
+            || path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(located(
+                origins,
+                &key("sandbox.read_deny"),
+                format!("`{entry}` is not a path under the user's home or an absolute path"),
+                "write `~/...` or an absolute path, one entry per path",
+            ));
+        }
+    }
+    let env_allow = match sandbox.and_then(|value| value.get("env_allow")) {
+        None => servo_agent_sdk::default_env_allow(),
+        Some(values) => extract_strings(values, origins, &key("sandbox.env_allow"))?,
+    };
+    for pattern in &env_allow {
+        let bare = pattern.strip_suffix('*').unwrap_or(pattern);
+        if bare.is_empty()
+            || pattern.contains('*') && !pattern.ends_with('*')
+            || !bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(located(
+                origins,
+                &key("sandbox.env_allow"),
+                format!("`{pattern}` is not an environment variable name or name prefix"),
+                "write names such as `PATH`, or a prefix such as `LC_*`",
+            ));
+        }
+    }
+    Ok(SandboxConfig {
+        mode,
+        network,
+        read_deny,
+        env_allow,
+    })
+}
+
+fn extract_strings(
+    values: &Value,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Vec<String>, ConfigError> {
+    let Some(values) = values.as_array() else {
+        return Err(located(
+            origins,
+            path,
+            format!("{} is not an array", path.join(".")),
+            "write each entry as a string",
+        ));
+    };
+    let mut strings = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(text) = value.as_str() else {
+            return Err(located(
+                origins,
+                path,
+                format!("{} contains a non-string entry", path.join(".")),
+                "write each entry as a string",
+            ));
+        };
+        strings.push(text.to_owned());
+    }
+    Ok(strings)
 }
 
 fn extract_tui(
@@ -1202,6 +1319,21 @@ fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigE
                 )
             })?;
         }
+        if let Some(value) = integer_field(
+            block,
+            "max_output_bytes",
+            origins,
+            &key("bash.max_output_bytes"),
+        )? {
+            bash.max_output_bytes = usize::try_from(value).map_err(|_| {
+                located(
+                    origins,
+                    &key("bash.max_output_bytes"),
+                    "bash.max_output_bytes does not fit on this platform",
+                    "lower bash.max_output_bytes",
+                )
+            })?;
+        }
         if let Some(values) = block.get("env_strip") {
             let Some(values) = values.as_array() else {
                 return Err(wrong_type(
@@ -1264,6 +1396,14 @@ fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigE
             &failed,
             "bash.inline_output_bytes and bash.inline_output_lines must be at least 1",
             "a zero budget would return no output at all",
+        ));
+    }
+    if bash.max_output_bytes == 0 {
+        return Err(located(
+            origins,
+            &key("bash.max_output_bytes"),
+            "bash.max_output_bytes is 0, which would save no spilled output",
+            "set it to the most bytes a spilled output may save",
         ));
     }
     Ok(bash)
@@ -1557,7 +1697,54 @@ fn extract_permissions(
             )
         })?,
     };
-    Ok(PermissionsConfig { headless })
+    let roots_path = key("permissions.approval.roots");
+    let roots = match block.get("roots") {
+        None => Vec::new(),
+        Some(values) => extract_strings(values, origins, &roots_path)?,
+    };
+    let mut allowed_roots = Vec::with_capacity(roots.len());
+    for root in roots {
+        let parsed = FsPath::new(&root);
+        if root.is_empty()
+            || root.chars().any(char::is_control)
+            || !parsed.is_absolute()
+            || parsed
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err(located(
+                origins,
+                &roots_path,
+                format!(
+                    "permissions.approval.roots contains `{root}`, which is not an absolute folder"
+                ),
+                "write roots as absolute paths without `..`",
+            ));
+        }
+        allowed_roots.push(PathBuf::from(root));
+    }
+    let hosts_path = key("permissions.approval.hosts");
+    let hosts = match block.get("hosts") {
+        None => Vec::new(),
+        Some(values) => extract_strings(values, origins, &hosts_path)?,
+    };
+    let mut allowed_hosts = Vec::with_capacity(hosts.len());
+    for host in hosts {
+        let parsed = HostPort::parse(&host).ok_or_else(|| {
+            located(
+                origins,
+                &hosts_path,
+                format!("permissions.approval.hosts contains `{host}`, which is not a host"),
+                "write hosts as `host`, `host:port`, or `[ipv6]:port`",
+            )
+        })?;
+        allowed_hosts.push(parsed.to_string());
+    }
+    Ok(PermissionsConfig {
+        headless,
+        roots: allowed_roots,
+        hosts: allowed_hosts,
+    })
 }
 
 fn key(path: &str) -> KeyPath {
@@ -1735,122 +1922,4 @@ pub(super) fn endpoint_for(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use serde_json::json;
-    use servo_agent_sdk::ConfigScope;
-
-    use super::*;
-
-    fn source(scope: ConfigScope, path: &str, value: Value) -> LayerSource {
-        LayerSource {
-            scope,
-            path: PathBuf::from(path),
-            value,
-        }
-    }
-
-    #[test]
-    fn a_plugin_has_one_layer_per_file_that_holds_an_object_for_it_in_merge_order() {
-        let layers = [
-            source(
-                ConfigScope::User,
-                "/u/config.json",
-                json!({"hello": {"a": 1}}),
-            ),
-            source(ConfigScope::Project, "/r/.servo.json", json!({"other": {}})),
-            source(
-                ConfigScope::Project,
-                "/r/app/.servo.json",
-                json!({"hello": {"b": 2}}),
-            ),
-        ];
-
-        assert_eq!(
-            plugin_layers("hello", &layers),
-            json!([
-                {"scope": "user", "file": "/u/config.json", "settings": {"a": 1}},
-                {"scope": "project", "file": "/r/app/.servo.json", "settings": {"b": 2}},
-            ])
-        );
-    }
-
-    /// The schema refuses a plugin entry that is not an object before this runs, so
-    /// a file holding one cannot reach here through a load; the layer is still
-    /// skipped rather than reported with settings that are not a block.
-    #[test]
-    fn a_file_whose_entry_is_not_an_object_is_skipped() {
-        let layers = [
-            source(ConfigScope::User, "/u/config.json", json!({"hello": 5})),
-            source(
-                ConfigScope::Project,
-                "/r/.servo.json",
-                json!({"hello": "text"}),
-            ),
-            source(
-                ConfigScope::Project,
-                "/r/app/.servo.json",
-                json!({"hello": {"b": 2}}),
-            ),
-        ];
-
-        assert_eq!(
-            plugin_layers("hello", &layers),
-            json!([{"scope": "project", "file": "/r/app/.servo.json", "settings": {"b": 2}}])
-        );
-    }
-
-    #[test]
-    fn a_plugin_no_file_mentions_has_an_empty_array_of_layers() {
-        assert_eq!(plugin_layers("hello", &[]), json!([]));
-        let layers = [source(
-            ConfigScope::User,
-            "/u/config.json",
-            json!({"other": {}}),
-        )];
-        assert_eq!(plugin_layers("hello", &layers), json!([]));
-    }
-
-    /// A file that is not an object at all has no plugin to look up.
-    #[test]
-    fn a_file_that_is_not_an_object_contributes_nothing() {
-        let layers = [source(ConfigScope::User, "/u/config.json", json!([1, 2]))];
-        assert_eq!(plugin_layers("hello", &layers), json!([]));
-    }
-
-    #[test]
-    fn the_hosts_layers_replace_a_key_of_the_same_name_in_the_merged_block() {
-        let merged = json!({"hello": {"$layers": "forged", "mine": 1}});
-        let layers = [source(
-            ConfigScope::User,
-            "/u/config.json",
-            json!({"hello": {"$layers": "forged", "mine": 1}}),
-        )];
-
-        let plugins = extract_plugins(&merged, &layers);
-
-        let carried = &plugins["hello"][PLUGIN_LAYERS_KEY];
-        assert_eq!(carried[0]["scope"], "user");
-        assert_eq!(plugins["hello"]["mine"], 1);
-    }
-
-    #[test]
-    fn the_shared_blocks_keep_only_the_hosts_keys_and_no_layers() {
-        let merged = json!({
-            "tui": {"disabled": true, "theme": "dark"},
-            "sandbox": {"mode": "off"},
-            "hello": {"mine": 1}
-        });
-        let layers = [source(ConfigScope::User, "/u/config.json", merged.clone())];
-
-        let plugins = extract_plugins(&merged, &layers);
-
-        assert_eq!(
-            plugins["tui"],
-            json!({"disabled": true}).as_object().cloned().unwrap()
-        );
-        assert!(!plugins.contains_key("sandbox"), "no host key, no entry");
-        assert!(plugins["hello"].contains_key(PLUGIN_LAYERS_KEY));
-    }
-}
+mod tests;

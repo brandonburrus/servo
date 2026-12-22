@@ -3,8 +3,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use servo_agent_sdk::protocol::PromptEnv;
-use servo_agent_sdk::{InstructionSource, PromptContribution};
+use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution};
 
 use crate::Config;
 use crate::files::{self, Excerpt};
@@ -19,6 +20,7 @@ const RULES_ORDER: i32 = 210;
 #[derive(Debug)]
 pub(crate) struct RootFiles(pub(crate) Arc<Config>);
 
+#[async_trait]
 impl PromptContribution for RootFiles {
     fn id(&self) -> &'static str {
         "files"
@@ -28,25 +30,7 @@ impl PromptContribution for RootFiles {
         FILES_ORDER
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        self.render_with(env, &mut |_| {})
-    }
-
-    fn render_reporting(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
-        self.render_with(env, report)
-    }
-}
-
-impl RootFiles {
-    fn render_with(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let root = Path::new(&env.workspace_root);
         let found = files::root_files(root, &self.0.files, self.0.limits);
         let nested = files::has_nested(root, &self.0.nested_names);
@@ -54,14 +38,12 @@ impl RootFiles {
             return None;
         }
         let mut out = String::from("# Repository context files\n");
+        let mut loaded = Vec::new();
         for (label, excerpt) in &found {
-            report(InstructionSource {
-                path: label.clone(),
-                contribution: "files".to_owned(),
-                kind: "context_file".to_owned(),
-                bytes: excerpt.total,
-                truncated: (excerpt.text.len() as u64) < excerpt.total,
-            });
+            loaded.push(
+                InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
+                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+            );
             out.push_str(&section(label, excerpt));
         }
         if nested {
@@ -75,7 +57,7 @@ impl RootFiles {
                 }
             ));
         }
-        Some(out)
+        Some(PromptBlock::new(out).with_instructions(loaded))
     }
 }
 
@@ -83,6 +65,7 @@ impl RootFiles {
 #[derive(Debug)]
 pub(crate) struct Rules(pub(crate) Arc<Config>);
 
+#[async_trait]
 impl PromptContribution for Rules {
     fn id(&self) -> &'static str {
         "rules"
@@ -92,42 +75,23 @@ impl PromptContribution for Rules {
         RULES_ORDER
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        self.render_with(env, &mut |_| {})
-    }
-
-    fn render_reporting(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
-        self.render_with(env, report)
-    }
-}
-
-impl Rules {
-    fn render_with(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
-        let (rules, problems) = load_all(Path::new(&env.workspace_root), &self.0);
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
+        let loaded = load_all(Path::new(&env.workspace_root), &self.0);
+        let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
             return None;
         }
         let mut out = String::from("# Repository rules\n");
+        let mut inlined = Vec::new();
         for rule in rules
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
             let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
-            report(InstructionSource {
-                path: rule.path.clone(),
-                contribution: "rules".to_owned(),
-                kind: "rule".to_owned(),
-                bytes: rule.body_total,
-                truncated: (excerpt.text.len() as u64) < excerpt.total,
-            });
+            inlined.push(
+                InstructionSource::new(rule.path.clone(), "rules", "rule", rule.body_total)
+                    .with_truncated((excerpt.text.len() as u64) < excerpt.total),
+            );
             out.push_str(&section(&rule.path, &excerpt));
         }
         let listed: Vec<String> = rules
@@ -155,19 +119,41 @@ impl Rules {
                 "\nRules scoped to file patterns are attached to a command's output the first time it touches a matching path.\n",
             );
         }
-        Some(out)
+        Some(PromptBlock::new(out).with_instructions(inlined))
     }
 }
 
 /// Every rule from both formats, sorted by path.
-pub(crate) fn load_all(root: &Path, config: &Config) -> (Vec<Rule>, Vec<Problem>) {
+#[derive(Debug)]
+pub(crate) struct LoadedRules {
+    pub(crate) rules: Vec<Rule>,
+    pub(crate) problems: Vec<Problem>,
+}
+
+/// Reads the rules once per workspace root for a registered configuration, so
+/// the prompt and the attachment hook share one walk and one set of reads.
+pub(crate) fn load_all(root: &Path, config: &Config) -> Arc<LoadedRules> {
+    if let Some(loaded) = config
+        .rules_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(root)
+    {
+        return Arc::clone(loaded);
+    }
     let (mut rules, mut problems) = rules::load(root, &config.rule_directories, Kind::Cursor);
     let (more, more_problems) = rules::load(root, &config.instruction_directories, Kind::Copilot);
     rules.extend(more);
     problems.extend(more_problems);
     rules.sort_by(|a, b| a.path.cmp(&b.path));
     problems.sort_by(|a, b| a.path.cmp(&b.path));
-    (rules, problems)
+    let loaded = Arc::new(LoadedRules { rules, problems });
+    config
+        .rules_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(root.to_path_buf(), Arc::clone(&loaded));
+    loaded
 }
 
 /// The longest a rule's description or a parse error may be in the index. They are
@@ -192,132 +178,4 @@ fn section(label: &str, excerpt: &Excerpt) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Settings;
-    use std::fs;
-
-    fn env(root: &Path) -> PromptEnv {
-        PromptEnv::new("linux", "x86_64", root.to_string_lossy(), "2026-12-17")
-    }
-
-    fn config(settings: serde_json::Value) -> Arc<Config> {
-        Arc::new(Config::resolve(serde_json::from_value::<Settings>(settings).unwrap()).unwrap())
-    }
-
-    #[test]
-    fn root_files_appear_once_under_their_names() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("AGENTS.md"), "Use tabs.").unwrap();
-        std::os::unix::fs::symlink("AGENTS.md", dir.path().join("CLAUDE.md")).unwrap();
-        fs::write(dir.path().join("CONTEXT.md"), "Domain notes.").unwrap();
-        let text = RootFiles(config(serde_json::json!({})))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert_eq!(text.matches("Use tabs.").count(), 1);
-        assert!(text.contains("## AGENTS.md\nUse tabs."));
-        assert!(text.contains("## CONTEXT.md\nDomain notes."));
-        assert!(!text.contains("subdirectories"));
-    }
-
-    #[test]
-    fn nothing_found_contributes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            RootFiles(config(serde_json::json!({}))).render(&env(dir.path())),
-            None
-        );
-    }
-
-    #[test]
-    fn the_nested_line_follows_read_nested() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("sub")).unwrap();
-        fs::write(dir.path().join("sub/AGENTS.md"), "sub").unwrap();
-        let on = RootFiles(config(serde_json::json!({})))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert!(on.contains("exist in subdirectories"));
-        assert!(on.contains("attached to a command's output"));
-        let off = RootFiles(config(serde_json::json!({ "read_nested": false })))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert!(off.contains("Read the one in a directory"));
-    }
-
-    #[test]
-    fn an_oversize_file_says_where_the_rest_is() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("AGENTS.md"), "y".repeat(9000)).unwrap();
-        let text = RootFiles(config(serde_json::json!({})))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert!(
-            text.contains("[truncated: shown 6000 of 9000 bytes; read AGENTS.md for the rest]")
-        );
-    }
-
-    #[test]
-    fn rules_split_into_inline_listed_and_attached() {
-        let dir = tempfile::tempdir().unwrap();
-        let cursor = dir.path().join(".cursor/rules");
-        fs::create_dir_all(&cursor).unwrap();
-        fs::write(
-            cursor.join("always.mdc"),
-            "---\nalwaysApply: true\n---\nAlways text",
-        )
-        .unwrap();
-        fs::write(
-            cursor.join("desc.mdc"),
-            "---\ndescription: RPC style\n---\nx",
-        )
-        .unwrap();
-        fs::write(cursor.join("manual.mdc"), "---\n---\nx").unwrap();
-        fs::write(
-            cursor.join("scoped.mdc"),
-            "---\nglobs: *.rs\n---\nScoped text",
-        )
-        .unwrap();
-        fs::write(cursor.join("bad.mdc"), "---\nunclosed").unwrap();
-        let text = Rules(config(serde_json::json!({})))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert!(text.contains("## .cursor/rules/always.mdc\nAlways text"));
-        assert!(text.contains("- .cursor/rules/desc.mdc: RPC style"));
-        assert!(text.contains("- .cursor/rules/manual.mdc (manual)"));
-        assert!(text.contains("- .cursor/rules/bad.mdc (unreadable: "));
-        assert!(
-            !text.contains("Scoped text"),
-            "scoped rules are not in the prompt"
-        );
-        assert!(text.contains("scoped to file patterns"));
-    }
-
-    #[test]
-    fn a_long_description_or_error_is_cut_in_the_index() {
-        let dir = tempfile::tempdir().unwrap();
-        let cursor = dir.path().join(".cursor/rules");
-        fs::create_dir_all(&cursor).unwrap();
-        let long = "d".repeat(5000);
-        fs::write(
-            cursor.join("desc.mdc"),
-            format!("---\ndescription: {long}\n---\nx"),
-        )
-        .unwrap();
-        fs::write(cursor.join("bad.mdc"), format!("---\n{long}\n---\nx")).unwrap();
-        let text = Rules(config(serde_json::json!({})))
-            .render(&env(dir.path()))
-            .unwrap();
-        assert!(text.len() < 1200, "{}", text.len());
-        assert!(text.contains("..."));
-    }
-
-    #[test]
-    fn no_rules_contributes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            Rules(config(serde_json::json!({}))).render(&env(dir.path())),
-            None
-        );
-    }
-}
+mod tests;

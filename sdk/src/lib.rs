@@ -18,95 +18,209 @@
 //! cannot be observed or interrupted mid-turn except through a [`Hook`].
 //!
 //! A person reaches all of that through a [`Frontend`], which opens a session
-//! through a [`SessionManager`], drives it through its [`SessionHandle`], and routes
+//! through a [`Sessions`], drives it through its [`SessionHandle`], and routes
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
-mod admin;
-mod background;
-mod command;
-mod context;
-mod error;
-mod executor;
-mod frontend;
-mod hooks;
-mod manager;
-mod manifest;
-mod plugin;
-mod pricing;
-#[cfg(unix)]
-mod process;
-mod prompt;
-mod provider;
-mod sandbox;
-mod secrets;
-mod session;
-mod status;
+/// `with_<field>` builders for the fields a `#[non_exhaustive]` type's `new` or
+/// `Default` leaves unset. Declared first so every module below can use it.
+macro_rules! with_fields {
+    ($($(#[$meta:meta])* $name:ident => $field:ident: $ty:ty),+ $(,)?) => {$(
+        #[doc = concat!("The same value with `", stringify!($field), "` set.")]
+        $(#[$meta])*
+        #[must_use]
+        pub fn $name(mut self, $field: $ty) -> Self {
+            self.$field = $field;
+            self
+        }
+    )+};
+}
 
+#[cfg(feature = "plugin")]
+mod admin;
+#[cfg(feature = "plugin")]
+mod attachment;
+#[cfg(feature = "plugin")]
+mod background;
+#[cfg(feature = "plugin")]
+mod command;
+#[cfg(feature = "plugin")]
+mod context;
+#[cfg(feature = "protocol")]
+mod error;
+#[cfg(feature = "plugin")]
+mod events;
+#[cfg(feature = "plugin")]
+mod executor;
+#[cfg(feature = "plugin")]
+mod extensions;
+#[cfg(feature = "plugin")]
+mod frontend;
+#[cfg(feature = "plugin")]
+mod hooks;
+#[cfg(feature = "host")]
+pub mod host;
+#[cfg(feature = "plugin")]
+mod manager;
+#[cfg(feature = "plugin")]
+mod manifest;
+#[cfg(feature = "plugin")]
+pub mod paths;
+#[cfg(feature = "plugin")]
+mod plugin;
+#[cfg(feature = "pricing")]
+mod pricing;
+#[cfg(all(feature = "process", unix))]
+mod process;
+#[cfg(feature = "plugin")]
+mod prompt;
+#[cfg(feature = "plugin")]
+mod provider;
+#[cfg(feature = "plugin")]
+pub mod redaction;
+#[cfg(feature = "plugin")]
+mod sandbox;
+#[cfg(feature = "plugin")]
+mod secrets;
+#[cfg(feature = "plugin")]
+mod session;
+#[cfg(feature = "plugin")]
+pub mod signals;
+#[cfg(feature = "plugin")]
+mod status;
+#[cfg(feature = "testing")]
+pub mod testing;
+#[cfg(feature = "plugin")]
+mod theme;
+#[cfg(feature = "plugin")]
+mod tokens;
+
+#[cfg(feature = "palette")]
 pub mod palette;
+#[cfg(feature = "protocol")]
 pub mod protocol;
 
+#[cfg(feature = "plugin")]
 pub use futures::stream::BoxStream;
+#[cfg(feature = "plugin")]
 pub use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "plugin")]
 pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
     PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
     PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
     ThemeList,
 };
+#[cfg(feature = "plugin")]
+pub use attachment::{
+    Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
+};
+#[cfg(feature = "plugin")]
 pub use background::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
+#[cfg(feature = "plugin")]
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
+#[cfg(feature = "plugin")]
 pub use context::{
-    ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
-    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+    ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
+    IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
-pub use error::{ApiError, Error, Result};
+#[cfg(feature = "protocol")]
+pub use error::{
+    ApiError, Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError,
+    SessionError,
+};
+#[cfg(feature = "plugin")]
+pub use events::{DiscardEvents, EventSink};
+#[cfg(feature = "plugin")]
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
+#[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, Page, PageContent,
-    PageDetail, PageRow, PickItem, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, Page,
+    PageContent, PageDetail, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
+#[cfg(all(test, not(feature = "host")))]
+pub use hooks::SessionState;
+#[cfg(feature = "plugin")]
 pub use hooks::{
-    BashCall, BashOutput, ElicitationOutcome, ElicitationRequest, EndReason, Hook, HookEvent,
-    HookOutcome, HookPayload, HookRunner, ModelRef, RedactFn, RegisteredHook, SessionCtx,
-    SessionState, WarnFn,
+    BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
+    FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
+    ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
+    ModelResponseInput, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
+    ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
+#[cfg(feature = "plugin")]
 pub use manager::{
-    CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
-    ResumeTarget, SessionManager, StartupAnswer, StartupQuestion, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
+    PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
+    StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
-pub use manifest::{API_VERSION, Manifest};
-pub use palette::{Paint, Palette, Role, Tone};
+#[cfg(feature = "plugin")]
+pub use manifest::{
+    API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
+    PluginPriority, negotiate_api_version,
+};
+#[cfg(feature = "palette")]
+pub use palette::Palette;
+#[cfg(feature = "plugin")]
+pub use paths::{
+    BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DROPPED_FILE,
+    EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR, META_FILE,
+    NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
+    SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny,
+    network_denials_path, resolve_read_deny,
+};
+#[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
-    PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
-    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
-    RegisteredStatus, Registry, SettingsLayer,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
+    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
+    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
+    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry, SettingsLayer,
 };
+#[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
-#[cfg(unix)]
+#[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
-pub use prompt::{InstructionSource, PromptContribution};
+#[cfg(feature = "plugin")]
+pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
+#[cfg(feature = "protocol")]
 pub use protocol::*;
-pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+#[cfg(feature = "plugin")]
+pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+#[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
-    NetworkPolicy, SandboxPosture, TextRedactor,
+    AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
+    NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
+#[cfg(feature = "host")]
+pub use secrets::SecretsSlot;
+#[cfg(all(test, not(feature = "host")))]
+pub use secrets::SecretsSlot;
+#[cfg(feature = "plugin")]
 pub use secrets::{
-    Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
+    Redaction, RedactionStream, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle,
+    StreamRedaction,
 };
+#[cfg(feature = "plugin")]
 pub use session::{
-    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream,
-    InspectedMessage, Inspection, ModelInfo, ModelRole, PLUGIN_STATE_DIR, PromptReport, PromptSize,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StoredRecord, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ChildSpec, Delivery, EventStream, InspectedMessage, Inspection, ModelInfo,
+    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, TurnOutcome,
 };
+#[cfg(feature = "plugin")]
 pub use status::StatusContribution;
+#[cfg(feature = "plugin")]
+pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
+#[cfg(feature = "plugin")]
+pub use tokens::estimate_tokens;

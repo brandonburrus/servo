@@ -9,17 +9,14 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply, ToolCall};
 use serde_json::{Value, json};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// How long a stopped process may take to disappear once the `servo` that stopped
 /// it has exited. The stop is awaited before `servo` exits, so this only covers
@@ -253,7 +250,7 @@ fn an_add_that_cannot_make_a_valid_entry_is_refused_and_writes_nothing() {
     let too_long = "a".repeat(29);
     let longest = "a".repeat(28);
 
-    let refused: [(&[&str], &str); 6] = [
+    let refused: [(&[&str], &str); 7] = [
         (
             &["add", "Bad_Name", "--", "x"],
             "the mcp server name Bad_Name is not usable",
@@ -277,6 +274,17 @@ fn an_add_that_cannot_make_a_valid_entry_is_refused_and_writes_nothing() {
                 "ftp://example.com/mcp",
             ],
             "mcp.servers.remote.url must be an http or https URL with a host",
+        ),
+        (
+            &[
+                "add",
+                "remote",
+                "--type",
+                "http",
+                "--url",
+                "http://127.0.0.1:9000/mcp",
+            ],
+            "mcp.servers.remote.url is a plain http URL",
         ),
         (
             &["add", "named", "--scope", "bogus", "--", "x"],
@@ -388,17 +396,30 @@ fn a_project_server_needs_trust_and_shadows_a_user_server_of_the_same_name() {
         !install.user_config().exists(),
         "a project add does not write the user config"
     );
+    let regranted = install.servo(cwd, &["trust", "grant"]);
+    assert_eq!(regranted.code, Some(0), "{regranted:?}");
 
     let rows = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["scope"], "project");
-    assert_eq!(rows[0]["status"], "ready");
+    assert_eq!(
+        rows[0]["status"], "needs_approval",
+        "trust alone does not approve a server: {rows:?}"
+    );
     assert!(
         rows[0]["source"]
             .as_str()
             .is_some_and(|source| source.ends_with("/project/.servo.json")),
         "{rows:?}"
     );
+    let approved = install.servo(cwd, &["mcp", "approve", "fixture"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    assert!(
+        approved.stdout.contains("Approved MCP server fixture"),
+        "{approved:?}"
+    );
+    let rows = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
+    assert_eq!(rows[0]["status"], "ready", "{rows:?}");
 
     let user = install.servo(cwd, &["mcp", "add", "fixture", "--", &server]);
     assert_eq!(
@@ -512,14 +533,119 @@ fn an_untrusted_checkouts_server_program_is_never_started() {
     let listed = install.servo(&checkout, &["mcp", "ls"]);
     assert_eq!(listed.code, Some(0), "{listed:?}");
     assert_eq!(
+        row(&listed.stdout, "planted")[..4],
+        ["planted", "stdio", "project", "needs"],
+        "{listed:?}"
+    );
+    assert!(
+        !started.exists(),
+        "trust alone must not start an unapproved project server"
+    );
+
+    let approved = install.servo(&checkout, &["mcp", "approve", "planted"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    let listed = install.servo(&checkout, &["mcp", "ls"]);
+    assert_eq!(listed.code, Some(0), "{listed:?}");
+    assert_eq!(
         row(&listed.stdout, "planted")[..3],
         ["planted", "stdio", "project"],
         "{listed:?}"
     );
     assert!(
         started.exists(),
-        "once trusted, the same listing starts the program"
+        "once trusted and approved, the listing starts the program"
     );
+}
+
+/// Approval names one exact definition. A changed field, a different trust
+/// state, an unknown name, or a user-scope name is refused or invalidates it.
+#[test]
+fn approval_is_exact_and_refuses_untrusted_unknown_and_user_servers() {
+    let install = Install::new();
+    let cwd = &install.project;
+    let server = fixture_server();
+    let project_file = cwd.join(".servo.json");
+    std::fs::write(
+        &project_file,
+        json!({
+            "mcp": { "servers": { "fixture": { "command": server, "args": ["--flag", "one"] } } }
+        })
+        .to_string(),
+    )
+    .expect("a project config");
+
+    let untrusted = install.servo(cwd, &["mcp", "approve", "fixture"]);
+    assert_eq!(untrusted.code, Some(2), "{untrusted:?}");
+    assert!(
+        untrusted.stderr.contains("servo trust grant"),
+        "{untrusted:?}"
+    );
+
+    let grant = install.servo(cwd, &["trust", "grant"]);
+    assert_eq!(grant.code, Some(0), "{grant:?}");
+    let unknown = install.servo(cwd, &["mcp", "approve", "missing"]);
+    assert_eq!(unknown.code, Some(2), "{unknown:?}");
+    assert!(
+        unknown.stderr.contains("no MCP server named missing"),
+        "{unknown:?}"
+    );
+
+    let user = install.servo(cwd, &["mcp", "add", "mine", "--", &server]);
+    assert_eq!(user.code, Some(0), "{user:?}");
+    let refused = install.servo(cwd, &["mcp", "approve", "mine"]);
+    assert_eq!(refused.code, Some(2), "{refused:?}");
+    assert!(refused.stderr.contains("always approved"), "{refused:?}");
+
+    let approved = install.servo(cwd, &["mcp", "approve", "fixture"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    let rows = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
+    let project_row = rows
+        .iter()
+        .find(|row| row["name"] == "fixture")
+        .expect("fixture row");
+    assert_eq!(project_row["scope"], "project", "{rows:?}");
+    assert_eq!(project_row["status"], "ready", "{rows:?}");
+
+    let mut changed = serde_json::from_str::<Value>(&read(&project_file)).expect("project json");
+    changed["mcp"]["servers"]["fixture"]["args"] = json!(["--flag", "two"]);
+    std::fs::write(&project_file, changed.to_string()).expect("changed project config");
+
+    let grant = install.servo(cwd, &["trust", "grant"]);
+    assert_eq!(grant.code, Some(0), "{grant:?}");
+    let rows = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
+    let project_row = rows
+        .iter()
+        .find(|row| row["name"] == "fixture")
+        .expect("fixture row");
+    assert_eq!(
+        project_row["status"], "needs_approval",
+        "a changed argument invalidates approval: {rows:?}"
+    );
+}
+
+/// A config secret reference cannot use the internal OAuth login namespace.
+#[test]
+fn a_reserved_mcp_secret_reference_is_refused() {
+    let install = Install::new();
+    let server = fixture_server();
+    let user = install.servo(
+        &cwd_config(&install),
+        &[
+            "mcp",
+            "add",
+            "fixture",
+            "--env-secret",
+            "TOKEN=mcp/fixture",
+            "--",
+            &server,
+        ],
+    );
+    assert_eq!(user.code, Some(2), "{user:?}");
+    assert!(user.stderr.contains("reserved secret"), "{user:?}");
+}
+
+fn cwd_config(install: &Install) -> PathBuf {
+    install.project.clone()
 }
 
 /// Whether a process with this pid exists, which is what `kill -0` asks.

@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0005: One process per session, no daemon"
 description: One process per session, with no daemon.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0005: One process per session, no daemon
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
 

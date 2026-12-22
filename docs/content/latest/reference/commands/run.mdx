@@ -32,7 +32,7 @@ servo run --attach standup.mp3 "list the action items"
 
 | Flag | Meaning |
 |---|---|
-| `--json` | Write every event to stdout as one JSON line per event. |
+| `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
@@ -42,7 +42,7 @@ servo run --attach standup.mp3 "list the action items"
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
 | `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
-| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
 
 ## Attach files
 
@@ -77,11 +77,14 @@ refused something, stderr shows `warning: sandbox denied: …` and then whether
 the command is rerun; `-q` keeps the warning and drops the second line, and
 `--json` reports both as events instead. With `never`, the command is not rerun.
 
-With `always`, it is rerun once with the narrow grant when one exists, and never
-unsandboxed. The log records `approval.requested` and `approval.resolved` either
-way. `--approve always` is refused inside a `bash` tool call. See
-[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
-.
+With `always`, it is rerun once only when a narrow grant exists and every folder
+it would write lies within `permissions.approval.roots` and every host it would
+use lies within `permissions.approval.hosts`; empty lists cover nothing, and it
+never opens the network or runs unsandboxed. `--approve always` uses those
+configured bounds too. The log records `approval.requested` and
+`approval.resolved` either way. `--approve always` is refused inside a `bash`
+tool call. See
+[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command).
 
 A headless run has no owner, so it never asks a model question: the core
 `ask-user` command and any command requiring an owner are absent from its
@@ -102,8 +105,9 @@ ignores the prefix.
 
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it
-was branched from; `-q` drops it. The new worktree takes this directory's trust
-decision, so a trusted project's config applies there too.
+was branched from; `-q` drops it. The new worktree inherits this directory's
+trust only when its `.servo.json` and `SKILL.md` content matches the source's
+digest, so tracked project config of a trusted project applies there too.
 
 With
 [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
@@ -147,31 +151,49 @@ gets a `warning:` line of its own. The child then lists as `interrupted` in
 
 Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
-plain answer stream stays empty. `model.error` and `command.reaped` also print a
+plain answer stream stays empty. The first event is `session.created` for a new
+or forked run and `session.resumed` for a resumed run, and both carry the
+stream's `schema_version` (currently `4`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
-A turn stopped by the [budget](/docs/use/budgets/) exits `4`, and `servo run`
-says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line
-with the limit that was reached, then a `Hint:` line saying to raise or remove
-it under `budgeting.limits` and resume the session with `servo run -r`.
+A termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` on Unix, or
+Ctrl-C elsewhere) stops the running turn, cancels its running command, closes
+the session so `session.end` hooks run, and exits `3`. A second signal exits `3`
+at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
+as Ctrl-C.
 
-When the session's log could not be read, the `Error:` line says
+A turn a limit stopped exits `4`, whichever plugin set the limit, and
+`servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
+`Error:` line with the plugin's reason, then a `Hint:` line with its advice. For
+a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
+`budgeting.limits` and resume the session with `servo run -r`.
+
+When the session's log could not be read, the budget's `Error:` line says
 `budget cannot be checked` and the hint says to check the log or remove the
-limits. A turn another plugin stopped is not a failure and exits `0`.
+limits. When a `cost` limit is set on a model with no known price, the same
+prefix names the model and the hint says to price it or remove
+`budgeting.limits.cost`, failing closed before any request.
 
-A plugin whose hook fails is turned off for the rest of the session and the turn
-goes on, so `servo run` prints one
-`warning: plugin <name> failed at <point> and is off for the rest of this session: <message>`
-line on stderr for each, which `-q` keeps and `--json` keeps off stdout.
+A turn stopped because a plugin hook failed is a failure and exits `1`, with the
+`Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
+A turn a plugin stopped for any other purpose is not a failure and exits `0`.
+
+A plugin hook that fails follows its fault policy. Gating hooks fail closed:
+they stay active and the call ends the turn or denies the tool with reason
+`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only
+that hook is turned off for the rest of the session and the action continues.
+Either way the plugin's first fault is recorded as `plugin.error`, and
+`servo run` prints one `warning: plugin <name> failed at <point>: <message>`
+line on stderr, which `-q` keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|
 | `0` | The turn completed. |
-| `1` | A model or tool failure. |
+| `1` | A model or tool failure, or a turn stopped because a plugin hook failed. |
 | `2` | Usage or configuration problem. |
-| `3` | Interrupted (`Ctrl-C`). |
-| `4` | A budget limit stopped the turn. |
+| `3` | Interrupted (`Ctrl-C` or a termination signal). |
+| `4` | A limit stopped the turn. |
 
 ## Event JSON lines
 

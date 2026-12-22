@@ -1,0 +1,558 @@
+//! One derivation of a session's wiring, shared by startup, reload and children.
+//!
+//! The prompt, the commands a session hosts, the redaction boundary, the shell and
+//! the settings stamped into `session.created` all describe one session. Building
+//! them in one place keeps a child, a resumed child and a reload from disagreeing
+//! about what any of those mean.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value};
+
+use servo_agent_core::{
+    BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell, StoredLog,
+};
+use servo_agent_sdk::{
+    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
+    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps,
+};
+
+use crate::app;
+use crate::args::Fail;
+use crate::assemble::{
+    CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
+    store_prompt, validate_reasoning,
+};
+use crate::child::HeadlessPolicy;
+
+use crate::version::VERSION as SERVO_VERSION;
+
+/// What a session is, beyond the configuration it loaded.
+#[derive(Clone, Debug)]
+pub(crate) enum Role {
+    /// The session a frontend opened, or a resume of one nobody spawned.
+    Top { owner: bool },
+    /// A session a plugin spawned, or a resume of one.
+    Child {
+        base: Option<String>,
+        scope: Scope,
+        no_tools: bool,
+    },
+}
+
+/// Which commands a child may keep out of its own config.
+#[derive(Clone, Debug)]
+pub(crate) enum Scope {
+    /// A resume keeps the grant its spawn recorded, narrowed by this run's config.
+    Names(Vec<String>),
+    /// A spawn narrows with its filter and never grants what its parent does not host.
+    Spawned {
+        filter: CommandFilter,
+        parent: Vec<String>,
+    },
+}
+
+impl Role {
+    pub(crate) fn owner(&self) -> bool {
+        matches!(self, Self::Top { owner: true })
+    }
+
+    pub(crate) fn no_tools(&self) -> bool {
+        matches!(self, Self::Child { no_tools: true, .. })
+    }
+
+    pub(crate) fn is_top(&self) -> bool {
+        matches!(self, Self::Top { .. })
+    }
+
+    pub(crate) fn keeps(&self, name: &str) -> bool {
+        match self {
+            Self::Top { .. } => true,
+            Self::Child {
+                scope: Scope::Names(allowed),
+                ..
+            } => allowed.iter().any(|granted| granted == name),
+            Self::Child {
+                scope: Scope::Spawned { filter, parent },
+                ..
+            } => filter.allows(name) && parent.iter().any(|held| held == name),
+        }
+    }
+
+    fn prompt(&self, prepared: &app::Prepared, workspace: &str, hosted: &[String]) -> Prompt {
+        match self {
+            Self::Top { owner } => prepared.prompt_for(workspace, *owner),
+            Self::Child { base, .. } => prepared.child_prompt(workspace, hosted, base.as_deref()),
+        }
+    }
+}
+
+/// How the session's command socket is brought up.
+pub(crate) enum Socket {
+    /// Accept now on the runtime this process runs on.
+    Start,
+    /// Accept on the children's runtime, for a child built inside a command.
+    StartOn(Option<tokio::runtime::Handle>),
+}
+
+/// The session one call to [`SessionPlan::build`] is making.
+pub(crate) struct PlanInput<'a> {
+    pub(crate) open: Arc<OpenSession>,
+    pub(crate) prepared: &'a app::Prepared,
+    pub(crate) workspace: String,
+    pub(crate) role: Role,
+    pub(crate) params: Map<String, Value>,
+    pub(crate) effort: Option<ReasoningEffort>,
+    pub(crate) parent_id: Option<SessionId>,
+    pub(crate) depth: u8,
+    pub(crate) approval: Option<ApprovalReport>,
+    pub(crate) parent_redaction: Option<RedactionBoundary>,
+    pub(crate) asks: bool,
+    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) socket: Socket,
+    pub(crate) emitter: Emitter,
+    pub(crate) host: Arc<dyn ChildHost>,
+    pub(crate) children: Children,
+    pub(crate) policy: ProjectConfigPolicy,
+    pub(crate) headless: HeadlessPolicy,
+}
+
+/// The settings, prompt, commands and handles one session is built from.
+pub(crate) struct SessionPlan {
+    pub(crate) open: Arc<OpenSession>,
+    pub(crate) workspace: String,
+    pub(crate) role: Role,
+    pub(crate) approval: ApprovalReport,
+    pub(crate) asks: bool,
+    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) host: Arc<dyn ChildHost>,
+    pub(crate) children: Children,
+    pub(crate) emitter: Emitter,
+    pub(crate) policy: ProjectConfigPolicy,
+    overrides: Vec<ConfigOverride>,
+    pub(crate) headless: HeadlessPolicy,
+    pub(crate) prompt: Prompt,
+    pub(crate) redaction: RedactionBoundary,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) provider: Arc<dyn Provider>,
+    shell: Option<Shell>,
+    pub(crate) settings: SessionSettings,
+    pub(crate) selector: ModelSelector,
+    pub(crate) reasoning_selector: ReasoningSelector,
+    pub(crate) identity: Identity,
+    pub(crate) context: SharedContext,
+    pub(crate) hosting: Hosting,
+    pub(crate) handle: Arc<dyn SessionOps>,
+    pub(crate) shadowed: Vec<String>,
+    pub(crate) installed: Arc<Mutex<Installed>>,
+    pub(crate) auto_title: bool,
+    pub(crate) context_policy: Arc<dyn ContextPolicy>,
+}
+
+impl SessionPlan {
+    pub(crate) fn build(input: PlanInput<'_>) -> Result<Self, Fail> {
+        let PlanInput {
+            open,
+            prepared,
+            workspace,
+            role,
+            params,
+            effort,
+            parent_id,
+            depth,
+            approval,
+            parent_redaction,
+            asks,
+            approve,
+            socket,
+            emitter,
+            host,
+            children,
+            policy,
+            headless,
+        } = input;
+
+        let selector = ModelSelector::new(prepared.config.model_selector());
+        let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
+        if let Some(effort) = &effort {
+            validate_reasoning(prepared, &reasoning, effort)?;
+        }
+        let reasoning_selector = ReasoningSelector::new(
+            ReasoningInfo::default()
+                .with_effort(
+                    effort
+                        .as_ref()
+                        .or(reasoning.default.as_ref())
+                        .map(|effort| effort.as_str().to_owned()),
+                )
+                .with_supported(
+                    reasoning
+                        .supported
+                        .iter()
+                        .map(|effort| effort.as_str().to_owned())
+                        .collect(),
+                ),
+        );
+        let identity = Identity::pending();
+        let context = SharedContext::default();
+        let faults = HookFaults::default();
+
+        let approval = approval
+            .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
+        // What the session hosts and the commands its socket starts are filtered
+        // by the same role, so a child's prompt index names only what it can run.
+        // Every provider built from this plan seeds the one boundary as it
+        // resolves its key, so nothing reads a credential to set the session up.
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
+        if let Some(parent) = &parent_redaction {
+            redaction.inherit_from(parent);
+        }
+        let executor = prepared.create_executor_with_redaction(
+            Path::new(&workspace),
+            Some(open.as_ref()),
+            Some(&emitter),
+            &redaction,
+        )?;
+        let hosted: Vec<String> = prepared
+            .command_names(role.owner())
+            .into_iter()
+            .filter(|name| role.keeps(name))
+            .collect();
+        let commands: Vec<RegisteredCommand> = prepared
+            .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
+            .into_iter()
+            .filter(|registered| role.keeps(&registered.spec().name))
+            .collect();
+        let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
+        let mut warnings = Vec::new();
+        warnings.extend(app::budget_warning(&prompt));
+        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+        store_prompt(&open, prompt.text())?;
+        let provider = prepared.lazy_provider(&providers)?;
+        if let Some(effort) = &effort {
+            provider.accepts_reasoning_effort(effort).map_err(|error| {
+                Fail::new(
+                    format!(
+                        "provider `{}` cannot carry reasoning effort `{effort}`",
+                        prepared.config.model.provider
+                    ),
+                    error.to_string(),
+                )
+            })?;
+        }
+
+        let posture = Arc::new(Mutex::new(None));
+        let hosting = Hosting::new(open.meta().id.clone(), depth, &workspace)
+            .with_dir(open.dir())
+            .with_faults(faults.clone())
+            .with_commands(hosted.clone())
+            .with_model(selector.clone())
+            .with_reasoning(reasoning_selector.clone())
+            .with_identity(identity.clone())
+            .with_context(context.clone())
+            .with_redaction(redaction.clone())
+            .with_posture(Arc::clone(&posture));
+        let handle: Arc<dyn SessionOps> = CurrentSession::handle(
+            hosting.clone(),
+            host.clone(),
+            emitter.clone(),
+            children.clone(),
+        );
+        let dispatcher = build_dispatcher(
+            &socket,
+            Some(open.meta().id.clone()),
+            Some(open.bin_dir()),
+            &commands,
+            &emitter,
+            Some(handle.clone()),
+        )?;
+        let extra_env = dispatcher
+            .as_ref()
+            .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
+        let shell = prepared.shell_over(
+            executor,
+            Path::new(&workspace),
+            Some(open.as_ref()),
+            &extra_env,
+        );
+        hosting.set_posture(shell.posture());
+        if let Some(background) = shell.background() {
+            hosting.set_background(background);
+        }
+        let shadowed = dispatcher
+            .as_ref()
+            .map_or_else(Vec::new, |dispatcher| dispatcher.warnings().to_vec());
+        let blobs: Arc<dyn BlobStore> = open.clone();
+        let settings = SessionSettings {
+            session_id: open.meta().id.clone(),
+            parent_id,
+            depth,
+            cwd: workspace.clone(),
+            model: prepared.config.model.id.clone(),
+            provider: prepared.config.model.provider.clone(),
+            api: prepared.config.endpoint.api.clone(),
+            executor: prepared.config.sandbox.mode.clone(),
+            servo_version: SERVO_VERSION.to_owned(),
+            plugins: prepared.plugins.refs(),
+            params,
+            reasoning,
+            reasoning_effort: effort,
+            providers: Some(Arc::new(providers)),
+            retry: RetryPolicy::default(),
+            blobs: Some(blobs),
+            dispatcher,
+            hooks: prepared.plugins.hooks().to_vec(),
+            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            session_dir: Some(open.dir().to_path_buf()),
+        };
+        let auto_title = prepared.config.session.auto_title;
+        let context_policy = prepared.plugins.context_policy();
+        let installed = Arc::new(Mutex::new(Installed::of(prepared)));
+        Ok(Self {
+            open,
+            workspace,
+            role,
+            approval,
+            asks,
+            approve,
+            host,
+            children,
+            emitter,
+            policy,
+            overrides: prepared.overrides.clone(),
+            headless,
+            prompt,
+            redaction,
+            warnings,
+            provider,
+            shell: Some(shell),
+            settings,
+            selector,
+            reasoning_selector,
+            identity,
+            context,
+            hosting,
+            handle,
+            shadowed,
+            installed,
+            auto_title,
+            context_policy,
+        })
+    }
+
+    pub(crate) fn start(mut self) -> Session {
+        let shell = self.shell.take().expect("a plan starts once");
+        let mut session = Session::start(
+            self.settings.clone(),
+            self.prompt.clone(),
+            Arc::clone(&self.provider),
+            shell,
+            self.emitter.clone(),
+        );
+        self.install(&mut session);
+        session
+    }
+
+    pub(crate) fn resume(
+        mut self,
+        log: &StoredLog,
+        findings: servo_agent_core::ResumeFindings,
+    ) -> Session {
+        let shell = self.shell.take().expect("a plan resumes once");
+        let mut session = Session::resume(
+            self.settings.clone(),
+            self.prompt.clone(),
+            Arc::clone(&self.provider),
+            shell,
+            self.emitter.clone(),
+            log,
+            findings,
+        );
+        self.install(&mut session);
+        session
+    }
+
+    pub(crate) fn install(&self, session: &mut Session) {
+        session.set_redaction(self.redaction.clone());
+        session.set_approvals(self.approval.clone());
+        if self.role.owner() {
+            session.enable_owner_questions();
+        }
+        session.share_model(&self.selector);
+        session.share_reasoning(&self.reasoning_selector);
+        session.share_context(&self.context);
+        if self.role.no_tools() {
+            session.disable_tools();
+        }
+        session.set_session_handle(self.handle.clone());
+        self.hosting.set_hook_runner(session.hook_runner());
+        session.share_faults(&self.hosting.faults());
+        session.share_identity(&self.identity);
+        session.set_auto_title(self.auto_title);
+        session.set_context_policy(self.context_policy.clone());
+        session.set_refresher(Arc::new(CliRefresher {
+            installed: Arc::clone(&self.installed),
+            policy: self.policy,
+            overrides: self.overrides.clone(),
+            open: Arc::clone(&self.open),
+            workspace: self.workspace.clone(),
+            host: Arc::clone(&self.host),
+            children: self.children.clone(),
+            hosting: self.hosting.clone(),
+            emitter: self.emitter.clone(),
+            role: self.role.clone(),
+            asks: self.asks,
+            approve: self.approve,
+            headless: Arc::clone(&self.headless),
+        }));
+        if matches!(self.role, Role::Child { .. }) {
+            self.identity.ensure_created(&self.emitter);
+        }
+    }
+}
+
+/// Publish a refreshed plan to the session it reloads.
+pub(crate) struct Wired {
+    pub(crate) hosted: Vec<String>,
+    pub(crate) prompt: Prompt,
+    pub(crate) redaction: RedactionBoundary,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) provider: Arc<dyn Provider>,
+    pub(crate) commands: Vec<RegisteredCommand>,
+    pub(crate) dispatcher: Option<Arc<Dispatcher>>,
+    pub(crate) shell: Shell,
+    pub(crate) reasoning: servo_agent_core::ReasoningProfile,
+    pub(crate) approval: ApprovalReport,
+    pub(crate) providers: servo_agent_core::ConfiguredProviders,
+}
+
+/// What a reload recomputes a session's wiring from.
+pub(crate) struct WireInput<'a> {
+    pub(crate) prepared: &'a app::Prepared,
+    pub(crate) open: &'a OpenSession,
+    pub(crate) workspace: &'a str,
+    pub(crate) emitter: &'a Emitter,
+    pub(crate) role: &'a Role,
+    pub(crate) handle: Arc<dyn SessionOps>,
+    pub(crate) existing: Option<Arc<Dispatcher>>,
+    pub(crate) asks: bool,
+    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) headless: &'a HeadlessPolicy,
+}
+
+/// Recompute what a session with `role` would be wired with from `prepared`.
+pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
+    let WireInput {
+        prepared,
+        open,
+        workspace,
+        emitter,
+        role,
+        handle,
+        existing,
+        asks,
+        approve,
+        headless,
+    } = input;
+    let providers = prepared.providers();
+    let redaction = providers.redaction();
+    let executor = prepared
+        .create_executor_with_redaction(Path::new(workspace), Some(open), Some(emitter), &redaction)
+        .map_err(|fail| Error::Other(fail.message()))?;
+    let hosted: Vec<String> = prepared
+        .command_names(role.owner())
+        .into_iter()
+        .filter(|name| role.keeps(name))
+        .collect();
+    let commands: Vec<RegisteredCommand> = prepared
+        .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
+        .into_iter()
+        .filter(|registered| role.keeps(&registered.spec().name))
+        .collect();
+    let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
+    let mut warnings = prepared.plugins.warnings().to_vec();
+    warnings.extend(app::budget_warning(&prompt));
+    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+    let provider = prepared
+        .lazy_provider(&providers)
+        .map_err(|fail| Error::Other(fail.message()))?;
+    let dispatcher = if existing.is_some() {
+        existing
+    } else if commands.is_empty() {
+        None
+    } else {
+        Some(Arc::new(
+            Dispatcher::prepare(
+                Some(open.meta().id.clone()),
+                Some(open.bin_dir()),
+                &commands,
+                emitter.clone(),
+                Some(handle),
+            )
+            .map_err(|error| Error::Other(error.to_string()))?,
+        ))
+    };
+    let extra_env = dispatcher
+        .as_ref()
+        .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
+    let shell = prepared.shell_over(executor, Path::new(workspace), Some(open), &extra_env);
+    let approval = if role.is_top() {
+        effective_approval(asks, approve, &prepared.config.permissions)
+    } else {
+        let mut approval = headless
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        approval.asks = false;
+        approval
+    };
+    Ok(Wired {
+        hosted,
+        prompt,
+        redaction,
+        warnings,
+        provider,
+        commands,
+        dispatcher,
+        shell,
+        reasoning: prepared.config.reasoning_profile(&prepared.config.model),
+        approval,
+        providers,
+    })
+}
+
+fn build_dispatcher(
+    socket: &Socket,
+    session: Option<SessionId>,
+    bin: Option<std::path::PathBuf>,
+    commands: &[RegisteredCommand],
+    emitter: &Emitter,
+    handle: Option<Arc<dyn SessionOps>>,
+) -> Result<Option<Arc<Dispatcher>>, Fail> {
+    if commands.is_empty() {
+        return Ok(None);
+    }
+    match socket {
+        Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle)
+            .map(|dispatcher| Some(Arc::new(dispatcher)))
+            .map_err(|error| Fail::new(error.problem(), error.hint())),
+        Socket::StartOn(runtime) => Dispatcher::start_on(
+            runtime.clone(),
+            session,
+            bin,
+            commands,
+            emitter.clone(),
+            handle,
+        )
+        .map(|dispatcher| Some(Arc::new(dispatcher)))
+        .map_err(|error| Fail::new(error.problem(), error.hint())),
+    }
+}
+
+#[cfg(test)]
+mod tests;

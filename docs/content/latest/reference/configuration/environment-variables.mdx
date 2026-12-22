@@ -17,7 +17,7 @@ Complete inventory of variables Servo reads or sets:
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | Overrides the `theme` key for one run: any built-in theme name, or the name of a file in the themes directory. Empty counts as unset. An unknown or unreadable name is a configuration error. A `-c theme=...` beats it. See [Themes](/reference/configuration/themes/). |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
-| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, and the `-c` option, refuses `servo run --approve always` and `servo run --worktree`, and makes `servo run` ignore `worktree.auto`. An implicit guardrail, not a security boundary. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `servo run --approve always` and `servo run --worktree`, and makes `servo run` ignore `worktree.auto`. An implicit guardrail, not a security boundary. |
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour, which is also what
@@ -29,7 +29,8 @@ directory).
 [`servo config edit`](/reference/commands/config/#servo-config-edit) opens and
 the editor `Ctrl+E` writes a prompt in; an empty value counts as unset, and the
 value runs through `sh` so it may carry arguments (`code --wait`). `TMPDIR`
-names the directory the `Ctrl+E` draft file is written in (`/tmp` when unset).
+names the directory the `Ctrl+E` draft file is written in (`/tmp` when unset);
+a `bash` command always receives the session's private `tmp/` instead.
 
 [`/copy`](/reference/slash-commands/copy/) reads `SSH_CONNECTION` and `SSH_TTY`
 (either one set means Servo runs at the far end of an `ssh` session, so the
@@ -37,14 +38,23 @@ terminal is asked to copy), and `WAYLAND_DISPLAY` and `DISPLAY` (set, they
 select `wl-copy` or `xclip` when that tool is on `PATH`). Credentials use
 arbitrary variable names named by `api_key_env`.
 
+Before a `bash` command starts, its inherited environment is filtered through
+`sandbox.env_allow` (by default standard shell, locale, toolchain, and XDG
+cache/config/data names), then names in `bash.env_strip` and provider
+credential variables are removed, and then Servo sets its own values below.
+Servo's values are never removed by the allowlist or strip list. Use
+[`env_allow`](/reference/configuration/config-json/#sandbox) to pass any other
+inherited variable to a command.
+
 Variables Servo sets in every session command and command shim, overriding
 inherited values:
 
 | Variable | Value |
 |---|---|
 | `SESSION` | The session directory. |
+| `TMPDIR` | The session's private `tmp/` directory (in `bash` commands). |
 | `SERVO_SESSION_ID` | The session id. |
-| `SERVO_SOCKET` | The dispatcher's Unix socket. |
+| `SERVO_SOCKET` | The dispatcher's Unix socket; with `argv[0]` in the session `bin/`, selects shim mode. |
 | `SERVO_TOKEN` | The dispatcher's per-session token. |
 | `PAGER`, `GIT_PAGER` | `cat` |
 | `TERM` | `dumb` |
@@ -74,7 +84,7 @@ untouched.
 Network denials the broker records are appended with a redacted host, reason,
 and command id to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600`
 file in a real `0700` directory, opened without following symlinks). A failed
-append emits a `warning` event with code `sandbox.audit` carrying a redacted
+append emits a `session.warning` event with code `sandbox.audit` carrying a redacted
 message.
 
 SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`

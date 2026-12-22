@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import Icon from '../../../components/Icon.astro';
 import ArchiveBanner from '../../../components/ArchiveBanner.astro';
+import { archivesEnabled } from '../../../lib/build-mode';
 import { manifest } from '../../../lib/site';
 import {
   archivedReleases,
@@ -17,6 +18,7 @@ import {
 import { sectionNavGroups, slugsByVersion, validateVersionedContent, versionEntries, versionOptions } from '../../../lib/nav';
 
 export async function getStaticPaths() {
+  if (!archivesEnabled) return [];
   const archived = archivedReleases(manifest);
   if (archived.length === 0) return [];
   validateVersionedContent(await getCollection('versioned'));

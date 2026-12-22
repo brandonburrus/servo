@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0037: Modular prompt adornments, with the session clock always last"
 description: The SDK exposes a pure prompt-adornment contract in four slots around the prompt field, the terminal renders plugin and built-in adornments by order with the session clock visually last, and background job state is the first built-in adornment.
 tags: [spec, adr, plugins, sdk, tui]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T05:28:56Z" }
 ---
 
 # ADR-0037: Modular prompt adornments, with the session clock always last
 
-**Status**: Proposed, builds on [ADR-0036](0036-session-owned-background-jobs.md)
+**Status**: Accepted, builds on [ADR-0036](0036-session-owned-background-jobs.md)
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 

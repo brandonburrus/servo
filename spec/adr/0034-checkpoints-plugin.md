@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0034: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory"
-description: Ship F52 as servo-agent-plugin-checkpoints, the fifteenth published crate, keeping one restore point per change in a git repository the session owns inside a new write-protected plugin state directory, restoring files and telling the model, and bounding history with max_history.
+description: Ship F52 as servo-agent-plugin-checkpoints, a published crate, keeping one restore point per change in a git repository the session owns inside a new write-protected plugin state directory, restoring files and telling the model, and bounding history with max_history.
 tags: [spec, adr, plugins, sessions, sandbox]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-19T00:00:00Z" }
 ---
 
 # ADR-0034: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory
 
-**Status**: Proposed
+**Status**: Accepted, amended by [ADR-0058](0058-shadow-takes-the-checkouts-object-format.md)
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0032](0032-btw-plugin-and-ephemeral-forks.md)
@@ -52,9 +52,9 @@ crate, FSL-1.1-MIT with its own `LICENSE.md`, depends only on `servo-agent-sdk`
 among workspace crates, and is on by default. Disabling it with
 `checkpoints.disabled` removes the hooks and the slash command.
 
-- **Published set:** the fifteenth crate, after `servo-agent-plugin-btw`
-  and before `servo-agent` in `scripts/publish-crates.sh` and the release skill,
-  which carry the fifteen-crate list. The release procedure in
+- **Published set:** a crate in the published set, with its order derived from
+  the manifests by `scripts/publish-crates.sh` and the release skill under
+  [ADR-0042](0042-published-set-from-manifests.md). The release procedure in
   [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged,
   and the first release after this decision publishes the crate.
 - **Id and name:** the id is `checkpoints`, plural, matching the crate and the
@@ -372,7 +372,7 @@ A plugin computes `<servo_home>/sessions/<id>/plugins/<id>` from the context.
   `git status`, `git log`, `git stash list`, or `git reflog`. A resumed session keeps
   its rows. Any plugin can now keep per-session files that a sandboxed command cannot
   rewrite, and can scrub what a hook keeps and tell when its own hooks are off.
-- **Harder:** Fifteen crates move in step at each release. Adding
+- **Harder:** Every published crate moves in step at each release. Adding
   `SessionSettings.session_dir` breaks struct literals of `SessionSettings`. Every
   changing call now costs a `git add -A` and a `write-tree` of the checkout.
 - **Ceilings, documented and not built:**
@@ -397,7 +397,7 @@ A plugin computes `<servo_home>/sessions/<id>/plugins/<id>` from the context.
     gives it nothing new, but nothing stops it either.
 - **Follow-ups:** `S475` carries the SDK seam and the sandbox protection, and `S476`
   the published set. [ADR-0028](0028-worktree-plugin.md) called the worktree plugin
-  the ninth published crate; it is the twelfth, and that wording is corrected in
+  an earlier published crate; the manifest-defined set is corrected in
   place as a factual fix, not a change of decision.
 
 ## Revisit When

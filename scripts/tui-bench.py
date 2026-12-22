@@ -15,19 +15,25 @@ out. The stamp is the frame's, not the poll's, so the harness's latency after th
 frame landed is not in it.
 
     python3 scripts/tui-bench.py [--runs N] [--binary PATH]
+        [--json PATH] [--baseline PATH] [--regression PCT]
+
+`--baseline` compares each median with a recorded JSON result and fails when it
+regresses by more than `--regression` percent (20 by default), the rule in
+`spec/tech/quality.md`. `--json` writes the measured result so it can be recorded
+or used as a baseline later.
 """
 
 import argparse
 import fcntl
+import json
 import os
 import pty
+import re
 import select
 import shutil
-import re
 import statistics
 import struct
 import subprocess
-import sys
 import tempfile
 import termios
 import time
@@ -45,7 +51,7 @@ def fields(line):
 
 def lines(path):
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        with open(path, encoding="utf-8", errors="replace") as handle:
             return handle.read().splitlines()
     except FileNotFoundError:
         return []
@@ -91,7 +97,8 @@ def run(binary, trace):
         # waits for the frame whose `since_input_us` says it drew the key, not for
         # any new frame, and says so when none arrives instead of reporting nothing.
         after = box.wait_until(
-            lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5)
+            lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5
+        )
         if not after:
             raise SystemExit(f"no frame followed a key in 5s from {binary}")
         landed = fields(after).get("at_unix_us")
@@ -154,7 +161,7 @@ class Box:
                 _, ready, _ = select.select([], [self.fd], [], 0.01)
                 if ready:
                     written = time.time()
-                    keys = keys[os.write(self.fd, keys):]
+                    keys = keys[os.write(self.fd, keys) :]
             except OSError:
                 return written
             self.pump(0.01)
@@ -181,8 +188,9 @@ class Box:
     def resident(self):
         """The child's resident set in kibibytes while it sits at an idle prompt."""
         try:
-            out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.pid)],
-                                 capture_output=True, text=True).stdout.strip()
+            out = subprocess.run(
+                ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
+            ).stdout.strip()
         except OSError:
             return None
         return int(out) if out else None
@@ -219,11 +227,52 @@ class Box:
             pass
 
 
+def summarize(cold, keys, rss, runs):
+    """The recorded result for one benchmark run, with missing samples omitted."""
+    result = {"runs": runs}
+    for name, values in (
+        ("cold_start_ms", cold),
+        ("keypress_ms", keys),
+        ("idle_rss_mb", rss),
+    ):
+        if values:
+            result[name] = {
+                "median": statistics.median(values),
+                "worst": max(values),
+                "samples": values,
+            }
+    return result
+
+
+def regressions(current, baseline, percent):
+    """Every metric whose median grew by more than `percent` over `baseline`."""
+    limit = 1 + percent / 100
+    failed = []
+    for name, now in current.items():
+        if name in ("runs", "samples"):
+            continue
+        before = baseline.get(name)
+        if not isinstance(now, dict) or not isinstance(before, dict):
+            continue
+        old = before.get("median")
+        new = now.get("median")
+        if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
+            continue
+        if old > 0 and new > old * limit:
+            failed.append((name, old, new, (new / old - 1) * 100))
+    return failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--binary", default="target/release/servo")
+    parser.add_argument("--json", help="write the measured medians and samples to this path")
+    parser.add_argument("--baseline", help="fail when a median regresses past --regression")
+    parser.add_argument("--regression", type=float, default=20.0)
     args = parser.parse_args()
+    if args.regression < 0:
+        parser.error(f"--regression takes a non-negative percent, not {args.regression}")
     if args.runs < 1:
         # The median below has no answer for an empty sample, and no run is no
         # number of runs to report one for.
@@ -232,7 +281,8 @@ def main():
     if binary is None:
         raise SystemExit(
             f"{args.binary} is not a program: build it with `task build:release`, "
-            "or point --binary at the one to measure")
+            "or point --binary at the one to measure"
+        )
 
     cold, keys, rss = [], [], []
     for _ in range(args.runs):
@@ -248,14 +298,36 @@ def main():
         if resident is not None:
             rss.append(resident / 1024)
 
-    print(f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
-          f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)")
+    result = summarize(cold, keys, rss, args.runs)
+    print(
+        f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
+        f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)"
+    )
     if keys:
-        print(f"keypress to render:        {statistics.median(keys):.1f}ms median, "
-              f"{max(keys):.1f}ms worst (target 16ms)")
+        print(
+            f"keypress to render:        {statistics.median(keys):.1f}ms median, "
+            f"{max(keys):.1f}ms worst (target 16ms)"
+        )
     if rss:
-        print(f"idle resident set:         {statistics.median(rss):.0f}MB median, "
-              f"{max(rss):.0f}MB worst (target 50MB)")
+        print(
+            f"idle resident set:         {statistics.median(rss):.0f}MB median, "
+            f"{max(rss):.0f}MB worst (target 50MB)"
+        )
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+    if args.baseline:
+        with open(args.baseline, encoding="utf-8") as handle:
+            baseline = json.load(handle)
+        failed = regressions(result, baseline, args.regression)
+        if failed:
+            for name, old, new, change in failed:
+                print(
+                    f"regression: {name} median {new:.1f} vs baseline {old:.1f} "
+                    f"(+{change:.0f}%, limit {args.regression:g}%)"
+                )
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

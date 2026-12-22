@@ -17,6 +17,7 @@ use crate::Result;
 /// The host resolves keys and config into this type so a plugin never depends on
 /// the host's configuration types.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProviderEndpoint {
     /// The configured `api` dialect id this endpoint speaks.
     pub api: String,
@@ -42,6 +43,13 @@ impl ProviderEndpoint {
             headers: BTreeMap::new(),
         }
     }
+
+    with_fields!(
+        with_base_url => base_url: Option<String>,
+        with_api_key => api_key: Option<String>,
+        with_extra_body => extra_body: Map<String, Value>,
+        with_headers => headers: BTreeMap<String, String>,
+    );
 }
 
 const REDACTED: &str = "[redacted]";
@@ -62,6 +70,166 @@ pub fn redacted_url(url: &str) -> String {
         None => path.to_owned(),
     };
     format!("{scheme}{authority}{path}")
+}
+
+/// Every credential an endpoint can expose, derived once for error, log, and
+/// session redaction.
+///
+/// The derivation covers URL userinfo, query, and fragment tails, the resolved
+/// API key, header values, and string leaves in `extra_body`. Values shorter
+/// than the shared thresholds are ignored so ordinary words are not mangled.
+#[derive(Clone, Debug, Default)]
+pub struct EndpointSecrets {
+    replacements: Vec<(String, String)>,
+    values: Vec<String>,
+}
+
+impl EndpointSecrets {
+    /// Derive the secrets carried by one configured endpoint.
+    #[must_use]
+    pub fn derive<'a, I>(
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+        header_values: I,
+        extra_body: &Map<String, Value>,
+    ) -> Self
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut map = BTreeMap::<String, String>::new();
+        let mut put = |secret: &str, floor: usize, replacement: &str| {
+            if secret.is_empty() || secret == REDACTED || secret == "[redacted-url]" {
+                return;
+            }
+            if secret.chars().count() < floor {
+                return;
+            }
+            map.entry(secret.to_owned())
+                .or_insert_with(|| replacement.to_owned());
+        };
+        if let Some(url) = base_url {
+            let redacted = redacted_url(url);
+            if redacted != url {
+                put(url, 1, &redacted);
+            }
+            let (before_fragment, fragment) = url
+                .split_once('#')
+                .map_or((url, None), |(before, fragment)| (before, Some(fragment)));
+            if let Some(fragment) = fragment {
+                put(fragment, 8, REDACTED);
+            }
+            let (before_query, query) = before_fragment
+                .split_once('?')
+                .map_or((before_fragment, None), |(before, query)| {
+                    (before, Some(query))
+                });
+            if let Some(query) = query {
+                put(query, 8, REDACTED);
+                for pair in query.split('&') {
+                    if let Some((_, value)) = pair.split_once('=') {
+                        put(value, 8, REDACTED);
+                    }
+                }
+            }
+            let rest = before_query
+                .split_once("://")
+                .map_or(before_query, |(_, rest)| rest);
+            let authority = rest
+                .split_once('/')
+                .map_or(rest, |(authority, _)| authority);
+            if let Some((userinfo, _)) = authority.rsplit_once('@') {
+                put(userinfo, 1, REDACTED);
+                if let Some((_, password)) = userinfo.split_once(':') {
+                    put(password, 4, REDACTED);
+                }
+            }
+        }
+        if let Some(key) = api_key {
+            put(key, 1, REDACTED);
+        }
+        for value in header_values {
+            put(value, 4, REDACTED);
+        }
+        for value in extra_body.values() {
+            collect_json_strings(value, &mut |value| put(value, 8, REDACTED));
+        }
+        let mut replacements: Vec<(String, String)> = map.into_iter().collect();
+        replacements.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let values = replacements
+            .iter()
+            .map(|(value, _)| value.clone())
+            .collect();
+        Self {
+            replacements,
+            values,
+        }
+    }
+
+    /// Derive the secrets carried by a provider endpoint.
+    #[must_use]
+    pub fn from_endpoint(endpoint: &ProviderEndpoint) -> Self {
+        Self::derive(
+            endpoint.base_url.as_deref(),
+            endpoint.api_key.as_deref(),
+            endpoint.headers.values().map(String::as_str),
+            &endpoint.extra_body,
+        )
+    }
+
+    /// Replace every credential occurrence in `text`.
+    #[must_use]
+    pub fn scrub(&self, text: &str) -> String {
+        if self.replacements.is_empty() || text.is_empty() {
+            return text.to_owned();
+        }
+        let pattern = self
+            .replacements
+            .iter()
+            .map(|(secret, _)| regex::escape(secret))
+            .collect::<Vec<_>>()
+            .join("|");
+        let regex = regex::Regex::new(&pattern).expect("escaped secret alternation is valid");
+        regex
+            .replace_all(text, |caps: &regex::Captures<'_>| {
+                let matched = &caps[0];
+                self.replacements
+                    .iter()
+                    .find(|(secret, _)| secret == matched)
+                    .map_or_else(
+                        || matched.to_owned(),
+                        |(_, replacement)| replacement.clone(),
+                    )
+            })
+            .into_owned()
+    }
+
+    /// The raw credential values, longest first, for session and log redaction.
+    #[must_use]
+    pub fn values(&self) -> &[String] {
+        &self.values
+    }
+}
+
+fn collect_json_strings(value: &Value, visit: &mut impl FnMut(&str)) {
+    match value {
+        Value::String(text) => visit(text),
+        Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, visit);
+            }
+        }
+        Value::Object(object) => {
+            for item in object.values() {
+                collect_json_strings(item, visit);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The key, the base URL, header values, and body values can all carry
@@ -123,6 +291,27 @@ pub trait ProviderFactory: Send + Sync {
 /// The same implementation serves many endpoints. `providers.<name>.api` in the
 /// config picks the implementation, and `id` returns the `api` value, so two
 /// configured endpoints sharing a dialect share an `id` but not a `base_url`.
+///
+/// # Canonical content
+///
+/// The request is dialect-neutral: a user or tool message is a list of
+/// [`crate::protocol::ContentPart`]s, an assistant message is an ordered list of
+/// [`crate::protocol::AssistantBlock`]s, and blocks can carry
+/// [`crate::protocol::ProviderOpaque`] metadata. A provider encodes what its
+/// dialect supports and returns an error rather than dropping a part it cannot
+/// send; it returns familiar opaque metadata unchanged on later requests. A
+/// dialect without an error flag or multi-part tool result still accepts the
+/// canonical request, flattening text parts and ignoring the flag only when its
+/// wire format has no place for them.
+///
+/// # Usage normalization
+///
+/// A provider reports [`crate::protocol::Usage`] on one rule across dialects:
+/// `input_tokens` is the whole prompt, including `cached_tokens` and
+/// `cache_write_tokens` rather than in addition to them; `output_tokens` is all
+/// output tokens, including `reasoning_tokens` when reported. A provider that
+/// reports a separate reasoning count sets `reasoning_tokens`; one that reports
+/// no split leaves it `None`, never zero.
 #[async_trait]
 pub trait Provider: Send + Sync {
     /// The `api` value this implementation answers to, e.g. `chat_completions`.
@@ -169,6 +358,12 @@ pub trait Provider: Send + Sync {
     /// stop the request promptly, and a stream that is simply dropped must not
     /// leave a task running. `'static` on the stream lets the caller hold it
     /// across turns without borrowing the provider.
+    ///
+    /// Reasoning and tool-call deltas carry any provider metadata for that
+    /// chunk in `opaque`; the harness records it on the corresponding block and
+    /// hands it back on a later encode. A provider that emits opaque metadata
+    /// without text must still emit the reasoning or tool-call delta it belongs
+    /// to, so the block exists to attach it to.
     async fn send(
         &self,
         wire: WireRequest,
@@ -177,84 +372,4 @@ pub trait Provider: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_endpoint_debugs_without_its_key_header_values_or_body_values() {
-        let mut endpoint = ProviderEndpoint::new("chat_completions");
-        endpoint.base_url = Some("https://api.example.test/v1".to_owned());
-        endpoint.api_key = Some("sk-do-not-print".to_owned());
-        endpoint
-            .headers
-            .insert("x-team".to_owned(), "header-do-not-print".to_owned());
-        endpoint.extra_body.insert(
-            "user".to_owned(),
-            serde_json::json!({ "token": "body-do-not-print" }),
-        );
-        let printed = format!("{endpoint:?}");
-        assert!(!printed.contains("do-not-print"), "{printed}");
-        for shown in [
-            "chat_completions",
-            "https://api.example.test/v1",
-            "x-team",
-            "user",
-            "[redacted]",
-        ] {
-            assert!(printed.contains(shown), "{shown}: {printed}");
-        }
-    }
-
-    #[test]
-    fn an_endpoint_with_nothing_secret_debugs_as_empty_rather_than_redacted() {
-        let printed = format!("{:?}", ProviderEndpoint::new("chat_completions"));
-        assert!(printed.contains("api_key: None"), "{printed}");
-        assert!(!printed.contains("[redacted]"), "{printed}");
-    }
-
-    #[test]
-    fn an_endpoint_debugs_its_base_url_without_userinfo_or_query() {
-        let printed = |base_url: &str| {
-            let mut endpoint = ProviderEndpoint::new("chat_completions");
-            endpoint.base_url = Some(base_url.to_owned());
-            format!("{endpoint:?}")
-        };
-        for (base_url, shown) in [
-            (
-                "https://user:do-not-print@host.test:8443/v1",
-                "https://[redacted]@host.test:8443/v1",
-            ),
-            (
-                "https://host.test/v1?key=do-not-print",
-                "https://host.test/v1?[redacted]",
-            ),
-            (
-                "https://host.test/v1#do-not-print",
-                "https://host.test/v1#[redacted]",
-            ),
-            (
-                "do-not-print@do-not-print@host.test/v1",
-                "[redacted]@host.test/v1",
-            ),
-            (
-                "https://host.test/teams/a@b/v1",
-                "https://host.test/teams/a@b/v1",
-            ),
-        ] {
-            let text = printed(base_url);
-            assert!(text.contains(&format!("{shown:?}")), "{shown}: {text}");
-        }
-    }
-
-    /// Providers are handed out behind a trait object, so both the borrowed and
-    /// the owned form have to compile.
-    #[test]
-    fn a_provider_is_usable_as_a_trait_object() {
-        fn borrowed(_: &dyn Provider) {}
-        fn owned(_: Box<dyn Provider>) {}
-        fn assert_send_sync<T: Send + Sync + ?Sized>() {}
-        assert_send_sync::<dyn Provider>();
-        let _: [fn(&dyn Provider); 1] = [borrowed];
-        let _: [fn(Box<dyn Provider>); 1] = [owned];
-    }
-}
+mod tests;

@@ -3,9 +3,6 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -15,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply, ToolCall};
 use serde_json::{Value, json};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// What one `servo` process printed and how it ended.
 #[derive(Debug)]

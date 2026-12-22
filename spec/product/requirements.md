@@ -25,7 +25,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - The model can only act through bash; no other tool is offered to it.
   - A directory change in one fresh command does not affect the next; the model can name a directory to run a single command in.
   - A command exceeding its timeout is killed with its child processes, and the model is told it timed out.
-  - Output larger than the inline limit is shortened for the model, with the full output saved and its location given.
+  - Output larger than the inline limit is shortened for the model, with the output saved up to a configurable cap and its location given; output past the cap is counted but not saved.
   - Several commands requested in one model reply run in the order given.
   - A malformed command request from the model is returned to the model as an error; the session continues.
   - Works with any OpenAI-compatible Chat Completions endpoint configured by base URL, model name, and API key variable.
@@ -44,7 +44,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - A plugin adds a command without any change to the core.
-  - Any optional plugin, including the TUI, can be disabled in configuration and then contributes nothing. Configuring the required `core` or `headless` plugin off is an error.
+  - Any optional plugin, including the TUI, can be disabled in configuration and then contributes nothing. Configuring the required `core` plugin off is an error.
   - Two plugins registering the same command name stop startup with an error naming both.
   - Only each command's name and short description appear in the prompt; its help text does not.
   - `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
@@ -111,7 +111,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - Message contents are excluded from traces unless explicitly enabled.
   - `/system-prompt` in the terminal UI and `servo session inspect --system-prompt` print the exact rendered prompt, with the command index and per-contribution sizes.
   - `/inspect` in the terminal UI lists every committed message with its role, estimated size, the record it was written from, and the commands it ran, and opens the records about any message exactly as the log stores them, naming one the log cannot give rather than drawing it empty.
-  - `servo session inspect request <session> <seq>` reproduces one stored request byte-for-byte, compares it with the fingerprint recorded when it was sent, and prints the body only when the two agree. It refuses — naming the missing blob, the encoder this build does not write, the event that is not a request, or the fingerprint or length that differs — rather than presenting an unverified body as exact, and it reads a session another process owns without taking its writer lock.
+  - `servo session inspect request <session> <seq>` reproduces one stored request byte-for-byte, compares it with the fingerprint recorded when it was sent, and prints the body only when the two agree. It refuses — naming the missing blob, an encoder version this build cannot replay, the event that is not a request, or the fingerprint or length that differs — rather than presenting an unverified body as exact, and it reads a session another process owns without taking its writer lock.
 - Inputs: configuration. Outputs: session log, traces.
 - Business rules: everything stays local unless the owner configures an export endpoint.
 - Edge cases: trace endpoint down → session continues, one warning.

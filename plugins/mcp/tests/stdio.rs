@@ -6,6 +6,8 @@
 //! user's `command` would be. Nothing here touches the network, and the only program
 //! it relies on besides the fixture is `sh`.
 #![cfg(unix)]
+use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::host::SessionState;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +16,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, tools};
 use servo_agent_sdk::{
-    Command, ConfigScope, Contributions, EndReason, HookEvent, HookOutcome, HookPoint, Invocation,
-    PluginConfig, Registry, SecretsHandle, SessionId, SessionInfo, SessionState, SettingsLayer,
-    Sha256Hex,
+    Command, ConfigScope, Contributions, EndReason, HostContext, Invocation, PluginConfig,
+    ProjectApproval, Registry, SecretsHandle, SessionEndAnswer, SessionEndInput, SessionId,
+    SessionInfo, SessionStartAnswer, SessionStartInput, SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]
@@ -59,22 +61,51 @@ fn fixture(extra: Value) -> Value {
 }
 
 fn layer(scope: ConfigScope, file: &str, servers: Value) -> SettingsLayer {
-    SettingsLayer {
+    SettingsLayer::new(
         scope,
-        file: PathBuf::from(file),
-        settings: json!({ "servers": servers })
+        PathBuf::from(file),
+        json!({ "servers": servers })
             .as_object()
             .cloned()
             .expect("an object"),
-    }
+    )
 }
 
 fn config(layers: Vec<SettingsLayer>) -> PluginConfig {
-    PluginConfig::new(Map::new()).with_layers(layers)
+    let host = || {
+        HostContext::new()
+            .with_project("/repo", true)
+            .with_servo_home(std::env::temp_dir())
+    };
+    let probe = PluginConfig::new(Map::new())
+        .with_extension(layers.clone())
+        .with_host(host());
+    let host = resolve(&probe)
+        .map(|resolved| {
+            resolved
+                .servers
+                .values()
+                .filter(|entry| entry.scope == ConfigScope::Project)
+                .fold(host(), |host, entry| {
+                    host.with_approval(ProjectApproval::new(
+                        "mcp",
+                        &entry.def.name,
+                        entry.def.definition_sha256(),
+                    ))
+                })
+        })
+        .unwrap_or_else(|_| host());
+    PluginConfig::new(Map::new())
+        .with_extension(layers)
+        .with_host(host)
 }
 
 fn user_config(servers: Value) -> PluginConfig {
     config(vec![layer(ConfigScope::User, USER_FILE, servers)])
+}
+
+fn project_config(servers: Value) -> PluginConfig {
+    config(vec![layer(ConfigScope::Project, PROJECT_FILE, servers)])
 }
 
 /// What a command printed and how it ended.
@@ -99,9 +130,12 @@ impl Harness {
     }
 
     fn with_secrets(config: &PluginConfig, secrets: SecretsHandle) -> Self {
-        let mut registry = Registry::new("mcp").with_secrets(secrets.clone());
-        plugin()
-            .register(&mut registry, config)
+        let config = config
+            .clone()
+            .with_host(config.host().clone().with_secrets(secrets.clone()));
+        let mut registry = Registry::new("mcp");
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
             .expect("the plugin registers");
         Self {
             contributions: registry.into_contributions(),
@@ -151,49 +185,58 @@ impl Harness {
         ran.stdout.trim_end().to_owned()
     }
 
-    async fn fire(&self, point: HookPoint, cwd: &Path) -> HookOutcome {
+    fn ctx_and_info(&self, cwd: &Path) -> (SessionId, SessionInfo, SessionState) {
+        let info = SessionInfo::new(
+            SessionId::from("sess_1"),
+            cwd.display().to_string(),
+            "model".to_owned(),
+            "provider".to_owned(),
+            "api".to_owned(),
+            "executor".to_owned(),
+            "0.0.0".to_owned(),
+            Sha256Hex::new("00"),
+            None,
+        );
+        let state = SessionState::new();
+        (SessionId::from("sess_1"), info, state)
+    }
+
+    async fn fire_start(&self, cwd: &Path) -> SessionStartAnswer {
         let hook = self
             .contributions
             .hooks()
             .iter()
-            .map(|registered| registered.hook())
-            .find(|hook| hook.point() == point)
-            .expect("the hook is registered");
-        let info = SessionInfo {
-            session_id: SessionId::from("sess_1"),
-            cwd: cwd.display().to_string(),
-            model: "model".to_owned(),
-            provider: "provider".to_owned(),
-            api: "api".to_owned(),
-            executor: "executor".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("00"),
-            reasoning_effort: None,
-        };
-        let state = SessionState::new();
-        let ctx = state.ctx(&SessionId::from("sess_1"), cwd, "mcp");
-        let mut event = match point {
-            HookPoint::SessionStart => HookEvent::SessionStart { session: &info },
-            HookPoint::SessionEnd => HookEvent::SessionEnd {
-                session: &info,
-                reason: EndReason::Completed,
-            },
-            other => panic!("{other:?} is not a lifecycle point"),
-        };
-        hook.call(&mut event, &ctx).await.expect("the hook runs")
+            .find_map(servo_agent_sdk::RegisteredHook::session_start_hook)
+            .expect("the session start hook is registered");
+        let (id, info, state) = self.ctx_and_info(cwd);
+        let ctx = state.ctx(&id, cwd, "mcp");
+        hook.call(SessionStartInput::new(info), &ctx)
+            .await
+            .expect("the hook runs")
+    }
+
+    async fn fire_end(&self, cwd: &Path) -> SessionEndAnswer {
+        let hook = self
+            .contributions
+            .hooks()
+            .iter()
+            .find_map(servo_agent_sdk::RegisteredHook::session_end_hook)
+            .expect("the session end hook is registered");
+        let (id, info, state) = self.ctx_and_info(cwd);
+        let ctx = state.ctx(&id, cwd, "mcp");
+        hook.call(SessionEndInput::new(info, EndReason::Completed), &ctx)
+            .await
+            .expect("the hook runs")
     }
 
     async fn start_session(&self, cwd: &Path) {
-        assert_eq!(
-            self.fire(HookPoint::SessionStart, cwd).await,
-            HookOutcome::Continue
-        );
+        assert_eq!(self.fire_start(cwd).await, SessionStartAnswer::Continue);
     }
 
     async fn end_session(&self) {
         assert_eq!(
-            self.fire(HookPoint::SessionEnd, &self.caller).await,
-            HookOutcome::Continue
+            self.fire_end(&self.caller).await,
+            SessionEndAnswer::Continue
         );
     }
 }
@@ -297,7 +340,7 @@ async fn a_tools_help_shows_its_flags_and_schema_from_the_real_server() {
         "{}",
         ran.stdout
     );
-    assert!(ran.stdout.contains("\"properties\""), "{}", ran.stdout);
+    assert!(!ran.stdout.contains("Input schema:"), "{}", ran.stdout);
     harness.end_session().await;
 }
 
@@ -427,7 +470,8 @@ async fn environment_values_from_config_reach_the_server_beside_the_inherited_en
 
 #[tokio::test]
 async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_later() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
@@ -435,7 +479,7 @@ async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_
         secrets.clone(),
     );
     // The host fills the handle after every plugin has registered.
-    secrets.provide(Some(Arc::new(
+    slot.provide(Some(Arc::new(
         MemoryStore::new().with("fixture-token", "s3cr3t-value"),
     )));
 
@@ -449,14 +493,15 @@ async fn a_secret_reference_in_env_is_resolved_from_the_store_the_host_provides_
 
 #[tokio::test]
 async fn a_secret_that_is_not_stored_fails_the_command_naming_the_secret_and_how_to_store_it() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
         })),
         secrets.clone(),
     );
-    secrets.provide(Some(Arc::new(MemoryStore::new())));
+    slot.provide(Some(Arc::new(MemoryStore::new())));
 
     let ran = harness.run(&[]).await;
 
@@ -492,14 +537,15 @@ async fn a_secret_reference_in_a_build_without_a_store_fails_saying_so() {
 
 #[tokio::test]
 async fn a_secret_store_that_cannot_be_read_fails_the_command_with_its_reason() {
-    let secrets = SecretsHandle::new();
+    let slot = SecretsSlot::new();
+    let secrets = slot.handle();
     let harness = Harness::with_secrets(
         &user_config(json!({
             "fixture": fixture(json!({ "env": { "FIXTURE_TOKEN": { "secret": "fixture-token" } } }))
         })),
         secrets.clone(),
     );
-    secrets.provide(Some(Arc::new(MemoryStore::broken(
+    slot.provide(Some(Arc::new(MemoryStore::broken(
         "the keychain is locked",
     ))));
 
@@ -692,7 +738,7 @@ async fn ending_the_session_stops_the_servers_whole_process_group() {
 async fn the_server_runs_in_the_directory_the_session_announced_at_start() {
     let session = tempfile::tempdir().expect("a directory");
     let elsewhere = tempfile::tempdir().expect("a directory");
-    let harness = Harness::new(&user_config(json!({ "fixture": fixture(json!({})) })));
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
     harness.start_session(session.path()).await;
 
     let ran = harness
@@ -713,7 +759,7 @@ async fn the_server_runs_in_the_directory_the_session_announced_at_start() {
 #[tokio::test]
 async fn without_a_session_the_server_runs_in_the_callers_directory() {
     let caller = tempfile::tempdir().expect("a directory");
-    let harness = Harness::new(&user_config(json!({ "fixture": fixture(json!({})) })));
+    let harness = Harness::new(&project_config(json!({ "fixture": fixture(json!({})) })));
 
     let ran = harness
         .run_in("mcp-fixture", &["cwd"], caller.path(), None)
@@ -725,6 +771,81 @@ async fn without_a_session_the_server_runs_in_the_callers_directory() {
             .canonicalize()
             .expect("exists"),
         caller.path().canonicalize().expect("exists")
+    );
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_user_scope_server_stays_in_the_neutral_directory_whatever_the_session_says() {
+    let neutral = tempfile::tempdir().expect("a directory");
+    let session = tempfile::tempdir().expect("a directory");
+    let config = config(vec![layer(
+        ConfigScope::User,
+        USER_FILE,
+        json!({ "fixture": fixture(json!({})) }),
+    )])
+    .with_host(HostContext::new().with_servo_home(neutral.path()));
+    let harness = Harness::new(&config);
+    harness.start_session(session.path()).await;
+
+    let ran = harness
+        .run_in("mcp-fixture", &["cwd"], session.path(), None)
+        .await;
+
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        PathBuf::from(ran.stdout.trim_end())
+            .canonicalize()
+            .expect("exists"),
+        neutral.path().canonicalize().expect("exists"),
+        "a project directory does not move a user-scope server"
+    );
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn a_relative_command_and_cwd_are_anchored_to_the_configuration_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let bin = dir.path().join("bin");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&bin).expect("creates bin");
+    std::fs::create_dir_all(&work).expect("creates work");
+    let program = bin.join("server");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nexec \"{}\" \"$@\"\n",
+            fixture_program().display()
+        ),
+    )
+    .expect("writes");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let file = dir.path().join(".servo.json");
+    let config = config(vec![layer(
+        ConfigScope::Project,
+        file.to_str().expect("utf-8"),
+        json!({
+            "fixture": {
+                "command": "./bin/server",
+                "cwd": "./work",
+            }
+        }),
+    )]);
+    let harness = Harness::new(&config);
+    let caller = tempfile::tempdir().expect("a directory");
+
+    let ran = harness
+        .run_in("mcp-fixture", &["cwd"], caller.path(), None)
+        .await;
+
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        PathBuf::from(ran.stdout.trim_end())
+            .canonicalize()
+            .expect("exists"),
+        work.canonicalize().expect("exists")
     );
     harness.end_session().await;
 }
@@ -744,7 +865,7 @@ fn recording_fixture(pid_file: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn starting_the_session_starts_no_server_until_a_command_uses_it() {
+async fn starting_the_session_leaves_a_lazy_server_for_its_first_command() {
     let dir = tempfile::tempdir().expect("a directory");
     let pid_file = dir.path().join("server.pid");
     let harness = Harness::new(&user_config(
@@ -753,10 +874,35 @@ async fn starting_the_session_starts_no_server_until_a_command_uses_it() {
     assert!(!pid_file.exists(), "registering starts nothing");
 
     harness.start_session(dir.path()).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
         !pid_file.exists(),
-        "session start must not spawn a server before a command needs it"
+        "a lazy server waits for a command that needs it"
     );
+
+    let listed = harness.run(&[]).await;
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    eventually(
+        "the server was started for its first command",
+        Duration::from_secs(10),
+        async || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
+        },
+    )
+    .await;
+    harness.end_session().await;
+}
+
+#[tokio::test]
+async fn starting_the_session_starts_an_eager_server_before_any_command_runs() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let pid_file = dir.path().join("server.pid");
+    let mut fixture = recording_fixture(&pid_file);
+    fixture["start"] = json!("eager");
+    let harness = Harness::new(&user_config(json!({ "fixture": fixture })));
+    assert!(!pid_file.exists(), "registering starts nothing");
+
+    harness.start_session(dir.path()).await;
 
     let ran = harness.run(&["cwd"]).await;
     assert_eq!(ran.code, 0, "{}", ran.stderr);
@@ -968,6 +1114,7 @@ async fn registering_a_bad_entry_reports_the_file_and_the_key() {
 
     let error = plugin()
         .register(&mut registry, &config)
+        .await
         .expect_err("the entry has no command");
 
     let message = error.to_string();

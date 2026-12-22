@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "template": true,
+  "model": "openai/gpt-6.2-sol",
+  "pricing": {
+    "input_per_mtok": 2.0,
+    "cached_input_per_mtok": 0.1,
+    "output_per_mtok": 10.0
+  },
+  "tasks": [
+    {
+      "task": "fix-git",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "feal-linear-cryptanalysis",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "cancel-async-tasks",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "polyglot-rust-c",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "financial-document-processor",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "multi-source-data-merger",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "large-scale-text-editing",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "caffe-cifar-10",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "sanitize-git-repo",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "task": "headless-terminal",
+      "status": "unrun",
+      "reward": null,
+      "input_tokens": 0,
+      "cached_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0.0,
+      "wall_time_seconds": 0.0,
+      "exception_type": null,
+      "exception_message": null
+    }
+  ],
+  "totals": {
+    "tasks": 10,
+    "graded": 0,
+    "passed": 0,
+    "failed": 0,
+    "infra_errors": 0,
+    "pass_rate": null,
+    "input_tokens": 0,
+    "cached_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0,
+    "wall_time_seconds": 0.0
+  },
+  "note": "Unmeasured baseline template for S173; not a benchmark result. Record a live 10-task run to results/baseline.json and compare against that."
+}

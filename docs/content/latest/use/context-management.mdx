@@ -58,7 +58,9 @@ default is 80 percent.
 Automatic compaction needs two numbers and skips the turn if either is missing:
 
 - The last reply's token count. A new session has none yet, so compaction waits
-  for the first reply.
+  for the first reply. A resumed session reads the count from its history, so it
+  can compact on its first turn. If you edited context or switched models after
+  that reply, the count is out of date and compaction waits for the next one.
 - The model's context window. Set `providers.<name>.models.<id>.context_window`
   in your config, or use a model the [models.dev](https://models.dev) catalog
   lists.
@@ -98,9 +100,9 @@ again at each 10 percent step above that. From 90 percent the line becomes a
 warning that tells the model to use the `context` command to drop or summarize
 old messages.
 
-A new session shows no meter until its first reply, and neither does the first
-turn after a resume. If the window shrinks, the meter speaks again as it climbs
-back.
+A new session shows no meter until its first reply. Neither does a resumed
+session whose last reply was followed by a context edit or a model change. If
+the window shrinks, the meter speaks again as it climbs back.
 
 Run `context usage` to see exact numbers. The command prints the tokens used
 against the window, then one row per message with its ID, role, size in bytes,

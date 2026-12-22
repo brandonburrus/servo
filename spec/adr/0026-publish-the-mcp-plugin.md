@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0026: Publish the MCP plugin as the eleventh crate"
+title: "ADR-0026: Publish the MCP plugin"
 description: Publish servo-agent-plugin-mcp alongside the ADR-0024 crates because the CLI links it unconditionally.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0026: Publish the MCP plugin as the eleventh crate
+# ADR-0026: Publish the MCP plugin
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md)
@@ -25,23 +25,19 @@ non-SDK crates, so it belongs in the published set.
 
 ## Decision
 
-Publish `servo-agent-plugin-mcp` as the eleventh crate, keeping the
+Publish `servo-agent-plugin-mcp`, keeping the
 `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`.
 
-- **Published set:** `servo-agent-plugin-mcp` sets `publish = true`. The ten
+- **Published set:** `servo-agent-plugin-mcp` sets `publish = true`. The previously published
   earlier crates stay published with the same names and licenses; the SDK
   remains the only MIT crate. The plugin depends only on `servo-agent-sdk` among
   workspace crates, and its dev-dependencies are published crates.
-- **Order:** `scripts/publish-crates.sh` publishes `servo-agent-sdk`,
-  `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`,
-  `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`,
-  `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`,
-  `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, then `servo-agent`. The
-  release skill checks the same eleven crates in the crates.io sparse index.
+- **Order:** [ADR-0042](0042-published-set-from-manifests.md) derives the
+  published set and dependency order from the manifests. The release skill
+  checks the derived published set in the crates.io sparse index.
 - **Release procedure:** the local release flow in
   [ADR-0014](0014-local-releases-with-the-release-skill.md) is unchanged; only
-  its crate list and count move from ten to eleven. The first release after this
-  decision publishes the eleventh crate.
+  its crate list is derived from the manifests.
 - **Fixtures and tests:** the fixture MCP server is an example and test code inside
   the plugin crate, built on dev-dependencies that are published crates, so the
   published plugin depends on nothing unpublished.
@@ -59,7 +55,7 @@ Publish `servo-agent-plugin-mcp` as the eleventh crate, keeping the
 
 ### Fold the MCP client into `servo-agent-core`
 
-- **Pros:** No eleventh crate to publish.
+- **Pros:** No extra published crate.
 - **Cons:** Moves a protocol client and its transports into the harness core and
   breaks the rule that capabilities arrive as removable plugins depending only on
   the SDK.
@@ -71,9 +67,9 @@ Publish `servo-agent-plugin-mcp` as the eleventh crate, keeping the
 - **Easier:** `cargo install servo-agent` resolves the MCP plugin from
   crates.io, and the release script waits for its index entry before publishing
   the CLI.
-- **Harder:** There are eleven crates to publish and eleven held in step on each
+- **Harder:** Every published crate is held in step on each
   version bump.
-- **Follow-ups:** `S467` carries the eleven-crate list; `S213` and `S452` record the
+- **Follow-ups:** `S467` derives the crate list from the manifests; `S213` and `S452` record the
   earlier published sets.
 
 ## Revisit When

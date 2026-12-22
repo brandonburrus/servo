@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretStore, SecretValue,
+    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
+    SecretValue,
 };
 
 use crate::config::{Config, Endpoint, KeySource};
@@ -15,6 +16,42 @@ use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
+
+/// The headers `api`'s encoder sets on every request, which config may
+/// therefore not set, and what to say when it tries. Only the built-in answers
+/// here: a plugin's provider is handed the configured headers and refuses its
+/// own when it is built.
+pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static str) {
+    match api {
+        crate::config::DEFAULT_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
+        _ => (&[], "it belongs to the HTTP connection"),
+    }
+}
+
+/// How long the TCP/TLS connection may take to establish.
+pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
+
+static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
+    std::sync::OnceLock::new();
+
+/// The process's one HTTP client, sharing connection pools and TLS sessions across
+/// provider rebuilds, model switches, and background requests.
+///
+/// Only construction is shared; the connect timeout is fixed here and each
+/// request keeps its own response deadlines.
+pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
+    SHARED_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+}
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
 #[derive(Clone, Copy, Debug, Default)]
@@ -48,20 +85,11 @@ impl ProviderFactory for ChatCompletionsFactory {
         Some(ENCODER_VERSION)
     }
 }
-pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
+pub(crate) use chat_completions::{
+    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
+};
 
-/// The shortest header, body, or URL value scrubbed from a factory's error. A
-/// shorter one is a setting such as a version number, and replacing it would
-/// garble the message. The key itself is scrubbed at any length.
-const MIN_SCRUBBED_HEADER: usize = 4;
-const MIN_SCRUBBED_VALUE: usize = 8;
-
-/// Build the provider `factory` makes for `endpoint`.
-///
-/// A factory is plugin code holding the resolved credentials, and what it says
-/// when it cannot start reaches diagnostics before any redaction boundary has
-/// learned them, whether or not a redactor is installed. The error is scrubbed
-/// of them here.
+/// Run a plugin provider factory against `endpoint` for `model`.
 ///
 /// # Errors
 ///
@@ -83,53 +111,9 @@ pub fn create_provider(
     })
 }
 
-/// `message` with every credential `endpoint` carries replaced.
-fn scrub(mut message: String, endpoint: &ProviderEndpoint) -> String {
-    let mut secrets: Vec<(String, String)> = Vec::new();
-    let mut add = |value: &str, floor: usize| {
-        if value.len() >= floor {
-            secrets.push((value.to_owned(), "[redacted]".to_owned()));
-        }
-    };
-    if let Some(key) = &endpoint.api_key {
-        add(key, 1);
-    }
-    for value in endpoint.headers.values() {
-        add(value, MIN_SCRUBBED_HEADER);
-    }
-    let mut body: Vec<&serde_json::Value> = endpoint.extra_body.values().collect();
-    while let Some(value) = body.pop() {
-        match value {
-            serde_json::Value::String(text) => add(text, MIN_SCRUBBED_VALUE),
-            serde_json::Value::Array(items) => body.extend(items),
-            serde_json::Value::Object(entries) => body.extend(entries.values()),
-            _ => {}
-        }
-    }
-    if let Some(url) = &endpoint.base_url {
-        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        if let Some((userinfo, _)) = authority.rsplit_once('@') {
-            add(userinfo, 1);
-            if let Some((_, password)) = userinfo.split_once(':') {
-                add(password, MIN_SCRUBBED_HEADER);
-            }
-        }
-        if let Some((_, query)) = rest.split_once(['?', '#']) {
-            add(query, MIN_SCRUBBED_VALUE);
-        }
-        // The whole URL keeps its host and path, which the person needs.
-        let shown = servo_agent_sdk::redacted_url(url);
-        if shown != *url {
-            secrets.push((url.clone(), shown));
-        }
-    }
-    // Longest first, so a value holding another is replaced whole.
-    secrets.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
-    for (secret, shown) in secrets {
-        message = message.replace(&secret, &shown);
-    }
-    message
+/// The factory error with every credential `endpoint` carries replaced.
+fn scrub(message: String, endpoint: &ProviderEndpoint) -> String {
+    servo_agent_sdk::EndpointSecrets::from_endpoint(endpoint).scrub(&message)
 }
 
 /// Read the provider key `endpoint` names, from the environment snapshot or the
@@ -148,27 +132,31 @@ pub fn resolve_key(
             .get(name)
             .filter(|value| !value.is_empty())
             .map(SecretValue::new)
-            .ok_or_else(|| Error::Secret {
-                problem: format!(
-                    "the environment variable `{name}` is not set, so the provider has no key"
-                ),
-                hint: format!(
-                    "export {name} with your key, or configure providers.<name>.api_key_secret"
-                ),
+            .ok_or_else(|| {
+                Error::from(SecretError::new(
+                    format!(
+                        "the environment variable `{name}` is not set, so the provider has no key"
+                    ),
+                    format!(
+                        "export {name} with your key, or configure providers.<name>.api_key_secret"
+                    ),
+                ))
             }),
         KeySource::Secret(name) => {
             let Some(store) = store else {
-                return Err(Error::Secret {
-                    problem: format!(
+                return Err(Error::from(SecretError::new(
+                    format!(
                         "the key for this provider is the secret `{name}`, but no secret store is enabled"
                     ),
-                    hint: "enable the `secrets` plugin, or set an `api_key_env` for this provider"
+                    "enable the `secrets` plugin, or set an `api_key_env` for this provider"
                         .to_owned(),
-                });
+                )));
             };
-            store.get(name)?.ok_or_else(|| Error::Secret {
-                problem: format!("the secret `{name}` is not in the keychain"),
-                hint: format!("store it with `servo secret set {name}`"),
+            store.get(name)?.ok_or_else(|| {
+                Error::from(SecretError::new(
+                    format!("the secret `{name}` is not in the keychain"),
+                    format!("store it with `servo secret set {name}`"),
+                ))
             })
         }
     }
@@ -319,13 +307,11 @@ impl ConfiguredProviders {
         self.redaction.add_seeds([key.expose_secret()]);
         create_provider(
             target.factory.as_ref(),
-            &ProviderEndpoint {
-                api: target.endpoint.api.clone(),
-                base_url: Some(target.endpoint.base_url.clone()),
-                api_key: Some(key.expose_secret().to_owned()),
-                extra_body: target.endpoint.extra_body.clone(),
-                headers: target.endpoint.headers.clone(),
-            },
+            &ProviderEndpoint::new(target.endpoint.api.clone())
+                .with_base_url(Some(target.endpoint.base_url.clone()))
+                .with_api_key(Some(key.expose_secret().to_owned()))
+                .with_extra_body(target.endpoint.extra_body.clone())
+                .with_headers(target.endpoint.headers.clone()),
             &target.model,
         )
     }
@@ -492,14 +478,17 @@ fn redaction_values_for(
     env: &BTreeMap<String, String>,
     key: Option<&str>,
 ) -> Vec<String> {
-    let mut values: Vec<String> = endpoint.headers.values().cloned().collect();
+    let derived = servo_agent_sdk::EndpointSecrets::derive(
+        Some(&endpoint.base_url),
+        key,
+        endpoint.headers.values().map(String::as_str),
+        &endpoint.extra_body,
+    );
+    let mut values: Vec<String> = derived.values().to_vec();
     if let KeySource::Env(name) = &endpoint.key
         && let Some(value) = env.get(name)
     {
         values.push(value.clone());
-    }
-    if let Some(key) = key {
-        values.push(key.to_owned());
     }
     values.retain(|value| !value.is_empty());
     values.sort();
@@ -527,656 +516,20 @@ impl Providers for ConfiguredProviders {
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
     }
+
+    fn summarizer_window(&self) -> Option<u64> {
+        self.config
+            .reasoning_profile(&self.config.model_roles.summarizer)
+            .context_window
+    }
 }
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
+    (
+        chat_completions::event_end(buffer),
+        chat_completions::data_of(buffer),
+    )
+}
+
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
-
-    use servo_agent_sdk::{
-        Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretEntry, SecretStore,
-        SecretValue,
-    };
-
-    use crate::config::{KeySource, Sources, load};
-    use crate::session::Providers;
-
-    use super::{ChatCompletionsFactory, ConfiguredProviders, resolve_key};
-
-    #[derive(Default)]
-    struct MemoryStore {
-        entries: Mutex<BTreeMap<String, String>>,
-        gets: std::sync::atomic::AtomicUsize,
-    }
-
-    impl MemoryStore {
-        fn with(name: &str, value: &str) -> Self {
-            Self {
-                entries: Mutex::new(BTreeMap::from([(name.to_owned(), value.to_owned())])),
-                gets: std::sync::atomic::AtomicUsize::new(0),
-            }
-        }
-    }
-
-    impl SecretStore for MemoryStore {
-        fn id(&self) -> &'static str {
-            "memory"
-        }
-
-        fn get(&self, name: &str) -> Result<Option<SecretValue>> {
-            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .get(name)
-                .map(SecretValue::new))
-        }
-
-        fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
-            self.entries
-                .lock()
-                .expect("store lock")
-                .insert(name.to_owned(), value.expose_secret().to_owned());
-            Ok(())
-        }
-
-        fn remove(&self, name: &str) -> Result<bool> {
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .remove(name)
-                .is_some())
-        }
-
-        fn list(&self) -> Result<Vec<SecretEntry>> {
-            Ok(self
-                .entries
-                .lock()
-                .expect("store lock")
-                .keys()
-                .cloned()
-                .map(|name| SecretEntry {
-                    name,
-                    updated_at: None,
-                })
-                .collect())
-        }
-    }
-
-    #[test]
-    fn a_secret_source_reads_the_named_entry_and_never_prints_its_value() {
-        let endpoint = load(
-            &Sources::new(std::env::temp_dir()).with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
-            Some("local/qwen3"),
-        )
-        .expect("loads")
-        .endpoint;
-        assert_eq!(endpoint.key, KeySource::Secret("provider/local".to_owned()));
-
-        let store = MemoryStore::with("provider/local", "sk-from-keychain");
-        let key = resolve_key(&endpoint, &BTreeMap::new(), Some(&store)).expect("found");
-        assert_eq!(key.expose_secret(), "sk-from-keychain");
-        assert_eq!(format!("{key:?}"), "<redacted>");
-
-        let missing = MemoryStore::default();
-        let error = resolve_key(&endpoint, &BTreeMap::new(), Some(&missing)).unwrap_err();
-        assert!(error.to_string().contains("provider/local"), "{error}");
-        assert!(!error.to_string().contains("sk-from-keychain"));
-    }
-
-    #[test]
-    fn a_secret_source_without_a_store_names_the_plugin() {
-        let endpoint = load(
-            &Sources::new(std::env::temp_dir()).with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
-            Some("local/qwen3"),
-        )
-        .expect("loads")
-        .endpoint;
-        let error = resolve_key(&endpoint, &BTreeMap::new(), None).unwrap_err();
-        let Error::Secret { problem, hint } = error else {
-            panic!("expected a secret error");
-        };
-        assert!(problem.contains("no secret store"), "{problem}");
-        assert!(hint.contains("secrets"), "{hint}");
-    }
-
-    #[test]
-    fn a_model_switch_resolves_a_keychain_backed_provider() {
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "k"));
-        let providers = ConfiguredProviders::new(config, sources.env, Some(store))
-            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-        let (_, choice, _) = providers
-            .resolve("local/qwen3")
-            .expect("the stored key is found");
-        assert_eq!(choice.model, "qwen3");
-    }
-
-    /// The levels come from config, so a switch reports them whichever factory
-    /// serves the endpoint's api.
-    #[test]
-    fn a_switch_through_a_plugin_factory_reports_the_declared_levels() {
-        struct PluginDialect;
-        impl ProviderFactory for PluginDialect {
-            fn api(&self) -> &str {
-                "plugin_dialect"
-            }
-
-            fn create(&self, _: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
-                ChatCompletionsFactory.create(&ProviderEndpoint::new(self.api()), model)
-            }
-        }
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("config.json");
-        std::fs::write(
-            &path,
-            r#"{
-                "model": {"default": "mine/m"},
-                "providers": {"mine": {
-                    "api": "plugin_dialect",
-                    "base_url": "http://127.0.0.1:1/v1",
-                    "api_key_env": "K",
-                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
-                    "models": {"m": {"default_reasoning_effort": "high"}}
-                }}
-            }"#,
-        )
-        .expect("write the config");
-        let sources = Sources::new(dir.path())
-            .with_user_config(path)
-            .with_env("K", "k");
-        let config = load(&sources, None).expect("loads");
-        let providers = ConfiguredProviders::new(config, sources.env, None)
-            .with_factories([Arc::new(PluginDialect) as Arc<dyn ProviderFactory>]);
-
-        let (_, choice, reasoning) = providers.resolve("mine/m").expect("resolves");
-
-        assert_eq!(choice.api, "plugin_dialect");
-        assert_eq!(reasoning.supported.len(), 2);
-        assert_eq!(reasoning.default.expect("a default").as_str(), "high");
-    }
-
-    /// The summarizer role is built the way the default is when nothing sets it
-    /// apart, and keeps its own endpoint when it sits on another provider.
-    #[test]
-    fn the_summarizer_is_the_default_model_unless_the_config_names_one() {
-        let dir = tempfile::tempdir().expect("a temp dir");
-        let write = |name: &str, body: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, body).expect("write the config");
-            path
-        };
-        let providers = r#""providers": {
-            "mine": {"api": "chat_completions", "base_url": "http://one.test/v1", "api_key_env": "K"},
-            "other": {"api": "chat_completions", "base_url": "http://two.test/v1", "api_key_env": "K"}
-        }"#;
-        for (summarizer, expected) in [
-            ("", ("mine", "big")),
-            (r#", "summarizer": "mine/small""#, ("mine", "small")),
-            (r#", "summarizer": "other/tiny""#, ("other", "tiny")),
-        ] {
-            let path = write(
-                "config.json",
-                &format!(r#"{{"model": {{"default": "mine/big"{summarizer}}}, {providers}}}"#),
-            );
-            let sources = Sources::new(dir.path())
-                .with_user_config(path)
-                .with_env("K", "k");
-            let config = load(&sources, None).expect("loads");
-            let host = ConfiguredProviders::new(config, sources.env, None)
-                .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-
-            let (_, choice, _) = host.resolve_summarizer().expect("resolves");
-
-            assert_eq!((choice.provider.as_str(), choice.model.as_str()), expected);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_model_switch_without_the_secret_reports_it_without_a_value() {
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
-        let providers = ConfiguredProviders::new(config, sources.env, Some(store))
-            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-        let (provider, _, _) = providers.resolve("local/qwen3").expect("resolves lazily");
-        let error = provider
-            .prepare()
-            .await
-            .expect_err("an empty store has no key");
-        assert!(error.to_string().contains("provider/local"), "{error}");
-    }
-
-    const KEY_VAR: &str = "SERVO_TEST_SWITCH_KEY";
-
-    /// A config resolved from `env` alone, with its endpoint on `local`.
-    fn providers(env: &[(&str, &str)]) -> ConfiguredProviders {
-        let mut sources = Sources::new(std::env::temp_dir());
-        for (name, value) in env {
-            sources = sources.with_env(name, value);
-        }
-        let config =
-            load(&sources, Some("local/qwen3")).expect("the environment defines an endpoint");
-        ConfiguredProviders::new(config, sources.env, None)
-            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>])
-    }
-
-    /// The key a switch sends is the one the table was built against. Reading it
-    /// from the process again would send a key the switch never checked, or fail
-    /// on a variable startup had no use for.
-    #[test]
-    fn a_switch_sends_the_key_its_environment_holds() {
-        let providers = providers(&[
-            ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
-            ("SERVO_API_KEY_ENV", KEY_VAR),
-            (KEY_VAR, "from-the-snapshot"),
-        ]);
-
-        let (_, choice, _) = providers
-            .resolve("local/qwen3")
-            .expect("the snapshot's key is enough, though the process has none");
-
-        assert_eq!(choice.model, "qwen3");
-    }
-
-    /// Redaction metadata covers headers and an environment key without reading
-    /// the keychain. A stored key reaches the redactor only when preparation
-    /// resolves it.
-    #[tokio::test]
-    async fn redaction_values_cover_environment_and_stored_keys() {
-        let env_providers = providers(&[
-            ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
-            ("SERVO_API_KEY_ENV", KEY_VAR),
-            (KEY_VAR, "sk-from-env"),
-        ]);
-        let values = env_providers.redaction_values("local/qwen3");
-        assert!(
-            !values.contains(&"http://127.0.0.1:1/v1".to_owned()),
-            "the endpoint URL is diagnostic context, not a credential: {values:?}"
-        );
-        assert!(values.contains(&"sk-from-env".to_owned()), "{values:?}");
-
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store = Arc::new(MemoryStore::with("provider/local", "sk-stored"));
-        let stored = ConfiguredProviders::new(
-            config,
-            sources.env,
-            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-        )
-        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-        let values = stored.redaction_values("local/qwen3");
-        assert!(!values.contains(&"sk-stored".to_owned()), "{values:?}");
-        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 0);
-
-        stored
-            .lazy_primary()
-            .expect("a lazy provider")
-            .prepare()
-            .await
-            .expect("the stored key resolves");
-        assert!(
-            stored
-                .redaction()
-                .known_values()
-                .contains(&"sk-stored".to_owned())
-        );
-    }
-
-    #[tokio::test]
-    async fn resolving_for_redaction_reads_a_stored_key_once() {
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store = Arc::new(MemoryStore::with("provider/local", "sk-stored"));
-        let providers = ConfiguredProviders::new(
-            config,
-            sources.env,
-            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-        )
-        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-
-        let (provider, choice, _, values) = providers
-            .resolve_with_redaction("local/qwen3")
-            .expect("resolves without the stored key");
-
-        assert_eq!(choice.model, "qwen3");
-        assert!(!values.contains(&"sk-stored".to_owned()), "{values:?}");
-        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 0);
-        provider.prepare().await.expect("the stored key resolves");
-        provider
-            .prepare()
-            .await
-            .expect("a prepared provider needs no second lookup");
-        assert_eq!(
-            store.gets.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "redaction reuses the key resolved for the provider"
-        );
-    }
-
-    /// The table holds the environment the keys came from, and it reaches a
-    /// formatter through `SessionSettings`: the values must not come with it.
-    #[test]
-    fn a_provider_table_prints_its_variable_names_and_not_their_values() {
-        let providers = providers(&[
-            ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
-            ("SERVO_API_KEY_ENV", KEY_VAR),
-            (KEY_VAR, "sk-a-secret"),
-        ]);
-
-        let printed = format!("{providers:?}");
-
-        assert!(!printed.contains("sk-a-secret"), "{printed}");
-        assert!(printed.contains("variables"), "{printed}");
-    }
-
-    /// A factory that says everything it was handed when it cannot start, the
-    /// way an SDK that formats its whole client options would.
-    struct Leaking;
-
-    impl ProviderFactory for Leaking {
-        fn api(&self) -> &str {
-            "leaking"
-        }
-
-        fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
-            Err(Error::Invalid(format!(
-                "cannot start {model} with key={:?} headers={:?} extra={:?} url={:?}",
-                endpoint.api_key, endpoint.headers, endpoint.extra_body, endpoint.base_url
-            )))
-        }
-    }
-
-    fn leaked(endpoint: &ProviderEndpoint) -> String {
-        super::create_provider(&Leaking, endpoint, "qwen3")
-            .err()
-            .expect("the factory refuses")
-            .to_string()
-    }
-
-    /// A factory that refuses with a fixed error, to pin how that error is worded
-    /// once it is wrapped.
-    struct Refusing(fn() -> Error);
-
-    impl ProviderFactory for Refusing {
-        fn api(&self) -> &str {
-            "refusing"
-        }
-
-        fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
-            Err((self.0)())
-        }
-    }
-
-    fn refused(error: fn() -> Error) -> String {
-        super::create_provider(
-            &Refusing(error),
-            &ProviderEndpoint::new("refusing"),
-            "qwen3",
-        )
-        .err()
-        .expect("the factory refuses")
-        .to_string()
-    }
-
-    #[test]
-    fn a_factory_refusal_is_prefixed_once() {
-        let said = refused(|| Error::Invalid("n asks for 3 answers".to_owned()));
-
-        assert_eq!(said, "Invalid: n asks for 3 answers");
-    }
-
-    #[test]
-    fn a_factory_failure_that_is_not_a_refusal_is_still_reported_as_one() {
-        let said = refused(|| Error::Other("could not build the http client".to_owned()));
-
-        assert_eq!(said, "Invalid: could not build the http client");
-    }
-
-    #[test]
-    fn a_factory_that_starts_hands_back_its_provider() {
-        let mut endpoint = ProviderEndpoint::new("chat_completions");
-        endpoint.api_key = Some("sk-live".to_owned());
-        super::create_provider(&ChatCompletionsFactory, &endpoint, "qwen3").expect("starts");
-    }
-
-    #[test]
-    fn a_factory_error_does_not_carry_the_credentials_it_was_handed() {
-        let mut endpoint = ProviderEndpoint::new("leaking");
-        endpoint.api_key = Some("sk-key-12345".to_owned());
-        endpoint.headers = BTreeMap::from([
-            ("authorization".to_owned(), "Bearer sk-key-12345".to_owned()),
-            ("x-token".to_owned(), "header-secret".to_owned()),
-        ]);
-        endpoint.extra_body = serde_json::json!({"auth": {"tokens": ["body-secret-token"]}})
-            .as_object()
-            .expect("an object")
-            .clone();
-        endpoint.base_url = Some("https://user:url-password@gateway.example/v1".to_owned());
-
-        let said = leaked(&endpoint);
-
-        for secret in [
-            "sk-key-12345",
-            "header-secret",
-            "body-secret-token",
-            "url-password",
-        ] {
-            assert!(!said.contains(secret), "{secret} leaked: {said}");
-        }
-        // What identifies the failure is still there to act on.
-        assert!(said.contains("cannot start qwen3"), "{said}");
-        assert!(said.contains("gateway.example"), "{said}");
-        assert!(!said.contains("Bearer [redacted]"), "{said}");
-    }
-
-    #[test]
-    fn short_header_and_body_values_are_left_readable() {
-        let mut endpoint = ProviderEndpoint::new("leaking");
-        // A key is always scrubbed, however short it is.
-        endpoint.api_key = Some("k-9".to_owned());
-        endpoint.headers = BTreeMap::from([("x-api-version".to_owned(), "1".to_owned())]);
-        endpoint.extra_body = serde_json::json!({"effort": "low"})
-            .as_object()
-            .expect("an object")
-            .clone();
-
-        let said = leaked(&endpoint);
-
-        assert!(!said.contains("k-9"), "{said}");
-        assert!(said.contains("\"1\""), "{said}");
-        assert!(said.contains("low"), "{said}");
-    }
-
-    #[tokio::test]
-    async fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let user = dir.path().join("config.json");
-        std::fs::write(
-            &user,
-            r#"{"providers": {"local": {
-                "api": "leaking",
-                "base_url": "http://127.0.0.1:1/v1",
-                "api_key_env": "LOCAL_KEY"
-            }}}"#,
-        )
-        .expect("write");
-        let config = load(
-            &Sources::new(dir.path())
-                .with_user_config(user)
-                .with_env("LOCAL_KEY", "sk-switch-secret"),
-            Some("local/qwen3"),
-        )
-        .expect("loads");
-        let env = BTreeMap::from([("LOCAL_KEY".to_owned(), "sk-switch-secret".to_owned())]);
-        let providers = ConfiguredProviders::new(config, env, None)
-            .with_factories([Arc::new(Leaking) as Arc<dyn ProviderFactory>]);
-
-        let (provider, _, _) = providers.resolve("local/qwen3").expect("resolves lazily");
-        let error = provider.prepare().await.expect_err("the factory refuses");
-
-        assert!(!error.to_string().contains("sk-switch-secret"), "{error}");
-        assert!(error.to_string().contains("cannot start qwen3"), "{error}");
-        assert!(error.to_string().contains("could not be set up"), "{error}");
-    }
-
-    /// An answer-discarding knob needs no credential to refuse, so the lazy path
-    /// refuses it at startup and at a model switch, not at the first request.
-    #[test]
-    fn a_body_that_asks_for_a_discarded_answer_is_refused_before_any_key_is_read() {
-        let providers = |extra_body: serde_json::Value| {
-            let dir = tempfile::tempdir().expect("temp dir");
-            let user = dir.path().join("config.json");
-            std::fs::write(
-                &user,
-                serde_json::json!({"providers": {"local": {
-                    "base_url": "http://127.0.0.1:1/v1",
-                    "api_key_secret": "provider/local",
-                    "extra_body": extra_body,
-                }}})
-                .to_string(),
-            )
-            .expect("write");
-            let config = load(
-                &Sources::new(dir.path()).with_user_config(user),
-                Some("local/qwen3"),
-            )
-            .expect("loads");
-            ConfiguredProviders::new(config, BTreeMap::new(), None)
-                .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>])
-        };
-
-        let refused = providers(serde_json::json!({"n": 3}));
-        for error in [
-            refused.lazy_primary().err().expect("refused at startup"),
-            refused
-                .resolve("local/qwen3")
-                .err()
-                .expect("refused at a switch"),
-        ] {
-            assert!(
-                error
-                    .to_string()
-                    .starts_with("Invalid: `n` asks for 3 answers"),
-                "{error}"
-            );
-        }
-
-        let allowed = providers(serde_json::json!({"n": 1}));
-        allowed.lazy_primary().expect("one answer is what is read");
-        allowed.resolve("local/qwen3").expect("and at a switch");
-    }
-
-    #[tokio::test]
-    async fn a_lazy_provider_does_not_read_the_store_until_first_use() {
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store = Arc::new(MemoryStore::with("provider/local", "sk-lazy"));
-        let providers = ConfiguredProviders::new(
-            config,
-            sources.env,
-            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-        )
-        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-
-        let provider = providers.lazy_primary().expect("a lazy provider");
-        assert_eq!(provider.id(), "chat_completions");
-        assert!(provider.known_encoder_version().is_some());
-        assert_eq!(
-            store.gets.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "constructing a lazy provider must not read the keychain"
-        );
-        assert!(
-            !providers
-                .redaction()
-                .known_values()
-                .contains(&"sk-lazy".to_owned()),
-            "an unresolved key is not yet known to the redactor"
-        );
-
-        provider
-            .accepts_reasoning_effort(
-                &servo_agent_sdk::ReasoningEffort::parse("high").expect("effort"),
-            )
-            .expect("checking an effort needs no key");
-        assert_eq!(
-            store.gets.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "validating an effort must not read the keychain"
-        );
-
-        provider.prepare().await.expect("the stored key resolves");
-        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(
-            providers
-                .redaction()
-                .known_values()
-                .contains(&"sk-lazy".to_owned())
-        );
-
-        provider
-            .accepts_reasoning_effort(
-                &servo_agent_sdk::ReasoningEffort::parse("low").expect("effort"),
-            )
-            .expect("the resolved provider validates the effort");
-        assert_eq!(
-            store.gets.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "a prepared provider needs no second lookup"
-        );
-        assert!(
-            provider.encoder_version() > 0,
-            "the resolved provider reports its encoder version"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_failed_preparation_is_retried_after_the_key_becomes_available() {
-        let mut sources = Sources::new(std::env::temp_dir());
-        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
-        let config = load(&sources, Some("local/qwen3")).expect("loads");
-        let store = Arc::new(MemoryStore::default());
-        let providers = ConfiguredProviders::new(
-            config,
-            sources.env,
-            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-        )
-        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-        let provider = providers.lazy_primary().expect("a lazy provider");
-
-        let error = provider
-            .prepare()
-            .await
-            .expect_err("the empty store cannot resolve the key");
-        assert!(error.to_string().contains("provider/local"), "{error}");
-        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        store
-            .set(
-                "provider/local",
-                &servo_agent_sdk::SecretValue::new("sk-later"),
-            )
-            .expect("store the key");
-        provider
-            .prepare()
-            .await
-            .expect("a failed lookup is retried after the key is stored");
-        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert!(
-            providers
-                .redaction()
-                .known_values()
-                .contains(&"sk-later".to_owned())
-        );
-    }
-}
+mod tests;

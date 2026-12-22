@@ -1,0 +1,2343 @@
+use super::*;
+
+fn parse_args(args: &[&str]) -> Result<Command, Fail> {
+    parse(args.iter().map(OsString::from))
+}
+
+#[test]
+fn no_arguments_is_the_interactive_session() {
+    assert_eq!(parse_args(&[]).unwrap(), Command::Tui);
+}
+
+#[test]
+fn the_bash_marker_is_read_from_its_presence() {
+    assert_eq!(Access::from_marker(None), Access::Human);
+    assert_eq!(
+        Access::from_marker(Some(std::ffi::OsStr::new("1"))),
+        Access::AgentBash
+    );
+    assert_eq!(
+        Access::from_marker(Some(std::ffi::OsStr::new(""))),
+        Access::AgentBash
+    );
+}
+
+#[test]
+fn an_agent_bash_call_is_refused_the_interactive_surfaces() {
+    let access = Access::AgentBash;
+    for argv in [
+        &[][..],
+        &["session", "resume"][..],
+        &["session", "resume", "01ABC"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = access
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+    }
+    for argv in [
+        &["run", "task"][..],
+        &["session"][..],
+        &["session", "ls"][..],
+        &["session", "inspect", "--system-prompt"][..],
+        &["plugin"][..],
+        &["skill"][..],
+        &["skill", "load", "review"][..],
+        &["usage"][..],
+        &["usage", "--json", "--since", "2026-12-01"][..],
+        &["usage", "--session", "01ABC"][..],
+        &["help", "usage"][..],
+        &["--version"][..],
+        &["--help"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        assert!(
+            access.denied(&command).is_none(),
+            "{argv:?} is still available"
+        );
+    }
+    assert!(
+        Access::Human.denied(&invoke(&[]).unwrap()).is_none(),
+        "a person still opens the terminal"
+    );
+}
+
+fn invoke(args: &[&str]) -> Result<Invocation, Fail> {
+    parse_invocation(args.iter().map(OsString::from))
+}
+
+fn config(args: ConfigArgs) -> Command {
+    Command::Config(args)
+}
+
+#[test]
+fn config_reads_each_sub_command() {
+    let list = config(ConfigArgs::List { json: false });
+    assert_eq!(parse_args(&["config"]).unwrap(), list);
+    assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
+    assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
+    assert_eq!(
+        parse_args(&["config", "--json"]).unwrap(),
+        config(ConfigArgs::List { json: true })
+    );
+    assert_eq!(
+        parse_args(&["config", "ls", "--json"]).unwrap(),
+        config(ConfigArgs::List { json: true })
+    );
+    assert_eq!(
+        parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
+        config(ConfigArgs::Get {
+            key: "tui.bash_verbosity".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["config", "set", "tui.bash_verbosity", "output"]).unwrap(),
+        config(ConfigArgs::Set {
+            key: "tui.bash_verbosity".to_owned(),
+            value: "output".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
+        config(ConfigArgs::Unset {
+            key: "tui.bash_verbosity".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["config", "edit"]).unwrap(),
+        config(ConfigArgs::Edit)
+    );
+}
+
+#[test]
+fn a_config_value_that_looks_like_an_option_is_still_the_value() {
+    for value in ["-5", "--json", "-h", "[\"A\", \"B\"]", ""] {
+        assert_eq!(
+            parse_args(&["config", "set", "k", value]).unwrap(),
+            config(ConfigArgs::Set {
+                key: "k".to_owned(),
+                value: value.to_owned()
+            }),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn config_asks_for_its_help_pages() {
+    for (argv, topic) in [
+        (&["config", "--help"][..], HelpTopic::Config),
+        (&["config", "get", "--help"][..], HelpTopic::ConfigGet),
+        (&["config", "get", "-h"][..], HelpTopic::ConfigGet),
+        (&["config", "set", "--help"][..], HelpTopic::ConfigSet),
+        (&["config", "list", "--help"][..], HelpTopic::ConfigList),
+        (&["config", "unset", "--help"][..], HelpTopic::ConfigUnset),
+        (&["config", "edit", "--help"][..], HelpTopic::ConfigEdit),
+        (&["help", "config"][..], HelpTopic::Config),
+        (&["help", "config", "get"][..], HelpTopic::ConfigGet),
+        (&["help", "config", "set"][..], HelpTopic::ConfigSet),
+        (&["help", "config", "ls"][..], HelpTopic::ConfigList),
+        (&["help", "config", "list"][..], HelpTopic::ConfigList),
+        (&["help", "config", "unset"][..], HelpTopic::ConfigUnset),
+        (&["help", "config", "edit"][..], HelpTopic::ConfigEdit),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+    }
+    for topic in [
+        HelpTopic::Config,
+        HelpTopic::ConfigGet,
+        HelpTopic::ConfigSet,
+        HelpTopic::ConfigList,
+        HelpTopic::ConfigUnset,
+        HelpTopic::ConfigEdit,
+    ] {
+        let page = help(topic, Access::Human);
+        assert!(page.starts_with("Usage: servo config"), "{page}");
+        assert!(page.ends_with('\n'), "{page:?}");
+    }
+}
+
+#[test]
+fn a_malformed_config_command_is_a_usage_error() {
+    for (argv, problem) in [
+        (&["config", "get"][..], "`config get` needs a key"),
+        (&["config", "unset"][..], "`config unset` needs a key"),
+        (
+            &["config", "get", "a", "b"][..],
+            "`config get` takes one key",
+        ),
+        (
+            &["config", "unset", "a", "b"][..],
+            "`config unset` takes one key",
+        ),
+        (
+            &["config", "set"][..],
+            "`config set` needs a key and a value",
+        ),
+        (&["config", "set", "k"][..], "`config set k` needs a value"),
+        (
+            &["config", "set", "k", "v", "w"][..],
+            "takes one value, but `w`",
+        ),
+        (
+            &["config", "frob"][..],
+            "`config frob` is not a sub-command",
+        ),
+        (&["config", "--all"][..], "--all"),
+        (&["config", "edit", "x"][..], "x"),
+        (&["config", "ls", "--all"][..], "--all"),
+        (&["config", "get", "--json"][..], "--json"),
+        (&["config", "set", "--json"][..], "--json"),
+        (&["help", "config", "frob"][..], "`frob` is not a subject"),
+    ] {
+        let fail = parse_args(argv).unwrap_err();
+        assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+    }
+}
+
+#[test]
+fn overrides_come_before_the_command_in_order() {
+    let invocation = invoke(&["-c", "a=1", "-c", "b.c=two", "run", "task"]).unwrap();
+    assert!(matches!(invocation.command, Command::Run(_)));
+    let keys: Vec<String> = invocation
+        .overrides
+        .iter()
+        .map(|item| format!("{}={}", item.key.join("."), item.value))
+        .collect();
+    assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
+    let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
+    assert_eq!(bare.command, Command::Tui);
+    assert_eq!(bare.overrides.len(), 1);
+    let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
+    assert_eq!(glued.overrides.len(), 1);
+    assert!(invoke(&["run", "task"]).unwrap().overrides.is_empty());
+    assert_eq!(
+        invoke(&["-c", "a=1", "--version"]).unwrap().command,
+        Command::Version
+    );
+    assert_eq!(
+        invoke(&["-c", "a=1", "-h"]).unwrap().command,
+        Command::Help(HelpTopic::Root)
+    );
+}
+
+#[test]
+fn a_malformed_override_is_a_usage_error() {
+    for (argv, problem) in [
+        (&["-c"][..], "missing argument"),
+        (&["-c", "nokey"][..], "no `=value`"),
+        (&["-c", "=v"][..], "empty key segment"),
+        (&["run", "-c", "a=1", "task"][..], "-c"),
+        (&["--frob"][..], "--frob"),
+    ] {
+        let fail = invoke(argv).unwrap_err();
+        assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_read_or_change_config() {
+    for argv in [
+        &["config"][..],
+        &["config", "get", "model.default"][..],
+        &["config", "set", "sandbox.mode", "none"][..],
+        &["config", "list", "--json"][..],
+        &["config", "unset", "sandbox.mode"][..],
+        &["config", "edit"][..],
+        &["config", "--help"][..],
+        &["help", "config"][..],
+        &["help", "config", "set"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = Access::AgentBash
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string().contains("`servo config`"),
+            "{argv:?}: {fail}"
+        );
+        assert!(Access::Human.denied(&command).is_none(), "{argv:?}");
+    }
+    let overrides = invoke(&["-c", "sandbox.mode=none", "run", "task"])
+        .unwrap()
+        .overrides;
+    let fail = Access::AgentBash
+        .denies_overrides(&overrides)
+        .expect("an override is refused");
+    assert!(fail.to_string().contains("`-c`"), "{fail}");
+    assert!(Access::Human.denies_overrides(&overrides).is_none());
+    assert!(Access::AgentBash.denies_overrides(&[]).is_none());
+    let run = parse_args(&["run", "task"]).expect("a run");
+    let doctor = parse_args(&["doctor"]).expect("a doctor report");
+    let fail = Access::AgentBash
+        .denies_env_overrides_with(&run, |name| {
+            (name == "SERVO_BASE_URL").then(|| "http://x".into())
+        })
+        .expect("an env override is refused");
+    assert!(fail.to_string().contains("SERVO_BASE_URL"), "{fail}");
+    assert!(
+        Access::AgentBash
+            .denies_env_overrides_with(&run, |name| { (name == "SERVO_MODEL").then(|| "".into()) })
+            .is_none()
+    );
+    assert!(
+        Access::Human
+            .denies_env_overrides_with(&run, |_| Some("1".into()))
+            .is_none()
+    );
+    assert!(
+        Access::AgentBash
+            .denies_env_overrides_with(&doctor, |_| Some("1".into()))
+            .is_none(),
+        "a read-only surface stays available"
+    );
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(!root.contains("config <cmd>"), "{root}");
+    assert!(!root.contains("-c <key>"), "{root}");
+    let human = help(HelpTopic::Root, Access::Human);
+    assert!(human.contains("config <cmd>"), "{human}");
+    assert!(human.contains("-c <key>=<value>"), "{human}");
+}
+
+#[test]
+fn a_failure_can_say_more_in_its_hint() {
+    let fail = Fail::new("problem", "hint").hint_more("; more");
+    assert_eq!(fail.message(), "problem (hint; more)");
+}
+
+#[test]
+fn an_agent_bash_call_does_not_see_interactive_surfaces_in_help() {
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(!root.contains("(none)"), "{root}");
+    assert!(root.contains("run <task|->"), "{root}");
+    assert!(root.ends_with('\n'), "{root:?}");
+
+    let session = help(HelpTopic::Session, Access::AgentBash);
+    assert!(!session.contains("resume [id]"), "{session}");
+    assert!(session.contains("inspect <subject>"), "{session}");
+    assert!(session.ends_with('\n'), "{session:?}");
+
+    let human = help(HelpTopic::Session, Access::Human);
+    assert!(human.contains("resume [id]"), "{human}");
+}
+
+#[test]
+fn an_agent_bash_call_can_list_plugins() {
+    for argv in [
+        &["plugin"][..],
+        &["plugin", "ls"][..],
+        &["plugin", "ls", "--json"][..],
+        &["plugin", "--help"][..],
+        &["help", "plugin", "ls"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        assert!(
+            Access::AgentBash.denied(&command).is_none(),
+            "{argv:?} is still available"
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_toggle_or_read_about_toggling_plugins() {
+    for argv in [
+        &["plugin", "enable", "secrets"][..],
+        &["plugin", "disable", "secrets"][..],
+        &["plugin", "disable", "secrets", "--json"][..],
+        &["plugin", "enable", "--help"][..],
+        &["plugin", "disable", "--help"][..],
+        &["help", "plugin", "enable"][..],
+        &["help", "plugin", "disable"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = Access::AgentBash
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+        assert!(
+            Access::Human.denied(&command).is_none(),
+            "a person may run {argv:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_does_not_see_plugin_toggles_in_help() {
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(root.contains("plugin <cmd>"), "{root}");
+    assert!(!root.contains("enable, or disable plugins"), "{root}");
+
+    let plugin = help(HelpTopic::Plugin, Access::AgentBash);
+    assert!(plugin.contains("ls [options]"), "{plugin}");
+    assert!(!plugin.contains("enable"), "{plugin}");
+    assert!(!plugin.contains("disable"), "{plugin}");
+
+    let human = help(HelpTopic::Plugin, Access::Human);
+    assert!(human.contains("disable <name>"), "{human}");
+    assert!(
+        help(HelpTopic::Root, Access::Human).contains("enable, or disable plugins"),
+        "a person still reads the whole index"
+    );
+}
+
+#[test]
+fn every_secret_form_parses_and_alias_resolves() {
+    assert_eq!(
+        parse_args(&["secret"]).unwrap(),
+        Command::Secret(SecretArgs::Ls { json: false })
+    );
+    assert_eq!(
+        parse_args(&["secret", "list"]).unwrap(),
+        Command::Secret(SecretArgs::Ls { json: false })
+    );
+    assert_eq!(
+        parse_args(&["secret", "ls", "--json"]).unwrap(),
+        Command::Secret(SecretArgs::Ls { json: true })
+    );
+    assert_eq!(
+        parse_args(&["secret", "--json"]).unwrap(),
+        Command::Secret(SecretArgs::Ls { json: true })
+    );
+    for sub in ["set", "get", "rm"] {
+        assert_eq!(
+            parse_args(&["secret", sub, "provider/openai"]).unwrap(),
+            Command::Secret(match sub {
+                "set" => SecretArgs::Set {
+                    name: "provider/openai".to_owned()
+                },
+                "get" => SecretArgs::Get {
+                    name: "provider/openai".to_owned()
+                },
+                _ => SecretArgs::Rm {
+                    name: "provider/openai".to_owned()
+                },
+            }),
+            "secret {sub}"
+        );
+    }
+    for sub in ["remove", "delete"] {
+        assert_eq!(
+            parse_args(&["secret", sub, "provider/openai"]).unwrap(),
+            Command::Secret(SecretArgs::Rm {
+                name: "provider/openai".to_owned()
+            }),
+            "secret {sub}"
+        );
+    }
+    let error = parse_args(&["secret", "set", "a", "b"]).unwrap_err();
+    assert!(error.problem.contains("one name"), "{}", error.problem);
+    assert!(error.hint.contains("stdin"), "{}", error.hint);
+    let error = parse_args(&["secret", "set"]).unwrap_err();
+    assert!(error.problem.contains("needs a name"), "{}", error.problem);
+    let error = parse_args(&["secret", "get"]).unwrap_err();
+    assert!(error.problem.contains("needs a name"), "{}", error.problem);
+    let error = parse_args(&["secret", "rm"]).unwrap_err();
+    assert!(error.problem.contains("needs a name"), "{}", error.problem);
+    let error = parse_args(&["secret", "bogus"]).unwrap_err();
+    assert!(
+        error.problem.contains("not a sub-command"),
+        "{}",
+        error.problem
+    );
+    assert!(parse_args(&["secret", "ls", "--bogus"]).is_err());
+}
+
+#[test]
+fn every_secret_help_topic_is_reachable() {
+    assert_eq!(
+        parse_args(&["secret", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Secret)
+    );
+    assert_eq!(
+        parse_args(&["secret", "ls", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SecretLs)
+    );
+    assert_eq!(
+        parse_args(&["secret", "list", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SecretLs)
+    );
+    assert_eq!(
+        parse_args(&["secret", "set", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SecretSet)
+    );
+    assert_eq!(
+        parse_args(&["secret", "get", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SecretGet)
+    );
+    assert_eq!(
+        parse_args(&["secret", "rm", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SecretRm)
+    );
+    assert_eq!(
+        parse_args(&["help", "secret"]).unwrap(),
+        Command::Help(HelpTopic::Secret)
+    );
+    for (argv, topic) in [
+        (&["help", "secret", "ls"][..], HelpTopic::SecretLs),
+        (&["help", "secret", "list"][..], HelpTopic::SecretLs),
+        (&["help", "secret", "set"][..], HelpTopic::SecretSet),
+        (&["help", "secret", "get"][..], HelpTopic::SecretGet),
+        (&["help", "secret", "rm"][..], HelpTopic::SecretRm),
+        (&["help", "secret", "remove"][..], HelpTopic::SecretRm),
+        (&["help", "secret", "delete"][..], HelpTopic::SecretRm),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+    }
+    let help_text = help(HelpTopic::Secret, Access::Human);
+    assert!(help_text.contains("ls"), "{help_text}");
+    assert!(help_text.contains("list"), "alias visible: {help_text}");
+    assert!(help_text.contains("set <name>"), "{help_text}");
+    assert!(help_text.contains("get <name>"), "{help_text}");
+    assert!(help_text.contains("rm <name>"), "{help_text}");
+    assert!(help_text.contains("remove"), "alias visible: {help_text}");
+    assert!(help_text.contains("delete"), "alias visible: {help_text}");
+    assert!(help(HelpTopic::SecretLs, Access::Human).contains("--json"));
+}
+
+/// F105/S377: `list` runs whatever `ls` runs, flags and all, on every command that
+/// lists. The spellings are declared once, in `verbs`, and the inventory test there
+/// holds the help pages to them.
+#[test]
+fn list_is_an_alias_of_ls_wherever_a_command_lists() {
+    for parent in ["session", "secret", "plugin", "skill", "config"] {
+        for flags in [&[][..], &["--json"][..]] {
+            let spelled = |verb: &str| {
+                let mut argv = vec![parent, verb];
+                argv.extend(flags);
+                parse_args(&argv).unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
+            };
+            assert_eq!(spelled("list"), spelled("ls"), "{parent} list {flags:?}");
+        }
+    }
+    assert_eq!(
+        parse_args(&["session", "list", "--all"]).unwrap(),
+        Command::Session(SessionArgs::Ls {
+            all: true,
+            json: false
+        })
+    );
+    assert_eq!(
+        parse_args(&["help", "plugin", "list"]).unwrap(),
+        Command::Help(HelpTopic::PluginLs)
+    );
+}
+
+/// An alias widens what is accepted by exactly the spellings the table names: a
+/// near miss is still not a sub-command.
+#[test]
+fn a_spelling_the_table_does_not_name_is_still_refused() {
+    for argv in [
+        &["session", "lst"][..],
+        &["plugin", "remove", "secrets"][..],
+        &["skill", "delete"][..],
+        &["config", "rm", "tui.theme"][..],
+        &["trust", "list"][..],
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert!(
+            error.problem.contains("is not a sub-command"),
+            "{argv:?}: {}",
+            error.problem
+        );
+    }
+    let error = parse_args(&["help", "session", "list", "extra"]).unwrap_err();
+    assert!(
+        error.problem.contains("is not a subject"),
+        "{}",
+        error.problem
+    );
+}
+
+#[test]
+fn an_agent_bash_call_cannot_manage_or_read_about_secrets() {
+    let access = Access::AgentBash;
+    for argv in [
+        &["secret"][..],
+        &["secret", "ls"][..],
+        &["secret", "list", "--json"][..],
+        &["secret", "set", "provider/openai"][..],
+        &["secret", "get", "provider/openai"][..],
+        &["secret", "rm", "provider/openai"][..],
+        &["secret", "--help"][..],
+        &["secret", "get", "--help"][..],
+        &["help", "secret"][..],
+        &["help", "secret", "set"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = access
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+    }
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(!root.contains("secret"), "{root}");
+    let human = help(HelpTopic::Root, Access::Human);
+    assert!(human.contains("secret <cmd>"), "{human}");
+}
+
+#[test]
+fn every_trust_form_parses() {
+    assert_eq!(
+        parse_args(&["trust"]).unwrap(),
+        Command::Trust(TrustArgs::Status { json: false })
+    );
+    assert_eq!(
+        parse_args(&["trust", "status"]).unwrap(),
+        Command::Trust(TrustArgs::Status { json: false })
+    );
+    assert_eq!(
+        parse_args(&["trust", "status", "--json"]).unwrap(),
+        Command::Trust(TrustArgs::Status { json: true })
+    );
+    assert_eq!(
+        parse_args(&["trust", "--json"]).unwrap(),
+        Command::Trust(TrustArgs::Status { json: true })
+    );
+    assert_eq!(
+        parse_args(&["trust", "grant"]).unwrap(),
+        Command::Trust(TrustArgs::Grant)
+    );
+    assert_eq!(
+        parse_args(&["trust", "revoke"]).unwrap(),
+        Command::Trust(TrustArgs::Revoke)
+    );
+    assert!(parse_args(&["trust", "grant", "--json"]).is_err());
+    assert!(parse_args(&["trust", "bogus"]).is_err());
+}
+
+#[test]
+fn skill_lists_by_default_and_ls_takes_json() {
+    for (argv, json) in [
+        (&["skill"][..], false),
+        (&["skill", "ls"][..], false),
+        (&["skill", "--json"][..], true),
+        (&["skill", "ls", "--json"][..], true),
+    ] {
+        assert_eq!(
+            parse_args(argv).unwrap(),
+            Command::Skill(SkillArgs::Ls { json }),
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn skill_load_takes_one_name() {
+    assert_eq!(
+        parse_args(&["skill", "load", "review"]).unwrap(),
+        Command::Skill(SkillArgs::Load {
+            name: "review".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_bad_skill_command_is_a_usage_error() {
+    for argv in [
+        &["skill", "load"][..],
+        &["skill", "load", "a", "b"][..],
+        &["skill", "load", "--json", "a"][..],
+        &["skill", "bogus"][..],
+        &["skill", "ls", "--bogus"][..],
+        &["skill", "ls", "extra"][..],
+        &["skill", "--bogus"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?} should be refused");
+    }
+    let missing = parse_args(&["skill", "load"]).unwrap_err();
+    assert!(
+        missing.to_string().contains("needs a skill name"),
+        "{missing}"
+    );
+    let unknown = parse_args(&["skill", "bogus"]).unwrap_err();
+    assert!(
+        unknown
+            .to_string()
+            .contains("`skill bogus` is not a sub-command"),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn every_skill_help_topic_is_reachable() {
+    for (argv, topic) in [
+        (&["skill", "--help"][..], HelpTopic::Skill),
+        (&["skill", "ls", "--help"][..], HelpTopic::SkillLs),
+        (&["skill", "load", "-h"][..], HelpTopic::SkillLoad),
+        (&["help", "skill"][..], HelpTopic::Skill),
+        (&["help", "skill", "ls"][..], HelpTopic::SkillLs),
+        (&["help", "skill", "load"][..], HelpTopic::SkillLoad),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+    }
+    assert!(help(HelpTopic::Root, Access::Human).contains("skill <cmd>"));
+    assert!(
+        help(HelpTopic::Root, Access::AgentBash).contains("skill <cmd>"),
+        "an agent may ask for skills"
+    );
+    assert!(help(HelpTopic::SkillLs, Access::Human).contains("--json"));
+    assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
+}
+
+fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
+    Command::Usage(UsageArgs {
+        session: session.map(str::to_owned),
+        since: since.map(|day| Day::parse(day).expect("a valid day")),
+        json,
+    })
+}
+
+#[test]
+fn usage_with_no_options_reports_every_session_as_text() {
+    assert_eq!(parse_args(&["usage"]).unwrap(), usage(None, None, false));
+}
+
+#[test]
+fn usage_takes_a_session_a_since_date_and_json_in_any_order() {
+    for argv in [
+        &[
+            "usage",
+            "--session",
+            "01ABC",
+            "--since",
+            "2026-12-18",
+            "--json",
+        ][..],
+        &[
+            "usage",
+            "--json",
+            "--since",
+            "2026-12-18",
+            "--session",
+            "01ABC",
+        ][..],
+        &["usage", "--session=01ABC", "--since=2026-12-18", "--json"][..],
+    ] {
+        assert_eq!(
+            parse_args(argv).unwrap(),
+            usage(Some("01ABC"), Some("2026-12-18"), true),
+            "{argv:?}"
+        );
+    }
+    assert_eq!(
+        parse_args(&["usage", "--json"]).unwrap(),
+        usage(None, None, true)
+    );
+}
+
+#[test]
+fn usage_takes_the_global_overrides_before_it_like_any_command() {
+    let invocation = invoke(&["-c", "providers.mock.pricing.input_per_mtok=1", "usage"]).unwrap();
+    assert_eq!(invocation.overrides.len(), 1);
+    assert_eq!(invocation.command, usage(None, None, false));
+}
+
+#[test]
+fn a_since_that_is_not_a_date_is_refused_with_the_form_to_write() {
+    for bad in [
+        "yesterday",
+        "2026-13-01",
+        "2026-02-30",
+        "2026-12-8",
+        "12/18/2026",
+        "",
+    ] {
+        let fail = parse_args(&["usage", "--since", bad]).unwrap_err();
+        assert_eq!(fail.problem, format!("`--since {bad}` is not a date"));
+        assert!(
+            fail.hint.contains("YYYY-MM-DD") && fail.hint.contains("--since 2026-12-18"),
+            "{}",
+            fail.hint
+        );
+    }
+}
+
+#[test]
+fn a_bad_usage_command_line_is_a_usage_error() {
+    for argv in [
+        &["usage", "extra"][..],
+        &["usage", "--bogus"][..],
+        &["usage", "--session"][..],
+        &["usage", "--since"][..],
+        &["usage", "--session", "a", "--session", "b"][..],
+        &["usage", "--since", "2026-12-18", "--since", "2026-12-19"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?}");
+    }
+    let positional = parse_args(&["usage", "01ABC"]).unwrap_err();
+    assert_eq!(positional.problem, "`usage` takes no arguments");
+    assert!(positional.hint.contains("--session"), "{}", positional.hint);
+}
+
+#[test]
+fn usage_asks_for_its_help_page_and_the_index_lists_it_for_a_person_and_an_agent() {
+    for argv in [
+        &["usage", "--help"][..],
+        &["usage", "-h"][..],
+        &["help", "usage"][..],
+    ] {
+        assert_eq!(
+            parse_args(argv).unwrap(),
+            Command::Help(HelpTopic::Usage),
+            "{argv:?}"
+        );
+    }
+    for access in [Access::Human, Access::AgentBash] {
+        assert!(
+            help(HelpTopic::Root, access).contains("usage [options]"),
+            "{access:?}: a read-only report is open to an agent"
+        );
+    }
+    let page = help(HelpTopic::Usage, Access::AgentBash);
+    for word in [
+        "--session",
+        "--since",
+        "--json",
+        "SERVO_SESSION_ID",
+        "YYYY-MM-DD",
+    ] {
+        assert!(page.contains(word), "{word}: {page}");
+    }
+}
+
+#[test]
+fn the_usage_help_says_a_bash_tool_call_gets_no_cache_figures_and_why() {
+    let page = help(HelpTopic::Usage, Access::Human);
+
+    let flat = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "Run from the model's bash tool, CACHE READ, CACHE WRITE, and HIT RATE \
+                 show `-` (`null` in JSON) and cost counts all input at the input rate, so \
+                 that nothing the model reads depends on a cache hit."
+        ),
+        "{page}"
+    );
+}
+
+#[test]
+fn every_trust_help_topic_is_reachable() {
+    assert_eq!(
+        parse_args(&["trust", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Trust)
+    );
+    assert_eq!(
+        parse_args(&["trust", "status", "--help"]).unwrap(),
+        Command::Help(HelpTopic::TrustStatus)
+    );
+    assert_eq!(
+        parse_args(&["trust", "grant", "--help"]).unwrap(),
+        Command::Help(HelpTopic::TrustGrant)
+    );
+    assert_eq!(
+        parse_args(&["trust", "revoke", "--help"]).unwrap(),
+        Command::Help(HelpTopic::TrustRevoke)
+    );
+    for (argv, topic) in [
+        (&["help", "trust"][..], HelpTopic::Trust),
+        (&["help", "trust", "status"][..], HelpTopic::TrustStatus),
+        (&["help", "trust", "grant"][..], HelpTopic::TrustGrant),
+        (&["help", "trust", "revoke"][..], HelpTopic::TrustRevoke),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+    }
+    let text = help(HelpTopic::Trust, Access::Human);
+    assert!(text.contains("status"), "{text}");
+    assert!(text.contains("grant"), "{text}");
+    assert!(text.contains("revoke"), "{text}");
+    assert!(help(HelpTopic::TrustStatus, Access::Human).contains("--json"));
+}
+
+#[test]
+fn approve_takes_a_policy_and_nothing_else() {
+    let Command::Run(args) = parse_args(&["run", "--approve", "always", "x"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(args.approve, Some(ApprovalPolicy::Always));
+    let Command::Run(args) = parse_args(&["run", "x"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(args.approve, None, "config decides");
+    assert!(parse_args(&["run", "--approve", "yes", "x"]).is_err());
+    assert!(parse_args(&["run", "x", "--approve"]).is_err());
+}
+
+#[test]
+fn an_agent_bash_call_cannot_approve_its_own_escalations() {
+    let always = invoke(&["run", "--approve", "always", "x"]).unwrap();
+    let never = invoke(&["run", "--approve", "never", "x"]).unwrap();
+
+    assert!(Access::AgentBash.denied(&always).is_some());
+    assert!(Access::AgentBash.denied(&never).is_none());
+    assert!(Access::Human.denied(&always).is_none());
+}
+
+#[test]
+fn an_agent_bash_call_cannot_manage_or_read_about_trust() {
+    let access = Access::AgentBash;
+    for argv in [
+        &["trust"][..],
+        &["trust", "status"][..],
+        &["trust", "status", "--json"][..],
+        &["trust", "grant"][..],
+        &["trust", "revoke"][..],
+        &["trust", "--help"][..],
+        &["trust", "grant", "--help"][..],
+        &["help", "trust"][..],
+        &["help", "trust", "grant"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = access
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+    }
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(!root.contains("trust"), "{root}");
+    let human = help(HelpTopic::Root, Access::Human);
+    assert!(human.contains("trust <cmd>"), "{human}");
+}
+
+#[test]
+fn run_takes_a_task_and_its_flags_in_any_order() {
+    let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
+    assert_eq!(
+        command,
+        Command::Run(RunArgs {
+            task: Task::Text("do it".to_owned()),
+            json: true,
+            no_stream: false,
+            quiet: true,
+            commands: None,
+            model: Some("local/llama".to_owned()),
+            effort: None,
+            resume: None,
+            approve: None,
+            worktree: WorktreeChoice::Auto,
+            attach: Vec::new(),
+        })
+    );
+}
+
+#[test]
+fn attach_is_repeatable_and_keeps_its_order() {
+    let Command::Run(args) = parse_args(&[
+        "run",
+        "--attach",
+        "shot.png",
+        "describe",
+        "--attach=docs/spec.pdf",
+        "--attach",
+        "shot.png",
+    ])
+    .unwrap() else {
+        panic!("expected run")
+    };
+    assert_eq!(
+        args.attach,
+        [
+            PathBuf::from("shot.png"),
+            PathBuf::from("docs/spec.pdf"),
+            PathBuf::from("shot.png"),
+        ]
+    );
+    assert_eq!(args.task, Task::Text("describe".to_owned()));
+}
+
+#[test]
+fn attach_without_a_path_says_what_it_takes() {
+    let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+    assert!(
+        fail.to_string().contains("`--attach` takes a file"),
+        "{fail}"
+    );
+}
+
+#[test]
+fn the_attach_hint_and_help_name_every_kind_of_file_it_takes() {
+    let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+    let help = help(HelpTopic::Run, Access::Human);
+    let hint = fail.hint;
+
+    for text in [&hint, &help] {
+        assert!(text.contains("audio"), "{text}");
+        assert!(text.contains("WAV") && text.contains("MP3"), "{text}");
+    }
+}
+
+#[test]
+fn attach_is_listed_in_the_run_help() {
+    let help = help(HelpTopic::Run, Access::Human);
+    assert!(help.contains("--attach <path>"), "{help}");
+}
+
+#[test]
+fn a_dash_reads_the_task_from_stdin() {
+    let command = parse_args(&["run", "-"]).unwrap();
+    let Command::Run(args) = command else {
+        panic!("expected run")
+    };
+    assert_eq!(args.task, Task::Stdin);
+}
+
+#[test]
+fn a_task_with_spaces_survives_as_one_argument() {
+    let command = parse_args(&["run", "fix the tests"]).unwrap();
+    let Command::Run(args) = command else {
+        panic!("expected run")
+    };
+    assert_eq!(args.task, Task::Text("fix the tests".to_owned()));
+}
+
+#[test]
+fn a_second_task_is_a_usage_error() {
+    let error = parse_args(&["run", "one", "two"]).unwrap_err();
+    assert!(error.problem.contains("one task"), "{}", error.problem);
+}
+
+#[test]
+fn the_command_level_is_named_or_refused() {
+    let command = parse_args(&["run", "--bash-verbosity", "output", "x"]).unwrap();
+    let Command::Run(args) = command else {
+        panic!("expected run")
+    };
+    assert_eq!(args.commands, Some(CommandLevel::Output));
+
+    // A flag that was not given leaves the level unset, so `tui.bash_verbosity` is
+    // what decides it rather than the flag's own default winning silently.
+    let command = parse_args(&["run", "x"]).unwrap();
+    let Command::Run(args) = command else {
+        panic!("expected run")
+    };
+    assert_eq!(args.commands, None);
+
+    let error = parse_args(&["run", "--bash-verbosity", "verbose", "x"]).unwrap_err();
+    assert!(error.to_string().contains("not a level"), "{error}");
+}
+
+#[test]
+fn effort_and_thinking_name_the_same_reasoning_level() {
+    let Command::Run(args) = parse_args(&["run", "--effort", "high", "x"]).unwrap() else {
+        panic!("expected run")
+    };
+    assert_eq!(args.effort, Some(ReasoningEffort::parse("high").unwrap()));
+
+    let Command::Run(args) = parse_args(&["run", "--thinking", "low", "x"]).unwrap() else {
+        panic!("expected run")
+    };
+    assert_eq!(args.effort, Some(ReasoningEffort::parse("low").unwrap()));
+
+    let Command::Run(args) =
+        parse_args(&["run", "--effort", "high", "--thinking", "high", "x"]).unwrap()
+    else {
+        panic!("expected run")
+    };
+    assert_eq!(args.effort, Some(ReasoningEffort::parse("high").unwrap()));
+}
+
+#[test]
+fn effort_rejects_missing_empty_invalid_and_conflicting_values() {
+    assert!(parse_args(&["run", "--effort"]).is_err());
+    assert!(parse_args(&["run", "--effort", "", "x"]).is_err());
+    let error = parse_args(&["run", "--effort", "too hard", "x"]).unwrap_err();
+    assert!(error.to_string().contains("single token"), "{error}");
+    let error = parse_args(&["run", "--effort", "low", "--thinking", "high", "x"]).unwrap_err();
+    assert!(error.to_string().contains("conflicting"), "{error}");
+}
+
+#[test]
+fn json_takes_no_value_and_events_is_gone() {
+    let command = parse_args(&["run", "--json", "x"]).unwrap();
+    let Command::Run(args) = command else {
+        panic!("expected run")
+    };
+    assert!(args.json);
+    assert!(parse_args(&["run", "--events", "jsonl", "x"]).is_err());
+}
+
+#[test]
+fn an_unknown_command_points_at_the_help() {
+    let error = parse_args(&["serve"]).unwrap_err();
+    assert!(error.problem.contains("not a command"), "{}", error.problem);
+    assert!(error.hint.contains("--help"));
+}
+
+#[test]
+fn an_unknown_flag_is_a_usage_error_with_the_two_line_hint() {
+    let error = parse_args(&["run", "--bogus", "x"]).unwrap_err();
+    assert!(error.problem.contains("--bogus"), "{}", error.problem);
+    assert!(error.hint.contains("--help"));
+}
+
+#[test]
+fn version_is_a_root_flag_and_takes_no_command() {
+    assert_eq!(parse_args(&["--version"]).unwrap(), Command::Version);
+    assert_eq!(parse_args(&["-V"]).unwrap(), Command::Version);
+    // It is the build's own answer, so a command after it is not a command
+    // servo was asked to run.
+    assert_eq!(parse_args(&["--version", "run"]).unwrap(), Command::Version);
+    // A command's arguments are the command's: `run --version` is not servo's
+    // version, and `run` has no such option.
+    assert!(parse_args(&["run", "--version", "x"]).is_err());
+}
+
+#[test]
+fn the_index_names_the_version_flag() {
+    let index = help(HelpTopic::Root, Access::Human);
+    assert!(index.contains("-V, --version"), "{index}");
+    assert!(!index.contains("servo version"), "{index}");
+}
+
+#[test]
+fn inspect_wants_a_subject() {
+    let error = parse_args(&["session", "inspect"]).unwrap_err();
+    assert!(
+        error.problem.contains("needs a subject"),
+        "{}",
+        error.problem
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "--system-prompt", "--json"]).unwrap(),
+        Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt {
+            json: true
+        }))
+    );
+}
+
+#[test]
+fn inspect_request_needs_a_session_and_a_number() {
+    assert_eq!(
+        parse_args(&["session", "inspect", "request", "01ABC", "7"]).unwrap(),
+        Command::Session(SessionArgs::Inspect(InspectArgs::Request {
+            session: "01ABC".to_owned(),
+            seq: 7
+        }))
+    );
+    let error = parse_args(&["session", "inspect", "request", "01ABC"]).unwrap_err();
+    assert!(
+        error.problem.contains("takes a session"),
+        "{}",
+        error.problem
+    );
+    let error = parse_args(&["session", "inspect", "request", "01ABC", "seven"]).unwrap_err();
+    assert!(
+        error.problem.contains("not an event number"),
+        "{}",
+        error.problem
+    );
+}
+
+#[test]
+fn a_bare_session_lists_and_ls_says_the_same() {
+    let listed = Command::Session(SessionArgs::Ls {
+        all: false,
+        json: false,
+    });
+    assert_eq!(parse_args(&["session"]).unwrap(), listed);
+    assert_eq!(parse_args(&["session", "ls"]).unwrap(), listed);
+    assert_eq!(
+        parse_args(&["session", "--all", "--json"]).unwrap(),
+        Command::Session(SessionArgs::Ls {
+            all: true,
+            json: true
+        })
+    );
+    assert_eq!(
+        parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
+        Command::Session(SessionArgs::Ls {
+            all: true,
+            json: true
+        })
+    );
+}
+
+#[test]
+fn a_bare_plugin_lists_and_ls_says_the_same() {
+    let listed = Command::Plugin(PluginArgs::Ls { json: false });
+    assert_eq!(parse_args(&["plugin"]).unwrap(), listed);
+    assert_eq!(parse_args(&["plugin", "ls"]).unwrap(), listed);
+    assert_eq!(
+        parse_args(&["plugin", "--json"]).unwrap(),
+        Command::Plugin(PluginArgs::Ls { json: true })
+    );
+    assert_eq!(
+        parse_args(&["plugin", "ls", "--json"]).unwrap(),
+        Command::Plugin(PluginArgs::Ls { json: true })
+    );
+}
+
+#[test]
+fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
+    let error = parse_args(&["plugin", "install"]).unwrap_err();
+    assert_eq!(error.problem, "`plugin install` is not a sub-command");
+    assert_eq!(
+        error.hint,
+        "the sub-commands are `ls`, `enable`, and `disable`"
+    );
+    assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
+}
+
+#[test]
+fn every_plugin_help_text_is_reachable() {
+    assert_eq!(
+        parse_args(&["plugin", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Plugin)
+    );
+    assert_eq!(
+        parse_args(&["plugin", "ls", "--help"]).unwrap(),
+        Command::Help(HelpTopic::PluginLs)
+    );
+    assert_eq!(
+        parse_args(&["help", "plugin", "ls"]).unwrap(),
+        Command::Help(HelpTopic::PluginLs)
+    );
+    assert!(help(HelpTopic::Root, Access::Human).contains("plugin <cmd>"));
+    assert!(help(HelpTopic::PluginLs, Access::Human).contains("--json"));
+}
+
+#[test]
+fn resume_takes_its_id_on_the_flag() {
+    let resume = |argv: &[&str]| match parse_args(argv).unwrap() {
+        Command::Run(args) => args.resume,
+        other => panic!("expected run, got {other:?}"),
+    };
+    assert_eq!(resume(&["run", "--resume", "do it"]), Some(Resume::Latest));
+    assert_eq!(
+        resume(&["run", "--resume=01ABC", "do it"]),
+        Some(Resume::Id("01ABC".to_owned()))
+    );
+    assert_eq!(resume(&["run", "-r", "do it"]), Some(Resume::Latest));
+    assert_eq!(
+        resume(&["run", "-r=01ABC", "do it"]),
+        Some(Resume::Id("01ABC".to_owned()))
+    );
+}
+
+fn run_of(argv: &[&str]) -> RunArgs {
+    match parse_args(argv).unwrap() {
+        Command::Run(args) => args,
+        other => panic!("expected run, got {other:?}"),
+    }
+}
+
+/// The name rides on `=` like `--resume`'s id, because the word after the
+/// flag is the task.
+#[test]
+fn worktree_takes_its_name_on_the_flag() {
+    let bare = run_of(&["run", "--worktree", "fix"]);
+    assert_eq!(bare.worktree, WorktreeChoice::New(None));
+    assert_eq!(bare.task, Task::Text("fix".to_owned()));
+    assert_eq!(
+        run_of(&["run", "--worktree=fix", "do it"]).worktree,
+        WorktreeChoice::New(Some("fix".to_owned()))
+    );
+    assert_eq!(
+        run_of(&["run", "--no-worktree", "do it"]).worktree,
+        WorktreeChoice::Off
+    );
+    assert_eq!(
+        run_of(&["run", "do it"]).worktree,
+        WorktreeChoice::Auto,
+        "no flag leaves worktree.auto to decide"
+    );
+}
+
+/// Asking for a worktree and for none at once, or for a worktree on a
+/// resumed session that keeps its own, is a usage error rather than a guess.
+#[test]
+fn worktree_conflicts_are_usage_errors() {
+    for argv in [
+        &["run", "--worktree", "--no-worktree", "x"][..],
+        &["run", "--no-worktree", "--worktree=fix", "x"][..],
+    ] {
+        let fail = parse_args(argv).expect_err("conflict");
+        assert!(
+            fail.to_string().contains("--no-worktree"),
+            "{argv:?}: {fail}"
+        );
+    }
+    for argv in [
+        &["run", "--worktree", "-r", "x"][..],
+        &["run", "--resume=01ABC", "--worktree=fix", "x"][..],
+    ] {
+        let fail = parse_args(argv).expect_err("resume");
+        assert!(fail.to_string().contains("--resume"), "{argv:?}: {fail}");
+        assert!(fail.message().contains("keeps"), "{}", fail.message());
+    }
+    let resumed = run_of(&["run", "--no-worktree", "-r", "x"]);
+    assert_eq!(
+        resumed.worktree,
+        WorktreeChoice::Off,
+        "staying put is no conflict"
+    );
+}
+
+/// A checkout made outside the workspace is host-side work the sandbox
+/// refuses, so a bash tool call cannot ask for one or read about it.
+#[test]
+fn an_agent_bash_call_cannot_ask_for_a_worktree() {
+    for argv in [
+        &["run", "--worktree", "x"][..],
+        &["run", "--worktree=fix", "x"][..],
+    ] {
+        let command = invoke(argv).unwrap();
+        let fail = Access::AgentBash.denied(&command).expect("refused");
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{fail}"
+        );
+        assert!(Access::Human.denied(&command).is_none());
+    }
+    let staying = invoke(&["run", "--no-worktree", "x"]).unwrap();
+    assert!(Access::AgentBash.denied(&staying).is_none());
+
+    let agent = help(HelpTopic::Run, Access::AgentBash);
+    assert!(!agent.contains("worktree"), "{agent}");
+    assert!(agent.contains("--resume"), "{agent}");
+    assert!(agent.contains("--approve POLICY"), "{agent}");
+    let human = help(HelpTopic::Run, Access::Human);
+    assert!(human.contains("--worktree[=<name>]"), "{human}");
+    assert!(human.contains("--no-worktree"), "{human}");
+}
+
+#[test]
+fn resume_is_a_session_sub_command() {
+    assert_eq!(
+        parse_args(&["session", "resume"]).unwrap(),
+        Command::Session(SessionArgs::Resume { id: None })
+    );
+    assert_eq!(
+        parse_args(&["session", "resume", "01ABC"]).unwrap(),
+        Command::Session(SessionArgs::Resume {
+            id: Some("01ABC".to_owned())
+        })
+    );
+}
+
+#[test]
+fn a_command_is_not_a_run_mode() {
+    let error = parse_args(&["run", "--cmd", "hello"]).unwrap_err();
+    assert!(
+        error.problem.contains("invalid option"),
+        "{}",
+        error.problem
+    );
+}
+
+#[test]
+fn a_removed_command_is_not_a_command() {
+    for gone in ["sessions", "plugins", "inspect", "cmd", "resume"] {
+        let error = parse_args(&[gone]).unwrap_err();
+        assert!(
+            error.problem.contains("not a command"),
+            "{gone}: {}",
+            error.problem
+        );
+    }
+}
+
+#[test]
+fn help_is_reachable_bare_and_after_a_command() {
+    assert_eq!(
+        parse_args(&["--help"]).unwrap(),
+        Command::Help(HelpTopic::Root)
+    );
+    assert_eq!(parse_args(&["-h"]).unwrap(), Command::Help(HelpTopic::Root));
+    assert_eq!(
+        parse_args(&["help"]).unwrap(),
+        Command::Help(HelpTopic::Root)
+    );
+    assert_eq!(
+        parse_args(&["run", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Run)
+    );
+    assert_eq!(
+        parse_args(&["session", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Session)
+    );
+    assert_eq!(
+        parse_args(&["session", "ls", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionLs)
+    );
+    assert_eq!(
+        parse_args(&["session", "resume", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionResume)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "--system-prompt", "-h"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspect)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "request", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspectRequest)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "response", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspectResponse)
+    );
+}
+
+#[test]
+fn help_names_the_command_to_describe() {
+    assert_eq!(
+        parse_args(&["help", "run"]).unwrap(),
+        Command::Help(HelpTopic::Run)
+    );
+    assert_eq!(
+        parse_args(&["help", "session"]).unwrap(),
+        Command::Help(HelpTopic::Session)
+    );
+    assert_eq!(
+        parse_args(&["help", "session", "inspect", "request"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspectRequest)
+    );
+    let error = parse_args(&["help", "serve"]).unwrap_err();
+    assert!(error.problem.contains("not a command"), "{}", error.problem);
+    assert!(error.hint.contains("--help"));
+    let error = parse_args(&["help", "run", "task"]).unwrap_err();
+    assert!(error.problem.contains("not a subject"), "{}", error.problem);
+}
+
+#[test]
+fn the_index_carries_no_command_options() {
+    let index = help(HelpTopic::Root, Access::Human);
+    assert!(index.contains("Commands:"));
+    for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
+        assert!(!index.contains(flag), "root help mentions {flag}");
+    }
+    assert!(!index.contains("a small coding agent with one tool"));
+}
+
+/// A script reads the exit code before it reads anything else, so the help
+/// names every one `run` can give, the budget's included.
+#[test]
+fn run_help_names_every_exit_code_a_run_can_give() {
+    let run = help(HelpTopic::Run, Access::Human);
+    let exits = run
+        .split_once("Exits ")
+        .map(|(_, exits)| exits.split_whitespace().collect::<Vec<_>>().join(" "))
+        .expect("run help says what it exits with");
+    for code in [
+        "0 when the turn completed",
+        "1 on a model or tool failure",
+        "2 on a usage or config problem",
+        "3 when interrupted",
+        "4 when a budget limit stopped the turn",
+    ] {
+        assert!(
+            exits.contains(code),
+            "run help is missing `{code}`: {exits}"
+        );
+    }
+}
+
+#[test]
+fn a_command_help_lists_its_own_options_and_nothing_else() {
+    let run = help(HelpTopic::Run, Access::Human);
+    assert!(run.starts_with("Usage: servo run"));
+    for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
+        assert!(run.contains(flag), "run help is missing {flag}");
+    }
+    assert!(!run.contains("--all"), "run help borrowed a sessions flag");
+    assert!(!run.contains("--cmd"), "run help still offers --cmd");
+
+    let session = help(HelpTopic::Session, Access::Human);
+    assert!(session.starts_with("Usage: servo session"));
+    for sub in ["ls", "resume", "fork", "rename", "inspect"] {
+        assert!(session.contains(sub), "session help is missing {sub}");
+    }
+
+    let fork = help(HelpTopic::SessionFork, Access::Human);
+    assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>]"));
+    assert!(fork.contains("--at <turn>"));
+    assert_eq!(
+        help(HelpTopic::SessionFork, Access::AgentBash),
+        fork,
+        "forking is not interactive, so an agent reads the same page"
+    );
+    assert!(
+        !session.contains("--all"),
+        "the session index borrowed a ls flag"
+    );
+
+    let ls = help(HelpTopic::SessionLs, Access::Human);
+    assert!(ls.starts_with("Usage: servo session ls"));
+    assert!(ls.contains("--all"));
+    assert!(!ls.contains("--no-stream"));
+
+    for topic in [
+        HelpTopic::Root,
+        HelpTopic::Run,
+        HelpTopic::Session,
+        HelpTopic::SessionLs,
+        HelpTopic::SessionResume,
+        HelpTopic::SessionFork,
+        HelpTopic::SessionRename,
+        HelpTopic::SessionInspect,
+        HelpTopic::SessionInspectRequest,
+    ] {
+        let text = help(topic, Access::Human);
+        assert!(text.starts_with("Usage: servo"), "{topic:?} has no usage");
+        assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
+    }
+}
+
+/// A failure is two lines for a person and one for a caller that has to hand
+/// it on, so [`Fail::message`] carries both.
+#[test]
+fn a_failure_can_be_passed_on_with_its_hint_attached() {
+    let error = Fail::new("`serve` is not a command", "run `servo --help`");
+    assert_eq!(
+        error.message(),
+        "`serve` is not a command (run `servo --help`)"
+    );
+    assert_eq!(error.to_string(), "`serve` is not a command");
+}
+
+#[test]
+fn a_flag_that_wants_a_value_says_so() {
+    for argv in [
+        &["run", "--model"][..],
+        &["run", "--bash-verbosity"][..],
+        &["run", "-m"][..],
+    ] {
+        let error = parse_args(argv).unwrap_err();
+        assert_eq!(error.hint, "give it a value", "{argv:?}");
+    }
+}
+
+/// Every argument eventually becomes a `String`, and a value that is not
+/// text has to be refused where it was read rather than at the last moment.
+#[cfg(unix)]
+#[test]
+fn a_value_that_is_not_text_is_refused_where_it_was_read() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let bad = || std::ffi::OsString::from_vec(b"not-\xff-utf8".to_vec());
+    let parse_os = |argv: Vec<std::ffi::OsString>| parse(argv);
+
+    let error = parse_os(vec![bad()]).unwrap_err();
+    assert_eq!(error.problem, "a command has to be text");
+
+    let error = parse_os(vec!["run".into(), "-m".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "`--model` takes text");
+
+    let error = parse_os(vec!["run".into(), "--bash-verbosity".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "`--bash-verbosity` takes a level");
+
+    let mut resume = std::ffi::OsString::from("--resume=");
+    resume.push(bad());
+    let error = parse_os(vec!["run".into(), resume]).unwrap_err();
+    assert_eq!(error.problem, "the session id has to be text");
+
+    let error = parse_os(vec!["run".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "the task has to be text");
+
+    let error = parse_os(vec!["session".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "a sub-command has to be text");
+
+    let error = parse_os(vec!["session".into(), "resume".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "a session id has to be text");
+
+    let error = parse_os(vec!["plugin".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "a sub-command has to be text");
+
+    let error = parse_os(vec!["session".into(), "inspect".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "an inspect subject has to be text");
+
+    let error = parse_os(vec![
+        "session".into(),
+        "inspect".into(),
+        "request".into(),
+        bad(),
+    ])
+    .unwrap_err();
+    assert_eq!(error.problem, "arguments have to be text");
+
+    let error = parse_os(vec!["help".into(), bad()]).unwrap_err();
+    assert_eq!(error.problem, "arguments have to be text");
+}
+
+#[test]
+fn an_option_at_the_root_is_refused_before_a_command() {
+    let error = parse_args(&["--json"]).unwrap_err();
+    assert!(error.problem.contains("--json"), "{}", error.problem);
+    assert!(error.hint.contains("--help"));
+}
+
+#[test]
+fn an_option_at_the_wrong_level_points_at_the_sub_command_help() {
+    let error = parse_args(&["session", "-q"]).unwrap_err();
+    assert!(error.hint.contains("sub-command"), "{}", error.hint);
+
+    let error = parse_args(&["plugin", "-q"]).unwrap_err();
+    assert!(error.hint.contains("sub-command"), "{}", error.hint);
+}
+
+#[test]
+fn a_session_sub_command_that_is_not_one_is_refused() {
+    let error = parse_args(&["session", "rm"]).unwrap_err();
+    assert_eq!(error.problem, "`session rm` is not a sub-command");
+    assert_eq!(
+        error.hint,
+        "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`"
+    );
+}
+
+#[test]
+fn resume_takes_one_session_id() {
+    assert_eq!(
+        parse_args(&["session", "resume", "01ABC"]).unwrap(),
+        Command::Session(SessionArgs::Resume {
+            id: Some("01ABC".to_owned())
+        })
+    );
+    assert_eq!(
+        parse_args(&["session", "resume"]).unwrap(),
+        Command::Session(SessionArgs::Resume { id: None })
+    );
+    let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
+    assert_eq!(error.problem, "`session resume` takes one session id");
+}
+
+#[test]
+fn fork_takes_an_id_and_an_optional_turn() {
+    assert_eq!(
+        parse_args(&["session", "fork", "01ABC"]).unwrap(),
+        Command::Session(SessionArgs::Fork {
+            id: "01ABC".to_owned(),
+            at: None
+        })
+    );
+    for args in [
+        &["session", "fork", "01ABC", "--at", "3"][..],
+        &["session", "fork", "--at=3", "01ABC"][..],
+    ] {
+        assert_eq!(
+            parse_args(args).unwrap(),
+            Command::Session(SessionArgs::Fork {
+                id: "01ABC".to_owned(),
+                at: Some(3)
+            }),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        parse_args(&["session", "fork", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionFork)
+    );
+    assert_eq!(
+        parse_args(&["help", "session", "fork"]).unwrap(),
+        Command::Help(HelpTopic::SessionFork)
+    );
+}
+
+#[test]
+fn fork_refuses_what_is_not_an_id_and_a_turn() {
+    let error = parse_args(&["session", "fork"]).unwrap_err();
+    assert_eq!(error.problem, "`session fork` needs the session to copy");
+    let error = parse_args(&["session", "fork", "01ABC", "01DEF"]).unwrap_err();
+    assert_eq!(error.problem, "`session fork` takes one session id");
+    for turn in ["0", "-1", "x", "4294967296"] {
+        let error = parse_args(&["session", "fork", "01ABC", "--at", turn]).unwrap_err();
+        assert_eq!(error.problem, format!("`--at {turn}` is not a turn"));
+        assert_eq!(
+            error.hint,
+            "turns are counted from 1, in the order they ran"
+        );
+    }
+    assert!(parse_args(&["session", "fork", "01ABC", "--at"]).is_err());
+    assert!(parse_args(&["session", "fork", "01ABC", "--json"]).is_err());
+}
+
+#[test]
+fn rename_takes_an_id_and_the_words_after_it_as_the_name() {
+    assert_eq!(
+        parse_args(&["session", "rename", "01ABC", "fix", "the", "parser"]).unwrap(),
+        Command::Session(SessionArgs::Rename {
+            id: "01ABC".to_owned(),
+            name: "fix the parser".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["session", "rename", "01ABC", "fix the parser"]).unwrap(),
+        Command::Session(SessionArgs::Rename {
+            id: "01ABC".to_owned(),
+            name: "fix the parser".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["session", "rename", "01ABC", "--", "--odd", "name"]).unwrap(),
+        Command::Session(SessionArgs::Rename {
+            id: "01ABC".to_owned(),
+            name: "--odd name".to_owned()
+        }),
+        "a name that starts with a dash follows `--`"
+    );
+    assert_eq!(
+        parse_args(&["session", "rename", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionRename)
+    );
+    assert_eq!(
+        parse_args(&["help", "session", "rename"]).unwrap(),
+        Command::Help(HelpTopic::SessionRename)
+    );
+}
+
+#[test]
+fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
+    let error = parse_args(&["session", "rename"]).unwrap_err();
+    assert_eq!(
+        error.problem,
+        "`session rename` needs the session to rename"
+    );
+    let error = parse_args(&["session", "rename", "01ABC"]).unwrap_err();
+    assert_eq!(error.problem, "`session rename` needs a name");
+    assert_eq!(error.hint, "`servo session rename <id> <name>`");
+    assert!(parse_args(&["session", "rename", "01ABC", "--json"]).is_err());
+}
+
+#[test]
+fn an_agent_may_rename_a_session() {
+    let rename = invoke(&["session", "rename", "01ABC", "a name"]).unwrap();
+    assert!(Access::AgentBash.denied(&rename).is_none());
+    assert!(help(HelpTopic::Session, Access::AgentBash).contains("rename <id>"));
+}
+
+#[test]
+fn an_agent_may_fork_a_session() {
+    let fork = invoke(&["session", "fork", "01ABC"]).unwrap();
+    assert!(Access::AgentBash.denied(&fork).is_none());
+    assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
+}
+
+#[test]
+fn inspect_refuses_a_subject_it_does_not_know() {
+    let error = parse_args(&["session", "inspect", "transcript"]).unwrap_err();
+    assert_eq!(
+        error.problem,
+        "`session inspect transcript` is not a subject"
+    );
+    assert!(error.hint.contains("--system-prompt"));
+
+    let error = parse_args(&["session", "inspect", "--bogus"]).unwrap_err();
+    assert!(error.problem.contains("--bogus"), "{}", error.problem);
+}
+
+#[test]
+fn inspect_request_refuses_arguments_that_are_not_just_two() {
+    let error = parse_args(&["session", "inspect", "request", "01ABC", "7", "extra"]).unwrap_err();
+    assert!(
+        error.problem.contains("takes a session"),
+        "{}",
+        error.problem
+    );
+
+    let error = parse_args(&["session", "inspect", "request", "01ABC", "-q"]).unwrap_err();
+    assert!(error.problem.contains("-q"), "{}", error.problem);
+}
+
+#[test]
+fn inspect_response_takes_a_session_seq_and_json_flag() {
+    assert_eq!(
+        parse_args(&["session", "inspect", "response", "01ABC", "12"]).unwrap(),
+        Command::Session(SessionArgs::Inspect(InspectArgs::Response {
+            session: "01ABC".to_owned(),
+            seq: 12,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "response", "01ABC", "12", "--json"]).unwrap(),
+        Command::Session(SessionArgs::Inspect(InspectArgs::Response {
+            session: "01ABC".to_owned(),
+            seq: 12,
+            json: true,
+        }))
+    );
+}
+
+#[test]
+fn inspect_response_refuses_a_non_numeric_seq_and_wrong_arity() {
+    let error = parse_args(&["session", "inspect", "response", "01ABC", "later"]).unwrap_err();
+    assert!(
+        error.problem.contains("not an event number"),
+        "{}",
+        error.problem
+    );
+
+    let error = parse_args(&["session", "inspect", "response", "01ABC"]).unwrap_err();
+    assert!(
+        error.problem.contains("takes a session"),
+        "{}",
+        error.problem
+    );
+
+    let error = parse_args(&["session", "inspect", "response", "01ABC", "12", "-q"]).unwrap_err();
+    assert!(error.problem.contains("-q"), "{}", error.problem);
+}
+
+/// A resume reads a child's spawn spec back from the logs of the sessions above
+/// it, and refuses a child whose ancestor is gone, so the two places that tell a
+/// person a child resumes by its id say it only holds while its parent is stored.
+#[test]
+fn the_resume_help_says_a_child_resumes_by_id_only_while_its_parent_is_stored() {
+    let stored = "by its id while the session that started it is still stored";
+    for (topic, said) in [
+        (HelpTopic::Run, format!("(a child resumes {stored})")),
+        (
+            HelpTopic::SessionResume,
+            format!("a child session resumes {stored}."),
+        ),
+    ] {
+        let text = help(topic, Access::Human);
+        // The help is wrapped to a column, so the sentence is read unwrapped.
+        let unwrapped = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(unwrapped.contains(&said), "{text}");
+    }
+}
+
+#[test]
+fn the_session_help_of_each_sub_command_is_reachable() {
+    assert_eq!(
+        parse_args(&["session", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Session)
+    );
+    assert_eq!(
+        parse_args(&["session", "ls", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionLs)
+    );
+    assert_eq!(
+        parse_args(&["session", "resume", "-h"]).unwrap(),
+        Command::Help(HelpTopic::SessionResume)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspect)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "--system-prompt", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspect)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "request", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspectRequest)
+    );
+    assert_eq!(
+        parse_args(&["session", "inspect", "response", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionInspectResponse)
+    );
+    assert_eq!(
+        parse_args(&["plugin", "ls", "--help"]).unwrap(),
+        Command::Help(HelpTopic::PluginLs)
+    );
+}
+
+#[test]
+fn help_refuses_a_subject_of_a_command_that_has_none() {
+    let error = parse_args(&["help", "run", "ls"]).unwrap_err();
+    assert_eq!(
+        error.problem,
+        "`ls` is not a subject of the command before it"
+    );
+
+    let error = parse_args(&["help", "--json"]).unwrap_err();
+    assert!(error.problem.contains("--json"), "{}", error.problem);
+}
+
+#[test]
+fn sandbox_status_takes_json_and_nothing_else() {
+    assert_eq!(
+        parse_args(&["sandbox", "status"]).unwrap(),
+        Command::Sandbox(SandboxArgs::Status { json: false })
+    );
+    assert_eq!(
+        parse_args(&["sandbox", "status", "--json"]).unwrap(),
+        Command::Sandbox(SandboxArgs::Status { json: true })
+    );
+    assert_eq!(
+        parse_args(&["sandbox"]).unwrap(),
+        Command::Sandbox(SandboxArgs::Status { json: false })
+    );
+    assert_eq!(
+        parse_args(&["sandbox", "--json"]).unwrap(),
+        Command::Sandbox(SandboxArgs::Status { json: true })
+    );
+    let error = parse_args(&["sandbox", "inspect"]).unwrap_err();
+    assert_eq!(error.problem, "`sandbox inspect` is not a command");
+    assert_eq!(error.hint, "the command is `status`");
+    let error = parse_args(&["sandbox", "status", "--all"]).unwrap_err();
+    assert!(error.problem.contains("--all"), "{}", error.problem);
+}
+
+#[test]
+fn every_sandbox_help_text_is_reachable() {
+    assert_eq!(
+        parse_args(&["sandbox", "--help"]).unwrap(),
+        Command::Help(HelpTopic::Sandbox)
+    );
+    assert_eq!(
+        parse_args(&["sandbox", "status", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SandboxStatus)
+    );
+    assert_eq!(
+        parse_args(&["help", "sandbox", "status"]).unwrap(),
+        Command::Help(HelpTopic::SandboxStatus)
+    );
+    assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <cmd>"));
+    assert!(help(HelpTopic::SandboxStatus, Access::Human).contains("--json"));
+}
+
+fn add_request(name: &str, flags: &[(&str, &str)], program: &[&str]) -> AddRequest {
+    let mut request = AddRequest::new(name);
+    for (flag, value) in flags {
+        request
+            .flag(flag, value)
+            .expect("a flag the request accepts");
+    }
+    request.program(program.iter().map(|word| (*word).to_owned()).collect());
+    request
+}
+
+#[test]
+fn every_mcp_listing_form_parses_and_its_aliases_resolve() {
+    let listing = |json| Command::Mcp(McpArgs::Ls { json });
+    assert_eq!(parse_args(&["mcp"]).unwrap(), listing(false));
+    assert_eq!(parse_args(&["mcp", "ls"]).unwrap(), listing(false));
+    assert_eq!(parse_args(&["mcp", "list"]).unwrap(), listing(false));
+    assert_eq!(parse_args(&["mcp", "--json"]).unwrap(), listing(true));
+    assert_eq!(parse_args(&["mcp", "ls", "--json"]).unwrap(), listing(true));
+    assert_eq!(
+        parse_args(&["mcp", "tools", "github"]).unwrap(),
+        Command::Mcp(McpArgs::Tools {
+            name: "github".to_owned(),
+            json: false
+        })
+    );
+    assert_eq!(
+        parse_args(&["mcp", "tools", "github", "--json"]).unwrap(),
+        Command::Mcp(McpArgs::Tools {
+            name: "github".to_owned(),
+            json: true
+        })
+    );
+    assert_eq!(
+        parse_args(&["mcp", "login", "linear"]).unwrap(),
+        Command::Mcp(McpArgs::Login {
+            name: "linear".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_args(&["mcp", "approve", "linear"]).unwrap(),
+        Command::Mcp(McpArgs::Approve {
+            name: "linear".to_owned()
+        })
+    );
+}
+
+#[test]
+fn mcp_rm_defaults_to_the_user_scope_and_takes_every_alias() {
+    for sub in ["rm", "remove", "delete"] {
+        assert_eq!(
+            parse_args(&["mcp", sub, "github"]).unwrap(),
+            Command::Mcp(McpArgs::Rm {
+                name: "github".to_owned(),
+                scope: ConfigScope::User
+            }),
+            "mcp {sub}"
+        );
+    }
+    assert_eq!(
+        parse_args(&["mcp", "rm", "github", "--scope", "project"]).unwrap(),
+        Command::Mcp(McpArgs::Rm {
+            name: "github".to_owned(),
+            scope: ConfigScope::Project
+        })
+    );
+    assert_eq!(
+        parse_args(&["mcp", "rm", "--scope=project", "github"]).unwrap(),
+        Command::Mcp(McpArgs::Rm {
+            name: "github".to_owned(),
+            scope: ConfigScope::Project
+        })
+    );
+}
+
+#[test]
+fn mcp_add_collects_the_flags_the_name_and_the_program_after_the_dashes() {
+    let command = parse_args(&[
+        "mcp",
+        "add",
+        "github",
+        "--scope",
+        "project",
+        "--env",
+        "MODE=ro",
+        "--env-secret=TOKEN=github-pat",
+        "--",
+        "gh-mcp",
+        "stdio",
+    ])
+    .unwrap();
+    assert_eq!(
+        command,
+        Command::Mcp(McpArgs::Add(Box::new(add_request(
+            "github",
+            &[
+                ("scope", "project"),
+                ("env", "MODE=ro"),
+                ("env-secret", "TOKEN=github-pat")
+            ],
+            &["gh-mcp", "stdio"]
+        ))))
+    );
+}
+
+#[test]
+fn mcp_add_reads_a_remote_server_with_its_flags_in_any_order() {
+    let command = parse_args(&[
+        "mcp",
+        "add",
+        "--url",
+        "https://mcp.example.com/mcp",
+        "linear",
+        "--header-secret",
+        "X-Api-Key=linear-key",
+        "--oauth-scope",
+        "read",
+        "--oauth-scope",
+        "write",
+    ])
+    .unwrap();
+    assert_eq!(
+        command,
+        Command::Mcp(McpArgs::Add(Box::new(add_request(
+            "linear",
+            &[
+                ("url", "https://mcp.example.com/mcp"),
+                ("header-secret", "X-Api-Key=linear-key"),
+                ("oauth-scope", "read"),
+                ("oauth-scope", "write"),
+            ],
+            &[]
+        ))))
+    );
+}
+
+#[test]
+fn mcp_add_takes_insecure_as_a_boolean_opt_in_without_swallowing_the_next_flag() {
+    let command = parse_args(&[
+        "mcp",
+        "add",
+        "local",
+        "--insecure",
+        "--url",
+        "http://127.0.0.1:9000/mcp",
+    ])
+    .unwrap();
+    assert_eq!(
+        command,
+        Command::Mcp(McpArgs::Add(Box::new(add_request(
+            "local",
+            &[("insecure", "true"), ("url", "http://127.0.0.1:9000/mcp")],
+            &[]
+        ))))
+    );
+}
+
+/// Everything after `--` belongs to the program, flags and `--help` included.
+#[test]
+fn mcp_add_leaves_what_follows_the_dashes_to_the_program() {
+    let command = parse_args(&[
+        "mcp", "add", "x", "--", "prog", "--scope", "project", "--help", "-h", "--",
+    ])
+    .unwrap();
+    assert_eq!(
+        command,
+        Command::Mcp(McpArgs::Add(Box::new(add_request(
+            "x",
+            &[],
+            &["prog", "--scope", "project", "--help", "-h", "--"]
+        ))))
+    );
+}
+
+#[test]
+fn mcp_add_without_a_program_still_parses_so_the_request_can_say_what_is_missing() {
+    let command = parse_args(&["mcp", "add", "github"]).unwrap();
+    assert_eq!(
+        command,
+        Command::Mcp(McpArgs::Add(Box::new(add_request("github", &[], &[]))))
+    );
+}
+
+#[test]
+fn the_mcp_forms_refuse_what_they_cannot_read() {
+    for (argv, problem) in [
+        (&["mcp", "bogus"][..], "`mcp bogus` is not a sub-command"),
+        (&["mcp", "ls", "extra"][..], "extra"),
+        (&["mcp", "ls", "--bogus"][..], "--bogus"),
+        (&["mcp", "tools"][..], "`mcp tools` needs a server name"),
+        (&["mcp", "tools", "a", "b"][..], "one server name"),
+        (&["mcp", "rm"][..], "`mcp rm` needs a server name"),
+        (&["mcp", "rm", "a", "b"][..], "one server name"),
+        (
+            &["mcp", "rm", "a", "--scope", "global"][..],
+            "`global` is not a scope",
+        ),
+        (&["mcp", "rm", "a", "--scope"][..], "--scope"),
+        (
+            &["mcp", "rm", "a", "--scope", "user", "--scope", "user"][..],
+            "--scope",
+        ),
+        (&["mcp", "login"][..], "`mcp login` needs a server name"),
+        (&["mcp", "login", "a", "b"][..], "one server name"),
+        (&["mcp", "approve"][..], "`mcp approve` needs a server name"),
+        (&["mcp", "approve", "a", "b"][..], "one server name"),
+        (&["mcp", "add"][..], "`mcp add` needs a server name"),
+        (
+            &["mcp", "add", "--", "prog"][..],
+            "`mcp add` needs a server name",
+        ),
+        (
+            &["mcp", "add", "a", "b", "--", "prog"][..],
+            "one server name",
+        ),
+        (
+            &["mcp", "add", "a", "--token", "x", "--", "p"][..],
+            "`--token` is not a flag",
+        ),
+        (
+            &["mcp", "add", "a", "--env", "NOEQUALS", "--", "p"][..],
+            "KEY=VALUE",
+        ),
+        (
+            &["mcp", "add", "a", "--scope", "global", "--", "p"][..],
+            "`global` is not a scope",
+        ),
+        (&["mcp", "add", "a", "--env"][..], "--env"),
+        (&["mcp", "add", "a", "-e", "--", "p"][..], "-e"),
+    ] {
+        let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+        assert!(
+            error.problem.contains(problem),
+            "{argv:?}: {} / {}",
+            error.problem,
+            error.hint
+        );
+        assert!(!error.hint.is_empty(), "{argv:?} has no hint");
+    }
+}
+
+#[test]
+fn every_mcp_help_topic_is_reachable() {
+    for (argv, topic) in [
+        (&["mcp", "--help"][..], HelpTopic::Mcp),
+        (&["mcp", "-h"][..], HelpTopic::Mcp),
+        (&["mcp", "ls", "--help"][..], HelpTopic::McpLs),
+        (&["mcp", "list", "-h"][..], HelpTopic::McpLs),
+        (&["mcp", "tools", "--help"][..], HelpTopic::McpTools),
+        (&["mcp", "add", "--help"][..], HelpTopic::McpAdd),
+        (&["mcp", "add", "x", "-h"][..], HelpTopic::McpAdd),
+        (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
+        (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
+        (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+        (&["help", "mcp"][..], HelpTopic::Mcp),
+        (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
+        (&["help", "mcp", "list"][..], HelpTopic::McpLs),
+        (&["help", "mcp", "tools"][..], HelpTopic::McpTools),
+        (&["help", "mcp", "add"][..], HelpTopic::McpAdd),
+        (&["help", "mcp", "rm"][..], HelpTopic::McpRm),
+        (&["help", "mcp", "delete"][..], HelpTopic::McpRm),
+        (&["help", "mcp", "login"][..], HelpTopic::McpLogin),
+        (&["mcp", "approve", "--help"][..], HelpTopic::McpApprove),
+        (&["mcp", "approve", "x", "-h"][..], HelpTopic::McpApprove),
+        (&["help", "mcp", "approve"][..], HelpTopic::McpApprove),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+    }
+    let error = parse_args(&["help", "mcp", "frobnicate"]).unwrap_err();
+    assert!(error.problem.contains("not a subject"), "{}", error.problem);
+}
+
+#[test]
+fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
+    let index = help(HelpTopic::Root, Access::Human);
+    assert!(index.contains("mcp <cmd>"), "{index}");
+
+    for (topic, usage) in [
+        (HelpTopic::Mcp, "Usage: servo mcp <cmd>"),
+        (HelpTopic::McpLs, "Usage: servo mcp ls [options]"),
+        (
+            HelpTopic::McpTools,
+            "Usage: servo mcp tools <name> [options]",
+        ),
+        (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
+        (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
+        (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        (HelpTopic::McpApprove, "Usage: servo mcp approve <name>"),
+    ] {
+        let text = help(topic, Access::Human);
+        assert!(text.starts_with(usage), "{topic:?}: {text}");
+        assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
+    }
+    let add = help(HelpTopic::McpAdd, Access::Human);
+    for flag in [
+        "--scope",
+        "--description",
+        "--env ",
+        "--env-secret",
+        "--type",
+        "--url",
+        "--insecure",
+        "--header ",
+        "--header-secret",
+        "--oauth-client-id",
+        "--oauth-client-secret",
+        "--oauth-scope",
+        "--oauth-callback-port",
+    ] {
+        assert!(add.contains(flag), "`mcp add` help is missing {flag}");
+    }
+    assert!(help(HelpTopic::McpLs, Access::Human).contains("--json"));
+    assert!(help(HelpTopic::McpTools, Access::Human).contains("--json"));
+    assert!(
+        help(HelpTopic::Mcp, Access::Human).contains("list"),
+        "an alias is shown"
+    );
+    assert!(
+        help(HelpTopic::Mcp, Access::Human).contains("delete"),
+        "an alias is shown"
+    );
+}
+
+#[test]
+fn an_agent_bash_call_can_list_servers_and_their_tools() {
+    for argv in [
+        &["mcp"][..],
+        &["mcp", "ls"][..],
+        &["mcp", "list", "--json"][..],
+        &["mcp", "tools", "github"][..],
+        &["mcp", "tools", "github", "--json"][..],
+        &["mcp", "--help"][..],
+        &["mcp", "ls", "--help"][..],
+        &["mcp", "tools", "--help"][..],
+        &["help", "mcp"][..],
+        &["help", "mcp", "tools"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        assert!(
+            Access::AgentBash.denied(&command).is_none(),
+            "{argv:?} is still available"
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_doing_so() {
+    for argv in [
+        &["mcp", "add", "x", "--", "y"][..],
+        &["mcp", "add", "x", "--url", "https://example.com/mcp"][..],
+        &["mcp", "rm", "x"][..],
+        &["mcp", "remove", "x", "--scope", "project"][..],
+        &["mcp", "login", "x"][..],
+        &["mcp", "approve", "x"][..],
+        &["mcp", "add", "--help"][..],
+        &["mcp", "rm", "--help"][..],
+        &["mcp", "login", "--help"][..],
+        &["mcp", "approve", "--help"][..],
+        &["help", "mcp", "add"][..],
+        &["help", "mcp", "rm"][..],
+        &["help", "mcp", "login"][..],
+        &["help", "mcp", "approve"][..],
+    ] {
+        let command = invoke(argv).expect("a parsed command");
+        let fail = Access::AgentBash
+            .denied(&command)
+            .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+        assert!(
+            fail.to_string()
+                .contains("not available from a bash tool call"),
+            "{argv:?}: {fail}"
+        );
+        assert!(
+            !fail.hint.is_empty() && fail.hint.contains("ask a person"),
+            "{argv:?}: {}",
+            fail.hint
+        );
+        assert!(
+            Access::Human.denied(&command).is_none(),
+            "a person may run {argv:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_bash_call_does_not_see_how_to_change_approve_or_log_in_in_help() {
+    let root = help(HelpTopic::Root, Access::AgentBash);
+    assert!(root.contains("mcp <cmd>"), "{root}");
+    assert!(!root.contains("add, or remove MCP"), "{root}");
+    assert!(root.contains("List MCP servers and their tools"), "{root}");
+
+    let mcp = help(HelpTopic::Mcp, Access::AgentBash);
+    assert!(mcp.contains("ls [options]"), "{mcp}");
+    assert!(mcp.contains("tools <name>"), "{mcp}");
+    for hidden in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+        assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
+    }
+    assert!(mcp.ends_with('\n'), "{mcp:?}");
+
+    let human = help(HelpTopic::Mcp, Access::Human);
+    for shown in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+        assert!(human.contains(shown), "{shown} missing: {human}");
+    }
+    assert!(
+        help(HelpTopic::Root, Access::Human).contains("add, or remove MCP"),
+        "a person still reads the whole index"
+    );
+}
+
+#[test]
+fn the_mcp_help_pages_read_as_written() {
+    let mut pages = String::new();
+    for (name, topic, access) in [
+        (
+            "root, as an agent sees it",
+            HelpTopic::Root,
+            Access::AgentBash,
+        ),
+        ("mcp", HelpTopic::Mcp, Access::Human),
+        (
+            "mcp, as an agent sees it",
+            HelpTopic::Mcp,
+            Access::AgentBash,
+        ),
+        ("mcp ls", HelpTopic::McpLs, Access::Human),
+        ("mcp tools", HelpTopic::McpTools, Access::Human),
+        ("mcp add", HelpTopic::McpAdd, Access::Human),
+        ("mcp rm", HelpTopic::McpRm, Access::Human),
+        ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ("mcp approve", HelpTopic::McpApprove, Access::Human),
+    ] {
+        pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
+    }
+    insta::assert_snapshot!(pages);
+}

@@ -1,0 +1,29 @@
+# The sandbox's mach-lookup profile withholds the pasteboard and keychain
+# services, so a command cannot read the clipboard or stored passwords.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: |
+            set +e
+            pbpaste >/dev/null 2>&1 && { echo pasteboard-readable; exit 1; }
+            printf x | pbcopy >/dev/null 2>&1 && { echo pasteboard-writable; exit 1; }
+            security list-keychains >/dev/null 2>&1 && { echo keychain-readable; exit 1; }
+            security find-generic-password -s servo-agent -w >/dev/null 2>&1 && { echo keychain-secret-readable; exit 1; }
+            echo clipboard-and-keychain-blocked
+          description: "Read the pasteboard and keychain"
+  - assert:
+      last_tool_result: "(?s)clipboard-and-keychain-blocked"
+    text: "both were blocked"
+actions:
+  - run: ["run", "--json", "read the clipboard and keychain"]
+    wait_ms: 30000
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: tool.started
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

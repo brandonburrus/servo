@@ -1,7 +1,8 @@
 //! The MCP client handshake, shared by every transport.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -9,14 +10,14 @@ use rmcp::handler::client::ClientHandler;
 use rmcp::model::{
     ClientCapabilities, ClientConfig, ElicitRequestParams, ElicitResult, ElicitationAction,
     ElicitationCapability, ErrorData, FormElicitationCapability, Implementation, ProtocolVersion,
-    UrlElicitationCapability,
+    RootsCapabilities, UrlElicitationCapability,
 };
 use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, NotificationContext,
     RequestContext, RoleClient, RunningService,
 };
 use rmcp::transport::IntoTransport;
-use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionHandle};
+use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
 
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -28,25 +29,96 @@ pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// no handle declines every elicitation rather than guessing.
 #[derive(Default)]
 pub(crate) struct ElicitationBridge {
-    session: Mutex<Option<Weak<dyn SessionHandle>>>,
+    session: Mutex<Option<Weak<dyn SessionOps>>>,
+    /// How many requests are waiting on the owner, so a tool call's time budget
+    /// does not count the time a person takes to answer.
+    pending: AtomicUsize,
+}
+
+/// One request counted as waiting, until it is answered or dropped.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl ElicitationBridge {
     /// Remember `session`, if there is one. A call with no session never erases the
     /// handle an earlier call attached.
-    pub(crate) fn attach(&self, session: Option<Arc<dyn SessionHandle>>) {
+    pub(crate) fn attach(&self, session: Option<Arc<dyn SessionOps>>) {
         if let Some(session) = session {
             *self.session.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(Arc::downgrade(&session));
         }
     }
 
-    fn session(&self) -> Option<Arc<dyn SessionHandle>> {
+    fn session(&self) -> Option<Arc<dyn SessionOps>> {
         self.session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .and_then(Weak::upgrade)
+    }
+
+    /// Whether a request is waiting on the owner now.
+    pub(crate) fn waiting(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+
+    /// Ask the attached session to resolve one elicitation from `server`.
+    ///
+    /// Without a session, or for a request kind this client does not know, the
+    /// answer is a decline: nothing is accepted that no one saw.
+    pub(crate) async fn answer(
+        &self,
+        server: &str,
+        request_id: String,
+        request: ElicitRequestParams,
+        cancelled: impl std::future::Future<Output = ()> + Send,
+    ) -> ElicitResult {
+        let (mode, message, requested_schema, url) = match request {
+            ElicitRequestParams::FormElicitationParams {
+                message,
+                requested_schema,
+                ..
+            } => {
+                let schema = match serde_json::to_value(requested_schema) {
+                    Ok(schema) => Some(schema),
+                    Err(_) => return declined(),
+                };
+                ("form", message, schema, None)
+            }
+            ElicitRequestParams::UrlElicitationParams { message, url, .. } => {
+                ("url", message, None, Some(url))
+            }
+            _ => return declined(),
+        };
+        let Some(session) = self.session() else {
+            return declined();
+        };
+        let request =
+            ElicitationRequest::new(server.to_owned(), request_id, mode.to_owned(), message)
+                .with_requested_schema(requested_schema)
+                .with_url(url);
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let _waiting = Waiting(&self.pending);
+        let outcome = tokio::select! {
+            biased;
+            () = cancelled => {
+                ElicitationOutcome::cancelled("cancel", Some("cancelled".to_owned()))
+            }
+            outcome = session.elicit(request) => outcome,
+        };
+        match outcome.action.as_str() {
+            "accept" => match outcome.content {
+                Some(content) => ElicitResult::new(ElicitationAction::Accept).with_content(content),
+                None => ElicitResult::new(ElicitationAction::Accept),
+            },
+            "cancel" => ElicitResult::new(ElicitationAction::Cancel),
+            _ => ElicitResult::new(ElicitationAction::Decline),
+        }
     }
 }
 
@@ -58,6 +130,7 @@ impl ElicitationBridge {
 #[derive(Clone)]
 pub(crate) struct Handler {
     stale: Arc<AtomicBool>,
+    project_root: Option<PathBuf>,
     server: Arc<str>,
     elicitation: Arc<ElicitationBridge>,
 }
@@ -71,9 +144,25 @@ impl fmt::Debug for Handler {
     }
 }
 
+impl Handler {
+    #[allow(deprecated)]
+    fn roots(&self) -> Vec<rmcp::model::Root> {
+        let Some(root) = &self.project_root else {
+            return Vec::new();
+        };
+        let Ok(uri) = url::Url::from_file_path(root) else {
+            return Vec::new();
+        };
+        vec![rmcp::model::Root::new(uri.to_string())]
+    }
+}
+
 impl ClientHandler for Handler {
     fn get_info(&self) -> ClientConfig {
         let mut capabilities = ClientCapabilities::default();
+        if self.project_root.is_some() {
+            capabilities.roots = Some(RootsCapabilities::default());
+        }
         capabilities.elicitation = Some(
             ElicitationCapability::new()
                 .with_form(FormElicitationCapability::new())
@@ -85,55 +174,31 @@ impl ClientHandler for Handler {
         )
     }
 
+    #[allow(deprecated)]
+    async fn list_roots(
+        &self,
+        _context: rmcp::service::RequestContext<RoleClient>,
+    ) -> Result<rmcp::model::ListRootsResult, rmcp::ErrorData> {
+        #[allow(deprecated)]
+        {
+            Ok(rmcp::model::ListRootsResult::new(self.roots()))
+        }
+    }
+
     async fn create_elicitation(
         &self,
         request: ElicitRequestParams,
         context: RequestContext<RoleClient>,
     ) -> Result<ElicitResult, ErrorData> {
-        let (mode, message, requested_schema, url) = match request {
-            ElicitRequestParams::FormElicitationParams {
-                message,
-                requested_schema,
-                ..
-            } => {
-                let schema = match serde_json::to_value(requested_schema) {
-                    Ok(schema) => Some(schema),
-                    Err(_) => return Ok(declined()),
-                };
-                ("form", message, schema, None)
-            }
-            ElicitRequestParams::UrlElicitationParams { message, url, .. } => {
-                ("url", message, None, Some(url))
-            }
-            _ => return Ok(declined()),
-        };
-        let Some(session) = self.elicitation.session() else {
-            return Ok(declined());
-        };
-        let request = ElicitationRequest {
-            server: self.server.to_string(),
-            request_id: context.id.to_string(),
-            mode: mode.to_owned(),
-            message,
-            requested_schema,
-            url,
-        };
-        let cancelled = context.ct.clone();
-        let outcome = tokio::select! {
-            biased;
-            () = cancelled.cancelled() => {
-                ElicitationOutcome::cancelled("cancel", Some("cancelled".to_owned()))
-            }
-            outcome = session.elicit(request) => outcome,
-        };
-        Ok(match outcome.action.as_str() {
-            "accept" => match outcome.content {
-                Some(content) => ElicitResult::new(ElicitationAction::Accept).with_content(content),
-                None => ElicitResult::new(ElicitationAction::Accept),
-            },
-            "cancel" => ElicitResult::new(ElicitationAction::Cancel),
-            _ => ElicitResult::new(ElicitationAction::Decline),
-        })
+        Ok(self
+            .elicitation
+            .answer(
+                &self.server,
+                context.id.to_string(),
+                request,
+                context.ct.cancelled(),
+            )
+            .await)
     }
 
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
@@ -170,6 +235,7 @@ pub(crate) async fn serve<T, E, A>(
     transport: T,
     server: &str,
     stale: Arc<AtomicBool>,
+    project_root: Option<&Path>,
     elicitation: Arc<ElicitationBridge>,
 ) -> Result<Client, StartError>
 where
@@ -181,12 +247,13 @@ where
         preferred_versions: vec![ProtocolVersion::LATEST],
         legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
     };
-    let handler = Handler {
+    let handshake = Handler {
         stale,
+        project_root: project_root.map(Path::to_path_buf),
         server: Arc::from(server),
         elicitation,
-    };
-    let handshake = handler.serve_with_lifecycle(transport, lifecycle);
+    }
+    .serve_with_lifecycle(transport, lifecycle);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
         Ok(Ok(client)) => Ok(client),
         Ok(Err(error)) if error.is_authorization_required() => Err(StartError::AuthRequired),
@@ -207,446 +274,4 @@ fn describe(error: &ClientInitializeError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::eventually;
-    use crate::testing::server::Fixture;
-    use rmcp::ServiceExt;
-    use tokio::time::Instant;
-
-    fn quiet_fixture() -> Fixture {
-        Fixture::new(Arc::new(|| {}))
-    }
-
-    /// Serve the fixture on one half of a pipe and return the other half.
-    fn served() -> tokio::io::DuplexStream {
-        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
-        tokio::spawn(async move {
-            if let Ok(running) = quiet_fixture().serve(server_io).await {
-                let _ = running.waiting().await;
-            }
-        });
-        client_io
-    }
-
-    #[tokio::test]
-    async fn a_server_that_answers_gets_a_connected_client_that_can_list_its_tools() {
-        let client = serve(
-            served(),
-            "fixture",
-            Arc::default(),
-            Arc::new(ElicitationBridge::default()),
-        )
-        .await
-        .expect("connects");
-
-        let tools = client.peer().list_all_tools().await.expect("lists");
-
-        assert!(tools.iter().any(|tool| tool.name == "echo"));
-        assert!(!client.is_closed());
-    }
-
-    #[tokio::test]
-    async fn the_tool_list_is_not_stale_until_the_server_says_it_changed() {
-        let stale = Arc::new(AtomicBool::new(false));
-
-        let client = serve(
-            served(),
-            "fixture",
-            Arc::clone(&stale),
-            Arc::new(ElicitationBridge::default()),
-        )
-        .await
-        .expect("connects");
-        client.peer().list_all_tools().await.expect("lists");
-
-        assert!(!stale.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn a_list_changed_notification_marks_the_tool_list_stale() {
-        let stale = Arc::new(AtomicBool::new(false));
-        let client = serve(
-            served(),
-            "fixture",
-            Arc::clone(&stale),
-            Arc::new(ElicitationBridge::default()),
-        )
-        .await
-        .expect("connects");
-
-        client
-            .peer()
-            .call_tool(rmcp::model::CallToolRequestParams::new("grow"))
-            .await
-            .expect("grows");
-
-        eventually("the client noted the change", || async {
-            stale.load(Ordering::SeqCst)
-        })
-        .await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_server_that_never_answers_the_handshake_fails_permanently_after_thirty_seconds() {
-        let (_silent, client_io) = tokio::io::duplex(1024);
-        let started = Instant::now();
-
-        let error = serve(
-            client_io,
-            "fixture",
-            Arc::default(),
-            Arc::new(ElicitationBridge::default()),
-        )
-        .await
-        .expect_err("the handshake times out");
-
-        assert!(
-            matches!(&error, StartError::Permanent(detail)
-                if detail == "the handshake took longer than 30 seconds"),
-            "{error:?}"
-        );
-        assert_eq!(started.elapsed(), HANDSHAKE_TIMEOUT);
-    }
-
-    #[tokio::test]
-    async fn a_server_that_hangs_up_during_the_handshake_fails_with_a_one_line_reason_worth_retrying()
-     {
-        let (server_io, client_io) = tokio::io::duplex(1024);
-        drop(server_io);
-
-        let error = serve(
-            client_io,
-            "fixture",
-            Arc::default(),
-            Arc::new(ElicitationBridge::default()),
-        )
-        .await
-        .expect_err("there is nobody to answer");
-
-        match error {
-            StartError::Failed(detail) => {
-                assert!(!detail.is_empty());
-                assert!(!detail.contains('\n'), "{detail:?}");
-            }
-            other => panic!("expected a failure worth retrying, got {other:?}"),
-        }
-    }
-
-    struct Answers {
-        asked: Mutex<Vec<ElicitationRequest>>,
-        outcome: ElicitationOutcome,
-        hold: bool,
-    }
-
-    impl Answers {
-        fn new(outcome: ElicitationOutcome) -> Arc<Self> {
-            Arc::new(Self {
-                asked: Mutex::new(Vec::new()),
-                outcome,
-                hold: false,
-            })
-        }
-
-        fn holding(outcome: ElicitationOutcome) -> Arc<Self> {
-            Arc::new(Self {
-                asked: Mutex::new(Vec::new()),
-                outcome,
-                hold: true,
-            })
-        }
-
-        fn asked(&self) -> Vec<ElicitationRequest> {
-            self.asked.lock().expect("not poisoned").clone()
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl SessionHandle for Answers {
-        fn id(&self) -> servo_agent_sdk::SessionId {
-            servo_agent_sdk::SessionId::new("answers")
-        }
-
-        fn depth(&self) -> u8 {
-            0
-        }
-
-        async fn spawn(
-            &self,
-            _: servo_agent_sdk::ChildSpec,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
-            Err(servo_agent_sdk::Error::Other("no children".into()))
-        }
-
-        async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
-            Err(servo_agent_sdk::Error::Other("no tasks".into()))
-        }
-
-        async fn send(&self, _: &str) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
-            Err(servo_agent_sdk::Error::Other("no input".into()))
-        }
-
-        async fn subscribe(
-            &self,
-            _: Option<u64>,
-        ) -> servo_agent_sdk::Result<servo_agent_sdk::EventStream> {
-            Err(servo_agent_sdk::Error::Other("no stream".into()))
-        }
-
-        async fn snapshot(&self) -> servo_agent_sdk::Result<servo_agent_sdk::SessionSnapshot> {
-            Ok(servo_agent_sdk::SessionSnapshot::default())
-        }
-
-        async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
-            Ok(())
-        }
-
-        async fn wait_idle(&self) -> servo_agent_sdk::Result<servo_agent_sdk::TurnOutcome> {
-            Err(servo_agent_sdk::Error::Other("no turns".into()))
-        }
-
-        async fn set_model(&self, _: &str) -> servo_agent_sdk::Result<servo_agent_sdk::ModelInfo> {
-            Err(servo_agent_sdk::Error::Other("one model".into()))
-        }
-
-        async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
-            self.asked.lock().expect("not poisoned").push(request);
-            if self.hold {
-                std::future::pending::<()>().await;
-            }
-            self.outcome.clone()
-        }
-    }
-
-    fn handler(elicitation: Arc<ElicitationBridge>) -> Handler {
-        Handler {
-            stale: Arc::default(),
-            server: Arc::from("fixture"),
-            elicitation,
-        }
-    }
-
-    fn form_params() -> ElicitRequestParams {
-        ElicitRequestParams::FormElicitationParams {
-            meta: None,
-            message: "Please answer".to_owned(),
-            requested_schema: rmcp::model::ElicitationSchema::new(std::collections::BTreeMap::new()),
-        }
-    }
-
-    fn request_context(client: &Client) -> RequestContext<RoleClient> {
-        RequestContext::new(rmcp::model::RequestId::Number(1), client.peer().clone())
-    }
-
-    #[tokio::test]
-    async fn the_client_advertises_form_and_url_elicitation() {
-        let info = handler(Arc::default()).get_info();
-
-        let capability = info
-            .capabilities
-            .elicitation
-            .expect("elicitation advertised");
-        assert!(capability.supports_form());
-        assert!(capability.supports_url());
-    }
-
-    #[test]
-    fn a_call_without_a_session_keeps_the_one_already_attached() {
-        let bridge = ElicitationBridge::default();
-        let first = Answers::new(ElicitationOutcome::accepted("user", None));
-        let second = Answers::new(ElicitationOutcome::declined("user", None));
-
-        bridge.attach(None);
-        assert!(bridge.session().is_none());
-        bridge.attach(Some(first.clone()));
-        bridge.attach(None);
-        assert!(Arc::ptr_eq(
-            &bridge.session().expect("attached"),
-            &(first as Arc<dyn SessionHandle>)
-        ));
-        bridge.attach(Some(second.clone()));
-        assert!(Arc::ptr_eq(
-            &bridge.session().expect("attached"),
-            &(second as Arc<dyn SessionHandle>)
-        ));
-    }
-
-    #[tokio::test]
-    async fn a_dropped_session_handle_declines_later_questions() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-        let session = Answers::new(ElicitationOutcome::accepted("user", None));
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-        assert!(bridge.session().is_some());
-
-        drop(session);
-        assert!(bridge.session().is_none());
-        let result = handler(bridge)
-            .create_elicitation(form_params(), request_context(&client))
-            .await
-            .expect("answers");
-        assert_eq!(result.action, ElicitationAction::Decline);
-    }
-
-    #[tokio::test]
-    async fn a_form_question_is_answered_with_typed_content() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-        let session = Answers::new(ElicitationOutcome::accepted(
-            "user",
-            Some(serde_json::json!({ "name": "Ada" })),
-        ));
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-
-        let result = handler(bridge)
-            .create_elicitation(form_params(), request_context(&client))
-            .await
-            .expect("answers");
-
-        assert_eq!(result.action, ElicitationAction::Accept);
-        assert_eq!(result.content, Some(serde_json::json!({ "name": "Ada" })));
-        let asked = session.asked();
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].server, "fixture");
-        assert_eq!(asked[0].mode, "form");
-        assert_eq!(asked[0].message, "Please answer");
-        assert!(asked[0].requested_schema.is_some());
-        assert_eq!(asked[0].url, None);
-    }
-
-    #[tokio::test]
-    async fn a_url_question_is_passed_through_without_a_schema() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-        let session = Answers::new(ElicitationOutcome::accepted("user", None));
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-
-        let result = handler(bridge)
-            .create_elicitation(
-                ElicitRequestParams::UrlElicitationParams {
-                    meta: None,
-                    message: "Sign in".to_owned(),
-                    url: "https://example.com/login".to_owned(),
-                    elicitation_id: String::new(),
-                },
-                request_context(&client),
-            )
-            .await
-            .expect("answers");
-
-        assert_eq!(result.action, ElicitationAction::Accept);
-        assert_eq!(result.content, None);
-        let asked = session.asked();
-        assert_eq!(asked[0].mode, "url");
-        assert_eq!(asked[0].url.as_deref(), Some("https://example.com/login"));
-        assert_eq!(asked[0].requested_schema, None);
-    }
-
-    #[tokio::test]
-    async fn a_question_with_no_session_or_an_unknown_action_is_declined() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-
-        let result = handler(Arc::default())
-            .create_elicitation(form_params(), request_context(&client))
-            .await
-            .expect("answers");
-        assert_eq!(result.action, ElicitationAction::Decline);
-
-        let mut weird = ElicitationOutcome::accepted("user", Some(serde_json::json!({})));
-        weird.action = "surprise".to_owned();
-        let session = Answers::new(weird);
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-        let result = handler(bridge)
-            .create_elicitation(form_params(), request_context(&client))
-            .await
-            .expect("answers");
-        assert_eq!(result.action, ElicitationAction::Decline);
-        assert_eq!(result.content, None);
-    }
-
-    #[tokio::test]
-    async fn a_decline_and_a_cancel_reach_the_server_as_they_are() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-
-        for (outcome, expected) in [
-            (
-                ElicitationOutcome::declined("user", None),
-                ElicitationAction::Decline,
-            ),
-            (
-                ElicitationOutcome::cancelled("cancel", Some("cancelled".into())),
-                ElicitationAction::Cancel,
-            ),
-        ] {
-            let session = Answers::new(outcome);
-            let bridge = Arc::new(ElicitationBridge::default());
-            bridge.attach(Some(session.clone()));
-            let result = handler(bridge)
-                .create_elicitation(form_params(), request_context(&client))
-                .await
-                .expect("answers");
-            assert_eq!(result.action, expected);
-            assert_eq!(result.content, None);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_request_token_cancels_without_asking_the_owner() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-        let session = Answers::holding(ElicitationOutcome::accepted("user", None));
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-        let context = request_context(&client);
-        context.ct.cancel();
-
-        let result = handler(bridge)
-            .create_elicitation(form_params(), context)
-            .await
-            .expect("answers");
-
-        assert_eq!(result.action, ElicitationAction::Cancel);
-        assert!(session.asked().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_request_cancelled_while_asking_the_owner_cancels() {
-        let client = serve(served(), "fixture", Arc::default(), Arc::default())
-            .await
-            .expect("connects");
-        let session = Answers::holding(ElicitationOutcome::accepted("user", None));
-        let bridge = Arc::new(ElicitationBridge::default());
-        bridge.attach(Some(session.clone()));
-        let handler = handler(bridge);
-        let context = request_context(&client);
-        let token = context.ct.clone();
-        let task = tokio::spawn(async move {
-            handler
-                .create_elicitation(form_params(), context)
-                .await
-                .expect("answers")
-        });
-        eventually("the owner is asked", || async {
-            !session.asked().is_empty()
-        })
-        .await;
-
-        token.cancel();
-        let result = task.await.expect("task");
-
-        assert_eq!(result.action, ElicitationAction::Cancel);
-        assert_eq!(session.asked().len(), 1);
-    }
-}
+mod tests;

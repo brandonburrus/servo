@@ -5,7 +5,7 @@ reply: []
 actions:
   # By default: the `compaction` policy and `/compact`, and no hook on any turn.
   - run: ["plugin", "ls", "--json"]
-  # With `auto` on it watches replies and turn starts.
+  # With `auto` on it watches turn starts.
   - run: ["plugin", "ls", "--json"]
     write:
       .servo/config.json: |
@@ -27,7 +27,6 @@ expect:
     - exit: 0
       stdout_contains:
         - '"id":"compaction"'
-        - '"point":"model_response"'
         - '"point":"turn_start"'
     - exit: 2
       stderr_contains:

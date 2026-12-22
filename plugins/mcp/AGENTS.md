@@ -9,23 +9,58 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - `config.rs` parses and validates the `mcp` block per file and applies precedence
   (nearest file wins whole, losers reported as shadowed). It reads
   `PluginConfig::layers()`, never the merged settings, because core merges objects key
-  by key and would build a server neither file wrote.
-- `plugin.rs` registers one `McpCommand` per effective server plus the `SessionStart`
-  and `SessionEnd` hooks. `register` must stay passive (no connections): the host also
+  by key and would build a server neither file wrote. `ServerDef::definition_sha256()`
+  hashes `servo-mcp-server-definition-v1\0` plus the compact JSON of the anchored
+  `to_json()`, so every effective field invalidates a project approval when changed;
+  path anchoring must stay before the digest. User-scope entries are always approved;
+  project entries need `host.approves("mcp", name, &digest)` for trusted current
+  content, and config secret references cannot start with the reserved `mcp/` prefix.
+- `plugin.rs` registers one `McpCommand` per effective approved server plus the
+  `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
+  command and starts nothing. `register` must stay passive (no connections): the host also
   calls it for listings and throws the registry away.
-- `connection.rs` owns one connection per server: started on first use, tool list
+- `connection.rs` owns one connection per server: started on first use by default
+  (`mcp.<name>.start = "eager"` warms it from `SessionStart`), tool list
   cached until the server says it changed, reconnect with bounded retries on start,
-  never a repeat of a tool call that may already have taken effect. A `Starter` makes
+  never a repeat of a tool call that may already have taken effect. A server's
+  `timeout_s` bounds a tool call and raises the SSE idle limit with it; the config key
+  tree in core's `schema.rs` names it too. A `Starter` makes
   connections so tests can serve MCP from inside the process.
 - `client.rs` is the handshake every transport shares (`server/discover`, falling back
   to `initialize`). `stdio.rs`, `remote.rs`, `http.rs`, `sse.rs` are the transports;
   `oauth.rs` is the login flow and the credential store.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
-- `admin.rs` and `slash.rs` back `servo mcp` (in `cli/src/mcp.rs`) and `/mcp`.
+- `escape.rs` renders all server-originated text for output. Human prose keeps
+  newline and tab and spells other controls, DEL/C1, and bidi formatting as
+  `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid
+  and parses to the original values. One-line fields and table cells flatten
+  first, Markdown fences outrun any backtick run, and the OAuth prompt escapes
+  its announcement but opens the real URL. Do not add a display path that
+  formats a server name, description, schema, result, stderr line, or error
+  without these helpers.
+- `admin.rs` holds the operations behind `servo mcp` (in `cli/src/mcp.rs`) and
+  `/mcp` (`slash.rs`); `surface.rs` holds the flags and wording both use.
+  Unapproved servers are `needs approval` (`needs_approval` in JSON), are not probed
+  or started, and `tools`/`login` fail with the terminal-only `servo mcp approve`
+  hint. There is no `/mcp approve`; approval is a person's terminal action, also
+  refused under `SERVO_BASH` alongside `add`, `rm`, and `login`.
 
 ## Constraints and gotchas
 
+- **Working directory is scoped.** User-scope stdio servers run in the neutral
+  Servo home (`SERVO_HOME`, else `~/.servo`), which must exist; they ignore the
+  session/caller cwd unless an explicit `cwd` is set. Project-scope servers use
+  the session or caller cwd. Relative `command` and `cwd` values from a config
+  layer are anchored to that layer's file and lexically normalized before
+  startup; do not re-resolve them against the runtime cwd. `resolve()` receives
+  the host context through `PluginConfig::host()`; tests must supply a real
+  neutral directory or use project scope.
+- **`roots` is advisory.** When a project root is known, `Handler` advertises
+  the roots capability and answers `roots/list` with a `file://` URI for that
+  root. rmcp 3.16 roots helpers are deprecated by SEP-2577 and server-to-client
+  requests are not supported on `2026-07-28+`; keep roots logic in
+  `client.rs` and test it directly rather than relying on live fixture calls.
 - **No TLS feature of rmcp is enabled.** HTTP and OAuth run on the workspace `reqwest`
   0.12 through rmcp's `StreamableHttpClient` and `OAuthHttpClient` traits, so aws-lc and
   OpenSSL stay out of the build. `rmcp`'s `auth` feature still compiles its own

@@ -13,9 +13,12 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, Tier};
@@ -117,10 +120,11 @@ pub struct ModelCatalog {
     fetched_at: u64,
     /// When a refresh was last tried, which a failed one still records.
     attempted_at: u64,
-    windows: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Shared by clones, as the prices are: every config holds the catalog.
+    windows: Arc<BTreeMap<String, BTreeMap<String, u64>>>,
     /// Every listed model, windowed or not, so a listing that says nothing about a
     /// field still counts when listings are compared.
-    facts: BTreeMap<String, BTreeMap<String, ModelFacts>>,
+    facts: Arc<BTreeMap<String, BTreeMap<String, ModelFacts>>>,
     /// Whether the cache file carried a `facts` key at all. One written before the
     /// facts existed did not, and is stale until a refresh writes them.
     has_facts: bool,
@@ -155,22 +159,26 @@ impl ModelCatalog {
     ///
     /// A message when `text` is not a JSON object of providers.
     pub fn from_catalog(text: &str, fetched_at: u64) -> Result<Self, String> {
-        let catalog: Value =
-            serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-        let providers = catalog
-            .as_object()
-            .ok_or_else(|| "not an object of providers".to_owned())?;
+        let Providers(providers) = serde_json::from_str(text).map_err(|error| {
+            if error.to_string().contains("an object of providers") {
+                "not an object of providers".to_owned()
+            } else {
+                format!("not JSON: {error}")
+            }
+        })?;
         let mut windows = BTreeMap::new();
         let mut facts = BTreeMap::new();
         let mut prices = BTreeMap::new();
         for (provider, entry) in providers {
-            let Some(models) = entry.get("models").and_then(Value::as_object) else {
-                continue;
-            };
+            let Some(entry) = entry else { continue };
+            let Some(models) = entry.models else { continue };
             let listed: BTreeMap<String, ModelFacts> = models
                 .iter()
-                .filter(|(_, model)| model.is_object())
-                .map(|(id, model)| (id.clone(), ModelFacts::from_model(model)))
+                .filter(|(_, model)| model.is_object)
+                .map(|(id, model)| {
+                    let stated = Value::Object(model.facts.clone());
+                    (id.clone(), ModelFacts::from_model(&stated))
+                })
                 .collect();
             if !listed.is_empty() {
                 facts.insert(provider.clone(), listed);
@@ -178,7 +186,7 @@ impl ModelCatalog {
             let known: BTreeMap<String, u64> = models
                 .iter()
                 .filter_map(|(id, model)| {
-                    let window = model.get("limit")?.get("context")?.as_u64()?;
+                    let window = model.limit.0.as_ref()?.context.0?;
                     (window > 0).then(|| (id.clone(), window))
                 })
                 .collect();
@@ -188,10 +196,7 @@ impl ModelCatalog {
             let listed: BTreeMap<String, Option<Pricing>> = models
                 .iter()
                 .map(|(id, model)| {
-                    let price = model
-                        .get("cost")
-                        .and_then(Value::as_object)
-                        .and_then(|cost| price_from(cost, catalog_tier_size));
+                    let price = model.cost.0.as_ref().and_then(cost_from_catalog);
                     (id.clone(), price)
                 })
                 .collect();
@@ -202,8 +207,8 @@ impl ModelCatalog {
         Ok(Self {
             fetched_at,
             attempted_at: fetched_at,
-            windows,
-            facts,
+            windows: Arc::new(windows),
+            facts: Arc::new(facts),
             has_facts: true,
             prices: PriceCatalog::new(prices),
         })
@@ -215,29 +220,20 @@ impl ModelCatalog {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let Ok(Value::Object(cache)) = serde_json::from_str::<Value>(&text) else {
+        let Ok(cache) = serde_json::from_str::<RawCache>(&text) else {
             return Self::default();
         };
-        let fetched_at = cache.get("fetched_at").and_then(Value::as_u64).unwrap_or(0);
-        let attempted_at = cache
-            .get("attempted_at")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let windows = cache
-            .get("windows")
-            .and_then(|windows| serde_json::from_value(windows.clone()).ok())
-            .unwrap_or_default();
+        let windows = serde_json::from_value(cache.windows).unwrap_or_default();
         let facts: Option<BTreeMap<_, _>> = cache
-            .get("facts")
-            .and_then(|facts| serde_json::from_value(facts.clone()).ok());
-        let prices = cache.get("prices").map(saved_prices).unwrap_or_default();
+            .facts
+            .and_then(|facts| serde_json::from_value(facts).ok());
         Self {
-            fetched_at,
-            attempted_at,
-            windows,
+            fetched_at: cache.fetched_at.0.unwrap_or(0),
+            attempted_at: cache.attempted_at.0.unwrap_or(0),
+            windows: Arc::new(windows),
             has_facts: facts.is_some(),
-            facts: facts.unwrap_or_default(),
-            prices,
+            facts: Arc::new(facts.unwrap_or_default()),
+            prices: cache.prices.0,
         }
     }
 
@@ -255,14 +251,14 @@ impl ModelCatalog {
         cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
         cache.insert(
             "windows".to_owned(),
-            serde_json::to_value(&self.windows).unwrap_or_default(),
+            serde_json::to_value(self.windows.as_ref()).unwrap_or_default(),
         );
         // Written only when it was read or fetched: saving an old cache to record an
         // attempt must not make it look like one that already has the facts.
         if self.has_facts {
             cache.insert(
                 "facts".to_owned(),
-                serde_json::to_value(&self.facts).unwrap_or_default(),
+                serde_json::to_value(self.facts.as_ref()).unwrap_or_default(),
             );
         }
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
@@ -368,83 +364,941 @@ impl ModelCatalog {
     }
 }
 
-/// A price from an object of `input`, `output`, and optional `cache_read` and
-/// `cache_write` rates in USD per million tokens, and an optional `tiers` list of
-/// such objects. `tier_size` reads where one tier starts, which the catalog and the
-/// cache spell differently.
-///
-/// Nothing at all when any of it cannot be read: see [`ModelCatalog::from_catalog`].
-fn price_from(
-    cost: &Map<String, Value>,
-    tier_size: fn(&Map<String, Value>) -> Option<u64>,
-) -> Option<Pricing> {
-    let mut tiers = Vec::new();
-    if let Some(listed) = cost.get("tiers") {
-        for tier in listed.as_array()? {
-            let tier = tier.as_object()?;
-            tiers.push(Tier {
-                over_input_tokens: tier_size(tier)?,
-                rates: rates_from(tier)?,
-            });
+/// A catalog root: provider id to provider entry. A non-object root is the
+/// only data-shape error; every malformed provider or model field below is
+/// skipped the way a DOM lookup would have skipped it.
+struct Providers(Vec<(String, Option<RawProvider>)>);
+
+impl<'de> Deserialize<'de> for Providers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProvidersVisitor;
+
+        impl<'de> Visitor<'de> for ProvidersVisitor {
+            type Value = Providers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object of providers")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut providers = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let value = map.next_value::<OptionalMap<RawProvider>>()?;
+                    providers.push((key, value.0));
+                }
+                Ok(Providers(providers))
+            }
         }
+
+        deserializer.deserialize_map(ProvidersVisitor)
     }
-    Some(Pricing::new(rates_from(cost)?).with_tiers(tiers))
 }
 
-/// One set of rates; `None` when the object lacks an input or output rate, or a
-/// rate it states is not a number servo can price with.
-fn rates_from(object: &Map<String, Value>) -> Option<Rates> {
-    // A rate that is stated must be a number: an absent one is `Some(None)`.
-    let optional = |key: &str| match object.get(key) {
-        None => Some(None),
-        Some(rate) => rate.as_f64().map(Some),
-    };
-    Rates::per_mtok(
-        object.get("input")?.as_f64()?,
-        object.get("output")?.as_f64()?,
-        optional("cache_read")?,
-        optional("cache_write")?,
-    )
-    .ok()
+#[derive(Default)]
+struct RawProvider {
+    models: Option<BTreeMap<String, RawModel>>,
 }
 
-/// Where a catalog tier starts: `tier: {type: "context", size}`. A tier on
-/// anything but the context size, or with no positive size, is not one servo can
-/// apply to a request.
-fn catalog_tier_size(tier: &Map<String, Value>) -> Option<u64> {
-    let tier = tier.get("tier")?.as_object()?;
-    if tier.get("type")?.as_str()? != "context" {
-        return None;
+impl<'de> Deserialize<'de> for RawProvider {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProviderVisitor;
+
+        impl<'de> Visitor<'de> for ProviderVisitor {
+            type Value = RawProvider;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a provider object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut provider = RawProvider::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "models" {
+                        provider.models = map
+                            .next_value::<OptionalMap<BTreeMap<String, LenientModel>>>()?
+                            .0
+                            .map(|models| {
+                                models
+                                    .into_iter()
+                                    .map(|(id, model)| (id, model.0))
+                                    .collect()
+                            });
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(provider)
+            }
+        }
+
+        deserializer.deserialize_map(ProviderVisitor)
     }
-    tier.get("size")?.as_u64().filter(|size| *size > 0)
 }
 
-/// Where a tier of the cache file starts: `over`.
-fn saved_tier_size(tier: &Map<String, Value>) -> Option<u64> {
-    tier.get("over")?.as_u64()
+#[derive(Default)]
+struct RawModel {
+    limit: OptionalMap<RawLimit>,
+    cost: OptionalMap<RawCost>,
+    /// The keys [`ModelFacts`] reads, kept as the catalog wrote them.
+    facts: Map<String, Value>,
+    /// Whether the listing was an object at all; anything else states nothing
+    /// and is not compared with other listings.
+    is_object: bool,
 }
 
-/// The listings of the cache file's `prices` key; a model whose entry is `null` or
-/// cannot be read is a listing with no usable price, and the rest are kept.
-fn saved_prices(value: &Value) -> PriceCatalog {
-    let providers = value.as_object().into_iter().flatten();
-    PriceCatalog::new(
-        providers
-            .filter_map(|(provider, models)| {
-                let listed: BTreeMap<String, Option<Pricing>> = models
-                    .as_object()?
-                    .iter()
-                    .map(|(id, price)| {
-                        let price = price
-                            .as_object()
-                            .and_then(|price| price_from(price, saved_tier_size));
-                        (id.clone(), price)
-                    })
-                    .collect();
-                (!listed.is_empty()).then(|| (provider.clone(), listed))
+impl<'de> Deserialize<'de> for RawModel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ModelVisitor;
+
+        impl<'de> Visitor<'de> for ModelVisitor {
+            type Value = RawModel;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut model = RawModel {
+                    is_object: true,
+                    ..RawModel::default()
+                };
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "interleaved" | "tool_call" | "structured_output" | "modalities" => {
+                            model.facts.insert(key, map.next_value::<Value>()?);
+                        }
+                        "limit" => {
+                            model.limit = map.next_value::<OptionalMap<RawLimit>>()?;
+                        }
+                        "cost" => {
+                            model.cost = map.next_value::<OptionalMap<RawCost>>()?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(model)
+            }
+        }
+
+        deserializer.deserialize_map(ModelVisitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientModel(RawModel);
+
+impl<'de> Deserialize<'de> for LenientModel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ModelValueVisitor;
+
+        impl<'de> Visitor<'de> for ModelValueVisitor {
+            type Value = LenientModel;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model entry")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Ok(LenientModel(RawModel::deserialize(
+                    MapAccessDeserializer::new(map),
+                )?))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientModel::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientModel::default())
+            }
+        }
+
+        deserializer.deserialize_any(ModelValueVisitor)
+    }
+}
+
+/// A field that only has meaning when the JSON is an object; anything else is
+/// absent instead of an error.
+#[derive(Default)]
+struct OptionalMap<T>(Option<T>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OptionalMapVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for OptionalMapVisitor<T> {
+            type Value = OptionalMap<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Ok(OptionalMap(Some(T::deserialize(
+                    MapAccessDeserializer::new(map),
+                )?)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptionalMap(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptionalMap(None))
+            }
+        }
+
+        deserializer.deserialize_any(OptionalMapVisitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Default)]
+struct RawLimit {
+    context: LenientU64,
+}
+
+impl<'de> Deserialize<'de> for RawLimit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LimitVisitor;
+
+        impl<'de> Visitor<'de> for LimitVisitor {
+            type Value = RawLimit;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a limit object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut limit = RawLimit::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "context" {
+                        limit.context = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(limit)
+            }
+        }
+
+        deserializer.deserialize_map(LimitVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawCost {
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+    tiers: Option<LenientTiers>,
+}
+
+impl<'de> Deserialize<'de> for RawCost {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CostVisitor;
+
+        impl<'de> Visitor<'de> for CostVisitor {
+            type Value = RawCost;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a cost object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cost = RawCost::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "input" => cost.input = map.next_value()?,
+                        "output" => cost.output = map.next_value()?,
+                        "cache_read" => cost.cache_read = Some(map.next_value()?),
+                        "cache_write" => cost.cache_write = Some(map.next_value()?),
+                        "tiers" => cost.tiers = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cost)
+            }
+        }
+
+        deserializer.deserialize_map(CostVisitor)
+    }
+}
+
+struct LenientTiers(Option<Vec<RawTier>>);
+
+impl<'de> Deserialize<'de> for LenientTiers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TiersVisitor;
+
+        impl<'de> Visitor<'de> for TiersVisitor {
+            type Value = LenientTiers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a list of tiers")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut tiers = Vec::new();
+                let mut valid = true;
+                while let Some(tier) = seq.next_element::<OptionalMap<RawTier>>()? {
+                    match tier.0 {
+                        Some(tier) if valid => tiers.push(tier),
+                        _ => valid = false,
+                    }
+                }
+                Ok(LenientTiers(valid.then_some(tiers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientTiers(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let _ = IgnoredAny::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(LenientTiers(None))
+            }
+        }
+
+        deserializer.deserialize_any(TiersVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawTier {
+    tier: OptionalMap<RawTierSpec>,
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+}
+
+impl<'de> Deserialize<'de> for RawTier {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TierVisitor;
+
+        impl<'de> Visitor<'de> for TierVisitor {
+            type Value = RawTier;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tier object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut tier = RawTier::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "tier" => tier.tier = map.next_value()?,
+                        "input" => tier.input = map.next_value()?,
+                        "output" => tier.output = map.next_value()?,
+                        "cache_read" => tier.cache_read = Some(map.next_value()?),
+                        "cache_write" => tier.cache_write = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(tier)
+            }
+        }
+
+        deserializer.deserialize_map(TierVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawTierSpec {
+    kind: LenientString,
+    size: LenientU64,
+}
+
+impl<'de> Deserialize<'de> for RawTierSpec {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TierSpecVisitor;
+
+        impl<'de> Visitor<'de> for TierSpecVisitor {
+            type Value = RawTierSpec;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tier selector")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut spec = RawTierSpec::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "type" => spec.kind = map.next_value()?,
+                        "size" => spec.size = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(spec)
+            }
+        }
+
+        deserializer.deserialize_map(TierSpecVisitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientF64(Option<f64>);
+
+impl<'de> Deserialize<'de> for LenientF64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NumberVisitor;
+
+        impl<'de> Visitor<'de> for NumberVisitor {
+            type Value = LenientF64;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value)))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value as f64)))
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(value as f64)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientF64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while let Some(key) = map.next_key::<IgnoredAny>()? {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                    let _ = key;
+                }
+                Ok(LenientF64(None))
+            }
+        }
+
+        deserializer.deserialize_any(NumberVisitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for LenientU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct U64Visitor;
+
+        impl<'de> Visitor<'de> for U64Visitor {
+            type Value = LenientU64;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(LenientU64(Some(value)))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(LenientU64(u64::try_from(value).ok()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientU64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+                Ok(LenientU64(None))
+            }
+        }
+
+        deserializer.deserialize_any(U64Visitor)
+    }
+}
+
+#[derive(Default)]
+struct LenientString(Option<String>);
+
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringVisitor;
+
+        impl<'de> Visitor<'de> for StringVisitor {
+            type Value = LenientString;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any value")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(value.to_owned())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(value)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientString(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientString(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+                Ok(LenientString(None))
+            }
+        }
+
+        deserializer.deserialize_any(StringVisitor)
+    }
+}
+
+fn rates_from_parts(
+    input: Option<f64>,
+    output: Option<f64>,
+    cache_read: Option<Option<f64>>,
+    cache_write: Option<Option<f64>>,
+) -> Option<Rates> {
+    let cache_read = cache_read.map_or(Some(None), |rate| rate.map(Some));
+    let cache_write = cache_write.map_or(Some(None), |rate| rate.map(Some));
+    Rates::per_mtok(input?, output?, cache_read?, cache_write?).ok()
+}
+
+/// A price from a catalog cost object. A malformed rate or tier makes the whole
+/// listing unusable, so an unreadable tier cannot silently understate a price.
+fn cost_from_catalog(cost: &RawCost) -> Option<Pricing> {
+    let tiers = match &cost.tiers {
+        None => Vec::new(),
+        Some(LenientTiers(None)) => return None,
+        Some(LenientTiers(Some(tiers))) => tiers
+            .iter()
+            .map(|tier| {
+                let spec = tier.tier.0.as_ref()?;
+                let kind = spec.kind.0.as_deref()?;
+                if kind != "context" {
+                    return None;
+                }
+                let size = spec.size.0.filter(|size| *size > 0)?;
+                Some(Tier::new(
+                    size,
+                    rates_from_parts(
+                        tier.input.0,
+                        tier.output.0,
+                        tier.cache_read.as_ref().map(|rate| rate.0),
+                        tier.cache_write.as_ref().map(|rate| rate.0),
+                    )?,
+                ))
             })
-            .collect(),
-    )
+            .collect::<Option<Vec<_>>>()?,
+    };
+    let rates = rates_from_parts(
+        cost.input.0,
+        cost.output.0,
+        cost.cache_read.as_ref().map(|rate| rate.0),
+        cost.cache_write.as_ref().map(|rate| rate.0),
+    )?;
+    Some(Pricing::new(rates).with_tiers(tiers))
+}
+
+/// The cache file's root, read without building a DOM for the whole file.
+#[derive(Default)]
+struct RawCache {
+    fetched_at: LenientU64,
+    attempted_at: LenientU64,
+    windows: Value,
+    facts: Option<Value>,
+    prices: SavedPrices,
+}
+
+impl<'de> Deserialize<'de> for RawCache {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CacheVisitor;
+
+        impl<'de> Visitor<'de> for CacheVisitor {
+            type Value = RawCache;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a cache object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cache = RawCache::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "fetched_at" => cache.fetched_at = map.next_value()?,
+                        "attempted_at" => cache.attempted_at = map.next_value()?,
+                        "windows" => cache.windows = map.next_value()?,
+                        "facts" => cache.facts = Some(map.next_value()?),
+                        "prices" => cache.prices = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cache)
+            }
+        }
+
+        deserializer.deserialize_map(CacheVisitor)
+    }
+}
+
+/// Saved prices: provider -> model -> price or null. A provider that is not an
+/// object is skipped; a model that cannot be read is still listed as null so its
+/// veto survives a round trip.
+#[derive(Default)]
+struct SavedPrices(PriceCatalog);
+
+impl<'de> Deserialize<'de> for SavedPrices {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedPricesVisitor;
+
+        impl<'de> Visitor<'de> for SavedPricesVisitor {
+            type Value = SavedPrices;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("saved prices")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut providers = BTreeMap::new();
+                while let Some(provider) = map.next_key::<String>()? {
+                    let models = map.next_value::<OptionalMap<BTreeMap<String, SavedPrice>>>()?;
+                    if let Some(models) = models.0 {
+                        let listed: BTreeMap<String, Option<Pricing>> = models
+                            .into_iter()
+                            .map(|(id, price)| (id, price.0))
+                            .collect();
+                        if !listed.is_empty() {
+                            providers.insert(provider, listed);
+                        }
+                    }
+                }
+                Ok(SavedPrices(PriceCatalog::new(providers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedPrices::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(SavedPrices::default())
+            }
+        }
+
+        deserializer.deserialize_any(SavedPricesVisitor)
+    }
+}
+
+struct SavedPrice(Option<Pricing>);
+
+impl<'de> Deserialize<'de> for SavedPrice {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedPriceVisitor;
+
+        impl<'de> Visitor<'de> for SavedPriceVisitor {
+            type Value = SavedPrice;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved price")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let cost = RawSavedCost::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(SavedPrice(cost_from_saved(&cost)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedPrice(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(SavedPrice(None))
+            }
+        }
+
+        deserializer.deserialize_any(SavedPriceVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawSavedCost {
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+    tiers: Option<SavedTiers>,
+}
+
+impl<'de> Deserialize<'de> for RawSavedCost {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedCostVisitor;
+
+        impl<'de> Visitor<'de> for SavedCostVisitor {
+            type Value = RawSavedCost;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved cost object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut cost = RawSavedCost::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "input" => cost.input = map.next_value()?,
+                        "output" => cost.output = map.next_value()?,
+                        "cache_read" => cost.cache_read = Some(map.next_value()?),
+                        "cache_write" => cost.cache_write = Some(map.next_value()?),
+                        "tiers" => cost.tiers = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(cost)
+            }
+        }
+
+        deserializer.deserialize_map(SavedCostVisitor)
+    }
+}
+
+struct SavedTiers(Option<Vec<RawSavedTier>>);
+
+impl<'de> Deserialize<'de> for SavedTiers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedTiersVisitor;
+
+        impl<'de> Visitor<'de> for SavedTiersVisitor {
+            type Value = SavedTiers;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a list of saved tiers")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut tiers = Vec::new();
+                let mut valid = true;
+                while let Some(tier) = seq.next_element::<OptionalMap<RawSavedTier>>()? {
+                    match tier.0 {
+                        Some(tier) if valid => tiers.push(tier),
+                        _ => valid = false,
+                    }
+                }
+                Ok(SavedTiers(valid.then_some(tiers)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SavedTiers(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let _ = IgnoredAny::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(SavedTiers(None))
+            }
+        }
+
+        deserializer.deserialize_any(SavedTiersVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawSavedTier {
+    over: LenientU64,
+    input: LenientF64,
+    output: LenientF64,
+    cache_read: Option<LenientF64>,
+    cache_write: Option<LenientF64>,
+}
+
+impl<'de> Deserialize<'de> for RawSavedTier {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedTierVisitor;
+
+        impl<'de> Visitor<'de> for SavedTierVisitor {
+            type Value = RawSavedTier;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a saved tier object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut tier = RawSavedTier::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "over" => tier.over = map.next_value()?,
+                        "input" => tier.input = map.next_value()?,
+                        "output" => tier.output = map.next_value()?,
+                        "cache_read" => tier.cache_read = Some(map.next_value()?),
+                        "cache_write" => tier.cache_write = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(tier)
+            }
+        }
+
+        deserializer.deserialize_map(SavedTierVisitor)
+    }
+}
+
+fn cost_from_saved(cost: &RawSavedCost) -> Option<Pricing> {
+    let tiers = match &cost.tiers {
+        None => Vec::new(),
+        Some(SavedTiers(None)) => return None,
+        Some(SavedTiers(Some(tiers))) => tiers
+            .iter()
+            .map(|tier| {
+                Some(Tier::new(
+                    tier.over.0?,
+                    rates_from_parts(
+                        tier.input.0,
+                        tier.output.0,
+                        tier.cache_read.as_ref().map(|rate| rate.0),
+                        tier.cache_write.as_ref().map(|rate| rate.0),
+                    )?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    let rates = rates_from_parts(
+        cost.input.0,
+        cost.output.0,
+        cost.cache_read.as_ref().map(|rate| rate.0),
+        cost.cache_write.as_ref().map(|rate| rate.0),
+    )?;
+    Some(Pricing::new(rates).with_tiers(tiers))
 }
 
 /// The cache file's `prices` key: each model's rates in USD per million tokens,
@@ -515,16 +1369,21 @@ async fn refresh_bounded(
         .map_or(0, |since| since.as_secs());
     // The attempt is recorded before the fetch, so a catalog that is down, slow, or
     // killed mid-fetch is tried once a day and not by every session that starts.
-    let mut held = ModelCatalog::load(path);
-    held.attempted_at = now_secs;
-    let _ = held.save(path);
+    // Reading, parsing, and writing the multi-megabyte cache is blocking work, so
+    // it runs on the blocking pool instead of the runtime thread.
+    let cache_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut held = ModelCatalog::load(&cache_path);
+        held.attempted_at = now_secs;
+        let _ = held.save(&cache_path);
+    })
+    .await
+    .map_err(|error| format!("the catalog cache did not finish: {error}"))?;
 
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::provider::shared_http_client()?;
     let mut response = client
         .get(url)
+        .timeout(FETCH_TIMEOUT)
         .send()
         .await
         .map_err(|error| format!("could not reach the catalog: {error}"))?;
@@ -550,1005 +1409,20 @@ async fn refresh_bounded(
         }
         body.extend_from_slice(&chunk);
     }
-    let text = std::str::from_utf8(&body).map_err(|_| "the catalog is not text".to_owned())?;
-    let catalog = ModelCatalog::from_catalog(text, now_secs)?;
-    if catalog.windows.is_empty() && catalog.prices.is_empty() {
-        return Err("the catalog lists no context windows or prices".to_owned());
-    }
-    catalog
-        .save(path)
-        .map_err(|error| format!("the cache could not be written: {error}"))
+    let save_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let text = std::str::from_utf8(&body).map_err(|_| "the catalog is not text".to_owned())?;
+        let catalog = ModelCatalog::from_catalog(text, now_secs)?;
+        if catalog.windows.is_empty() && catalog.prices.is_empty() {
+            return Err("the catalog lists no context windows or prices".to_owned());
+        }
+        catalog
+            .save(&save_path)
+            .map_err(|error| format!("the cache could not be written: {error}"))
+    })
+    .await
+    .map_err(|error| format!("the catalog refresh did not finish: {error}"))?
 }
 
 #[cfg(test)]
-mod tests {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    use serde_json::json;
-    use servo_agent_sdk::Pricing;
-
-    use super::*;
-
-    const CATALOG: &str = r#"{
-        "openai": {"id": "openai", "models": {
-            "gpt-5": {"id": "gpt-5", "limit": {"context": 400000, "output": 128000},
-                "cost": {"input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5}},
-            "no-limit": {"id": "no-limit", "cost": {"input": 1, "output": 2}},
-            "zero": {"limit": {"context": 0}}
-        }},
-        "azure": {"models": {
-            "gpt-5": {"limit": {"context": 400000},
-                "cost": {"input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5}},
-            "gpt-4o": {"limit": {"context": 128000}, "cost": {"input": 2.5, "output": 10}}
-        }},
-        "github": {"models": {"gpt-4o": {"limit": {"context": 64000}, "cost": {"input": 3, "output": 12}}}},
-        "broken": "not a provider"
-    }"#;
-
-    fn windows() -> ModelCatalog {
-        ModelCatalog::from_catalog(CATALOG, 1_000).expect("a catalog")
-    }
-
-    #[test]
-    fn a_model_is_found_under_the_provider_the_config_names() {
-        assert_eq!(windows().context_window("openai", "gpt-5"), Some(400_000));
-        assert_eq!(windows().context_window("github", "gpt-4o"), Some(64_000));
-    }
-
-    #[test]
-    fn a_model_under_another_provider_name_answers_only_when_every_listing_agrees() {
-        let windows = windows();
-        assert_eq!(
-            windows.context_window("work-gateway", "gpt-5"),
-            Some(400_000),
-            "openai and azure list the same window"
-        );
-        assert_eq!(
-            windows.context_window("work-gateway", "gpt-4o"),
-            None,
-            "azure and github disagree, so nothing is guessed"
-        );
-    }
-
-    #[test]
-    fn a_model_without_a_positive_window_or_not_listed_is_unknown() {
-        let windows = windows();
-        assert_eq!(windows.context_window("openai", "no-limit"), None);
-        assert_eq!(windows.context_window("openai", "zero"), None);
-        assert_eq!(windows.context_window("openai", "not-a-model"), None);
-        assert_eq!(
-            ModelCatalog::default().context_window("openai", "gpt-5"),
-            None
-        );
-    }
-
-    #[test]
-    fn a_body_that_is_not_a_catalog_is_refused() {
-        assert!(ModelCatalog::from_catalog("not json", 1).is_err());
-        assert!(ModelCatalog::from_catalog("[1, 2]", 1).is_err());
-    }
-
-    #[test]
-    fn the_cache_round_trips_and_a_missing_or_corrupt_one_is_empty() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-
-        assert_eq!(ModelCatalog::load(&path), ModelCatalog::default());
-
-        windows().save(&path).expect("saved");
-        assert_eq!(ModelCatalog::load(&path), windows());
-
-        std::fs::write(&path, "{ not json").expect("corrupted");
-        assert_eq!(
-            ModelCatalog::load(&path),
-            ModelCatalog::default(),
-            "an unreadable cache is no cache"
-        );
-    }
-
-    #[test]
-    fn the_cache_is_stale_when_empty_old_or_from_the_future() {
-        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
-        let fresh = ModelCatalog::from_catalog(CATALOG, 10_000_000 - 60).unwrap();
-        assert!(!fresh.is_stale(now, MAX_AGE));
-
-        let old = ModelCatalog::from_catalog(CATALOG, 10_000_000 - 90_000).unwrap();
-        assert!(old.is_stale(now, MAX_AGE));
-
-        let future = ModelCatalog::from_catalog(CATALOG, 10_000_000 + 60).unwrap();
-        assert!(future.is_stale(now, MAX_AGE), "a clock that moved back");
-
-        assert!(ModelCatalog::default().is_stale(now, MAX_AGE));
-
-        let windows_only = r#"{"p": {"models": {"m": {"limit": {"context": 1}}}}}"#;
-        let prices_only = r#"{"p": {"models": {"m": {"cost": {"input": 1, "output": 2}}}}}"#;
-        for (text, lacks) in [(windows_only, "prices"), (prices_only, "windows")] {
-            let half = ModelCatalog::from_catalog(text, 10_000_000 - 60).unwrap();
-            assert!(half.is_stale(now, MAX_AGE), "fresh, but it has no {lacks}");
-        }
-    }
-
-    /// A catalog of one provider, `p`, holding the one model `m` with this `cost`.
-    fn catalog_with_cost(cost: &str) -> String {
-        format!(
-            r#"{{"p": {{"models": {{"m": {{"limit": {{"context": 1000}}, "cost": {cost}}}}}}}}}"#
-        )
-    }
-
-    fn price_of(catalog: &str) -> Option<Pricing> {
-        ModelCatalog::from_catalog(catalog, 1)
-            .expect("a catalog")
-            .price_catalog()
-            .get("p", "m")
-    }
-
-    #[test]
-    fn a_models_base_price_and_cache_rates_are_read_from_its_cost() {
-        let prices = windows().price_catalog();
-
-        let gpt5 = prices.get("openai", "gpt-5").expect("priced");
-        let rates = gpt5.rates();
-        assert_eq!(rates.input_per_mtok(), 1.25);
-        assert_eq!(rates.output_per_mtok(), 10.0);
-        assert_eq!(rates.cache_read_per_mtok(), Some(0.125));
-        assert_eq!(rates.cache_write_per_mtok(), Some(1.5));
-        assert!(gpt5.tiers().is_empty(), "no tiers were listed");
-
-        let plain = prices
-            .get("openai", "no-limit")
-            .expect("priced without a window");
-        assert_eq!(plain, Pricing::per_mtok(1.0, 2.0).unwrap());
-        assert_eq!(
-            plain.rates().cache_read_micros(),
-            1_000_000,
-            "the input rate"
-        );
-    }
-
-    #[test]
-    fn a_free_model_is_priced_at_zero_not_left_unpriced() {
-        let free = price_of(&catalog_with_cost(r#"{"input": 0, "output": 0}"#));
-        assert_eq!(free, Some(Pricing::per_mtok(0.0, 0.0).unwrap()));
-    }
-
-    #[test]
-    fn context_tiers_are_read_ascending_and_fall_back_to_their_own_input_rate() {
-        // Listed high to low, with the base's cache rates not repeated in a tier.
-        let cost = r#"{"input": 1, "output": 4, "cache_read": 0.1, "cache_write": 1.25, "tiers": [
-            {"input": 3, "output": 12, "cache_read": 0.3, "cache_write": 3.75,
-             "tier": {"type": "context", "size": 200000}},
-            {"input": 2, "output": 8, "tier": {"type": "context", "size": 32000}}
-        ]}"#;
-        let price = price_of(&catalog_with_cost(cost)).expect("priced");
-
-        let thresholds: Vec<u64> = price
-            .tiers()
-            .iter()
-            .map(|tier| tier.over_input_tokens)
-            .collect();
-        assert_eq!(thresholds, [32_000, 200_000]);
-        assert_eq!(price.rates().cache_read_per_mtok(), Some(0.1));
-
-        let middle = price.rates_for(32_001);
-        assert_eq!(middle.input_per_mtok(), 2.0);
-        assert_eq!(middle.output_per_mtok(), 8.0);
-        assert_eq!(
-            middle.cache_read_micros(),
-            2_000_000,
-            "a tier that lists no cache rate does not inherit the base's"
-        );
-        let top = price.rates_for(200_001);
-        assert_eq!(top.cache_read_per_mtok(), Some(0.3));
-        assert_eq!(top.cache_write_per_mtok(), Some(3.75));
-        assert_eq!(price.rates_for(32_000), price.rates(), "equal is not over");
-    }
-
-    /// A tier left out would understate a spend cap, so a model with one the build
-    /// cannot read is unpriced rather than priced without it.
-    #[test]
-    fn a_tier_that_cannot_be_read_leaves_the_whole_model_unpriced() {
-        let good = r#"{"input": 2, "output": 8, "tier": {"type": "context", "size": 32000}}"#;
-        assert!(
-            price_of(&catalog_with_cost(&format!(
-                r#"{{"input": 1, "output": 4, "tiers": [{good}]}}"#
-            )))
-            .is_some(),
-            "the control is priced"
-        );
-        for bad in [
-            r#"{"input": 2, "tier": {"type": "context", "size": 32000}}"#,
-            r#"{"input": 2, "output": -1, "tier": {"type": "context", "size": 32000}}"#,
-            r#"{"input": 2, "output": 8, "tier": {"type": "context"}}"#,
-            r#"{"input": 2, "output": 8, "tier": {"type": "context", "size": "big"}}"#,
-            r#"{"input": 2, "output": 8, "tier": {"type": "context", "size": 0}}"#,
-            r#"{"input": 2, "output": 8, "tier": {"type": "time", "size": 32000}}"#,
-            r#"{"input": 2, "output": 8, "tier": {"size": 32000}}"#,
-            r#"{"input": 2, "output": 8}"#,
-            r#""not a tier""#,
-        ] {
-            let cost = format!(r#"{{"input": 1, "output": 4, "tiers": [{good}, {bad}]}}"#);
-            assert_eq!(price_of(&catalog_with_cost(&cost)), None, "{bad}");
-        }
-        let not_a_list = r#"{"input": 1, "output": 4, "tiers": {"a": 1}}"#;
-        assert_eq!(
-            price_of(&catalog_with_cost(not_a_list)),
-            None,
-            "tiers is a list"
-        );
-    }
-
-    #[test]
-    fn a_model_without_a_cost_or_without_both_rates_is_unpriced() {
-        assert!(price_of(&catalog_with_cost(r#"{"input": 1, "output": 10}"#)).is_some());
-        for cost in [
-            r#"{"output": 10}"#,
-            r#"{"input": 1}"#,
-            r#"{}"#,
-            r#""free""#,
-            r#"[1, 2]"#,
-            r#"null"#,
-        ] {
-            assert_eq!(price_of(&catalog_with_cost(cost)), None, "{cost}");
-        }
-        let no_cost = r#"{"p": {"models": {"m": {"limit": {"context": 1000}}}}}"#;
-        assert_eq!(price_of(no_cost), None);
-    }
-
-    #[test]
-    fn a_rate_that_cannot_be_a_price_leaves_the_model_unpriced() {
-        let control = r#"{"input": 1, "output": 10, "cache_read": 0.1, "cache_write": 0}"#;
-        assert!(price_of(&catalog_with_cost(control)).is_some());
-        for cost in [
-            r#"{"input": -1, "output": 10}"#,
-            r#"{"input": 1, "output": -0.5}"#,
-            r#"{"input": 1, "output": 10, "cache_read": -0.1}"#,
-            r#"{"input": 1, "output": 10, "cache_write": -2}"#,
-            r#"{"input": "1.25", "output": 10}"#,
-            r#"{"input": "NaN", "output": 10}"#,
-            r#"{"input": 1, "output": 10, "cache_read": "cheap"}"#,
-            r#"{"input": 1, "output": 10, "cache_read": null}"#,
-            r#"{"input": 1.0e30, "output": 10}"#,
-        ] {
-            assert_eq!(price_of(&catalog_with_cost(cost)), None, "{cost}");
-        }
-    }
-
-    #[test]
-    fn the_legacy_and_unusable_cost_keys_are_ignored() {
-        let cost = r#"{"input": 1, "output": 4, "reasoning": 9, "input_audio": 7,
-            "output_audio": 8, "context_over_200k": {"input": 5, "output": 6}}"#;
-        assert_eq!(
-            price_of(&catalog_with_cost(cost)),
-            Some(Pricing::per_mtok(1.0, 4.0).unwrap())
-        );
-    }
-
-    #[test]
-    fn a_price_is_found_under_the_provider_the_config_names_or_by_agreement() {
-        let prices = windows().price_catalog();
-        assert_eq!(
-            prices.get("github", "gpt-4o"),
-            Some(Pricing::per_mtok(3.0, 12.0).unwrap())
-        );
-        assert_eq!(
-            prices.get("work-gateway", "gpt-5"),
-            prices.get("openai", "gpt-5"),
-            "openai and azure price it the same"
-        );
-        assert!(prices.get("work-gateway", "gpt-5").is_some());
-        assert_eq!(
-            prices.get("work-gateway", "gpt-4o"),
-            None,
-            "azure and github disagree, so nothing is guessed"
-        );
-        assert_eq!(prices.get("openai", "zero"), None, "listed but unpriced");
-        assert_eq!(
-            ModelCatalog::default()
-                .price_catalog()
-                .get("openai", "gpt-5"),
-            None
-        );
-    }
-
-    /// Providers `a` and `b` both list `m`: `b` with a flat price of 1 and 4, `a` as
-    /// the model entry `a_entry`.
-    fn catalog_where_a_lists(a_entry: &str) -> PriceCatalog {
-        let text = format!(
-            r#"{{"a": {{"models": {{"m": {a_entry}}}}},
-                "b": {{"models": {{"m": {{"cost": {{"input": 1, "output": 4}}}}}}}}}}"#
-        );
-        ModelCatalog::from_catalog(&text, 1)
-            .expect("a catalog")
-            .price_catalog()
-    }
-
-    /// `a` lists `m` but cannot price it, so `m` is unpriced for `a` and, since a
-    /// price from `b` could undercount what `a` really charges, for any other name.
-    fn assert_unusable_listing_vetoes(a_entry: &str) {
-        let prices = catalog_where_a_lists(a_entry);
-        assert_eq!(prices.get("a", "m"), None, "{a_entry}: a's own listing");
-        assert_eq!(
-            prices.get("elsewhere", "m"),
-            None,
-            "{a_entry}: b's price does not stand in for a's"
-        );
-        assert_eq!(
-            prices.get("b", "m"),
-            Some(Pricing::per_mtok(1.0, 4.0).unwrap()),
-            "{a_entry}: b is still priced"
-        );
-    }
-
-    #[test]
-    fn a_listing_with_a_malformed_tier_is_unpriced_and_not_priced_at_another_providers_rates() {
-        assert_unusable_listing_vetoes(
-            r#"{"cost": {"input": 1, "output": 4, "tiers": [{"input": 2, "output": 8}]}}"#,
-        );
-    }
-
-    #[test]
-    fn a_listing_with_no_cost_vetoes_agreement() {
-        assert_unusable_listing_vetoes(r#"{"limit": {"context": 1000}}"#);
-        assert_unusable_listing_vetoes(r#"{"cost": null}"#);
-        assert_unusable_listing_vetoes(r#"5"#);
-    }
-
-    #[test]
-    fn a_listing_with_a_non_context_tier_vetoes_agreement() {
-        assert_unusable_listing_vetoes(
-            r#"{"cost": {"input": 1, "output": 4, "tiers": [
-                {"input": 2, "output": 8, "tier": {"type": "time", "size": 32000}}]}}"#,
-        );
-    }
-
-    #[test]
-    fn a_listing_with_a_rate_that_is_not_a_price_vetoes_agreement() {
-        assert_unusable_listing_vetoes(r#"{"cost": {"input": -1, "output": 4}}"#);
-        assert_unusable_listing_vetoes(r#"{"cost": {"input": 1, "output": "4"}}"#);
-        assert_unusable_listing_vetoes(
-            r#"{"cost": {"input": 1, "output": 4, "cache_read": null}}"#,
-        );
-    }
-
-    #[test]
-    fn a_listing_that_prices_fine_still_agrees_with_another_provider_that_does_too() {
-        let both_priced = catalog_where_a_lists(r#"{"cost": {"input": 1, "output": 4}}"#);
-        assert_eq!(
-            both_priced.get("elsewhere", "m"),
-            Some(Pricing::per_mtok(1.0, 4.0).unwrap()),
-            "no unusable listing, so the agreement stands"
-        );
-    }
-
-    #[test]
-    fn the_cache_round_trips_prices_with_their_cache_rates_and_tiers() {
-        let tiered = r#"{"p": {"models": {"m": {"cost": {
-            "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5,
-            "tiers": [
-                {"input": 2.5, "output": 15, "cache_read": 0.25,
-                 "tier": {"type": "context", "size": 200000}},
-                {"input": 5, "output": 20, "tier": {"type": "context", "size": 400000}}
-            ]}}}}}"#;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let catalog = ModelCatalog::from_catalog(tiered, 1_000).expect("a catalog");
-        let before = catalog.price_catalog().get("p", "m").expect("priced");
-        assert_eq!(before.tiers().len(), 2);
-
-        catalog.save(&path).expect("saved");
-        let loaded = ModelCatalog::load(&path);
-
-        assert_eq!(loaded, catalog);
-        assert_eq!(loaded.price_catalog().get("p", "m"), Some(before));
-
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            saved["prices"]["p"]["m"],
-            json!({
-                "input": 1.25, "output": 10.0, "cache_read": 0.125, "cache_write": 1.5,
-                "tiers": [
-                    {"over": 200000, "input": 2.5, "output": 15.0, "cache_read": 0.25},
-                    {"over": 400000, "input": 5.0, "output": 20.0}
-                ]
-            }),
-            "USD per million tokens, the unit the catalog and the config use"
-        );
-    }
-
-    #[test]
-    fn a_cache_entry_that_cannot_be_read_leaves_that_model_unpriced_and_the_rest_alone() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let cache = json!({
-            "fetched_at": 1_000, "attempted_at": 1_000,
-            "windows": {"p": {"m": 1000}},
-            "prices": {"p": {
-                "good": {"input": 1.0, "output": 2.0},
-                "negative": {"input": -1.0, "output": 2.0},
-                "bad_tier": {"input": 1.0, "output": 2.0, "tiers": [{"input": 1.0, "output": 2.0}]},
-                "text": "free"
-            }, "q": "not a provider"}
-        });
-        std::fs::write(&path, cache.to_string()).unwrap();
-
-        let loaded = ModelCatalog::load(&path);
-
-        let prices = loaded.price_catalog();
-        assert_eq!(
-            prices.get("p", "good"),
-            Some(Pricing::per_mtok(1.0, 2.0).unwrap())
-        );
-        for model in ["negative", "bad_tier", "text"] {
-            assert_eq!(prices.get("p", model), None, "{model}");
-        }
-        assert_eq!(
-            loaded.context_window("p", "m"),
-            Some(1000),
-            "windows are separate"
-        );
-
-        std::fs::write(
-            &path,
-            json!({"windows": {"p": {"m": 1000}}, "prices": [1]}).to_string(),
-        )
-        .unwrap();
-        let corrupt = ModelCatalog::load(&path);
-        assert!(corrupt.price_catalog().is_empty());
-        assert_eq!(corrupt.context_window("p", "m"), Some(1000));
-    }
-
-    #[test]
-    fn the_cache_round_trips_unusable_listings_and_the_veto_they_cast() {
-        let text = r#"{
-            "a": {"models": {"m": {"cost": {"input": 1, "output": 4,
-                "tiers": [{"input": 2, "output": 8}]}}}},
-            "b": {"models": {"m": {"cost": {"input": 1, "output": 4}}}}
-        }"#;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let catalog = ModelCatalog::from_catalog(text, 1_000).expect("a catalog");
-
-        catalog.save(&path).expect("saved");
-        let loaded = ModelCatalog::load(&path);
-
-        assert_eq!(loaded, catalog, "the unusable listing is part of the cache");
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved["prices"]["a"]["m"], Value::Null);
-        assert_eq!(
-            saved["prices"]["b"]["m"],
-            json!({"input": 1.0, "output": 4.0})
-        );
-        let prices = loaded.price_catalog();
-        assert_eq!(prices.get("a", "m"), None);
-        assert_eq!(prices.get("elsewhere", "m"), None, "the veto survives");
-        assert_eq!(
-            prices.get("b", "m"),
-            Some(Pricing::per_mtok(1.0, 4.0).unwrap())
-        );
-    }
-
-    #[test]
-    fn a_cache_entry_that_cannot_be_read_is_an_unusable_listing_that_vetoes_agreement() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let flat = json!({"input": 1.0, "output": 2.0});
-        let cache = json!({
-            "fetched_at": 1_000, "attempted_at": 1_000,
-            "prices": {
-                "p": {
-                    "good": flat,
-                    "gone": null,
-                    "negative": {"input": -1.0, "output": 2.0},
-                    "bad_tier": {"input": 1.0, "output": 2.0, "tiers": [{"input": 1.0, "output": 2.0}]},
-                    "text": "free"
-                },
-                "q": {"gone": flat, "negative": flat, "bad_tier": flat, "text": flat}
-            }
-        });
-        std::fs::write(&path, cache.to_string()).unwrap();
-
-        let prices = ModelCatalog::load(&path).price_catalog();
-
-        assert_eq!(
-            prices.get("p", "good"),
-            Some(Pricing::per_mtok(1.0, 2.0).unwrap())
-        );
-        for model in ["gone", "negative", "bad_tier", "text"] {
-            assert_eq!(prices.get("p", model), None, "{model}: its own listing");
-            assert_eq!(
-                prices.get("elsewhere", model),
-                None,
-                "{model}: q's price does not stand in for p's"
-            );
-            assert!(prices.get("q", model).is_some(), "{model}: q is priced");
-        }
-    }
-
-    #[test]
-    fn a_cache_that_lists_only_unusable_models_is_stale() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            json!({"fetched_at": 10_000_000 - 60, "attempted_at": 1,
-                   "windows": {"p": {"m": 1000}}, "facts": {},
-                   "prices": {"p": {"m": null}}})
-            .to_string(),
-        )
-        .unwrap();
-        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
-
-        let cache = ModelCatalog::load(&path);
-
-        assert_eq!(cache.context_window("p", "m"), Some(1000));
-        assert!(cache.price_catalog().is_empty(), "nothing is priced");
-        assert!(cache.is_stale(now, MAX_AGE), "so it asks for a refresh");
-        assert_eq!(
-            cache.price_catalog().get("p", "m"),
-            None,
-            "though the listing itself is kept"
-        );
-    }
-
-    /// A cache written before prices were kept has windows and no `prices`: it
-    /// still answers for windows, and counts as stale so the next session refreshes
-    /// it once.
-    #[test]
-    fn an_old_cache_with_no_prices_serves_its_windows_and_is_stale() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            json!({"fetched_at": 10_000_000 - 60, "attempted_at": 1,
-                   "windows": {"openai": {"gpt-5": 400_000}}, "facts": {}})
-            .to_string(),
-        )
-        .unwrap();
-        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
-
-        let old = ModelCatalog::load(&path);
-
-        assert_eq!(old.context_window("openai", "gpt-5"), Some(400_000));
-        assert!(old.price_catalog().is_empty());
-        assert!(old.is_stale(now, MAX_AGE), "fresh, but it has no prices");
-        assert!(old.refresh_due(now, MAX_AGE), "and nothing tried recently");
-    }
-
-    /// A catalog excerpt in the shape models.dev publishes, covering each way a model
-    /// can describe its reasoning field, tool calling, structured output, and inputs.
-    const FACTS_CATALOG: &str = r#"{
-        "deepseek": {"models": {
-            "r1": {"limit": {"context": 64000}, "tool_call": true, "structured_output": false,
-                   "interleaved": {"field": "reasoning_content"},
-                   "modalities": {"input": ["text"], "output": ["text"]},
-                   "cost": {"input": 1, "output": 2}},
-            "voice": {"tool_call": false,
-                      "modalities": {"input": ["text", "audio"], "output": ["text"]}},
-            "blank": {"limit": {"context": 1000}}
-        }},
-        "openrouter": {"models": {
-            "r1": {"limit": {"context": 64000}, "tool_call": true, "structured_output": false,
-                   "interleaved": {"field": "reasoning_content"},
-                   "modalities": {"input": ["text"], "output": ["text"]}},
-            "claude": {"interleaved": {"field": "reasoning_details"}, "tool_call": true,
-                       "structured_output": true},
-            "plain-interleaved": {"interleaved": true},
-            "odd-field": {"interleaved": {"field": "thinking"}},
-            "no-input": {"modalities": {"output": ["text"]}},
-            "empty-input": {"modalities": {"input": [], "output": ["text"]}},
-            "split": {"tool_call": true, "interleaved": {"field": "reasoning_content"}}
-        }},
-        "azure": {"models": {
-            "split": {"tool_call": false, "interleaved": {"field": "reasoning_content"}}
-        }},
-        "broken": "not a provider"
-    }"#;
-
-    fn facts_cache() -> ModelCatalog {
-        ModelCatalog::from_catalog(FACTS_CATALOG, 1_000).expect("a catalog")
-    }
-
-    #[test]
-    fn a_models_facts_are_read_from_the_catalog_under_the_providers_own_name() {
-        let cache = facts_cache();
-
-        let r1 = cache.facts("deepseek", "r1");
-        assert_eq!(r1.reasoning_field, Some(ReasoningEcho::ReasoningContent));
-        assert_eq!(r1.tool_call, Some(true));
-        assert_eq!(r1.structured_output, Some(false));
-        assert_eq!(r1.audio_input, Some(false), "inputs listed without audio");
-
-        let claude = cache.facts("openrouter", "claude");
-        assert_eq!(
-            claude.reasoning_field,
-            Some(ReasoningEcho::ReasoningDetails)
-        );
-        assert_eq!(claude.structured_output, Some(true));
-        assert_eq!(claude.audio_input, None, "no modalities, nothing is said");
-
-        let voice = cache.facts("deepseek", "voice");
-        assert_eq!(voice.audio_input, Some(true));
-        assert_eq!(voice.tool_call, Some(false));
-    }
-
-    #[test]
-    fn a_reasoning_field_other_than_the_two_the_catalog_names_is_unknown() {
-        let cache = facts_cache();
-        for model in ["plain-interleaved", "odd-field"] {
-            assert_eq!(
-                cache.facts("openrouter", model).reasoning_field,
-                None,
-                "{model}"
-            );
-        }
-        assert_eq!(
-            cache.facts("openrouter", "no-input").audio_input,
-            None,
-            "modalities without an input list say nothing about audio"
-        );
-        assert_eq!(
-            cache.facts("openrouter", "empty-input").audio_input,
-            None,
-            "an empty input list lists nothing, so it says nothing about audio"
-        );
-        assert_eq!(cache.facts("deepseek", "blank"), ModelFacts::default());
-    }
-
-    #[test]
-    fn a_provider_name_the_catalog_does_not_use_answers_when_every_listing_agrees() {
-        let cache = facts_cache();
-        let gateway = cache.facts("work-gateway", "r1");
-        assert_eq!(
-            gateway.reasoning_field,
-            Some(ReasoningEcho::ReasoningContent),
-            "deepseek and openrouter list the same field"
-        );
-        assert_eq!(gateway.structured_output, Some(false));
-        assert_eq!(
-            cache.facts("work-gateway", "claude").reasoning_field,
-            Some(ReasoningEcho::ReasoningDetails),
-            "a single listing is an agreement"
-        );
-    }
-
-    #[test]
-    fn listings_that_disagree_on_a_field_leave_that_field_unknown_and_only_that_field() {
-        let split = facts_cache().facts("work-gateway", "split");
-        assert_eq!(split.tool_call, None, "openrouter and azure disagree");
-        assert_eq!(
-            split.reasoning_field,
-            Some(ReasoningEcho::ReasoningContent),
-            "they agree on the reasoning field"
-        );
-        assert_eq!(
-            facts_cache().facts("work-gateway", "not-listed"),
-            ModelFacts::default()
-        );
-        assert_eq!(
-            ModelCatalog::default().facts("openai", "gpt-5"),
-            ModelFacts::default()
-        );
-    }
-
-    #[test]
-    fn the_providers_own_listing_wins_over_other_providers_that_disagree() {
-        let cache = facts_cache();
-        assert_eq!(cache.facts("azure", "split").tool_call, Some(false));
-        assert_eq!(cache.facts("openrouter", "split").tool_call, Some(true));
-    }
-
-    #[test]
-    fn facts_survive_a_save_and_load() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-
-        facts_cache().save(&path).expect("saved");
-
-        let loaded = ModelCatalog::load(&path);
-        assert_eq!(loaded, facts_cache());
-        assert_eq!(
-            loaded.facts("openrouter", "claude").reasoning_field,
-            Some(ReasoningEcho::ReasoningDetails)
-        );
-        assert_eq!(
-            loaded.context_window("deepseek", "r1"),
-            Some(64_000),
-            "windows too"
-        );
-    }
-
-    /// A cache written before facts existed: windows, prices, and no `facts` key.
-    fn write_old_cache(path: &Path, fetched_at: u64) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let old = serde_json::json!({
-            "fetched_at": fetched_at,
-            "attempted_at": 0,
-            "windows": {"openai": {"gpt-5": 400_000}},
-            "prices": {"openai": {"gpt-5": {"input": 1.0, "output": 2.0}}}
-        });
-        std::fs::write(path, old.to_string()).unwrap();
-    }
-
-    #[test]
-    fn a_cache_from_before_facts_loads_with_its_windows_and_asks_for_one_refresh() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
-        write_old_cache(&path, 10_000_000 - 60);
-
-        let old = ModelCatalog::load(&path);
-
-        assert_eq!(old.context_window("openai", "gpt-5"), Some(400_000));
-        assert_eq!(old.facts("openai", "gpt-5"), ModelFacts::default());
-        assert!(
-            old.is_stale(now, MAX_AGE),
-            "a minute old, but without facts"
-        );
-        assert!(old.refresh_due(now, MAX_AGE), "nobody tried yet today");
-    }
-
-    #[test]
-    fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
-        write_old_cache(&path, 10_000_000 - 60);
-
-        let mut held = ModelCatalog::load(&path);
-        held.attempted_at = 10_000_000;
-        held.save(&path).expect("saved");
-
-        let reloaded = ModelCatalog::load(&path);
-        assert!(reloaded.is_stale(now, MAX_AGE), "still no facts");
-        assert!(
-            !reloaded.refresh_due(now + Duration::from_secs(60), MAX_AGE),
-            "but it was tried, so not again for a day"
-        );
-    }
-
-    #[tokio::test]
-    async fn one_refresh_repopulates_an_old_cache_with_facts() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        write_old_cache(&path, 1_000);
-        let url = serve("200 OK", FACTS_CATALOG.to_owned()).await;
-        let now = UNIX_EPOCH + Duration::from_secs(5_000);
-
-        refresh(&url, &path, now).await.expect("fetched");
-
-        let cached = ModelCatalog::load(&path);
-        assert_eq!(cached.facts("deepseek", "voice").audio_input, Some(true));
-        assert!(!cached.is_stale(now, MAX_AGE));
-    }
-
-    /// Serve one HTTP response on a local port, and say what the request line was.
-    async fn serve(status: &'static str, body: String) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port");
-        let url = format!("http://{}/api.json", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0_u8; 1024];
-                let _ = stream.read(&mut request).await;
-                let response = format!(
-                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(response.as_bytes()).await;
-            }
-        });
-        url
-    }
-
-    #[tokio::test]
-    async fn a_refresh_replaces_the_cache_with_the_catalogs_windows_and_prices() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let url = serve("200 OK", CATALOG.to_owned()).await;
-        let now = UNIX_EPOCH + Duration::from_secs(5_000);
-
-        refresh(&url, &path, now).await.expect("fetched");
-
-        let cached = ModelCatalog::load(&path);
-        assert_eq!(cached.context_window("openai", "gpt-5"), Some(400_000));
-        assert_eq!(
-            cached
-                .price_catalog()
-                .get("openai", "gpt-5")
-                .map(|price| price.input_per_mtok()),
-            Some(1.25)
-        );
-        assert!(!cached.is_stale(now, MAX_AGE));
-    }
-
-    /// A catalog is worth keeping for either half: prices with no windows is a
-    /// catalog, and only one that lists neither is refused.
-    #[tokio::test]
-    async fn a_catalog_of_prices_alone_is_accepted_and_one_of_neither_is_refused() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        let now = UNIX_EPOCH + Duration::from_secs(5_000);
-
-        let neither = r#"{"p": {"models": {"m": {"id": "m"}}}}"#;
-        let refused = refresh(&serve("200 OK", neither.to_owned()).await, &path, now)
-            .await
-            .unwrap_err();
-        assert!(
-            refused.contains("no context windows or prices"),
-            "{refused}"
-        );
-        assert!(ModelCatalog::load(&path).price_catalog().is_empty());
-
-        let prices = r#"{"p": {"models": {"m": {"cost": {"input": 1, "output": 2}}}}}"#;
-        refresh(&serve("200 OK", prices.to_owned()).await, &path, now)
-            .await
-            .expect("prices alone are a catalog");
-
-        let kept = ModelCatalog::load(&path);
-        assert_eq!(kept.context_window("p", "m"), None);
-        assert!(kept.price_catalog().get("p", "m").is_some());
-    }
-
-    #[tokio::test]
-    async fn a_failed_refresh_leaves_the_last_good_catalog_alone() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        windows().save(&path).expect("an earlier cache");
-        let now = UNIX_EPOCH + Duration::from_secs(5_000);
-
-        let refused = refresh(
-            &serve("503 Service Unavailable", String::new()).await,
-            &path,
-            now,
-        )
-        .await
-        .unwrap_err();
-        assert!(refused.contains("503"), "{refused}");
-
-        let garbage = refresh(&serve("200 OK", "<html>".to_owned()).await, &path, now)
-            .await
-            .unwrap_err();
-        assert!(garbage.contains("not JSON"), "{garbage}");
-
-        let empty = refresh(&serve("200 OK", "{}".to_owned()).await, &path, now)
-            .await
-            .unwrap_err();
-        assert!(empty.contains("no context windows"), "{empty}");
-
-        let offline = refresh(&closed_port().await, &path, now).await.unwrap_err();
-        assert!(offline.contains("could not reach"), "{offline}");
-
-        let kept = ModelCatalog::load(&path);
-        assert_eq!(
-            kept.windows,
-            windows().windows,
-            "the windows are as they were"
-        );
-        assert_eq!(kept.fetched_at, 1_000, "and so is when they were fetched");
-    }
-
-    /// A port nothing listens on: offline.
-    async fn closed_port() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        format!("http://{}/api.json", listener.local_addr().unwrap())
-    }
-
-    /// An unreachable catalog is tried once a day, not by every session: the failed
-    /// attempt is recorded, with or without an earlier catalog, and only a day later
-    /// is a session due to try again.
-    #[tokio::test]
-    async fn a_failed_attempt_is_recorded_so_the_catalog_is_not_retried_by_every_session() {
-        let day = MAX_AGE;
-        let start = UNIX_EPOCH + Duration::from_secs(10_000_000);
-        for earlier in [true, false] {
-            let dir = tempfile::tempdir().expect("temp dir");
-            let path = ModelCatalog::cache_path(dir.path());
-            if earlier {
-                ModelCatalog::from_catalog(CATALOG, 1_000)
-                    .unwrap()
-                    .save(&path)
-                    .expect("an old cache");
-            }
-            assert!(
-                ModelCatalog::load(&path).refresh_due(start, day),
-                "due before"
-            );
-
-            refresh(&closed_port().await, &path, start)
-                .await
-                .unwrap_err();
-
-            let after = ModelCatalog::load(&path);
-            assert!(
-                !after.refresh_due(start + Duration::from_secs(60), day),
-                "a minute later nobody asks again (earlier cache: {earlier})"
-            );
-            assert!(
-                after.refresh_due(start + day + Duration::from_secs(60), day),
-                "a day later it is tried again"
-            );
-            assert_eq!(after.context_window("openai", "gpt-5").is_some(), earlier);
-        }
-    }
-
-    /// The body is cut off while it is read: a catalog with no length that never
-    /// stops is refused at the limit, not buffered until the timeout.
-    #[tokio::test]
-    async fn an_endless_unsized_body_is_refused_at_the_limit_while_it_streams() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port");
-        let url = format!("http://{}/api.json", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0_u8; 1024];
-                let _ = stream.read(&mut request).await;
-                let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/json\r\n\r\n";
-                if stream.write_all(head.as_bytes()).await.is_err() {
-                    return;
-                }
-                let chunk = format!("400\r\n{}\r\n", "x".repeat(0x400));
-                while stream.write_all(chunk.as_bytes()).await.is_ok() {}
-            }
-        });
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-
-        let outcome = tokio::time::timeout(
-            Duration::from_secs(3),
-            refresh_bounded(&url, &path, UNIX_EPOCH, 8 * 1024),
-        )
-        .await
-        .expect("the limit stops the read long before the fetch timeout");
-
-        let error = outcome.unwrap_err();
-        assert!(error.contains("larger than the limit"), "{error}");
-        assert!(ModelCatalog::load(&path).windows.is_empty());
-    }
-
-    /// Sessions share the cache file, so each save writes a file of its own and
-    /// renames it into place: a leftover temp file of another save does not stand in
-    /// the way, and none is left behind.
-    #[test]
-    fn saves_do_not_share_a_temp_file_and_leave_none_behind() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = ModelCatalog::cache_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::create_dir(path.with_extension("json.tmp")).expect("a squatter on the old name");
-
-        windows().save(&path).expect("saved");
-        assert_eq!(ModelCatalog::load(&path), windows());
-
-        let strays: Vec<_> = std::fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "models-dev.json" && name != "models-dev.json.tmp")
-            .collect();
-        assert!(strays.is_empty(), "{strays:?}");
-    }
-
-    #[test]
-    fn many_sessions_saving_at_once_all_succeed_and_leave_a_whole_cache() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = std::sync::Arc::new(ModelCatalog::cache_path(dir.path()));
-        let threads: Vec<_> = (0..8)
-            .map(|_| {
-                let path = std::sync::Arc::clone(&path);
-                std::thread::spawn(move || {
-                    for _ in 0..25 {
-                        windows().save(&path).expect("a concurrent save");
-                    }
-                })
-            })
-            .collect();
-        for thread in threads {
-            thread.join().expect("no panic");
-        }
-        assert_eq!(ModelCatalog::load(&path), windows());
-    }
-}
+mod tests;

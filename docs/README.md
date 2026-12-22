@@ -10,14 +10,16 @@ Run from `docs/` (or use the matching `task docs:*` task from the repository roo
 ```sh
 npm install
 npm run dev        # local dev server
-npm run check      # astro check, script tests, production build, link verification
-npm run build      # astro build + Pagefind index
+npm run check      # astro check, script tests, full build, link verification
+npm run check:current # the same checks with only the current docs edition
+npm run build      # astro build + Pagefind index for every edition
+npm run build:current # build only content/latest under /docs/ and /reference/
 npm run preview    # serve dist/
 npm run archive    # node scripts/archive.mjs (see Versioning)
 npm run release    # node scripts/release.mjs (see Versioning)
 ```
 
-`task docs:check` runs the same checks CI runs in the `Docs` job.
+`task docs:check` runs the full check; `task docs:check-current` runs the current-only check CI runs on pull requests.
 
 ## Structure
 
@@ -132,8 +134,9 @@ task docs:release -- <version> --crates-published
 
 ## Deployment
 
-`.github/workflows/ci.yml` builds and verifies the site in the `Docs` job on
-every PR and push. `.github/workflows/docs-pages.yml` checks the site and
-publishes `docs/dist` to GitHub Pages on the custom domain `getservo.dev`
+`.github/workflows/ci.yml` builds and verifies the current edition in the `Docs`
+job on every PR and push. `.github/workflows/docs-pages.yml` runs the full check
+and publishes `docs/dist` to GitHub Pages on the custom domain `getservo.dev`
 (configured by `public/CNAME`) when a GitHub release is published or when the
-workflow is started manually with a chosen ref.
+workflow is started manually with a chosen ref. A weekly scheduled run verifies
+every frozen archive without deploying.

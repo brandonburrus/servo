@@ -21,8 +21,8 @@ sessions/<ulid>/
   lock                   # flock held by the one process allowed to write
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
-  blobs/<sha256>         # content-addressed prompts, parsed replies, and attached files
-  outputs/bash-<n>.txt   # full bash output the log truncated
+  blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
+  outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   run/<pid>-<n>.guard    # process group of a command still running
   jobs/<id>.log          # merged stdout and stderr of a background job
   jobs/run/<id>.guard    # process group of a background job still running
@@ -35,7 +35,11 @@ change. It is derived from the log and rebuilt when lost. The title is the
 latest `session.renamed`, or the first line of the first message when the
 session was never named. A session is dated by the `ts` of its last event, not
 by the cache; a rename is not counted as an event for this. Session directories
-are mode `0700` and files `0600`.
+are mode `0700` and files `0600`. Each session directory is created exclusively,
+so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on a
+local filesystem with reliable `flock`; network mounts cannot enforce
+single-writer exclusion. Session-owned reads refuse symlinks and non-regular
+files and are bounded at 256 MiB.
 
 The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
@@ -127,24 +131,36 @@ intact record from an edited one.
   the hash, and reports a mismatch as a failure.
 
   Replay covers only the built-in `chat_completions` encoder, so a request a
-  plugin's provider encoded is refused. Replay also refuses a request written by
-  an older encoder version; chat_completions version `4` writes the canonical
-  effort overriding `params` and `extra_body` for that key and removes a
-  configured `reasoning_effort` when none is asked for. A request written in a
-  non-default dialect (the `developer` system role, another reasoning echo shape,
-  or strict tool schemas) records it as `dialect`, and the request knobs of a
-  model's `request` object are in `params`, so the replay needs neither your
-  config nor the models.dev cache.
+  plugin's provider encoded is refused. Replay keeps a frozen encoder for each
+  historical version (versions `1` through `6`), so an older request reproduces
+  the bytes its version wrote; a version it does not support is refused rather
+  than re-encoded with current rules. Version `4` writes the canonical effort
+  overriding `params` and `extra_body` for that key and removes a configured
+  `reasoning_effort` when none is asked for. Version `5` refuses a request with
+  `n` above 1, and version `6` writes a tool result's text parts as one
+  flattened string, ignoring its error flag. A request written in a non-default
+  dialect (the `developer` system role, another reasoning echo shape, or strict
+  tool schemas) records it as `dialect`, and the request knobs of a model's
+  `request` object are in `params`, so the replay needs neither your config nor
+  the models.dev cache.
 
-- `model.response` carries `raw_blob`, a content-addressed parsed reply in
-  `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
-  address, and reports `fidelity: "parsed_reply"` with `raw_wire_bytes: false`
-  unless raw wire bytes were recorded. The blob holds `reasoning_details` when
-  the reply had them, and the reply's `usage` with its `reasoning_tokens`.
+- `model.response` carries `reply_sha256`, the SHA-256 of the canonical parsed
+  reply: the ordered assistant blocks (with any provider metadata), finish
+  reason, and usage including `reasoning_tokens` when the provider reports the
+  split. The reply's `reasoning_details` are recorded on the event itself.
+  Schema v1 through v3 stored the parsed reply in a content-addressed blob in
+  `blobs/<sha256>` and carried `reply_blob` (originally `raw_blob`), which still
+  reads. `inspect response` rebuilds the parsed reply and checks the hash, or
+  reads and verifies an older blob against its address, and reports
+  `fidelity: "parsed_reply"` with `raw_wire_bytes: false` unless raw wire bytes
+  were recorded.
 
 Blob references are validated as sixty-four lowercase hex digits before being
 joined to `blobs/`, so a hand-edited record cannot name a file outside the
-session directory.
+session directory. A blob is trusted only when its bytes hash to its name; an
+empty, corrupt, or replaced blob is written again under a unique temporary name,
+synced, renamed into place, and its directory synced, so concurrent writes
+leave a complete copy and failures remove their temporary file.
 
 ## Related
 

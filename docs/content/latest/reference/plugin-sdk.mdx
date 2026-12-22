@@ -15,17 +15,27 @@ Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 The crate root re-exports three areas:
 
 - **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`,
-  `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, `Hook`,
-  `PromptContribution`, `Frontend`, `FrontendServices`, `SlashCommand`,
-  `SessionManager`, `SessionHandle`, `ReasoningInfo`, `ReloadReport`,
-  `Provider`, `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
+  `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, the typed hook
+  traits (`SessionStartHook`, `SessionEndHook`, `TurnStartHook`,
+  `UserMessageHook`, `ModelRequestHook`, `ModelResponseHook`, `ToolBeforeHook`,
+  `ToolAfterHook`, `ConfiguredHook`), `PromptContribution`, `PromptAdornment`,
+  `PromptAdornmentEnv`, `PromptAdornmentSlot`, `PromptAdornmentSpan`,
+  `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
+  `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, the session traits
+  (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
+  (`CreateOpts`, `ResumeOpts`, `OpenOptions`), `EventSink`, `DiscardEvents`,
+  `SessionHandle` with the `SessionRef`, `SessionOps`, and `SessionDriver`
+  traits it is made of, `ReasoningInfo`, `ReloadReport`, `Provider`,
+  `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
   `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`,
   `ProcessExecutor`.
 
   The same root exports the admin listing and toggle types (`ThemeEntry`,
   `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`,
   `SettingEditReport`), the per-file settings types (`ConfigScope`,
-  `SettingsLayer`), the background process types (`BackgroundProcesses`,
+  `SettingsLayer`), the manifest narrowing types (`Manifest`, `NarrowRule`,
+  `NarrowCheck`), the page types (`Page`, `PageContent`, `PageDetail`,
+  `PageRow`), the background process types (`BackgroundProcesses`,
   `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`,
   `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`,
   `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`,
@@ -59,6 +69,26 @@ The crate root re-exports three areas:
   The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
   the theme comes from the host.
 
+## Building and matching SDK types
+
+The SDK's public structs with public fields, and its public enums, are
+`#[non_exhaustive]`, so a field or variant added later does not break a plugin.
+Outside the SDK a struct literal does not compile, with or without `..base`.
+Build a value with `new(required fields)`, or `Default` where every field is
+optional, then set the rest with `with_<field>(value)` or by assigning the public
+field:
+
+```rust
+let spec = SpawnSpec::new("bash", cwd).with_args(vec!["-c".into(), script]);
+```
+
+A `match` on an SDK enum needs a wildcard arm, and a pattern over an SDK struct
+needs `..`.
+
+The exceptions stay closed: the JSON-RPC envelopes (`Request`, `Notification`,
+and `Response`), `HostPort`, and the palette's `Role`, `Code`, `Tone`, `Paint`,
+and `Ground`.
+
 ## SDK pages
 
 | Page | Covers |
@@ -67,7 +97,7 @@ The crate root re-exports three areas:
 | [Commands](/reference/plugin-sdk/commands/) | `Command`, `Command::requires_owner`, `Command::help`, `CommandSpec`, `env_allowlist`, external executables, `Invocation`, `CommandIo`, `CommandIo::ask_question` and `QuestionHost` |
 | [Prompts](/reference/plugin-sdk/prompts/) | `PromptContribution`, `PromptEnv`, ordering and budgets |
 | [Hooks](/reference/plugin-sdk/hooks/) | Hook points, outcomes, per-session state, failure handling |
-| [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendServices`, `SessionManager`, `SessionHandle` (including `resolve_question`, `reload`, `run_shell`, background access, text redaction, and sandbox posture), plugin administration, and plugin setting edits |
+| [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendHost`, `FrontendServices`, `Sessions`, `SessionControl`, `SessionSurfaces`, `OpenOptions`, `SessionHandle` (including `resolve_question`, `reload`, `run_shell`, background access, text redaction, and sandbox posture), plugin administration, and plugin setting edits |
 | [Providers](/reference/plugin-sdk/providers/) | `Provider` / `ProviderFactory`, `ContextPolicy`, and the `Executor` / `ExecutorFactory` contract, including signals, guards, and resume reconciliation |
 | [Error Handling](/reference/plugin-sdk/errors/) | `Error`, retry classification, error reporting |
 
@@ -84,9 +114,7 @@ re-exported at the root.
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
 | Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
 | Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
-| Hooks and prompts | `HookPoint`, `HookEvent` (non-exhaustive), `PromptEnv` |
-
-`HookEvent` is `#[non_exhaustive]`; match it with a wildcard arm.
+| Hooks and prompts | `HookPoint`, `PromptEnv` |
 
 ## Related
 
@@ -99,16 +127,18 @@ re-exported at the root.
 The smallest complete plugin, with a manifest and no contributions:
 
 ```rust
+use async_trait::async_trait;
 use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
 struct Hello;
 
+#[async_trait]
 impl Plugin for Hello {
     fn manifest(&self) -> Manifest {
         Manifest::new("hello", env!("CARGO_PKG_VERSION"), "Minimal plugin")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         Ok(())
     }

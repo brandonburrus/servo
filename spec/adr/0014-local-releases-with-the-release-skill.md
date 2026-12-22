@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0014: Release locally with the release skill"
 description: Cut releases through a repository release skill that prepares one release PR and, after merge, publishes locally with cargo credentials before tagging and creating the GitHub Release.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0014: Release locally with the release skill
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Supersedes**: [ADR-0012](0012-publish-releases-with-oidc.md)
@@ -47,7 +47,8 @@ remove `.github/workflows/release.yml`.
   the owner explicitly asks for major. Prereleases use
   `v<major>.<minor>.<patch>-rc.<n>` only when explicitly requested.
 - **Phase 1 — one release PR:** on clean synced `main`, the skill checks tags
-  and the crates.io sparse index for all five published crates, writes
+  and the crates.io sparse index for every published crate derived from the
+  manifests, writes
   `CHANGELOG.md` and `docs/content/changelog/<slug>.md`, archives the outgoing
   docs with `task docs:archive`, advances `docs/versions.json` with
   `task docs:release -- <version> --date <date> --crates-published`, and runs
@@ -58,10 +59,10 @@ remove `.github/workflows/release.yml`.
 - **Phase 2 — publish after merge:** on clean synced `main` after the release
   PR merges, the skill confirms the merged release commit, changelog, and docs
   metadata, then runs `scripts/publish-crates.sh` with the owner's local cargo
-  credentials. The script publishes `servo-agent-sdk`, `servo-agent-core`,
-  `servo-agent-tui`, `servo-agent-plugin-secrets`, then `servo-agent`, skipping
-  versions already in the sparse index and waiting for each version before its
-  dependents. After all five are published, the skill pushes the annotated tag
+  credentials. The script derives the published set and dependency order from the
+  manifests, packages and verifies every published crate before the first
+  upload, skips versions already in the sparse index, and waits for each version
+  before its dependents. After every published crate is released, the skill pushes the annotated tag
   `v<version>` and creates the GitHub Release from the changelog body (with
   `--prerelease` for an rc). The published GitHub Release still triggers
   `.github/workflows/docs-pages.yml` to deploy the docs.
@@ -76,10 +77,9 @@ remove `.github/workflows/release.yml`.
 - **Recovery:** published versions are immutable and never reused. A partial
   publish resumes by rerunning `scripts/publish-crates.sh` from clean synced
   `main`; a missing GitHub Release is created from the tag and changelog without
-  republishing. A new publishable crate is added to
-  `scripts/publish-crates.sh` and the skill's crate list, and the published-set
-  change is recorded in a new ADR amending
-  [ADR-0013](0013-publish-the-secrets-plugin.md), before its first release.
+  republishing. A new publishable crate sets `publish = true` in its manifest,
+  and [ADR-0042](0042-published-set-from-manifests.md) derives its membership
+  and order before its first release.
 
 ## Alternatives Considered
 
@@ -123,7 +123,7 @@ remove `.github/workflows/release.yml`.
 - **Follow-ups:** Remove `.github/workflows/release.yml`, update the release
   guidance in `AGENTS.md`, `docs/README.md`, and `spec/tech/quality.md`, and mark
   the ADR-0012 workflow deliverable as superseded. `S213` remains the publish
-  task for the current five crates.
+  task for the currently published crates.
 
 ## Revisit When
 

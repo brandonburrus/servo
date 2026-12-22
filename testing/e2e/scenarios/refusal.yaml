@@ -15,9 +15,9 @@ expect:
       stdout_contains:
         - "I can't help with that request."
         - 'finish_reason":"refusal'
-        - '"type":"warning","code":"refusal"'
+        - '"type":"session.warning","code":"refusal"'
   events:
     - type: model.response
-    - type: warning
+    - type: session.warning
     - type: turn.finished
       reason: completed

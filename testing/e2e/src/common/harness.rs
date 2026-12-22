@@ -1,0 +1,579 @@
+//! Run one scenario against the real binary: start the mock, spawn `servo`,
+//! deliver signals, and check what was left behind.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::mock::Mock;
+use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
+
+/// The API key a scenario's provider reads from the environment.
+const API_KEY: &str = "MOCK_API_KEY";
+
+/// How long a file must stay the same size, after every process exited, to show
+/// that nothing is still writing to it. Several times the write interval the
+/// scenarios use, so a surviving writer always gets a turn to grow it.
+const QUIET_MS: Duration = Duration::from_millis(600);
+
+/// Read `scenarios/<name>.yaml` and run it.
+///
+/// # Panics
+///
+/// If any assertion the scenario makes does not hold. The panic message names
+/// what was expected and what happened, because that is the whole report a
+/// failing end-to-end test gets.
+pub fn run(name: &str) {
+    let scenario = Scenario::load(name);
+    for signal in scenario.actions.iter().flat_map(|action| &action.signals) {
+        assert!(
+            signal.requests.is_none() || matches!(signal.after, Since::Request),
+            "scenario `{name}` counts a signal from the start and also from a request count; \
+             only `after: request` waits for requests"
+        );
+    }
+    let scratch = tempfile::TempDir::new().expect("a scratch directory for the session");
+    let mock = Mock::start(scenario.reply);
+
+    let mut finished = Vec::new();
+    let mut problems = Vec::new();
+    for (index, action) in scenario.actions.iter().enumerate() {
+        finished.push(spawn(action, scratch.path(), &mock));
+        // Before the next process starts, which may be the one that stops it.
+        if let Some(name) = scenario
+            .expect
+            .processes
+            .get(index)
+            .and_then(|process| process.quiet.as_ref())
+        {
+            problems.extend(check_quiet(
+                scratch.path(),
+                name,
+                &format!("process {} exited", index + 1),
+            ));
+        }
+    }
+    let failures = mock.failures();
+    let requests = mock.requests().len();
+
+    problems.extend(check(
+        &scenario.expect,
+        &finished,
+        &failures,
+        requests,
+        scratch.path(),
+    ));
+    if !problems.is_empty() {
+        let report: String = problems
+            .iter()
+            .map(|problem| format!("\n  - {problem}"))
+            .collect();
+        panic!("scenario `{name}` failed:{report}");
+    }
+}
+
+/// One process that has exited.
+#[derive(Debug)]
+pub struct Finished {
+    /// The exit status, as a shell would report it: `128 + signal` on a death.
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Spawn the binary for one action and wait for it, delivering its signals.
+fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
+    write_files(action, cwd);
+
+    let mut command = command_for(&action.bin, cwd, &mock.base_url());
+    for name in &action.unset_env {
+        command.env_remove(name);
+    }
+    let mut child = command
+        .args(action.run.iter().map(|arg| expand(arg, cwd)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .envs(&action.env)
+        .spawn()
+        .unwrap_or_else(|error| panic!("spawning servo: {error}"));
+
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Some(text) = &action.stdin {
+            stdin
+                .write_all(text.as_bytes())
+                .expect("writing the process's stdin");
+        }
+        // Closing stdin is how the frontend learns the prompt ended.
+        drop(stdin);
+    }
+
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(action.wait_ms);
+    let mut due = action.signals.iter().collect::<Vec<_>>();
+    due.sort_by_key(|signal| signal.after_ms);
+
+    let mut delivered = 0;
+    let mut anchor = None;
+    loop {
+        if child
+            .try_wait()
+            .expect("asking the process for its status")
+            .is_some()
+        {
+            break;
+        }
+        while let Some(signal) = due.get(delivered) {
+            let from = match signal.after {
+                Since::Start => started,
+                Since::Request => match anchor {
+                    Some(anchored) => anchored,
+                    None if mock.received() < signal.requests.unwrap_or(1) => break,
+                    None => *anchor.insert(Instant::now()),
+                },
+            };
+            if u128::from(signal.after_ms) > from.elapsed().as_millis() {
+                break;
+            }
+            deliver(&mut child, signal.signal);
+            delivered += 1;
+            anchor = None;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "servo {} did not exit within {}ms; it was killed",
+                action.run.join(" "),
+                action.wait_ms
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let output = child
+        .wait_with_output()
+        .expect("collecting the process's output");
+    Finished {
+        status: status(&output.status),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn deliver(child: &mut Child, signal: Name) {
+    let pid = child.id().to_string();
+    let flag = match signal {
+        Name::Int => "-INT",
+        Name::Term => "-TERM",
+        Name::Kill => "-KILL",
+        Name::Hup => "-HUP",
+        Name::Quit => "-QUIT",
+    };
+    let sent = Command::new("kill")
+        .arg(flag)
+        .arg(&pid)
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill {flag} {pid} failed");
+}
+
+fn status(status: &std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .code()
+            .or_else(|| status.signal().map(|signal| 128 + signal))
+            .expect("either an exit code or a signal")
+    }
+    #[cfg(not(unix))]
+    {
+        status.code().expect("an exit code")
+    }
+}
+
+/// The command every action runs, which is the real binary in this workspace.
+///
+/// Public so a test that drives two processes at once — one writing a session
+/// while another inspects it — starts both the way a scenario does.
+pub fn command(cwd: &Path, base_url: &str) -> Command {
+    command_for("servo", cwd, base_url)
+}
+
+/// A command for the named binary, for a test that needs the fixture build.
+pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
+    let bin = binary(name);
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let mut entries = Vec::new();
+    if let Some(parent) = bin.parent() {
+        entries.push(parent.to_path_buf());
+    }
+    entries.extend(std::env::split_paths(&existing));
+    let path = std::env::join_paths(entries).unwrap_or(existing);
+    let mut command = Command::new(bin);
+    command
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", cwd)
+        .env("SERVO_MODEL", "mock/scenario")
+        .env("SERVO_BASE_URL", base_url)
+        .env("SERVO_API_KEY_ENV", API_KEY)
+        // No test reaches models.dev: a model the config gives no window is unknown.
+        .env("SERVO_MODELS_DEV_URL", "")
+        .env(API_KEY, "scenario-key");
+    command
+}
+
+/// The MCP stdio fixture server, an example of the plugin crate rather than a
+/// binary of this one, so it lives under `target/<profile>/examples`.
+pub const MCP_FIXTURE: &str = "mcp_fixture";
+
+/// The binary under test.
+///
+/// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
+/// `cargo nextest run` (which builds the workspace) is what puts this here.
+/// `SERVO_BIN` overrides the plain binary, `SERVO_FIXTURE_BIN` the fixture
+/// build, and `SERVO_MCP_FIXTURE_BIN` the MCP fixture server. All three are for
+/// a run that only built one package.
+pub fn binary(name: &str) -> PathBuf {
+    let (override_var, directory, build) = match name {
+        "servo" => (
+            "SERVO_BIN",
+            "debug",
+            "cargo build -p servo-agent --bin servo",
+        ),
+        MCP_FIXTURE => (
+            "SERVO_MCP_FIXTURE_BIN",
+            "debug/examples",
+            "cargo build -p servo-agent-plugin-mcp --example mcp_fixture",
+        ),
+        _ => (
+            "SERVO_FIXTURE_BIN",
+            "debug",
+            "cargo build -p servo-agent-e2e --bin servo-fixture",
+        ),
+    };
+    if let Some(path) = std::env::var_os(override_var) {
+        return PathBuf::from(path);
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        PathBuf::from,
+    );
+    let binary = target.join(directory).join(name);
+    assert!(
+        binary.exists(),
+        "{} does not exist; build it first (`{build}`, or run the suite with `task test:e2e`)",
+        binary.display()
+    );
+    binary
+}
+
+/// Write and rewrite the files an action needs before its process starts.
+fn write_files(action: &Action, cwd: &Path) {
+    for (name, contents) in &action.write {
+        let path = cwd.join(expand(name, cwd));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .unwrap_or_else(|error| panic!("creating {}: {error}", parent.display()));
+        }
+        std::fs::write(&path, contents)
+            .unwrap_or_else(|error| panic!("writing {}: {error}", path.display()));
+    }
+    for (name, replace) in &action.replace {
+        let path = cwd.join(expand(name, cwd));
+        let before = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
+        assert!(
+            before.contains(&replace.from),
+            "{} does not contain {:?}; the scenario injected nothing",
+            path.display(),
+            replace.from
+        );
+        std::fs::write(&path, before.replace(&replace.from, &replace.to))
+            .unwrap_or_else(|error| panic!("rewriting {}: {error}", path.display()));
+    }
+}
+
+/// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
+const SESSIONS: &str = ".servo/sessions";
+
+/// The placeholders a scenario can name a session by.
+const PLACEHOLDERS: [&str; 4] = ["{session}", "{child}", "{grandchild}", "{fork}"];
+
+/// The placeholder that names a stored session, from its `meta.json`.
+///
+/// How far below a session someone started it is (`depth`) tells `{session}`,
+/// `{child}`, and `{grandchild}` apart, and a fork, which is at depth 0 too but
+/// was copied from another session, is the one `{fork}` names. A session at a depth
+/// no placeholder names matches none of them.
+fn placeholder_of(meta: &serde_json::Value) -> &'static str {
+    if !meta["forked_from"].is_null() {
+        return "{fork}";
+    }
+    match meta["depth"].as_u64().unwrap_or(0) {
+        0 => "{session}",
+        1 => "{child}",
+        2 => "{grandchild}",
+        _ => "",
+    }
+}
+
+/// A scenario's file name, argument or expected text, with each placeholder
+/// replaced by the one session it names.
+///
+/// The id is the binary's to choose, so a scenario that needs to reach inside a
+/// session, or to say which one a line is about, names it this way: `{session}`
+/// is one nothing spawned and nothing copied, `{child}` is one spawned from it,
+/// `{grandchild}` one spawned from that, and `{fork}` one `session fork` made. A
+/// resume that has to resume a session by id passes it as `--resume={session}`.
+/// One, not the newest: a name that promised a session where none exists yet is a
+/// mistake to report, not a lookup to guess.
+fn expand(name: &str, cwd: &Path) -> String {
+    let mut expanded = name.to_owned();
+    for placeholder in PLACEHOLDERS {
+        if !expanded.contains(placeholder) {
+            continue;
+        }
+        let root = cwd.join(SESSIONS);
+        let found: Vec<PathBuf> = std::fs::read_dir(&root)
+            .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.is_dir())
+            .filter(|path| {
+                let meta = std::fs::read_to_string(path.join("meta.json"))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .unwrap_or_default();
+                placeholder_of(&meta) == placeholder
+            })
+            .collect();
+        assert!(
+            found.len() == 1,
+            "{} holds {} sessions matching {placeholder} in {name:?}, and it names one",
+            root.display(),
+            found.len()
+        );
+        expanded = expanded.replace(
+            placeholder,
+            &found[0]
+                .file_name()
+                .expect("a directory has a name")
+                .to_string_lossy(),
+        );
+    }
+    expanded
+}
+
+/// Every problem the scenario's expectations have with what happened.
+fn check(
+    expect: &Expect,
+    finished: &[Finished],
+    failures: &[String],
+    requests: usize,
+    cwd: &Path,
+) -> Vec<String> {
+    let mut problems: Vec<String> = failures.to_vec();
+
+    if let Some(name) = &expect.quiet {
+        problems.extend(check_quiet(cwd, name, "every process exited"));
+    }
+    problems.extend(check_session_logs(cwd, &expect.session_log_absent));
+
+    if let Some(expected) = expect.requests
+        && expected != requests
+    {
+        problems.push(format!("expected {expected} requests, got {requests}"));
+    }
+
+    if expect.processes.len() != finished.len() {
+        problems.push(format!(
+            "expected {} process expectations, the scenario ran {} processes",
+            expect.processes.len(),
+            finished.len()
+        ));
+    }
+    for (index, (process, expected)) in finished.iter().zip(&expect.processes).enumerate() {
+        problems.extend(check_process(index, process, expected, cwd));
+    }
+
+    let events = events(finished);
+    let mut from = 0;
+    for expected in &expect.events {
+        match events[from..].iter().position(|event| {
+            event["type"] == expected.kind
+                && expected
+                    .reason
+                    .as_ref()
+                    .is_none_or(|reason| event["reason"] == *reason)
+                && expected
+                    .decision
+                    .as_ref()
+                    .is_none_or(|decision| event["decision"] == *decision)
+        }) {
+            Some(offset) => from += offset + 1,
+            None => problems.push(format!(
+                "no `{}`{} event after {} earlier ones; the log was {}",
+                expected.kind,
+                expected
+                    .reason
+                    .as_ref()
+                    .map_or_else(String::new, |reason| format!(" with reason `{reason}`")),
+                from,
+                types(&events),
+            )),
+        }
+    }
+
+    problems
+}
+
+/// No file under `.servo/sessions` contains any of the forbidden strings.
+fn check_session_logs(cwd: &Path, needles: &[String]) -> Vec<String> {
+    if needles.is_empty() || needles.iter().any(String::is_empty) {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    collect_files(&cwd.join(SESSIONS), &mut files);
+    let mut problems = Vec::new();
+    for needle in needles {
+        let bytes = needle.as_bytes();
+        for path in &files {
+            let Ok(content) = std::fs::read(path) else {
+                continue;
+            };
+            if content.windows(bytes.len()).any(|window| window == bytes) {
+                let shown = path.strip_prefix(cwd).unwrap_or(path);
+                problems.push(format!(
+                    "session log {} contains {needle:?}, which it must not",
+                    shown.display()
+                ));
+            }
+        }
+    }
+    problems
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+}
+
+/// Nothing is writing to `name` any more, as of `since`.
+fn check_quiet(cwd: &Path, name: &str, since: &str) -> Vec<String> {
+    let path = cwd.join(name);
+    let before = match std::fs::metadata(&path) {
+        Ok(meta) => meta.len(),
+        Err(error) => {
+            return vec![format!(
+                "`{name}` was never written, so nothing shows the command was stopped: {error}"
+            )];
+        }
+    };
+    // Poll rather than sample twice: a writer that writes and truncates between
+    // the two samples still gets caught, and a change reports immediately.
+    let deadline = Instant::now() + QUIET_MS;
+    loop {
+        std::thread::sleep(Duration::from_millis(25));
+        let after = std::fs::metadata(&path).map_or(before, |meta| meta.len());
+        if after != before {
+            return vec![format!(
+                "`{name}` grew from {before} to {after} bytes after {since}, so a command that outlived its process is still running"
+            )];
+        }
+        if Instant::now() >= deadline {
+            return Vec::new();
+        }
+    }
+}
+
+fn check_process(
+    index: usize,
+    process: &Finished,
+    expected: &ProcessExpect,
+    cwd: &Path,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let which = index + 1;
+    if let Some(code) = expected.exit
+        && code != process.status
+    {
+        problems.push(format!(
+            "process {which} exited {}, expected {code}; stderr was {:?}",
+            process.status, process.stderr
+        ));
+    }
+    for text in expected
+        .stdout_contains
+        .iter()
+        .map(|text| expand(text, cwd))
+    {
+        if !process.stdout.contains(&text) {
+            problems.push(format!(
+                "process {which} stdout does not contain {text:?}; it was {:?}",
+                process.stdout
+            ));
+        }
+    }
+    for text in expected
+        .stderr_contains
+        .iter()
+        .map(|text| expand(text, cwd))
+    {
+        if !process.stderr.contains(&text) {
+            problems.push(format!(
+                "process {which} stderr does not contain {text:?}; it was {:?}",
+                process.stderr
+            ));
+        }
+    }
+    for text in expected.stdout_absent.iter().map(|text| expand(text, cwd)) {
+        if process.stdout.contains(&text) {
+            problems.push(format!(
+                "process {which} stdout contains {text:?}; it was {:?}",
+                process.stdout
+            ));
+        }
+    }
+    for text in expected.stderr_absent.iter().map(|text| expand(text, cwd)) {
+        if process.stderr.contains(&text) {
+            problems.push(format!(
+                "process {which} stderr contains {text:?}; it was {:?}",
+                process.stderr
+            ));
+        }
+    }
+    problems
+}
+
+/// Every JSON object on stdout, in order, from every process.
+fn events(finished: &[Finished]) -> Vec<Value> {
+    finished
+        .iter()
+        .flat_map(|process| process.stdout.lines())
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter(|event| event["type"].is_string())
+        .collect()
+}
+
+fn types(events: &[Value]) -> String {
+    let types: Vec<String> = events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap_or("?").to_owned())
+        .collect();
+    format!("[{}]", types.join(", "))
+}

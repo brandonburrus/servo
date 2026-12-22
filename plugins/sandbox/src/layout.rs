@@ -1,0 +1,407 @@
+//! Which paths one session may write, may never write, and may not read.
+
+use std::path::{Path, PathBuf};
+
+use servo_agent_sdk::{
+    ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSIONS_DIR,
+};
+
+/// The paths one session's profiles name, resolved from its context.
+#[derive(Debug)]
+pub(crate) struct Layout {
+    pub(crate) writable: Vec<PathBuf>,
+    pub(crate) scratch: Vec<PathBuf>,
+    pub(crate) protected: Vec<PathBuf>,
+    pub(crate) read_deny: Vec<PathBuf>,
+    pub(crate) own_session: Option<PathBuf>,
+    pub(crate) write_denied: Vec<PathBuf>,
+    pub(crate) write_denied_entries: Vec<PathBuf>,
+    pub(crate) write_denied_patterns: Vec<String>,
+}
+
+/// Resolve symlinks in the longest existing prefix, then append any missing
+/// components lexically so an absent protected path is still enforced.
+pub(crate) fn normalized(path: &Path) -> PathBuf {
+    if let Ok(path) = std::fs::canonicalize(path) {
+        return path;
+    }
+    let mut cursor = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut suffix = Vec::new();
+    while !cursor.exists() {
+        let Some(name) = cursor.file_name().map(std::ffi::OsStr::to_os_string) else {
+            break;
+        };
+        suffix.push(name);
+        if !cursor.pop() {
+            break;
+        }
+    }
+    let mut resolved = std::fs::canonicalize(&cursor).unwrap_or(cursor);
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
+/// Whether `path` is a shared system temporary directory or below one, which
+/// sandboxed commands must never be allowed to write in.
+pub(crate) fn is_shared_temp(path: &Path) -> bool {
+    let path = normalized(path);
+    let system = normalized(&std::env::temp_dir());
+    path.starts_with("/tmp") || path.starts_with("/private/tmp") || path.starts_with(&system)
+}
+
+/// Whether two paths name the same place or one contains the other.
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
+}
+
+fn git_write_roots(workspace: &Path) -> Vec<PathBuf> {
+    let dot_git = workspace.join(".git");
+    let mut gitdirs = Vec::new();
+    if dot_git.is_dir() {
+        gitdirs.push(dot_git);
+    } else if dot_git.is_file() {
+        let text = std::fs::read_to_string(&dot_git).unwrap_or_default();
+        if let Some(rest) = text.strip_prefix("gitdir:") {
+            let path = PathBuf::from(rest.trim());
+            let path = if path.is_absolute() {
+                path
+            } else {
+                workspace.join(path)
+            };
+            gitdirs.push(path);
+        }
+    }
+    let mut dirs = Vec::new();
+    for gitdir in gitdirs {
+        let gitdir = normalized(&gitdir);
+        let mut common = gitdir.clone();
+        if let Ok(text) = std::fs::read_to_string(gitdir.join("commondir")) {
+            let path = PathBuf::from(text.trim());
+            common = normalized(&if path.is_absolute() {
+                path
+            } else {
+                gitdir.join(path)
+            });
+        }
+        if !dirs.contains(&common) {
+            dirs.push(common);
+        }
+        if !dirs.contains(&gitdir) {
+            dirs.push(gitdir);
+        }
+    }
+    dirs
+}
+
+/// Where a commit from a linked worktree writes, outside the worktree itself:
+/// its own git directory, and the parts of the repository's that hold history.
+/// The rest of that directory belongs to the other checkouts.
+///
+/// A `.git` file is only a claim about where those are. It is followed when the
+/// repository points back at this workspace, which a workspace cannot arrange
+/// without already being able to write there.
+fn linked_worktree_writes(workspace: &Path) -> Vec<PathBuf> {
+    let pointer = workspace.join(".git");
+    let roots = git_write_roots(workspace);
+    let [common, gitdir] = roots.as_slice() else {
+        return Vec::new();
+    };
+    let points_back = std::fs::read_to_string(gitdir.join("gitdir")).is_ok_and(|text| {
+        let path = PathBuf::from(text.trim());
+        let path = if path.is_absolute() {
+            path
+        } else {
+            gitdir.join(path)
+        };
+        normalized(&path) == normalized(&pointer)
+    });
+    // A link would lend this workspace another checkout's own pointer back.
+    let is_plain_file =
+        std::fs::symlink_metadata(&pointer).is_ok_and(|metadata| metadata.file_type().is_file());
+    if !is_plain_file
+        || gitdir.parent() != Some(common.join("worktrees").as_path())
+        || !common.join("HEAD").is_file()
+        || !points_back
+    {
+        return Vec::new();
+    }
+    let mut writes: Vec<PathBuf> = [
+        "objects",
+        "refs",
+        "logs",
+        "packed-refs",
+        "packed-refs.lock",
+        "packed-refs.new",
+    ]
+    .map(|name| common.join(name))
+    .to_vec();
+    writes.push(gitdir.clone());
+    writes
+}
+
+fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
+    let mut denied = Vec::new();
+    for dir in git_write_roots(workspace) {
+        denied.push(dir.join("config"));
+        denied.push(dir.join("config.worktree"));
+        denied.push(dir.join("hooks"));
+        denied.push(dir.join("commondir"));
+        // A linked worktree's pointer back at its checkout.
+        if dir.join("commondir").is_file() {
+            denied.push(dir.join("gitdir"));
+        }
+    }
+    denied
+}
+
+/// The project file in each directory Servo reads one from for a session in
+/// `workspace`: every directory from the nearest repository root down to
+/// `workspace`, or `workspace` alone outside a repository. This is the rule of
+/// core's `project_files`, which a plugin cannot depend on; the tests of both are
+/// held to the cases in `testing/project-walk/cases.rs`.
+///
+/// A project file can name processes Servo starts outside the sandbox, and a
+/// project is trusted by its root rather than by what its files say. The files
+/// need not exist: a rule for the name also stops a command creating one.
+fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<&Path> = workspace.ancestors().collect();
+    // A linked worktree's `.git` is a file, so existence is the test.
+    let kept = dirs
+        .iter()
+        .position(|dir| dir.join(".git").exists())
+        .map_or(1, |root| root + 1);
+    dirs.truncate(kept);
+    dirs.into_iter().map(|dir| dir.join(PROJECT_FILE)).collect()
+}
+
+/// A pattern for a project file at any depth below `workspace`. Servo can be
+/// started in any subdirectory of a trusted project and reads the file there,
+/// so the walk of [`project_config_files`] is not enough. Matches the exact name
+/// only, so `x.servo.json` and `.servo.json.d` stay writable.
+///
+/// A rule names a path, so a directory tree holding a project file can still be
+/// built elsewhere and moved into the workspace; the `.git` patterns share that
+/// limit.
+pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
+    let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
+    Some(format!(
+        "^{workspace}/(.*/)?{}$",
+        regex_escape(PROJECT_FILE)
+    ))
+}
+
+pub(crate) fn regex_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(
+            character,
+            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '|' | '\\'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
+    let Some(workspace_text) = workspace.to_str() else {
+        return Vec::new();
+    };
+    let escaped_workspace = regex_escape(workspace_text.trim_end_matches('/'));
+    let mut patterns = vec![
+        format!("^{escaped_workspace}/(.*/)?[^/]*\\.git$"),
+        format!(
+            "^{escaped_workspace}/(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ),
+        format!(
+            "^{escaped_workspace}/(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ),
+    ];
+    // Another worktree's configuration and pointers decide what git runs there,
+    // and moving its directory would take them out from under these rules.
+    let worktrees = |dir: &str| {
+        [
+            format!("^{dir}/worktrees(/[^/]+)?$"),
+            format!(
+                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir)(/.*)?$"
+            ),
+        ]
+    };
+    patterns.extend(worktrees(&format!("{escaped_workspace}/(.*/)?[^/]*\\.git")));
+    for dir in git_write_roots(workspace) {
+        let Some(dir) = dir.to_str() else {
+            continue;
+        };
+        let dir = regex_escape(dir.trim_end_matches('/'));
+        patterns.push(format!(
+            "^{dir}/(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ));
+        patterns.push(format!(
+            "^{dir}/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ));
+        patterns.extend(worktrees(&dir));
+    }
+    patterns.sort();
+    patterns.dedup();
+    patterns
+}
+
+/// `path` and every folder above it, none of which may be renamed or removed: a
+/// rule names a path, so moving what holds it would take it out from under the
+/// rule. A grant can make any of those folders writable.
+fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path) {
+    entries.extend(
+        path.ancestors()
+            .filter(|entry| entry.parent().is_some())
+            .map(Path::to_path_buf),
+    );
+}
+
+impl Layout {
+    pub(crate) fn from_context(context: &ExecutorContext) -> Self {
+        let servo_home = resolved_servo_home(context);
+        let mut protected = Vec::new();
+        if let Some(home) = &context.home {
+            for relative in [".ssh", ".gnupg", "Library/Keychains"] {
+                protected.push(normalized(&home.join(relative)));
+            }
+        }
+        if let Some(servo_home) = &servo_home {
+            for relative in SERVO_HOME_PROTECTED {
+                protected.push(normalized(&servo_home.join(relative)));
+            }
+        }
+        if let Some(config) = &context.user_config {
+            protected.push(normalized(config));
+        }
+        protected.dedup();
+        let mut read_deny: Vec<PathBuf> = context
+            .read_deny
+            .iter()
+            .map(|path| normalized(path))
+            .collect();
+        read_deny.retain(|path| !protected.contains(path));
+        read_deny.sort();
+        read_deny.dedup();
+        let workspace = normalized(&context.workspace);
+        let own_session = context.session_dir.as_ref().map(|path| normalized(path));
+        let history = linked_worktree_writes(&workspace);
+        let mut write_denied = Vec::new();
+        let mut write_denied_entries = Vec::new();
+        if let Some(session) = &own_session {
+            push_entry_with_ancestors(&mut write_denied_entries, session);
+            // Host-owned state: `plugins/` holds per-plugin state a plugin later
+            // trusts, such as the checkpoint repository `/undo` restores from, and
+            // `jobs/` holds the logs background job output is read from.
+            for name in SESSION_STATE_DIRS {
+                let path = session.join(name);
+                write_denied.push(path.clone());
+                push_entry_with_ancestors(&mut write_denied_entries, &path);
+            }
+            for name in SESSION_STATE_FILES {
+                let path = session.join(name);
+                write_denied.push(path.clone());
+                push_entry_with_ancestors(&mut write_denied_entries, &path);
+            }
+        }
+        for path in &protected {
+            push_entry_with_ancestors(&mut write_denied_entries, path);
+        }
+        // The whole servo home holds host-owned state, including trust, keybinds,
+        // session logs, and the runtime socket directory. Only the session's own
+        // scratch directory is writable, and nothing under it is ever granted.
+        if let Some(servo_home) = &servo_home {
+            let servo_home = normalized(servo_home);
+            write_denied.push(servo_home.clone());
+            push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
+        }
+        for path in git_write_denied(&workspace) {
+            if !write_denied.contains(&path) {
+                write_denied.push(path.clone());
+            }
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Pinning the directories keeps the working directory from being moved
+        // away and back, which would swap the file under its rule.
+        for path in project_config_files(&workspace) {
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Writable in what they hold, but not to be moved or swapped for a link
+        // that host git would then write through.
+        for path in history.iter().filter(|path| path.is_dir()) {
+            push_entry_with_ancestors(&mut write_denied_entries, path);
+        }
+        // The workspace keeps its place too; only what is above it is pinned.
+        if let Some(parent) = workspace.parent() {
+            push_entry_with_ancestors(&mut write_denied_entries, parent);
+        }
+        write_denied.dedup();
+        write_denied_entries.sort();
+        write_denied_entries.dedup();
+        let mut scratch = Vec::new();
+        let sessions_root = servo_home
+            .as_ref()
+            .map(|home| normalized(&home.join(SESSIONS_DIR)));
+        if let Some(session) = &own_session {
+            let candidate = normalized(&session.join(SESSION_TMP_DIR));
+            let expected = session.join(SESSION_TMP_DIR);
+            let state_conflict = SESSION_STATE_DIRS
+                .iter()
+                .chain(SESSION_STATE_FILES)
+                .map(|name| normalized(&session.join(name)))
+                .any(|path| overlaps(&candidate, &path));
+            // The only protected ancestor the scratch may sit under is the
+            // sessions directory in the servo home; a symlink elsewhere still
+            // cannot open another protected directory.
+            let protected_conflict = protected
+                .iter()
+                .any(|path| overlaps(&candidate, path) && Some(path) != sessions_root.as_ref());
+            if candidate == expected && !state_conflict && !protected_conflict {
+                scratch.push(candidate);
+            }
+        }
+        // The fallback temp directory is writable only if it is not shared
+        // system temp and cannot overlap anything the profile protects.
+        let temp = normalized(&context.temp_dir);
+        if !is_shared_temp(&temp)
+            && !overlaps(&temp, &workspace)
+            && !history.iter().any(|path| overlaps(&temp, path))
+            && !protected.iter().any(|path| overlaps(&temp, path))
+            && !write_denied.iter().any(|path| overlaps(&temp, path))
+        {
+            scratch.push(temp);
+        }
+        scratch.sort();
+        scratch.dedup();
+        let mut writable = vec![workspace.clone()];
+        writable.extend(scratch.iter().cloned());
+        writable.extend(history.iter().cloned());
+        writable.dedup();
+        let mut write_denied_patterns = git_write_patterns(&workspace);
+        write_denied_patterns.extend(project_file_pattern(&workspace));
+        Self {
+            writable,
+            scratch,
+            protected,
+            read_deny,
+            own_session,
+            write_denied,
+            write_denied_entries,
+            write_denied_patterns,
+        }
+    }
+}
+
+pub(crate) fn resolved_servo_home(context: &ExecutorContext) -> Option<PathBuf> {
+    context
+        .servo_home
+        .clone()
+        .or_else(|| context.home.as_ref().map(|home| home.join(".servo")))
+}
+
+#[cfg(test)]
+mod tests;

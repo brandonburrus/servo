@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0039: Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain"
 description: "Starting a session never reads a keychain secret or requires a credential, the keychain wait state is process-wide, and a generic StatusContribution contract lets any plugin report what it is waiting on; the TUI renders the first non-empty plugin status ahead of owner questions."
 tags: [spec, adr, plugin, secrets, tui, frontends]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126", at: "2026-12-21T00:00:00Z" }
 ---
 
 # ADR-0039: Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 **Relates to**: [ADR-0013](0013-publish-the-secrets-plugin.md), [ADR-0035](0035-owner-questions.md)
@@ -70,8 +70,8 @@ wins. A status id has command-name shape and is unique within its plugin, while
 two plugins may reuse an id. Hosts sort registered statuses before handing
 `Vec<Arc<dyn StatusContribution>>` to frontends: `Frontend::install_statuses`
 before `run`, `FrontendServices::replace_statuses` and `ReloadReport::statuses`
-on reload, and `StartupAnswer::statuses` plus `SessionManager::statuses` on
-session switch. `servo plugin ls` lists statuses as `id@priority` and `--json`
+on reload, `StartupAnswer::statuses` after the startup question, and
+`SessionSurfaces::statuses` on session switch. `servo plugin ls` lists statuses as `id@priority` and `--json`
 as `{id, priority}`.
 
 A frontend shows the first non-empty plugin status ahead of an owner question

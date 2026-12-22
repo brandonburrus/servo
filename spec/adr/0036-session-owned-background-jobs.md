@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0036: Session-owned background jobs"
 description: A core-owned background process service supervises jobs through the session executor with host-owned logs and guards, while the jobs plugin owns the model command, metadata, and lifecycle bookkeeping.
 tags: [spec, adr, plugins, sessions, jobs]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:22:33Z" }
 ---
 
 # ADR-0036: Session-owned background jobs
 
-**Status**: Proposed, amends [ADR-0008](0008-reconcile-an-orphaned-command.md), [ADR-0027](0027-settle-descendants-on-resume.md)
+**Status**: Accepted, amends [ADR-0008](0008-reconcile-an-orphaned-command.md), [ADR-0027](0027-settle-descendants-on-resume.md), amended by [ADR-0057](0057-redact-job-logs-as-written.md)
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 

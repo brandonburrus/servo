@@ -38,35 +38,58 @@ the default `sandbox.mode` is `none`, so the plugin sits idle.
 
 The generated profile starts from `(deny default)` and then allows:
 
-- reading files generally, except the protected paths below, which are denied
-  for read and write;
-- writing the workspace, the session directory, the temporary directory,
-  `/private/tmp`, `/dev/null`, and `/dev/tty`;
+- reading files generally, except the protected paths below and
+  `sandbox.read_deny`, which are denied for reads; protected paths are denied
+  for both reads and writes;
+- writing the workspace, the current command's private session scratch
+  directory `<session>/tmp/` (exported as `TMPDIR`), linked-worktree Git history
+  where a commit needs it, and `/dev/null`. Other temporary directories,
+  including shared `/private/tmp`, and `/dev/tty` are not writable;
 - process creation, signalling only processes in the same sandbox, and the
-  system services commands need to start (`sysctl-read`, `mach-lookup`);
-  `/dev/random` and `/dev/urandom` are readable;
+  system services commands need to start: `sysctl-read` and a fixed
+  `mach-lookup` allowlist for the system logger, notification center,
+  preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
+  are readable;
 - network according to `sandbox.network` (below).
 
 Protected paths are denied for read and write. The user's home (`HOME`, falling
 back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
-`~/.servo`) contributes `config.json`, `secrets.json`, `credentials.json`,
-`sessions`, `history`, and `logs`; and the resolved user config file
-(`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it
-points.
+`~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
+`credentials.json`, `trust.json`, `run`, `sessions`, `history`, and `logs`; and
+the resolved user config file (`SERVO_CONFIG`, otherwise
+`<servo_home>/config.json`) is protected wherever it points.
+
+`sandbox.read_deny` adds read-denied credential and history paths, defaulting to
+`~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
+`~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
+`~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
+`~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
+`~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
+`~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
+`~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
+layers append, and protected paths remain denied whatever the list says.
 
 Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own
-session directory is allowed after the protected denies, except its host-owned
+session directory is readable after the protected denies, except its host-owned
 state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
-`meta.json.tmp`, `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`,
-and `reaped.tmp`).
+`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
+`dropped.tmp`, `reaped`, and `reaped.tmp`), which stays write-denied.
 
-The Servo home's `cache` (the models.dev prices a cost limit is computed from)
-stays readable but cannot be written, renamed, or replaced. Writes to Git
-metadata (`config`, `config.worktree`, `hooks`, and `commondir`) are denied
-under the workspace's `.git` entries, nested repositories and submodules, and a
-worktree's resolved `gitdir` and `commondir` targets.
+The whole Servo home is write-denied except that private session scratch, so
+`cache` (the models.dev prices a cost limit is computed from) cannot be written,
+renamed, or replaced even when the Servo home is inside the workspace. Writes to
+Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`) are denied
+under every granted root's `.git` entries, nested repositories and submodules,
+and a worktree's resolved `gitdir` and `commondir` targets.
+
+Before a `bash` command starts, Servo passes only inherited environment variables matching
+`sandbox.env_allow`; provider credentials named by `api_key_env` and
+`bash.env_strip` names are removed after the filter. Servo then sets its own
+variables, including the session-private `TMPDIR`. See
+[configuration](/reference/configuration/config-json/#sandbox) for the default
+list and project narrowing.
 
 A linked worktree workspace also allows writes to its own git directory and the
 repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
@@ -95,6 +118,12 @@ directory that already holds one into the working directory is not stopped.
 In every mode, including `open`, the profile allows a connection to the
 dispatcher's Unix socket (`SERVO_SOCKET`) when the command has that variable, so
 command shims can call back into Servo. That is not external network access.
+The socket lives under the write-denied `$SERVO_HOME/run/servo-<uid>/`, or in
+`/tmp/servo-<uid>/` when the primary path is too long, unavailable, or lacks a
+UTF-8 servo home. The socket path itself is write-denied; when it is in shared
+`/tmp`, the per-user directory is write-denied as both a path and a literal so a
+command cannot unlink or replace it.
+
 `open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
 so commands can resolve host names.
 
@@ -115,11 +144,26 @@ with code `sandbox.audit` and reports no kernel refusal for the rest of the
 session. Reading the log has been verified for an administrator account only.
 
 A grant applies to one command. Added write paths are placed before the
-profile's protections in the generated profile, so protected paths and write
-denies still win. A grant that opens the network has no effect while deny rules
-are configured. Granted hosts are added to that command's proxy credential,
-which is revoked when the command ends. The process group of a granted command
-is killed when its shell exits.
+profile's write allows, and every protection and write deny comes after them, so
+protected paths, host-owned state, `.servo.json`, and Git metadata still win. A
+grant never opens the network: a kernel-level network refusal has no narrow
+grant, and the network is never opened by a grant.
+
+In `allowlist` mode, a refused broker destination may be granted only when it
+names a host and explicit port, is not a wildcard, and no hostname deny rule is
+configured; granted hosts are added to that command's proxy credential, which is
+revoked when the command ends.
+
+A write grant normally names the parent folder, but grants only the exact path
+when that folder is or holds home, a writable, protected, or write-denied root,
+or holds `.git` or `.servo.json`; paths in shared temporary space, inside a
+protected, writable, or write-denied root, or inside `.git` or `.servo.json` are
+never granted.
+
+The process group of a granted command is killed when its shell exits. In the
+terminal interface the approval shows the whole sanitized command in a
+scrollable box and withholds `Run once without the sandbox` until you scroll
+through to its end.
 [Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
 describes when Servo offers a grant and who answers.
 
@@ -198,9 +242,10 @@ was granted.
 ## Settings
 
 `sandbox` is a shared block between the host and the plugin. The host owns
-`mode` and `network` (user-level with project narrowing), and the plugin reads
-only the host-owned `disabled` and `hook_timeout_s` keys. The plugin declares no
-settings of its own, and unknown keys are rejected. See
+`mode`, `network`, `read_deny`, and `env_allow` (user-level, with the
+project-narrowing rules in [config.json](/reference/configuration/config-json/#sandbox)),
+and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys.
+The plugin declares no settings of its own, and unknown keys are rejected. See
 [config.json](/reference/configuration/config-json/#sandbox).
 
 ## Related

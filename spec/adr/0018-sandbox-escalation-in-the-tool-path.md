@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0018: The executor detects denials, and the core tool path asks and reruns"
 description: Sandbox escalation is a capability of the executor driven by the loop, not a tool_after hook; denials are read from the macOS kernel log and an approval grants one rerun.
 tags: [spec, adr, sandbox]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0018: The executor detects denials, and the core tool path asks and reruns
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0007](0007-sandbox-as-pluggable-executor.md), [ADR-0015](0015-macos-containment-policy-and-egress.md)
@@ -45,11 +45,20 @@ far the stream has to be read. Entries that are not exactly a header line and
 the tag line are dropped, so a file name cannot forge one.
 
 **Two grants are offered.** The narrow one adds the denied path's folder (the
-path itself when the folder holds the home directory, a protected path, or a
-writable root) or network access for
-that run, and never lifts a protected path, a write-denied path, or a deny rule.
-The other runs the command with no sandbox. The headless `always` policy grants
-only the narrow one.
+path itself when the folder holds the home directory, a protected or
+write-denied path, a writable root, or `.git`/`.servo.json`) or a broker-refused
+`host:port` for that run. It never lifts a protected path, a write-denied path,
+a `.git` or `.servo.json` path, a shared temporary directory, or a deny rule,
+and it never opens the network in response to a kernel refusal (no mode grants
+an open network). Every granted root gets the workspace's `.git` and
+`.servo.json` write denies, and the profile pins ancestors so a grant cannot
+rename or swap them. The other choice runs the command with no sandbox; only a
+person can choose it, and the TUI withholds it until the whole command has been
+viewed in its scrollable box. The headless `always` policy grants only a narrow
+grant that lies wholly within `permissions.approval.roots` and
+`permissions.approval.hosts` (both empty by default, covering nothing), and
+never `allow_unsandboxed` or an open network. `servo run --approve` still uses
+those configured roots and hosts.
 
 A granted run has its process group killed when it ends, so a background child
 does not keep the grant.
@@ -72,8 +81,12 @@ does not keep the grant.
 - A rerun repeats the command's earlier side effects.
 - A process that leaves its group with `setsid` outlives the kill and keeps its
   grant.
-- Under `always`, anything not protected can be written by a command steered
-  into asking.
+- Under `always`, a command steered into asking can write within the configured
+  approval roots and connect to hosts within the configured approval hosts,
+  but never outside them, to shared temp, to `.git`/`.servo.json`, or with an
+  open network.
+- The TUI requires the whole command to be read before offering the
+  unsandboxed choice, so a cramped box cannot hide what a rerun would execute.
 - A log with approval events cannot be opened by an older build.
 - Reading the unified log was verified for an administrator account only. When
   it cannot be read, the session says so once and no kernel refusal is seen, so

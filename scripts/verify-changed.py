@@ -18,7 +18,6 @@ import argparse
 import json
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 # Paths that change the build or the gates themselves. A change to any of them
@@ -32,6 +31,7 @@ GLOBAL_FILES = (
     "rustfmt.toml",
     "clippy.toml",
     "deny.toml",
+    "ruff.toml",
 )
 
 # Crates whose change means the real binary the end-to-end suite drives changed.
@@ -78,7 +78,9 @@ def changed_paths(root: Path, base: str) -> list[Path]:
 
 def workspace(root: Path) -> tuple[dict[str, Path], dict[str, set[str]], set[Path]]:
     """Return ``name -> package dir``, ``name -> names that depend on it``, and manifests."""
-    raw = run(["cargo", "metadata", "--no-deps", "--format-version", "1"], root, capture=True)
+    raw = run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], root, capture=True
+    )
     metadata = json.loads(raw)
     dirs: dict[str, Path] = {}
     manifests: set[Path] = set()
@@ -137,7 +139,9 @@ def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="git revision to diff against (default: origin/main)")
-    parser.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print the commands without running them"
+    )
     args = parser.parse_args()
 
     root = repo_root()
@@ -155,25 +159,66 @@ def main() -> int:
         print("verify:changed: a build or gate input changed; running the full gate")
         commands = [["task", "verify"]]
     else:
-        print(f"verify:changed: {len(selected)} crate(s) affected: {', '.join(sorted(selected)) or '(none)'}")
+        print(
+            f"verify:changed: {len(selected)} crate(s) affected: "
+            f"{', '.join(sorted(selected)) or '(none)'}"
+        )
         commands = [["cargo", "fmt", "--all", "--check"]]
         if selected:
             packages = [flag for name in sorted(selected) for flag in ("-p", name)]
-            commands.append(["cargo", "clippy", *packages, "--all-targets", "--", "-D", "warnings"])
+            commands.append(
+                ["cargo", "clippy", *packages, "--all-targets", "--locked", "--", "-D", "warnings"]
+            )
             unit = [name for name in sorted(selected) if name != "servo-agent-e2e"]
             if unit:
                 packages = [flag for name in unit for flag in ("-p", name)]
                 commands.append(
-                    ["cargo", "nextest", "run", *packages, "--no-fail-fast", "--no-tests=pass"]
+                    [
+                        "cargo",
+                        "nextest",
+                        "run",
+                        *packages,
+                        "--no-fail-fast",
+                        "--no-tests=pass",
+                        "--locked",
+                    ]
                 )
             if run_e2e:
-                commands.append(["cargo", "build", "-p", "servo-agent", "-p", "servo-agent-e2e", "--bins"])
+                commands.append(
+                    [
+                        "cargo",
+                        "build",
+                        "-p",
+                        "servo-agent",
+                        "-p",
+                        "servo-agent-e2e",
+                        "--bins",
+                        "--locked",
+                    ]
+                )
                 # The MCP end-to-end tests start this example as their MCP server.
                 commands.append(
-                    ["cargo", "build", "-p", "servo-agent-plugin-mcp", "--example", "mcp_fixture"]
+                    [
+                        "cargo",
+                        "build",
+                        "-p",
+                        "servo-agent-plugin-mcp",
+                        "--example",
+                        "mcp_fixture",
+                        "--locked",
+                    ]
                 )
                 commands.append(
-                    ["cargo", "nextest", "run", "-p", "servo-agent-e2e", "--no-fail-fast", "--no-tests=pass"]
+                    [
+                        "cargo",
+                        "nextest",
+                        "run",
+                        "-p",
+                        "servo-agent-e2e",
+                        "--no-fail-fast",
+                        "--no-tests=pass",
+                        "--locked",
+                    ]
                 )
 
     for command in commands:

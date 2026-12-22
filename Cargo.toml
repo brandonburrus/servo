@@ -22,6 +22,9 @@ members = [
   "testing/fixture-plugin",
   "testing/testkit",
 ]
+# Fuzz targets are a separate nightly-only workspace (see fuzz/Cargo.toml);
+# excluding them keeps workspace builds and publishes independent of libFuzzer.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.10.0"
@@ -35,7 +38,7 @@ publish = false
 
 [workspace.dependencies]
 servo-agent = { path = "cli", version = "0.10.0" }
-servo-agent-core = { path = "core", version = "0.10.0" }
+servo-agent-core = { path = "core", version = "0.10.0", default-features = false }
 servo-agent-sdk = { path = "sdk", version = "0.10.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.10.0" }
 servo-agent-tui = { path = "plugins/tui", version = "0.10.0" }
@@ -83,6 +86,7 @@ base64 = "0.22"
 crossterm = { version = "0.29", default-features = false, features = ["events", "event-stream"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
+proptest = "1"
 # The dispatcher token is 256 bits from the operating system's generator. A token
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.
@@ -122,6 +126,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # is chosen over termion/terminw because it is the one that works on both the
 # targets the release builds, and it is pure Rust like the rest of the stack.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+# `libc` only for the `O_NOFOLLOW` value, which differs by architecture.
+libc = "0.2"
 # `nix` is here for two things: `killpg` on a timed-out command's process group,
 # and the `flock` that gives a stored session a single writer. `unsafe_code` is
 # forbidden, so both libc calls need a wrapper.
@@ -153,7 +159,11 @@ regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+# Derives JSON Schema for the public protocol types behind the SDK `schema`
+# feature, so the committed contract snapshot is generated from the same types
+# the wire uses rather than a hand-maintained copy.
+schemars = { version = "1.2", default-features = false, features = ["derive"] }
 # Compares the dispatcher token without an early return, so the comparison cannot
 # be timed to recover a prefix.
 subtle = { version = "2", default-features = false }
@@ -228,3 +238,14 @@ debug = "line-tables-only"
 # put the weight back on.
 [profile.test]
 debug = "line-tables-only"
+
+# Release artifacts built by the workspace (`task build:release`, `task
+# build:musl`) get LTO, one codegen unit, and stripped symbols. `cargo install`
+# ignores workspace profiles and builds with the default release profile.
+# Panic stays unwinding: plugin hooks rely on `catch_unwind`.
+[profile.dist]
+inherits = "release"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

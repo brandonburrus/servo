@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    Error, Hook, HookEvent, HookOutcome, HookPayload, HookPoint, Result, SecretsHandle, SessionCtx,
+    ConfiguredHook, Error, HookOutcome, HookPayload, HookPoint, Result, SecretsHandle, SessionCtx,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -73,14 +73,6 @@ impl ConfiguredHandler {
         }
     }
 
-    fn handler_id(&self) -> String {
-        let kind = match self.entry.transport {
-            Transport::Command { .. } => "command",
-            Transport::Http { .. } => "http",
-        };
-        format!("{kind}#{}", self.index)
-    }
-
     async fn invoke(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<Invocation> {
         let body = wire_payload(payload, ctx);
         match &self.entry.transport {
@@ -120,7 +112,7 @@ impl ConfiguredHandler {
                             Error::Invalid(format!("stdin close failed: {error}"))
                         })?;
                         drop(stdin);
-                        Ok(())
+                        Ok::<(), Error>(())
                     };
                 let (written, stdout, stderr, status) = tokio::join!(
                     written,
@@ -228,46 +220,30 @@ where
 }
 
 #[async_trait]
-impl Hook for ConfiguredHandler {
+impl ConfiguredHook for ConfiguredHandler {
     fn point(&self) -> HookPoint {
         self.entry.event
     }
 
-    fn priority(&self) -> i32 {
-        i32::MAX
+    fn handler_id(&self) -> String {
+        let kind = match self.entry.transport {
+            Transport::Command { .. } => "command",
+            Transport::Http { .. } => "http",
+        };
+        format!("{kind}#{}", self.index)
     }
 
-    fn timeout(&self) -> Option<Duration> {
-        Some(self.entry.timeout)
+    fn timeout(&self) -> Duration {
+        self.entry.timeout
     }
 
-    fn configured_handler(&self) -> bool {
-        true
-    }
-
-    fn handler_id(&self) -> Option<String> {
-        Some(self.handler_id())
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        match event {
-            HookEvent::Observed { payload } => self.call_payload(payload, ctx).await,
-            HookEvent::UserMessage { input } => {
-                let mut payload = HookPayload::new(HookPoint::UserMessage);
-                payload.prompt = Some(ctx.redact(input));
-                self.call_payload(&payload, ctx).await
-            }
-            _ => Ok(HookOutcome::Continue),
-        }
-    }
-
-    async fn call_payload(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, payload: HookPayload, ctx: &SessionCtx) -> Result<HookOutcome> {
         if let Some(matcher) = &self.entry.matcher
             && !matcher.is_match(&ctx.redact(&payload.subject()))
         {
             return Ok(HookOutcome::Continue);
         }
-        match self.invoke(payload, ctx).await {
+        match self.invoke(&payload, ctx).await {
             Ok(Invocation::ExitBlock(reason)) => Ok(verdict_block(payload.point, reason)),
             Ok(Invocation::Response(bytes)) => {
                 Ok(parse_response(&bytes, payload.point, ctx)?.unwrap_or(HookOutcome::Continue))

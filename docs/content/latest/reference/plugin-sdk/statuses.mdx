@@ -12,7 +12,7 @@ emitting a session event or blocking a turn.
 
 ```rust
 pub trait StatusContribution: Send + Sync {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     fn status(&self) -> Option<String>;
 }
 ```
@@ -55,16 +55,15 @@ is still observed by the surface that started earlier.
 
 ## How frontends receive statuses
 
-The host passes the ordered statuses to a frontend in four places:
+The host passes the ordered statuses to a frontend in three places:
 
 - `Frontend::install_statuses` once before `Frontend::run`. A frontend with no
   status row can ignore it.
-- `ReloadReport::statuses` after `/reload`, which the frontend applies through
+- `StartupAnswer::statuses`, returned by `SessionControl::answer_startup`, when
+  they changed.
+- `SessionSurfaces::statuses` after `/reload` and when a frontend switches
+  sessions, because the plugins may differ. The frontend applies them through
   `FrontendServices::replace_statuses`.
-- `StartupAnswer::statuses` when a frontend starts a session through
-  `SessionManager::startup`, when they changed.
-- `SessionManager::statuses` when a frontend switches sessions, because the
-  destination's plugins may differ.
 
 All statuses are handed to the frontend as `Vec<Arc<dyn StatusContribution>>`,
 already ordered.

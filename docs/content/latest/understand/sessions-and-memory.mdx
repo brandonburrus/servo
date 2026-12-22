@@ -19,7 +19,8 @@ Each session has its own directory under `~/.servo/sessions/`, named by a
   turn boundaries.
 - The system prompt the session was built with.
 - Any files you attached to messages.
-- Full output for commands whose result was too long to keep inline.
+- The output of commands whose result was too long to keep inline, up to
+  `bash.max_output_bytes`.
 - A small cache of title, model, state, and times for fast listing.
 
 The ordered record is the source of truth. Everything else either points into it

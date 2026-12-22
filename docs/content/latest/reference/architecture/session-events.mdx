@@ -25,9 +25,14 @@ the holder's PID and does not touch the file.
 A committed event carries a gap-free `seq` starting at 1 and a `ts` timestamp.
 Servo appends the record and flushes it to disk one at a time, before delivering
 it to live subscribers. That ordering means a subscriber never observes an event
-that a crash could lose before it hit disk. The guarantee covers a process crash
-and `kill -9`. It does not claim durability across power loss, because Servo
-does not issue a full filesystem barrier on every append.
+that a crash could lose before it hit disk. The log and metadata cache are
+synced again at each turn boundary before the frontend is told the turn is over,
+and a sync failure there is reported rather than swallowed. Blobs, sidecars, and
+spills are synced before the record that cites them commits.
+
+The guarantee covers a process crash and `kill -9`. It does not claim durability
+across power loss, because Servo does not issue a full filesystem barrier on
+every append.
 
 Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` streams model tokens as they arrive, and `tool.output` and
@@ -35,9 +40,11 @@ Transient events are broadcast to live subscribers and never written to disk.
 
 While redaction is active, reply text and reasoning `model.delta` events still
 stream incrementally: each chunk is emitted with the longest safe prefix the
-redactor can release, holding back only a tail that may still complete a secret,
-so a secret split across chunks cannot be shown.
-
+redactor can release, holding back only a bounded tail that may still complete a
+secret, so a secret split across chunks cannot be shown. `tool.output` and
+`shell.output` use the same bounded stream redactor, so a secret split across
+output chunks is not shown by the chunk that completes it, and a spilled command
+output file is redacted incrementally as it is written.
 Tool-call id and name metadata is streamed as it arrives so the live row opens,
 while argument fragments are buffered until the attempt ends and then emitted
 redacted; the committed `model.response` is also redacted. A later committed
@@ -45,10 +52,15 @@ event captures the result: the parsed reply in `model.response` and the bounded
 output in `tool.finished`. Reconnecting to `events.jsonl` never replays token
 deltas or partial command output.
 
-Records name schema version `1` and carry the fields listed in the reference.
-Credentials are redacted before an event is written. Readers ignore unknown
-fields and unknown event types so a newer log remains readable by an older
-inspector.
+Records name schema version `4` and carry the fields listed in the reference.
+Servo reads versions 1 through 4, upgrading older records on read.
+Credentials are redacted before an event is written. Servo checks the schema
+in `session.created` before reading a log: a log written with a newer schema is
+refused with an error naming the schema version and writer, and the CLI tells
+you to upgrade Servo; a schema below the supported minimum is corrupt. Within a
+supported schema, readers ignore unknown fields and preserve records of unknown
+event types as raw payloads that the fold ignores. Forks copy untouched records
+byte-for-byte.
 
 ## The transcript is a fold over events
 
@@ -66,8 +78,8 @@ The default view maps each event to at most one message:
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. |
-| `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
-| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
+| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed or a hook vetoed it. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. A `permission_request` hook may decide one with `by: "hook"`. |
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | No message. Hook outcomes, refused steers, and MCP elicitation records are bookkeeping. |
@@ -111,8 +123,8 @@ sequence with `developer.message` in place of `user.message`:
 1. A frontend or headless run appends `user.message`, then `turn.started` with
    the turn ID.
 2. `model.request` records the exact request recipe. It contains the provider
-   and API names, encoder version, wire model ID, `message_ids` the transcript
-   held, tool list reference, params, post-hook `reasoning_effort` when one is
+   and API names, encoder version, wire model ID, message count and message-id
+   hash the transcript held, context policy and edit count, tool list reference, params, post-hook `reasoning_effort` when one is
    asked for, whether the request was marked for the provider's prompt cache,
    prompt hash, and the encoded body's SHA-256 and length.
 3. The model streams `model.delta` events (while redaction is active, text and
@@ -120,8 +132,10 @@ sequence with `developer.message` in place of `user.message`:
    streamed as it arrives while argument fragments are buffered and emitted
    redacted after the attempt). Retries append `model.retry` between attempts. A
    final failure appends `model.error`.
-4. `model.response` records the parsed reply, its tool calls, finish reason,
-   usage, latency, and the content-addressed blob that holds the parsed reply.
+4. `model.response` records the parsed reply blocks, finish reason, usage,
+   latency, and `reply_sha256`, the SHA-256 of the canonical parsed reply. Schema
+   v1 through v3 stored the parsed reply as a `reply_blob` instead; those logs
+   still read.
 5. Each requested tool call records `tool.started`, transient `tool.output`, and
    a committed ending: `tool.finished` with exit details and bounded output,
    `tool.vetoed` when a hook denies the call, or `tool.finished` with the
@@ -187,16 +201,22 @@ recipe, re-encodes it with the named encoder version, and compares both
 unverified body is never printed. Replay covers only the built-in
 `chat_completions` encoder: a request a plugin's provider encoded is refused.
 
-For a reply, Servo writes the parsed reply to a blob before committing the
-`model.response` that cites it. The stored shape holds text, reasoning when
-present, tool calls, the effective finish reason, and usage. Raw provider wire
+For a reply, `model.response` records the ordered assistant blocks (text,
+reasoning with any provider `opaque` metadata, and tool calls), the effective
+finish reason, usage including `reasoning_tokens` when the provider reports the
+split, and `reply_sha256` over that canonical parsed reply. Raw provider wire
 bytes and server-sent event frames are not stored; the event carries
 `interrupted` instead, and `servo session inspect response --json` reports
 `raw_wire_bytes: false` to make the distinction explicit.
 
-`servo session inspect response` reads the cited blob, verifies its SHA-256 and
-shape, and reconciles every field against the event. A mismatch fails without
-printing the response.
+Schema v1 through v3 wrote the parsed reply to a blob that the event cited
+(`reply_blob`, originally `raw_blob`), and schema v1 and v2 wrote `text`,
+`reasoning`, and `tool_calls` separately. Older shapes are read and upgraded.
+
+`servo session inspect response` rebuilds the parsed reply from the event and
+checks it against `reply_sha256`. For an older log it reads the cited blob,
+verifies its SHA-256 and shape, and reconciles every field against the event. A
+mismatch fails without printing the response.
 
 Blob references are checked against the shape of a SHA-256 address (64 lowercase
 hexadecimal characters) before Servo joins the name to the blob directory. A
@@ -213,8 +233,12 @@ when one is, so replay reproduces the body exactly.
 
 For the same key, request params override `extra_body`, so a request that set
 that key in params replays exactly. Encoder version 4 added the canonical
-`reasoning_effort` behavior, and replay refuses logs written by an older encoder
-version for the same API.
+`reasoning_effort` behavior, version 5 refuses a request that asks for more than
+one choice (`n` above 1), and version 6 flattens a tool result's text parts into
+one string while ignoring its error flag. Replay keeps frozen encoders for
+versions 1 through 6, so logs written by older versions of the same API still
+verify; an unsupported version is refused. A request `n` above 1 is refused from
+version 5; earlier versions encoded it while decoding only the first choice.
 
 ## Recovery closes an open turn
 
@@ -323,7 +347,7 @@ therefore safe to inspect.
 | System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
-| Reply blob | Content-addressed parsed reply written before `model.response`; raw wire bytes are not stored. |
+| Reply hash | `model.response` carries `reply_sha256` over the canonical parsed reply (schema v1 through v3 cite a blob); raw wire bytes are not stored. |
 | Recovery | Synthetic tool results and `turn.finished` close a crashed turn; `session.resumed` and `command.reaped` record the repair. |
 | Concurrency | One writer holds `lock`; readers inspect committed records without taking it. |
 

@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A `Result` whose error is the harness-wide [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -88,11 +90,40 @@ pub enum Error {
         /// What to do about it.
         hint: String,
     },
+    /// A plugin failed, attributed to the plugin and optionally the point or
+    /// command where it failed.
+    Plugin {
+        /// The plugin id.
+        plugin: String,
+        /// The point or command where it failed, when known.
+        point: Option<String>,
+        /// Safe explanation.
+        message: String,
+    },
     /// Anything that does not fit the variants above.
     Other(String),
 }
 
 impl Error {
+    /// The human-readable explanation without the wire kind prefix.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Connect(what)
+            | Self::Timeout(what)
+            | Self::Stream(what)
+            | Self::Decode(what)
+            | Self::Process(what)
+            | Self::Invalid(what)
+            | Self::Reentrant(what)
+            | Self::Locked(what)
+            | Self::Other(what) => what,
+            Self::Status { message, .. } => message,
+            Self::Secret { problem, .. } => problem,
+            Self::Plugin { message, .. } => message,
+        }
+    }
+
     /// The endpoint's `Retry-After`, when it sent one.
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         match self {
@@ -112,6 +143,56 @@ impl Error {
         }
     }
 
+    /// The provider error envelope's `type`, when it sent one.
+    pub fn error_type(&self) -> Option<&str> {
+        self.api_error()?.kind.as_deref()
+    }
+
+    /// The provider error envelope's `code`, when it sent one.
+    pub fn code(&self) -> Option<&str> {
+        self.api_error()?.code.as_deref()
+    }
+
+    /// The parameter the provider error envelope blamed, when it named one.
+    pub fn param(&self) -> Option<&str> {
+        self.api_error()?.param.as_deref()
+    }
+
+    /// The stable wire classification for this error.
+    #[must_use]
+    pub fn kind(&self) -> ErrorCode {
+        match self {
+            Self::Connect(_) => ErrorCode::Connect,
+            Self::Timeout(_) => ErrorCode::Timeout,
+            Self::Status { .. } => ErrorCode::ProviderStatus,
+            Self::Stream(_) => ErrorCode::Stream,
+            Self::Decode(_) => ErrorCode::Decode,
+            Self::Process(_) => ErrorCode::Process,
+            Self::Invalid(_) => ErrorCode::Invalid,
+            Self::Reentrant(_) => ErrorCode::Reentrant,
+            Self::Locked(_) => ErrorCode::Locked,
+            Self::Secret { .. } => ErrorCode::Secret,
+            Self::Plugin { .. } => ErrorCode::Plugin,
+            Self::Other(_) => ErrorCode::Other,
+        }
+    }
+
+    /// A serializable, secret-free view for logs and wire responses.
+    #[must_use]
+    pub fn envelope(&self) -> ErrorEnvelope {
+        let (message, hint) = match self {
+            Self::Secret { problem, hint } => (problem.clone(), Some(hint.clone())),
+            other => (other.to_string(), None),
+        };
+        ErrorEnvelope {
+            code: self.kind(),
+            message,
+            hint,
+            retryable: self.is_retryable(),
+            status: self.status(),
+        }
+    }
+
     /// Whether the endpoint refused for want of quota or credit.
     ///
     /// Only a 429 can say so: the code lives in the same error body as a plain
@@ -126,10 +207,11 @@ impl Error {
     }
 
     /// Whether the endpoint refused the request for being longer than the
-    /// model's context window.
+    /// model's context window. The meter reads this as the over-limit signal
+    /// rather than guessing from the status.
     pub fn is_context_length(&self) -> bool {
-        self.api_error()
-            .is_some_and(|api_error| api_error.code.as_deref() == Some("context_length_exceeded"))
+        const TOO_LONG: &str = "context_length_exceeded";
+        self.code() == Some(TOO_LONG) || self.error_type() == Some(TOO_LONG)
     }
 
     fn api_error(&self) -> Option<&ApiError> {
@@ -138,7 +220,6 @@ impl Error {
             _ => None,
         }
     }
-
     /// Whether retrying the same request could succeed.
     ///
     /// This is the whole contract the retry wrapper uses, so it lives on the
@@ -161,6 +242,7 @@ impl Error {
             | Self::Reentrant(_)
             | Self::Locked(_)
             | Self::Secret { .. }
+            | Self::Plugin { .. }
             | Self::Other(_) => false,
         }
     }
@@ -181,6 +263,16 @@ impl fmt::Display for Error {
             Self::Reentrant(what) => write!(f, "Reentrant: {what}"),
             Self::Locked(what) => write!(f, "Locked: {what}"),
             Self::Secret { problem, hint } => write!(f, "{problem} ({hint})"),
+            Self::Plugin {
+                plugin,
+                point: Some(point),
+                message,
+            } => write!(f, "plugin {plugin} at {point}: {message}"),
+            Self::Plugin {
+                plugin,
+                point: None,
+                message,
+            } => write!(f, "plugin {plugin}: {message}"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }
@@ -188,182 +280,492 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A stable, wire-facing classification for an [`Error`].
+///
+/// Unlike the Rust enum it is open to new variants without breaking existing
+/// matches: consumers serialize the code and keep the message for people.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ErrorCode {
+    /// Endpoint unreachable.
+    Connect,
+    /// Deadline exceeded.
+    Timeout,
+    /// Provider returned a non-success status.
+    ProviderStatus,
+    /// Provider refused the request before sending it.
+    ProviderRefused,
+    /// Stream broke or ended early.
+    Stream,
+    /// Body or arguments did not decode.
+    Decode,
+    /// Child process failure.
+    Process,
+    /// Request rejected before work.
+    Invalid,
+    /// Turn asked within its own turn.
+    Reentrant,
+    /// Session writer lock held elsewhere.
+    Locked,
+    /// Secret-store failure.
+    Secret,
+    /// Plugin failure.
+    Plugin,
+    /// Unclassified failure, including codes from a newer peer.
+    #[serde(other)]
+    Other,
+}
 
-    #[test]
-    fn transport_failures_are_retryable() {
-        assert!(Error::Connect("refused".into()).is_retryable());
-        assert!(Error::Timeout("no bytes".into()).is_retryable());
-        assert!(Error::Stream("closed".into()).is_retryable());
-    }
-
-    #[test]
-    fn only_the_transient_statuses_are_retryable() {
-        let status = |status| Error::Status {
-            status,
-            message: String::new(),
-            retry_after_ms: None,
-            api_error: None,
-        };
-        for retryable in [408, 409, 429, 500, 502, 503, 529, 599] {
-            assert!(status(retryable).is_retryable(), "{retryable} should retry");
-        }
-        for permanent in [400, 401, 403, 404, 422, 600] {
-            assert!(
-                !status(permanent).is_retryable(),
-                "{permanent} should not retry"
-            );
-        }
-    }
-
-    #[test]
-    fn retry_after_is_carried_by_the_status_error() {
-        let error = Error::Status {
-            status: 429,
-            message: String::new(),
-            retry_after_ms: Some(2_500),
-            api_error: None,
-        };
-        assert_eq!(
-            error.retry_after(),
-            Some(std::time::Duration::from_millis(2_500))
-        );
-        assert_eq!(error.status(), Some(429));
-        assert_eq!(Error::Connect("refused".into()).retry_after(), None);
-        assert_eq!(Error::Connect("refused".into()).status(), None);
-    }
-
-    #[test]
-    fn a_bad_request_is_never_retried() {
-        assert!(!Error::Decode("unexpected token".into()).is_retryable());
-        assert!(!Error::Invalid("no model".into()).is_retryable());
-        assert!(!Error::Process("spawn failed".into()).is_retryable());
-        assert!(!Error::Other("unknown".into()).is_retryable());
-        assert!(!Error::Reentrant("itself".into()).is_retryable());
-        assert!(!Error::Locked("held by 4242".into()).is_retryable());
-    }
-
-    #[test]
-    fn display_names_the_kind_before_the_detail() {
-        assert_eq!(
-            Error::Status {
-                status: 429,
-                message: "slow down".into(),
-                retry_after_ms: None,
-                api_error: None
-            }
-            .to_string(),
-            "HTTP 429: slow down"
-        );
-        assert_eq!(
-            Error::Connect("refused".into()).to_string(),
-            "Connect: refused"
-        );
-        assert_eq!(Error::Other("plain".into()).to_string(), "plain");
-    }
-
-    fn rate_limited(api_error: Option<Box<ApiError>>) -> Error {
-        Error::Status {
-            status: 429,
-            message: String::new(),
-            retry_after_ms: None,
-            api_error,
+impl ErrorCode {
+    /// The JSON-RPC server code this error is returned as.
+    ///
+    /// A refusal the dispatcher owns keeps its reserved code; every other
+    /// failure is a generic command failure.
+    #[must_use]
+    pub const fn json_rpc_code(self) -> i32 {
+        match self {
+            Self::Invalid | Self::ProviderRefused => -32600,
+            Self::Locked => -32004,
+            _ => -32003,
         }
     }
 
-    fn api_error(kind: Option<&str>, code: Option<&str>) -> Option<Box<ApiError>> {
-        Some(Box::new(ApiError {
-            kind: kind.map(str::to_owned),
-            code: code.map(str::to_owned),
-            ..ApiError::default()
-        }))
-    }
-
-    /// An exhausted quota stays exhausted, so trying again only spends the
-    /// retries and delays the message that says what to do.
-    #[test]
-    fn a_429_for_an_exhausted_quota_is_not_retried() {
-        let by_code = rate_limited(api_error(None, Some("insufficient_quota")));
-        let by_kind = rate_limited(api_error(Some("insufficient_quota"), None));
-        assert!(!by_code.is_retryable());
-        assert!(!by_kind.is_retryable());
-        assert!(by_code.is_quota());
-        assert!(by_kind.is_quota());
-    }
-
-    #[test]
-    fn any_other_429_is_still_retried() {
-        assert!(rate_limited(None).is_retryable());
-        assert!(rate_limited(Some(Box::default())).is_retryable());
-        assert!(
-            rate_limited(api_error(Some("requests"), Some("rate_limit_exceeded"))).is_retryable()
-        );
-        assert!(!rate_limited(None).is_quota());
-    }
-
-    /// The quota code on another status says nothing about pacing: only a 429
-    /// is a rate limit that could have been transient.
-    #[test]
-    fn a_quota_code_on_a_server_error_does_not_change_the_status_rule() {
-        let status = |status| Error::Status {
-            status,
-            message: String::new(),
-            retry_after_ms: None,
-            api_error: api_error(None, Some("insufficient_quota")),
-        };
-        assert!(status(503).is_retryable());
-        assert!(!status(403).is_retryable());
-        assert!(!status(503).is_quota());
-    }
-
-    #[test]
-    fn a_context_length_rejection_is_named_by_its_code() {
-        let over = Error::Status {
-            status: 400,
-            message: "too long".into(),
-            retry_after_ms: None,
-            api_error: api_error(
-                Some("invalid_request_error"),
-                Some("context_length_exceeded"),
-            ),
-        };
-        assert!(over.is_context_length());
-        assert!(!over.is_retryable());
-
-        let other = Error::Status {
-            status: 400,
-            message: "bad".into(),
-            retry_after_ms: None,
-            api_error: api_error(Some("invalid_request_error"), Some("invalid_value")),
-        };
-        assert!(!other.is_context_length());
-        assert!(!rate_limited(None).is_context_length());
-        assert!(!Error::Connect("refused".into()).is_context_length());
-    }
-
-    #[test]
-    fn the_api_error_does_not_change_how_a_status_prints() {
-        let error = Error::Status {
-            status: 429,
-            message: "slow down".into(),
-            retry_after_ms: None,
-            api_error: api_error(Some("x"), Some("insufficient_quota")),
-        };
-        assert_eq!(error.to_string(), "HTTP 429: slow down");
-    }
-
-    /// Every fallible function in the workspace returns this by value, and the
-    /// lint that guards that (`result_large_err`) fires at 128 bytes once an
-    /// error holds another error, as the shell's does. The api error is boxed to
-    /// stay clear of it.
-    #[test]
-    fn an_error_stays_small_enough_to_hold_inside_another() {
-        assert!(
-            std::mem::size_of::<Error>() <= 64,
-            "{} bytes",
-            std::mem::size_of::<Error>()
-        );
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connect => "connect",
+            Self::Timeout => "timeout",
+            Self::ProviderStatus => "provider_status",
+            Self::ProviderRefused => "provider_refused",
+            Self::Stream => "stream",
+            Self::Decode => "decode",
+            Self::Process => "process",
+            Self::Invalid => "invalid",
+            Self::Reentrant => "reentrant",
+            Self::Locked => "locked",
+            Self::Secret => "secret",
+            Self::Plugin => "plugin",
+            Self::Other => "other",
+        }
     }
 }
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The serializable wire shape of an [`Error`].
+///
+/// Safe to log freely: it never carries a secret value. The code is serialized
+/// as a string, so a future classification reads as an unknown string rather
+/// than failing the log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ErrorEnvelope {
+    /// Stable classification.
+    pub code: ErrorCode,
+    /// Human-readable explanation, already safe to record.
+    pub message: String,
+    /// What the person can do about it, when the error knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// Whether retrying the same operation could help.
+    pub retryable: bool,
+    /// HTTP status, for a provider refusal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+}
+
+/// The catalog of provider transport failures.
+///
+/// Providers construct this rather than the coarse [`Error`]; conversion into
+/// [`Error`] keeps every existing caller source compatible.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProviderError {
+    /// The endpoint could not be reached.
+    Connect(String),
+    /// The request or read exceeded its deadline.
+    Timeout(String),
+    /// The endpoint returned a non-success status.
+    Status {
+        /// HTTP status.
+        status: u16,
+        /// Body or error envelope text, already truncated.
+        message: String,
+        /// Server-directed delay before retrying.
+        retry_after_ms: Option<u64>,
+        /// Envelope `type`.
+        error_type: Option<String>,
+        /// Envelope `code`.
+        code: Option<String>,
+        /// Envelope parameter blamed.
+        param: Option<String>,
+    },
+    /// The response stream broke mid-flight.
+    Stream(String),
+    /// The body or tool-call arguments did not decode.
+    Decode(String),
+    /// The provider refused the request before sending it (e.g. a context limit).
+    Refused {
+        /// Stable code such as `context_length_exceeded`.
+        code: String,
+        /// Safe explanation.
+        message: String,
+    },
+}
+
+impl ProviderError {
+    /// The stable wire classification for this error.
+    #[must_use]
+    pub fn kind(&self) -> ErrorCode {
+        match self {
+            Self::Connect(_) => ErrorCode::Connect,
+            Self::Timeout(_) => ErrorCode::Timeout,
+            Self::Status { .. } => ErrorCode::ProviderStatus,
+            Self::Stream(_) => ErrorCode::Stream,
+            Self::Decode(_) => ErrorCode::Decode,
+            Self::Refused { .. } => ErrorCode::ProviderRefused,
+        }
+    }
+
+    /// A serializable, secret-free view for logs and wire responses.
+    #[must_use]
+    pub fn envelope(&self) -> ErrorEnvelope {
+        ErrorEnvelope {
+            code: self.kind(),
+            message: self.to_string(),
+            hint: None,
+            retryable: self.is_retryable(),
+            status: self.status(),
+        }
+    }
+
+    /// Whether retrying the same request could succeed.
+    #[must_use]
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Connect(_) | Self::Timeout(_) | Self::Stream(_) => true,
+            Self::Status { status, .. } => {
+                let permanent = *status == 429
+                    && (self.code() == Some("insufficient_quota")
+                        || self.error_type() == Some("insufficient_quota"));
+                !permanent && (matches!(status, 408 | 409 | 429) || (500..=599).contains(status))
+            }
+            Self::Decode(_) | Self::Refused { .. } => false,
+        }
+    }
+
+    /// The HTTP status when one was returned.
+    #[must_use]
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// The provider envelope type when present.
+    #[must_use]
+    pub fn error_type(&self) -> Option<&str> {
+        match self {
+            Self::Status { error_type, .. } => error_type.as_deref(),
+            Self::Refused { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// The provider envelope code when present.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Status { code, .. } => code.as_deref(),
+            Self::Refused { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// The provider envelope parameter when present.
+    #[must_use]
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Self::Status { param, .. } => param.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The server-directed retry delay when present.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Status {
+                retry_after_ms: Some(ms),
+                ..
+            } => Some(std::time::Duration::from_millis(*ms)),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connect(what) => write!(f, "Connect: {what}"),
+            Self::Timeout(what) => write!(f, "Timeout: {what}"),
+            Self::Status {
+                status, message, ..
+            } => write!(f, "HTTP {status}: {message}"),
+            Self::Stream(what) => write!(f, "Stream: {what}"),
+            Self::Decode(what) => write!(f, "Decode: {what}"),
+            Self::Refused { code, message } => write!(f, "{code}: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+/// An [`ApiError`] for the parts an envelope gave, or none when it gave none.
+fn api_error(
+    kind: Option<String>,
+    code: Option<String>,
+    param: Option<String>,
+) -> Option<Box<ApiError>> {
+    (kind.is_some() || code.is_some() || param.is_some())
+        .then(|| Box::new(ApiError { kind, code, param }))
+}
+
+impl From<ProviderError> for Error {
+    fn from(error: ProviderError) -> Self {
+        match error {
+            ProviderError::Connect(what) => Self::Connect(what),
+            ProviderError::Timeout(what) => Self::Timeout(what),
+            ProviderError::Status {
+                status,
+                message,
+                retry_after_ms,
+                error_type,
+                code,
+                param,
+            } => Self::Status {
+                status,
+                message,
+                retry_after_ms,
+                api_error: api_error(error_type, code, param),
+            },
+            ProviderError::Stream(what) => Self::Stream(what),
+            ProviderError::Decode(what) => Self::Decode(what),
+            ProviderError::Refused { code, message } => Self::Status {
+                status: 400,
+                message,
+                retry_after_ms: None,
+                api_error: api_error(Some(code.clone()), Some(code), None),
+            },
+        }
+    }
+}
+
+impl TryFrom<Error> for ProviderError {
+    type Error = Error;
+
+    fn try_from(error: Error) -> std::result::Result<Self, Self::Error> {
+        match error {
+            Error::Connect(what) => Ok(Self::Connect(what)),
+            Error::Timeout(what) => Ok(Self::Timeout(what)),
+            Error::Status {
+                status,
+                message,
+                retry_after_ms,
+                api_error,
+            } => {
+                let api_error = api_error.map(|boxed| *boxed).unwrap_or_default();
+                Ok(Self::Status {
+                    status,
+                    message,
+                    retry_after_ms,
+                    error_type: api_error.kind,
+                    code: api_error.code,
+                    param: api_error.param,
+                })
+            }
+            Error::Stream(what) => Ok(Self::Stream(what)),
+            Error::Decode(what) => Ok(Self::Decode(what)),
+            other => Err(other),
+        }
+    }
+}
+
+/// A session operation the caller was not allowed to perform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SessionError {
+    /// A turn was asked of the session inside its own turn.
+    Reentrant(String),
+    /// Another process holds the session's writer lock.
+    Locked(String),
+    /// A request was rejected before anything was committed.
+    Refused(String),
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reentrant(what) => write!(f, "Reentrant: {what}"),
+            Self::Locked(what) => write!(f, "Locked: {what}"),
+            Self::Refused(what) => write!(f, "Invalid: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl From<SessionError> for Error {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Reentrant(what) => Self::Reentrant(what),
+            SessionError::Locked(what) => Self::Locked(what),
+            SessionError::Refused(what) => Self::Invalid(what),
+        }
+    }
+}
+
+impl TryFrom<Error> for SessionError {
+    type Error = Error;
+
+    fn try_from(error: Error) -> std::result::Result<Self, Self::Error> {
+        match error {
+            Error::Reentrant(what) => Ok(Self::Reentrant(what)),
+            Error::Locked(what) => Ok(Self::Locked(what)),
+            Error::Invalid(what) => Ok(Self::Refused(what)),
+            other => Err(other),
+        }
+    }
+}
+
+/// A secret-store failure. Its `Debug` form is redacted so a careless `{:?}`
+/// in a diagnostic cannot print backend detail.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SecretError {
+    /// What failed.
+    pub problem: String,
+    /// What to do about it.
+    pub hint: String,
+}
+
+impl SecretError {
+    /// `problem`, with `hint` saying what to do about it.
+    #[must_use]
+    pub fn new(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: hint.into(),
+        }
+    }
+}
+
+impl fmt::Debug for SecretError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretError([redacted])")
+    }
+}
+
+impl fmt::Display for SecretError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.problem, self.hint)
+    }
+}
+
+impl std::error::Error for SecretError {}
+
+impl From<SecretError> for Error {
+    fn from(error: SecretError) -> Self {
+        Self::Secret {
+            problem: error.problem,
+            hint: error.hint,
+        }
+    }
+}
+
+impl TryFrom<Error> for SecretError {
+    type Error = Error;
+
+    fn try_from(error: Error) -> std::result::Result<Self, Self::Error> {
+        match error {
+            Error::Secret { problem, hint } => Ok(Self { problem, hint }),
+            other => Err(other),
+        }
+    }
+}
+
+/// A plugin failure attributed to its plugin and the hook point, when known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PluginError {
+    /// The plugin id.
+    pub plugin: String,
+    /// The point or command where it failed.
+    pub point: Option<String>,
+    /// Safe explanation.
+    pub message: String,
+}
+
+impl PluginError {
+    /// A failure of `plugin` at no hook point.
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            point: None,
+            message: message.into(),
+        }
+    }
+
+    with_fields!(with_point => point: Option<String>);
+}
+
+impl fmt::Display for PluginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.point {
+            Some(point) => write!(f, "plugin {} at {point}: {}", self.plugin, self.message),
+            None => write!(f, "plugin {}: {}", self.plugin, self.message),
+        }
+    }
+}
+
+impl std::error::Error for PluginError {}
+
+impl From<PluginError> for Error {
+    fn from(error: PluginError) -> Self {
+        Self::Plugin {
+            plugin: error.plugin,
+            point: error.point,
+            message: error.message,
+        }
+    }
+}
+
+impl TryFrom<Error> for PluginError {
+    type Error = Error;
+
+    fn try_from(error: Error) -> std::result::Result<Self, Self::Error> {
+        match error {
+            Error::Plugin {
+                plugin,
+                point,
+                message,
+            } => Ok(Self {
+                plugin,
+                point,
+                message,
+            }),
+            other => Err(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

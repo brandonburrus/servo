@@ -55,7 +55,8 @@ Commands have limits you will notice eventually:
 - A command runs under the session's timeout: 120 seconds by default, up to 3600
   seconds with `bash.max_timeout_s`.
 - Output shows inline up to 16384 bytes and 400 lines. More than that is written
-  to `outputs/bash-<n>.txt` and the model is given the path.
+  to `outputs/bash-<n>.txt` and the model is given the path. The file keeps up
+  to 64 MiB, set by `bash.max_output_bytes`.
 - Binary output is reported as binary rather than pasted into the conversation.
 - A command that times out, is interrupted, is killed by a signal, or is refused
   is recorded as a failure with the reason named.

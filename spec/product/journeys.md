@@ -40,7 +40,7 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
   3. Each bash command appears as a block — what it was for, the command, and the output as far as the configured level asks — closed by a mark, its duration, and a nonzero exit code where there is one.
   4. The owner types follow-ups while reviewing changes in their own editor.
   5. The owner presses Ctrl-C to stop a wrong direction; the model's turn and any running command stop and the owner redirects.
-- Error states: the model endpoint is unreachable → the UI shows the error, retries automatically, and keeps the input so nothing is lost; a command runs past its timeout → it is killed and the model sees that it timed out; output is huge → the model and the UI see a shortened version plus where the full output was saved.
+- Error states: the model endpoint is unreachable → the UI shows the error, retries automatically, and keeps the input so nothing is lost; a command runs past its timeout → it is killed and the model sees that it timed out; output is huge → the model and the UI see a shortened version plus where the output was saved, up to the configured cap.
 - Completion signal: the model summarizes what it changed; the owner verifies.
 - Exit: `/quit`, or Ctrl-C at an idle prompt; the session is saved.
 
