@@ -370,7 +370,7 @@ test('heading enhancement adds accessible anchors and avoids duplicate ids', () 
   assert.equal(anchor.tagName, 'a');
   assert.equal(anchor.properties.href, '#getting-started');
   assert.equal(anchor.properties['aria-label'], 'Link to Getting Started');
-  assert.deepEqual(anchor.children, []);
+  assert.deepEqual(anchor.children, [{ type: 'text', value: 'Getting Started' }]);
   assert.equal(first.properties['data-heading'], 'Getting Started');
 });
 

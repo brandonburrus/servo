@@ -132,7 +132,6 @@ export function rehypeDocEnhance() {
               'data-heading': label,
             };
             child.children = [
-              ...(child.children ?? []),
               {
                 type: 'element',
                 tagName: 'a',
@@ -141,7 +140,7 @@ export function rehypeDocEnhance() {
                   href: `#${id}`,
                   'aria-label': `Link to ${label}`,
                 },
-                children: [],
+                children: child.children ?? [],
               },
             ];
           }
