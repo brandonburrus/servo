@@ -59,7 +59,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Run several agents at once, redirect one, stop one, and receive every result.
   - [ ] Run two agents that each edit files in their own worktree, and take only their work.
   - [ ] Stop a whole tree at the parent's limit.
-  - [ ] Refuse a write from a read-only agent.
+  - [ ] Refuse a write, and a call to an MCP tool that changes things, from a read-only agent.
   - [ ] Run a named agent from its definition file, in a session and headless.
   - [ ] Continue an agent after Servo was killed.
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)

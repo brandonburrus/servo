@@ -313,10 +313,29 @@ the project. Its private temporary directory stays writable.
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.
-- **Plugin commands run outside the sandbox**, so a read-only agent gets only `context` and
-  `skill`, plus what its definition's `commands` names.
+- **Servo commands run outside the sandbox**, so each one has to honor read-only itself. A
+  command says that it does when it registers, and a read-only agent is offered only those.
+  `context`, `skill`, `job`, `agent`, and the `mcp-<server>` commands do.
 - **It passes down.** Anything a read-only agent starts is read-only.
 - It does not limit the network, which `sandbox.network` governs.
+
+**MCP tools are checked by their tags.** An MCP server can tag each tool with
+`readOnlyHint` and `destructiveHint`. In a read-only agent, `mcp-<server> <tool>` looks at
+the tool's current tags before it calls:
+
+| Tags | In a read-only agent |
+|---|---|
+| `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
+| `readOnlyHint: true`, and not tagged destructive | Runs |
+| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. The owner can allow one by name with an `allow` entry in `permissions.commands`, such as `"mcp-github get_issue"`, once `F38` ships |
+
+- A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
+  the list marks the tools that cannot be called.
+- An `allow` entry never overrides a tag that says a tool changes things. A project cannot
+  add one.
+- A tag is the server's own claim, and the protocol says to trust it only from a trusted
+  server. This stops an honest server's write tools. It does not contain a dishonest one.
+- An agent that is not read-only is not affected by tags.
 
 ## Definition files
 
@@ -430,6 +449,7 @@ command line win. An unknown name exits `2` and lists the known ones.
 | Invocation | A guard that pauses the call's timeout while a command waits. Only asking a question can do that today |
 | Tree totals | Reserve, commit, and release spending against every limit above a session, for `budgeting` |
 | Executor context | `read_only`, and a way for an executor to say it can enforce it |
+| `Command`, `Invocation` | A command says that it honors read-only, and is told when its session is |
 
 Each is additive. A plugin built against today's contract still compiles.
 
@@ -482,7 +502,7 @@ test for `M7`.
 | Limits | The caution at five; the ninth queues; depth refused and the command hidden; agents waiting on agents at a full cap still finish |
 | Budgets | A shared limit stops the tree; `requests` exact with eight in parallel; an agent's own limit; totals after a restart; `budgeting` disabled |
 | Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty; no repository hook runs; no changes cleans up; each refusal |
-| Read-only | A write is refused, and so is `git update-ref` from a linked worktree; a grant cannot allow it; it passes down; refused under `none` |
+| Read-only | A write is refused, and so is `git update-ref` from a linked worktree; a grant cannot allow it; it passes down; refused under `none`; an MCP tool for each row of the tag table, and a tag that changes while the agent runs; a command that does not honor read-only is not offered |
 | Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |
 | Owner | Start, message, and stop from `/agents`; the parent is told; quitting asks |
