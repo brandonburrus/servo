@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Storage and memory limits
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F135`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0034](../adr/0034-checkpoints-plugin.md)
 
 Servo should never fill a disk or slow a machine down. A session is a small conversation log with
 bulky extras beside it, so Servo removes old extras by itself and leaves conversations alone unless
 the owner says otherwise.
 
-Every config key, command, and event below is a proposal until the owner approves this spec.
+The owner approved the config keys and commands below. A change to one goes back to the owner before
+it is built.
 
 ## Configuration
 

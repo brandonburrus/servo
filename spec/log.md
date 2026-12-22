@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-- Designed storage and memory limits (`F135`): the planned [storage](tech/storage.md) spec and
+- The owner approved the storage and memory limits design (`F135`): the planned [storage](tech/storage.md) spec and
   [ADR-0061](adr/0061-storage-is-trimmed-before-sessions.md), which amends ADR-0011 and ADR-0034.
   `session.storage` replaces the reserved `session.storage_limit`, with `16GiB` as the default.
   Moved `S443` there and added `S566` to `S569`.
