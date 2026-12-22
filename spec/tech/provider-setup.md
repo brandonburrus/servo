@@ -291,7 +291,7 @@ on the one the parent is using now, because the outage is still on.
 ## Testing
 
 End-to-end tests with mock servers must cover every row. With the rows in
-[provider APIs](provider-apis.md#testing), they are the acceptance test for `M10`.
+[provider APIs](provider-apis.md#testing), they are the acceptance test for `F103`.
 
 | Area | Cases |
 |---|---|

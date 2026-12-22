@@ -345,7 +345,7 @@ Each is additive, and every struct and enum is open to new fields and variants.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `M9`.
+End-to-end tests must cover every row. They are the acceptance test for `F125` and `F91`.
 
 | Area | Cases |
 |---|---|

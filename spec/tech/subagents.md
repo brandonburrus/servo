@@ -493,7 +493,7 @@ Each is additive. A plugin built against today's contract still compiles.
 ## Testing
 
 End-to-end tests with a scripted model must cover every row below. They are the acceptance
-test for `M7`.
+test for `F54`.
 
 | Area | Cases |
 |---|---|

@@ -375,7 +375,7 @@ Each is additive. The new events are separate from the approval events for that 
 ## Testing
 
 End-to-end tests with a scripted model must cover every row. They are the acceptance test
-for `M8`.
+for `F38`.
 
 | Area | Cases |
 |---|---|
