@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0040: User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner"
-description: Ship user-configurable hooks as the published hooks plugin over 21 hook points and 18 configurable events, add MCP elicitation with hook veto, and publish servo-agent-plugin-hooks as the seventeenth crate.
+description: Ship user-configurable hooks as the published hooks plugin over 21 hook points and 18 configurable events, add MCP elicitation with hook veto, and publish servo-agent-plugin-hooks.
 tags: [spec, adr, plugins, hooks, releases]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 ---
 
 # ADR-0040: User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0038](0038-publish-the-jobs-plugin.md)
@@ -194,11 +194,11 @@ hooks and configured handlers share one chain. `HookRunner` offers `fire` and
 `ApprovalBy::Hook`, and `ESCALATION_KIND = "sandbox.escalation"` names the
 escalation kind.
 
-Publish `servo-agent-plugin-hooks` as the seventeenth crate, after
+Publish `servo-agent-plugin-hooks`, after
 `servo-agent-plugin-jobs` and before `servo-agent`, FSL-1.1-MIT, with
 `commands`, the hook chain, and its configuration. `scripts/publish-crates.sh`,
 the release skill, `AGENTS.md`, `spec/ARCHITECTURE.md`, `spec/tech/quality.md`,
-and their docs copies track the seventeen-crate set.
+and their docs copies track the published set.
 
 For project trust (`ADR-0017`), an untrusted project's `hooks.handlers` layer is
 skipped as a whole and `servo config` refuses to write an untrusted project
@@ -252,5 +252,5 @@ commands; docs state the privilege plainly.
   plugin.
 - **Harder:** The SDK additions (`HookPoint`, `HookOutcome`, `ConfiguredHook`,
   approval `by`) reach external plugin authors; `hooks` is a
-  seventeenth crate to publish; config grows a strict handler schema,
+  new crate to publish; config grows a strict handler schema,
   per-handler state, and a privilege boundary that docs must state plainly.
