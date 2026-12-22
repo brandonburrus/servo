@@ -1694,3 +1694,267 @@ fn shutdown_flushes_spans_still_in_the_batch() {
     assert_eq!(collector.spans().len(), 1);
     assert_eq!(collector.spans()[0].name, "servo.session");
 }
+
+fn resumed() -> EventPayload {
+    EventPayload::SessionResumed {
+        schema_version: 1,
+        recovered_events: 3,
+        dropped_bytes: 0,
+        servo_version: "1.2.3".into(),
+        system_prompt_sha256: sha(),
+        system_prompt_blob: blob(),
+        model: Some("model-a".into()),
+        provider: Some("provider-a".into()),
+        reasoning_effort: None,
+    }
+}
+
+fn reloaded(reasoning_effort_cleared: bool) -> EventPayload {
+    EventPayload::SessionReloaded {
+        system_prompt_sha256: sha(),
+        system_prompt_blob: blob(),
+        plugins: vec![],
+        api: None,
+        executor: None,
+        reasoning_effort_cleared,
+    }
+}
+
+fn status_text(span: &SpanData) -> String {
+    match &span.status {
+        Status::Error { description } => description.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+async fn exported(telemetry: &Telemetry, collector: &Collector) -> Vec<SpanData> {
+    telemetry.flush().await;
+    collector.spans()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_session_is_traced_with_its_id_and_reload_events() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-9"));
+    {
+        let mut trace = session.lock().expect("trace");
+        trace.observe(&resumed());
+        trace.observe(&reloaded(false));
+        trace.observe(&reloaded(true));
+        trace.finish("completed", false);
+    }
+
+    let spans = exported(&telemetry, &collector).await;
+
+    let session_span = spans
+        .iter()
+        .find(|span| attr(span, "session.id").as_deref() == Some("sess-9"))
+        .expect("a session span");
+    let events: Vec<&str> = session_span
+        .events
+        .events
+        .iter()
+        .map(|event| event.name.as_ref())
+        .collect();
+    assert_eq!(
+        events,
+        ["session.reloaded", "session.reloaded", "reasoning.changed"]
+    );
+    assert_eq!(
+        attr(session_span, "session.end").as_deref(),
+        Some("completed")
+    );
+    assert_eq!(session_span.status, Status::Ok);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_session_record_closes_the_first_span_as_replaced() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    {
+        let mut trace = session.lock().expect("trace");
+        trace.observe(&EventPayload::from(session_created("sess-1")));
+        trace.observe(&EventPayload::from(session_created("sess-2")));
+        trace.finish("failed", true);
+    }
+
+    let spans = exported(&telemetry, &collector).await;
+
+    assert_eq!(spans.len(), 2);
+    let statuses: Vec<String> = spans.iter().map(status_text).collect();
+    assert!(
+        statuses.contains(&"session replaced".to_owned()),
+        "{statuses:?}"
+    );
+    assert!(
+        statuses.contains(&"session failed".to_owned()),
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finishing_a_session_closes_undrained_work_with_the_reason_it_was_cut() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    {
+        let mut trace = session.lock().expect("trace");
+        trace.observe(&EventPayload::from(session_created("sess-1")));
+        trace.observe(&EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-1"),
+        });
+        trace.observe(&model_request("req-1"));
+        trace.observe(&tool_started("run", "sleep 9"));
+        trace.observe(&command_invoked("slow"));
+        trace.finish("completed", false);
+    }
+
+    let spans = exported(&telemetry, &collector).await;
+
+    let statuses: Vec<String> = spans.iter().map(status_text).collect();
+    for reason in [
+        "model request undrained",
+        "tool call undrained",
+        "command undrained",
+        "turn interrupted",
+    ] {
+        assert!(
+            statuses.contains(&reason.to_owned()),
+            "{reason}: {statuses:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_timed_out_is_exported_as_a_timeout_failure() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    {
+        let mut trace = session.lock().expect("trace");
+        trace.observe(&EventPayload::from(session_created("sess-1")));
+        trace.observe(&tool_started("run", "sleep 9"));
+        let mut finished = tool_finished("", 124);
+        if let EventPayload::ToolFinished { outcome, .. } = &mut finished {
+            outcome.timed_out = true;
+        }
+        trace.observe(&finished);
+        trace.finish("completed", false);
+    }
+
+    let spans = exported(&telemetry, &collector).await;
+
+    let statuses: Vec<String> = spans.iter().map(status_text).collect();
+    assert!(
+        statuses.contains(&"tool timed out".to_owned()),
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_parent_span_delegates_every_change_to_the_span_it_wraps() {
+    use opentelemetry::trace::{Span as _, TraceContextExt, Tracer as _};
+
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let inner = telemetry.inner.tracer.start("original");
+    let context_id = inner.span_context().clone();
+    let mut shared = SharedSpan {
+        span: Arc::new(Mutex::new(inner)),
+        context_id: context_id.clone(),
+    };
+    let linked = telemetry
+        .inner
+        .tracer
+        .start("linked")
+        .span_context()
+        .clone();
+    let at = std::time::SystemTime::now();
+
+    assert!(shared.is_recording());
+    assert_eq!(shared.span_context(), &context_id);
+    shared.add_event("first", vec![KeyValue::new("k", "v")]);
+    shared.add_event_with_timestamp("second", at, vec![]);
+    shared.set_attribute(KeyValue::new("colour", "red"));
+    shared.set_status(Status::error("nope"));
+    shared.update_name("renamed");
+    shared.add_link(linked, vec![]);
+    shared.end_with_timestamp(at);
+    assert!(!shared.is_recording());
+    shared.end();
+    let _ = Context::new().with_remote_span_context(context_id);
+
+    let spans = exported(&telemetry, &collector).await;
+
+    let span = find(&spans, "renamed");
+    assert_eq!(span.events.events.len(), 2);
+    assert_eq!(span.events.events[1].timestamp, at);
+    assert_eq!(
+        attr_event(&span.events.events[0], "k").as_deref(),
+        Some("v")
+    );
+    assert_eq!(attr(span, "colour").as_deref(), Some("red"));
+    assert_eq!(status_text(span), "nope");
+    assert_eq!(span.links.links.len(), 1);
+    assert_eq!(span.end_time, at);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_content_permission_shares_the_exporter_and_its_failure_latch() {
+    let telemetry = telemetry(Collector::failing(), false);
+    let with_content = telemetry.with_include_content(true);
+    assert!(!telemetry.includes_content());
+    assert!(with_content.includes_content());
+    assert!(!telemetry.with_include_content(false).includes_content());
+    assert!(!telemetry.has_failed());
+
+    let session = with_content.session(SessionId::from("sess-1"));
+    session
+        .lock()
+        .expect("trace")
+        .observe(&EventPayload::from(session_created("sess-1")));
+    session.lock().expect("trace").finish("completed", false);
+    with_content.flush().await;
+
+    assert!(telemetry.has_failed(), "one latch for the one exporter");
+    let debug = format!("{telemetry:?}");
+    assert!(debug.contains("include_content: false"), "{debug}");
+    assert!(debug.contains("failed: true"), "{debug}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flushing_after_shutdown_returns_at_once_instead_of_waiting_out_the_bound() {
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), false);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    session
+        .lock()
+        .expect("trace")
+        .observe(&EventPayload::from(session_created("sess-1")));
+    session.lock().expect("trace").finish("completed", false);
+    telemetry.shutdown(Duration::from_secs(5));
+    assert_eq!(collector.spans().len(), 1, "shutdown delivers queued spans");
+
+    let started = Instant::now();
+    telemetry.flush().await;
+    telemetry.shutdown(Duration::from_secs(1));
+    assert!(started.elapsed() < SESSION_FLUSH_TIMEOUT);
+}
+
+#[cfg(feature = "otlp")]
+#[test]
+fn an_unbuildable_exporter_is_reported_with_fixed_text() {
+    let config = OtlpConfig {
+        endpoint: "not a url with TOKEN_SECRET".into(),
+        protocol: OtlpProtocol::Http,
+        include_content: false,
+    };
+
+    let error = Telemetry::from_config(&config).expect_err("an unusable endpoint");
+
+    assert_eq!(error.to_string(), error.reason());
+    assert!(error.reason().contains("OTLP"), "{error}");
+    assert!(!format!("{error:?}").contains("TOKEN_SECRET"));
+}

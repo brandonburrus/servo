@@ -2875,3 +2875,265 @@ fn a_message_redaction_reaches_the_speaker_name() {
     assert!(!pass.message(&mut nameless));
     assert_eq!(nameless.name(), None);
 }
+
+fn diagnose(plugins: Vec<TestPlugin>, config: &str, required: &[&str]) -> PluginDiagnosis {
+    diagnose_plugins(
+        &arced(plugins),
+        &settings(config),
+        required,
+        "servo",
+        &HostContext::default(),
+    )
+}
+
+fn messages(errors: &[PluginError]) -> String {
+    errors
+        .iter()
+        .map(|error| error.problem.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn diagnosing_a_clean_set_reports_no_issues_and_names_the_secret_store() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha")
+                .with_store()
+                .with_warning("heads up"),
+            TestPlugin::new("beta").with_command("greet", "say hello"),
+        ],
+        "{}",
+        &[],
+    );
+
+    assert_eq!(
+        diagnosis
+            .plugins
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.enabled, entry.issues.len()))
+            .collect::<Vec<_>>(),
+        [("alpha", true, 0), ("beta", true, 0)]
+    );
+    assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+    assert_eq!(diagnosis.warnings, ["the `alpha` plugin: heads up"]);
+    assert_eq!(diagnosis.secret_store_id.as_deref(), Some("test-store"));
+}
+
+#[test]
+fn diagnosing_reports_every_bad_manifest_and_still_checks_the_good_one() {
+    let mut old = TestPlugin::new("ancient");
+    old.manifest.api_version = MIN_API_VERSION - 1;
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("Bad-Id"),
+            TestPlugin::new("session"),
+            TestPlugin::new("alpha"),
+            TestPlugin::new("alpha"),
+            old,
+            TestPlugin::new("beta").with_command("greet", "say hello"),
+        ],
+        "{}",
+        &[],
+    );
+
+    let by_entry: Vec<(String, String)> = diagnosis
+        .plugins
+        .iter()
+        .map(|entry| (entry.id.clone(), messages(&entry.issues)))
+        .collect();
+    assert_eq!(by_entry.len(), 6, "{by_entry:?}");
+    assert!(by_entry[0].1.contains("not a usable plugin id"));
+    assert!(by_entry[1].1.contains("reserved core config key"));
+    assert_eq!(by_entry[2].1, "");
+    assert!(by_entry[3].1.contains("two plugins in this build"));
+    assert!(by_entry[4].1.contains("`ancient`"), "{by_entry:?}");
+    assert_eq!(by_entry[5].1, "", "a later plugin is still validated");
+}
+
+#[test]
+fn diagnosing_names_the_known_plugins_for_an_unknown_settings_key() {
+    let diagnosis = diagnose(vec![TestPlugin::new("alpha")], r#"{"ghost":{}}"#, &[]);
+    assert!(messages(&diagnosis.errors).contains("no plugin in this build is named `ghost`"));
+    assert!(diagnosis.errors[0].hint.contains("alpha"));
+
+    let empty = diagnose(Vec::new(), r#"{"ghost":{}}"#, &[]);
+    assert!(
+        empty.errors[0]
+            .hint
+            .ends_with("plugins in this build: none")
+    );
+}
+
+#[test]
+fn diagnosing_a_disabled_plugin_skips_registration_and_flags_a_required_one() {
+    let disabled = r#"{"alpha":{"disabled":true},"beta":{"disabled":true}}"#;
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha").failing(),
+            TestPlugin::new("beta").failing(),
+        ],
+        disabled,
+        &["beta"],
+    );
+
+    assert!(diagnosis.plugins.iter().all(|entry| !entry.enabled));
+    assert!(diagnosis.plugins[0].issues.is_empty());
+    assert!(messages(&diagnosis.plugins[1].issues).contains("cannot be disabled"));
+}
+
+#[test]
+fn diagnosing_a_register_failure_disables_only_that_plugin() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha").failing(),
+            TestPlugin::new("beta").with_command("greet", "say hello"),
+        ],
+        "{}",
+        &[],
+    );
+
+    assert!(!diagnosis.plugins[0].enabled);
+    let issue = messages(&diagnosis.plugins[0].issues);
+    assert!(
+        issue.contains("`alpha` plugin could not register"),
+        "{issue}"
+    );
+    assert!(issue.contains("bad settings"), "{issue}");
+    assert!(diagnosis.plugins[1].enabled);
+    assert!(diagnosis.plugins[1].issues.is_empty());
+}
+
+#[test]
+fn diagnosing_collects_every_contribution_conflict_at_once() {
+    let clash = |id| {
+        TestPlugin::new(id)
+            .with_command("greet", "say hello")
+            .with_executor("vm")
+            .with_frontend("web")
+            .with_slash("wave", &[])
+            .with_store()
+            .with_redactor()
+            .with_provider("same-api")
+            .with_policy("trim")
+    };
+
+    let diagnosis = diagnose(vec![clash("alpha"), clash("beta")], "{}", &[]);
+
+    let text = messages(&diagnosis.errors);
+    for expected in [
+        "greet",
+        "vm",
+        "web",
+        "wave",
+        "secret store",
+        "redactor",
+        "same-api",
+        "trim",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+    }
+    assert!(diagnosis.errors.len() >= 8, "{text}");
+}
+
+#[test]
+fn diagnosing_reports_a_yielding_slash_command_as_a_warning_not_an_error() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha").with_slash("wave", &[]),
+            TestPlugin::new("beta").with_yielding_slash("wave"),
+        ],
+        "{}",
+        &[],
+    );
+
+    assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+    assert!(
+        diagnosis.warnings[0].starts_with("`/wave` from the `beta` plugin yields to the `alpha`"),
+        "{:?}",
+        diagnosis.warnings
+    );
+}
+
+#[test]
+fn redacting_an_error_scrubs_the_text_of_every_variant_and_keeps_the_variant() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let secret = || "leaked pattern-secret".to_owned();
+    let errors = [
+        Error::Connect(secret()),
+        Error::Timeout(secret()),
+        Error::Stream(secret()),
+        Error::Decode(secret()),
+        Error::Process(secret()),
+        Error::Invalid(secret()),
+        Error::Reentrant(secret()),
+        Error::Locked(secret()),
+        Error::Other(secret()),
+        Error::Secret {
+            problem: secret(),
+            hint: secret(),
+        },
+        Error::Plugin {
+            plugin: "alpha".to_owned(),
+            point: Some(secret()),
+            message: secret(),
+        },
+    ];
+
+    for error in errors {
+        let variant = std::mem::discriminant(&error);
+        let redacted = boundary.redact_error(error);
+        assert_eq!(std::mem::discriminant(&redacted), variant, "{redacted:?}");
+        let debug = format!("{redacted:?}");
+        assert!(!debug.contains("pattern-secret"), "{debug}");
+        assert!(debug.contains("[redacted]"), "{debug}");
+    }
+}
+
+#[test]
+fn an_error_is_untouched_when_no_redactor_is_installed() {
+    let boundary = RedactionBoundary::new(None, None);
+    let error = boundary.redact_error(Error::Connect("pattern-secret".to_owned()));
+    assert!(matches!(error, Error::Connect(message) if message == "pattern-secret"));
+}
+
+#[test]
+fn a_redactor_that_cannot_stream_holds_text_until_it_can_redact_it_whole() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let mut stream = boundary.pass().expect("a redactor").bounded_stream();
+
+    assert_eq!(stream.push("a pattern-"), "");
+    assert!(stream.holding());
+    assert_eq!(stream.push("secret here"), "");
+    let out = stream.finish();
+
+    assert!(out.starts_with("a [redacted] here"), "{out}");
+    assert!(stream.changed());
+    assert!(!stream.holding());
+}
+
+#[test]
+fn a_held_stream_past_its_limit_withholds_everything_after_one_marker() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let mut stream = boundary.pass().expect("a redactor").bounded_stream();
+
+    assert_eq!(stream.push(&"x".repeat(MAX_HOLD_STREAM)), "");
+    assert!(!stream.changed());
+    assert_eq!(stream.push("y"), "[redacted]");
+    assert_eq!(stream.push("pattern-secret"), "");
+    assert_eq!(stream.finish(), "");
+    assert!(stream.changed());
+    assert!(stream.holding(), "withheld text stays reported as held");
+}
+
+#[test]
+fn a_boundary_is_debugged_by_ids_and_never_by_secret_values() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), Some(Arc::new(TestStore)))
+        .with_seeds(["seeded-credential-value"]);
+
+    let debug = format!("{boundary:?}");
+
+    assert!(debug.contains("test-redactor"), "{debug}");
+    assert!(debug.contains("test-store"), "{debug}");
+    assert!(!debug.contains("seeded-credential-value"), "{debug}");
+}

@@ -995,3 +995,162 @@ fn a_cloned_catalog_shares_its_windows() {
         clone.windows.get("openai").expect("openai"),
     ));
 }
+
+/// Every JSON kind a hostile or drifting upstream could put where an object, a
+/// list, a number, or a string is expected.
+const ANY_KIND: [&str; 9] = [
+    "true",
+    "-3",
+    "3",
+    "1.5",
+    "\"text\"",
+    "null",
+    "[1, {\"a\": 2}]",
+    "{\"x\": 1}",
+    "18446744073709551615",
+];
+
+/// A catalog whose `good` provider is sound and whose `odd` provider holds
+/// `odd_value` at the position `template` marks with `@`.
+fn catalog_with_odd(template: &str, odd_value: &str) -> ModelCatalog {
+    let text = format!(
+        r#"{{"good": {{"models": {{"m": {{"limit": {{"context": 1000}},
+            "cost": {{"input": 1, "output": 2}}}}}}}},
+            "odd": {}}}"#,
+        template.replace('@', odd_value)
+    );
+    ModelCatalog::from_catalog(&text, 1).unwrap_or_else(|error| panic!("{error}: {text}"))
+}
+
+fn assert_good_listing_survives(catalog: &ModelCatalog, context: &str) {
+    assert_eq!(catalog.context_window("good", "m"), Some(1000), "{context}");
+    assert!(
+        catalog.price_catalog().get("good", "m").is_some(),
+        "{context}"
+    );
+}
+
+#[test]
+fn a_value_of_the_wrong_kind_anywhere_costs_only_the_listing_that_holds_it() {
+    let positions = [
+        "@",
+        r#"{"models": @}"#,
+        r#"{"models": {"m": @}}"#,
+        r#"{"models": {"m": {"limit": @}}}"#,
+        r#"{"models": {"m": {"limit": {"context": @}}}}"#,
+        r#"{"models": {"m": {"cost": @}}}"#,
+        r#"{"models": {"m": {"cost": {"input": @, "output": 2}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": @}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2, "cache_read": @}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2, "tiers": @}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2, "tiers": [@]}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2,
+            "tiers": [{"input": 1, "output": 2, "tier": @}]}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2,
+            "tiers": [{"input": 1, "output": 2, "tier": {"type": @, "size": 5}}]}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2,
+            "tiers": [{"input": 1, "output": 2, "tier": {"type": "context", "size": @}}]}}}}"#,
+        r#"{"models": {"m": {"cost": {"input": 1, "output": 2,
+            "tiers": [{"input": @, "output": 2, "tier": {"type": "context", "size": 5}}]}}}}"#,
+        r#"{"models": {"m": {"interleaved": @, "modalities": {"input": @},
+            "tool_call": @, "structured_output": @}}}"#,
+    ];
+    for position in positions {
+        for value in ANY_KIND {
+            let context = format!("{value} at {position}");
+            let catalog = catalog_with_odd(position, value);
+            assert_good_listing_survives(&catalog, &context);
+        }
+    }
+}
+
+#[test]
+fn a_rate_or_window_of_the_wrong_kind_is_never_read_as_a_number() {
+    for value in ["true", "\"5\"", "null", "[1]", "{\"x\": 1}"] {
+        let catalog = catalog_with_odd(
+            r#"{"models": {"n": {"limit": {"context": @},
+                "cost": {"input": @, "output": 2}}}}"#,
+            value,
+        );
+        assert_eq!(catalog.context_window("odd", "n"), None, "{value}");
+        assert!(catalog.price_catalog().get("odd", "n").is_none(), "{value}");
+    }
+    // A negative or fractional window is not a token count either.
+    for value in ["-3", "1.5"] {
+        let catalog = catalog_with_odd(r#"{"models": {"n": {"limit": {"context": @}}}}"#, value);
+        assert_eq!(catalog.context_window("odd", "n"), None, "{value}");
+    }
+}
+
+#[test]
+fn a_cache_value_of_the_wrong_kind_anywhere_leaves_the_sound_entries_readable() {
+    let positions = [
+        r#"{"fetched_at": @, "attempted_at": @, "windows": {"good": {"m": 1000}},
+            "prices": {"good": {"m": {"input": 1, "output": 2}}}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": @}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": {"m": @}}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": {"m": {"input": 1, "output": 2, "cache_write": @}}}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": {"m": {"input": 1, "output": 2, "tiers": @}}}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": {"m": {"input": 1, "output": 2, "tiers": [@]}}}}"#,
+        r#"{"windows": {"good": {"m": 1000}}, "prices": {"good": {"m": {"input": 1, "output": 2}},
+            "odd": {"m": {"input": 1, "output": 2,
+                "tiers": [{"over": @, "input": @, "output": 2, "cache_read": @}]}}}}"#,
+    ];
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("cache dir");
+    for position in positions {
+        for value in ANY_KIND {
+            let context = format!("{value} at {position}");
+            std::fs::write(&path, position.replace('@', value)).expect("write");
+            let catalog = ModelCatalog::load(&path);
+            assert_good_listing_survives(&catalog, &context);
+        }
+    }
+}
+
+#[test]
+fn prices_of_the_wrong_kind_in_the_cache_load_as_no_prices_and_keep_the_windows() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("cache.json");
+    for value in ["true", "-3", "3", "1.5", "\"text\"", "null", "[1]"] {
+        std::fs::write(
+            &path,
+            format!(r#"{{"windows": {{"good": {{"m": 1000}}}}, "prices": {value}}}"#),
+        )
+        .expect("write");
+        let catalog = ModelCatalog::load(&path);
+        assert_eq!(catalog.context_window("good", "m"), Some(1000), "{value}");
+        assert!(
+            catalog.price_catalog().get("good", "m").is_none(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_save_that_cannot_replace_the_target_reports_it_and_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target = dir.path().join("models-dev.json");
+    std::fs::create_dir_all(target.join("occupied")).expect("a directory in the way");
+
+    let result = windows().save(&target);
+
+    assert!(result.is_err());
+    let left: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(left, ["models-dev.json"]);
+}

@@ -3100,3 +3100,202 @@ async fn ask_user_without_a_live_model_call_refuses_and_records_nothing() {
         events(&log)
     );
 }
+
+/// The token is checked first, then the shape: a line that has an id but cannot
+/// be read is refused so the shim is not left waiting.
+#[tokio::test]
+async fn an_authenticated_or_identified_line_that_cannot_be_read_is_refused() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let token = dispatcher.token();
+    let lines = [
+        r#"{"jsonrpc":2,"id":7}"#.to_owned(),
+        format!(r#"{{"jsonrpc":"2.0","id":7,"params":{{"token":"{token}"}}}}"#),
+        format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"{METHOD_INVOKE}","params":{{"token":"{token}","name":5}}}}"#
+        ),
+    ];
+    for line in lines {
+        assert!(
+            refusal(&raw(&dispatcher, &line).await).contains("not a well-formed command.invoke"),
+            "{line}"
+        );
+    }
+    assert!(
+        raw(&dispatcher, r#"{"jsonrpc":2,"id":"x"}"#)
+            .await
+            .is_empty(),
+        "no numeric id means nothing can be addressed"
+    );
+}
+
+#[tokio::test]
+async fn a_dispatcher_whose_shims_cannot_be_installed_fails_and_leaves_no_socket() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let bin = home.path().join("bin");
+    std::fs::write(&bin, "a file where the shim directory should be").expect("write");
+
+    let error = Dispatcher::start(
+        None,
+        Some(bin.clone()),
+        &registered(vec![Arc::new(Echo)]),
+        Emitter::new(Arc::new(DiscardEvents)),
+        None,
+    )
+    .expect_err("no shim directory");
+
+    assert!(
+        error.problem().contains("command shims") && error.to_string().contains("command shims"),
+        "{error}"
+    );
+    assert_eq!(error.hint(), "the session directory has to be writable");
+}
+
+#[tokio::test]
+async fn replacing_the_commands_serves_the_new_table_and_refuses_the_old_one() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    assert_eq!(dispatcher.commands(), ["echo"]);
+
+    dispatcher
+        .replace_commands(&registered(vec![Arc::new(Here)]))
+        .expect("replaced");
+
+    assert_eq!(dispatcher.commands(), ["here"]);
+    let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+    assert_eq!(exit_of(&frames), 0);
+    let stale = call(&dispatcher, "echo", &[], dispatcher.token()).await;
+    assert!(
+        stale.iter().any(|frame| frame["error"].is_object()),
+        "{stale:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_second_reload_is_refused_until_the_first_is_applied_or_dropped() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let next = registered(vec![Arc::new(Here)]);
+    let pending = dispatcher.prepare_commands(&next).expect("prepares");
+
+    let error = dispatcher
+        .prepare_commands(&next)
+        .expect_err("one reload at a time");
+    assert!(error.problem().contains("already preparing"), "{error}");
+
+    drop(pending);
+    dispatcher
+        .prepare_commands(&next)
+        .expect("the dropped preparation released the gate");
+}
+
+#[tokio::test]
+async fn a_reload_that_cannot_install_shims_keeps_the_old_table_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let bin = dispatcher.bin().expect("a shim dir").to_path_buf();
+    let next = registered(vec![Arc::new(Here)]);
+    std::fs::remove_dir_all(&bin).expect("remove");
+    std::fs::write(&bin, "in the way").expect("write");
+
+    let error = dispatcher
+        .prepare_commands(&next)
+        .expect_err("shims cannot be made");
+
+    assert!(error.problem().contains("command shims"), "{error}");
+    assert_eq!(dispatcher.commands(), ["echo"]);
+    std::fs::remove_file(&bin).expect("remove");
+    std::fs::create_dir(&bin).expect("restore");
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).expect("private");
+    dispatcher
+        .replace_commands(&next)
+        .expect("a failed reload does not leave the gate shut");
+    assert_eq!(dispatcher.commands(), ["here"]);
+}
+
+#[tokio::test]
+async fn debugging_the_dispatcher_and_its_preparations_never_prints_the_token() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    let prepared = dispatcher
+        .prepare_commands(&registered(vec![Arc::new(Here)]))
+        .expect("prepares");
+    let dispatcher_debug = format!("{dispatcher:?}");
+    let prepared_debug = format!("{prepared:?}");
+
+    assert!(dispatcher_debug.contains("socket"), "{dispatcher_debug}");
+    assert!(prepared_debug.contains("here"), "{prepared_debug}");
+    for text in [dispatcher_debug, prepared_debug] {
+        assert!(!text.contains(dispatcher.token()), "{text}");
+    }
+    dispatcher.abort_commands(prepared);
+}
+
+#[tokio::test]
+async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled() {
+    let log = QuestionLog::default();
+    let home = tempfile::tempdir().expect("temp dir");
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call_id = CallId::from("call_1");
+    let _registration = clocks.register(&call_id);
+    let dispatcher = Arc::new(
+        Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000C")),
+            Some(home.path().join("bin")),
+            &registered(vec![Arc::new(crate::ask_user::AskUser)]),
+            Emitter::new(Arc::new(log.clone())),
+            None,
+        )
+        .expect("a dispatcher starts"),
+    );
+    dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
+    let cancel = CancellationToken::new();
+    let _scope = CallScope::for_model(Arc::clone(&dispatcher), &call_id, &cancel);
+    let asking = {
+        let dispatcher = Arc::clone(&dispatcher);
+        tokio::spawn(async move {
+            call(
+                &dispatcher,
+                "ask-user",
+                &["which branch?"],
+                dispatcher.token(),
+            )
+            .await
+        })
+    };
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+
+    cancel.cancel();
+    let frames = asking.await.expect("task");
+
+    assert_eq!(
+        frames
+            .last()
+            .and_then(|frame| frame["error"]["message"].as_str()),
+        Some("the call was interrupted"),
+        "{frames:?}"
+    );
+    assert_eq!(requests.pending_questions(), 0);
+    assert!(matches!(
+        &events(&log)[..],
+        [
+            EventPayload::CommandInvoked { .. },
+            EventPayload::QuestionRequested { .. },
+            ..
+        ]
+    ));
+    assert!(events(&log).iter().any(|payload| matches!(
+        payload,
+        EventPayload::QuestionResolved {
+            outcome: QuestionOutcome::Cancelled,
+            ..
+        }
+    )));
+
+    let refused = call(&dispatcher, "ask-user", &["again?"], dispatcher.token()).await;
+    let error = refused
+        .iter()
+        .find_map(|frame| frame["error"]["message"].as_str())
+        .expect("a call that was already interrupted is refused");
+    assert!(error.contains("interrupted"), "{error}");
+}

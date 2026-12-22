@@ -115,3 +115,282 @@ fn the_shared_blocks_keep_only_the_hosts_keys_and_no_layers() {
     assert!(!plugins.contains_key("sandbox"), "no host key, no entry");
     assert!(plugins["hello"].contains_key(PLUGIN_LAYERS_KEY));
 }
+
+fn refusal(merged: Value) -> Option<String> {
+    extract(&merged, &Origins::new(), &BTreeMap::new(), &[])
+        .err()
+        .map(|error| format!("{} | {}", error.problem(), error.hint()))
+}
+
+fn provider(settings: Value) -> Value {
+    let mut provider = json!({"api": "chat_completions", "base_url": "https://api.example.com/v1"});
+    provider
+        .as_object_mut()
+        .expect("an object")
+        .extend(settings.as_object().expect("an object").clone());
+    json!({"providers": {"acme": provider}})
+}
+
+fn model(settings: Value) -> Value {
+    provider(json!({"models": {"m1": settings}}))
+}
+
+/// The schema refuses these first. Extraction checks them again because a
+/// layer that skipped the schema must not be read as if the setting were unset.
+#[test]
+fn a_provider_value_of_the_wrong_kind_is_refused_by_its_full_key() {
+    let cases = [
+        (
+            provider(json!({"extra_body": 1})),
+            "providers extra_body",
+            "an object",
+        ),
+        (
+            provider(json!({"headers": []})),
+            "provider headers",
+            "an object",
+        ),
+        (
+            provider(json!({"headers": {"x-a": 1}})),
+            "providers.acme.headers.x-a",
+            "a string",
+        ),
+        (
+            provider(json!({"caching": {"mode": 1}})),
+            "providers.acme.caching.mode",
+            "a string",
+        ),
+        (
+            model(json!({"default_reasoning_effort": 1})),
+            "providers.acme.models.m1.default_reasoning_effort",
+            "a string",
+        ),
+        (
+            model(json!({"pricing": "cheap"})),
+            "providers.acme.models.m1.pricing",
+            "an object",
+        ),
+        (
+            model(json!({"pricing": {"input_per_mtok": "x", "output_per_mtok": 1}})),
+            "providers.acme.models.m1.pricing.input_per_mtok",
+            "a non-negative number",
+        ),
+        (
+            model(json!({"capabilities": {"reasoning": {"efforts": "high"}}})),
+            "providers.acme.models.m1.capabilities",
+            "an array of strings",
+        ),
+        (
+            model(json!({"capabilities": {"reasoning": {"efforts": [1]}}})),
+            "providers.acme.models.m1.capabilities",
+            "an array of strings",
+        ),
+        (
+            model(json!({"capabilities": {"parts": "audio"}})),
+            "providers.acme.models.m1.capabilities.parts",
+            "an array of strings",
+        ),
+        (
+            model(json!({"capabilities": {"parts": [true]}})),
+            "providers.acme.models.m1.capabilities.parts",
+            "an array of strings",
+        ),
+    ];
+    for (merged, key, wanted) in cases {
+        let said = refusal(merged.clone()).unwrap_or_else(|| panic!("{merged} was accepted"));
+        assert!(
+            said.contains(key) && said.contains(wanted),
+            "{merged}: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_section_value_of_the_wrong_kind_is_refused_by_its_full_key() {
+    let cases = [
+        (
+            json!({"sandbox": {"read_deny": "x"}}),
+            "sandbox.read_deny",
+            "not an array",
+        ),
+        (
+            json!({"sandbox": {"env_allow": [1]}}),
+            "sandbox.env_allow",
+            "non-string",
+        ),
+        (
+            json!({"bash": {"max_timeout_s": "1"}}),
+            "bash.max_timeout_s",
+            "a whole number",
+        ),
+        (
+            json!({"bash": {"inline_output_bytes": -1}}),
+            "bash.inline_output_bytes",
+            "a whole number",
+        ),
+        (
+            json!({"bash": {"inline_output_lines": 1.5}}),
+            "bash.inline_output_lines",
+            "a whole number",
+        ),
+        (
+            json!({"bash": {"max_output_bytes": true}}),
+            "bash.max_output_bytes",
+            "a whole number",
+        ),
+        (
+            json!({"bash": {"env_strip": "A"}}),
+            "bash.env_strip",
+            "array",
+        ),
+        (
+            json!({"bash": {"env_strip": [1]}}),
+            "bash.env_strip",
+            "string",
+        ),
+        (
+            json!({"budgets": {"system_prompt_warn_limit": "9"}}),
+            "budgets.system_prompt_warn_limit",
+            "a whole number",
+        ),
+        (
+            json!({"logging": {"include_content": 1}}),
+            "logging.include_content",
+            "true or false",
+        ),
+        (
+            json!({"logging": {"level": 1}}),
+            "logging.level",
+            "a string",
+        ),
+        (
+            json!({"session": {"auto_title": "yes"}}),
+            "session.auto_title",
+            "true or false",
+        ),
+        (
+            json!({"telemetry": {"otlp": 1}}),
+            "telemetry.otlp",
+            "an object",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": 1}}}),
+            "telemetry.otlp.endpoint",
+            "a string",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": "http://c", "protocol": 1}}}),
+            "telemetry.otlp.protocol",
+            "a string",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": "http://c", "include_content": "no"}}}),
+            "telemetry.otlp.include_content",
+            "true or false",
+        ),
+        (
+            json!({"trust": {"deny_behavior": 1}}),
+            "trust.deny_behavior",
+            "a string",
+        ),
+        (
+            json!({"permissions": {"approval": {"headless": 1}}}),
+            "permissions.approval.headless",
+            "a string",
+        ),
+        (
+            json!({"permissions": {"approval": {"roots": "/a"}}}),
+            "permissions.approval.roots",
+            "not an array",
+        ),
+        (
+            json!({"permissions": {"approval": {"hosts": [1]}}}),
+            "permissions.approval.hosts",
+            "non-string",
+        ),
+    ];
+    for (merged, key, wanted) in cases {
+        let said = refusal(merged.clone()).unwrap_or_else(|| panic!("{merged} was accepted"));
+        assert!(
+            said.contains(key) && said.contains(wanted),
+            "{merged}: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_value_outside_its_allowed_set_is_refused_with_the_accepted_spellings() {
+    let cases = [
+        (
+            json!({"trust": {"deny_behavior": "ask"}}),
+            "`quit` or `no_config`",
+        ),
+        (
+            json!({"permissions": {"approval": {"headless": "maybe"}}}),
+            "`never` or `always`",
+        ),
+        (
+            json!({"permissions": {"approval": {"roots": ["relative/dir"]}}}),
+            "absolute paths",
+        ),
+        (
+            json!({"permissions": {"approval": {"roots": ["/a/../b"]}}}),
+            "absolute paths",
+        ),
+        (
+            json!({"permissions": {"approval": {"roots": [""]}}}),
+            "absolute paths",
+        ),
+        (
+            json!({"permissions": {"approval": {"hosts": ["not a host"]}}}),
+            "`host:port`",
+        ),
+        (
+            json!({"telemetry": {"otlp": {}}}),
+            "telemetry.otlp.endpoint",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": "collector"}}}),
+            "http:// or https://",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": "ftp://c"}}}),
+            "http:// or https://",
+        ),
+        (
+            json!({"telemetry": {"otlp": {"endpoint": "http://c", "protocol": "udp"}}}),
+            "grpc",
+        ),
+    ];
+    for (merged, wanted) in cases {
+        let said = refusal(merged.clone()).unwrap_or_else(|| panic!("{merged} was accepted"));
+        assert!(said.contains(wanted), "{merged}: {said}");
+    }
+}
+
+#[test]
+fn accepted_approval_and_telemetry_settings_are_carried_through() {
+    let merged = json!({
+        "permissions": {"approval": {
+            "headless": "never",
+            "roots": ["/work/repo"],
+            "hosts": ["example.com:8443", "[::1]:80"],
+        }},
+        "trust": {"deny_behavior": "no_config"},
+        "telemetry": {"otlp": {
+            "endpoint": "https://collector.example/v1/traces",
+            "protocol": "http",
+            "include_content": true,
+        }},
+    });
+
+    let settings = extract(&merged, &Origins::new(), &BTreeMap::new(), &[])
+        .unwrap_or_else(|error| panic!("{error:?}"));
+
+    assert_eq!(settings.permissions.roots, [PathBuf::from("/work/repo")]);
+    assert_eq!(settings.permissions.hosts, ["example.com:8443", "[::1]:80"]);
+    assert_eq!(settings.trust.deny_behavior, TrustDenyBehavior::NoConfig);
+    let otlp = settings.telemetry.otlp.expect("an exporter");
+    assert_eq!(otlp.protocol, OtlpProtocol::Http);
+    assert!(otlp.include_content);
+}
