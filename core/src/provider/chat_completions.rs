@@ -517,7 +517,8 @@ impl Provider for ChatCompletions {
                     detail => format!("{url}: {detail}"),
                 },
                 retry_after_ms,
-                api_error: api_error_of(&sanitized),
+                // From the body as sent: redacting it as text can break its JSON.
+                api_error: api_error_of(&raw, &self.api_key),
             });
         }
         if !stream {
@@ -986,10 +987,13 @@ const MAX_LABEL_CHARS: usize = 256;
 /// which it would reorder the line around, and no longer than
 /// [`MAX_LABEL_CHARS`].
 fn label(text: &str) -> String {
+    printable(text).take(MAX_LABEL_CHARS).collect()
+}
+
+/// `text` without the control and bidirectional characters.
+fn printable(text: &str) -> impl Iterator<Item = char> {
     text.chars()
         .filter(|c| !c.is_control() && !is_bidi_control(*c))
-        .take(MAX_LABEL_CHARS)
-        .collect()
 }
 
 /// Unicode's `Bidi_Control` set. These are format characters, so
@@ -1092,8 +1096,8 @@ fn seconds_or_date(value: &str, now: jiff::Timestamp) -> Option<u64> {
     Some(u64::try_from(wait.max(0)).unwrap_or(u64::MAX))
 }
 
-/// What an endpoint's error body said about itself, read from the body after the
-/// key has been scrubbed out of it.
+/// What an endpoint's error body said about itself, each field redacted and then
+/// made fit to print.
 ///
 /// The envelope is `{"error": {"type", "code", "param", "message"}}`. Reading is
 /// tolerant because endpoints are not uniform: `code` is a string at OpenAI and a
@@ -1104,12 +1108,18 @@ fn seconds_or_date(value: &str, now: jiff::Timestamp) -> Option<u64> {
 /// The message is never read for a code. Two phrases that mean "too long" or "no
 /// quota" are not a contract, and a wrong guess here would stop a retry that
 /// should have happened.
-fn api_error_of(body: &str) -> Option<Box<ApiError>> {
+fn api_error_of(body: &str, api_key: &str) -> Option<Box<ApiError>> {
     let value: Value = serde_json::from_str(body).ok()?;
     let error = value.get("error")?.as_object()?;
+    // The unprintable characters go before the redaction looks, so one cannot
+    // split the key and then be stripped out of it.
+    let clean = |text: &str| {
+        let text: String = printable(text).collect();
+        Some(label(&redact_error_text(api_key, &text))).filter(|text| !text.is_empty())
+    };
     let field = |name: &str| match error.get(name)? {
-        Value::String(text) => Some(label(text)).filter(|text| !text.is_empty()),
-        Value::Number(number) if name == "code" => Some(number.to_string()),
+        Value::String(text) => clean(text),
+        Value::Number(number) if name == "code" => clean(&number.to_string()),
         _ => None,
     };
     let (kind, code, param) = (field("type"), field("code"), field("param"));
@@ -3454,7 +3464,7 @@ mod tests {
     }
 
     fn envelope(body: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
-        api_error_of(body).map(|error| (error.kind, error.code, error.param))
+        api_error_of(body, "sk-test").map(|error| (error.kind, error.code, error.param))
     }
 
     fn strings(
@@ -3613,6 +3623,55 @@ mod tests {
         assert_eq!(*message, format!("{base_url}/chat/completions: {body}"));
         assert!(error.is_quota());
         assert!(!error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    /// Redacting the body as text can break its JSON: `"token":null` loses its
+    /// quotes-free value to the placeholder. The envelope is read first, so a
+    /// permanent 429 is still known as one.
+    #[tokio::test]
+    async fn an_envelope_that_redaction_would_break_is_still_read() {
+        let body = r#"{"error":{"message":"quota","code":"insufficient_quota"},"token":null}"#;
+        let (base_url, server) = serve_once(failing("429 Too Many Requests", body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+
+        assert!(error.is_quota(), "{error:?}");
+        assert!(!error.is_retryable(), "{error:?}");
+        let message = error.to_string();
+        assert!(message.contains(r#""token":[redacted]"#), "{message}");
+        server.await.expect("the server finishes");
+    }
+
+    /// Each field is redacted on its own, after the control characters that
+    /// could hide the key from the match are gone.
+    #[tokio::test]
+    async fn no_field_of_the_error_envelope_carries_the_key() {
+        let body = serde_json::json!({"error": {
+            "type": "sk-test",
+            "code": "Bearer sk-test",
+            "param": "sk-te\u{7}st and api_key=hunter2hunter2",
+        }})
+        .to_string();
+        let (base_url, server) = serve_once(failing("401 Unauthorized", &body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+
+        let Error::Status {
+            api_error: Some(api_error),
+            ..
+        } = &error
+        else {
+            panic!("a status error with its envelope: {error:?}");
+        };
+        assert_eq!(api_error.kind.as_deref(), Some("[redacted]"));
+        assert_eq!(api_error.code.as_deref(), Some("Bearer [redacted]"));
+        assert_eq!(
+            api_error.param.as_deref(),
+            Some("[redacted] and api_key=[redacted]")
+        );
         server.await.expect("the server finishes");
     }
 
@@ -5307,13 +5366,14 @@ mod tests {
                 "param": "p".repeat(400),
             }});
 
-            let error = api_error_of(&body.to_string()).expect("the envelope is read");
+            let error =
+                api_error_of(&body.to_string(), "sk-test").expect("the envelope is read");
 
             assert_eq!(error.kind.as_deref(), Some("insufficient_quota"));
             assert_eq!(error.code.as_deref(), Some("context_length_exceeded"));
             assert_eq!(error.param, Some("p".repeat(256)));
             assert_eq!(
-                api_error_of(r#"{"error":{"type":"\u001b"}}"#),
+                api_error_of(r#"{"error":{"type":"\u001b"}}"#, "sk-test"),
                 None,
                 "a field of only controls says nothing"
             );
