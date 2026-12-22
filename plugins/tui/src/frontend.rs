@@ -591,33 +591,58 @@ impl Interactive {
                                 // next typed prompt would ask again and could move the
                                 // session out from under the turn just sent.
                                 let submitted = shared.take_submitted();
-                                if !submitted.is_empty() {
-                                    let placed = match settle_placement(
-                                        &shared,
-                                        session,
-                                        &*manager,
-                                    )
-                                    .await?
-                                    {
-                                        Settled::Moved(next) => {
-                                            stream = next;
-                                            monitor = Monitor::default();
-                                            true
-                                        }
-                                        Settled::Held(problem) => {
-                                            shared.app().failed(problem, None);
-                                            false
-                                        }
-                                        Settled::Kept | Settled::AlreadyPlaced => true,
-                                    };
-                                    if placed {
-                                        for turn in submitted {
-                                            shared.app().clear_startup_warnings();
-                                            shared.app().sent_by_command(line.clone());
-                                            session.send(&turn).await?;
-                                            monitor.watch(Arc::clone(session));
-                                        }
+                                if let Some(next) = send_command_turns(
+                                    &shared,
+                                    session,
+                                    &*manager,
+                                    &mut monitor,
+                                    submitted,
+                                    &line,
+                                )
+                                .await?
+                                {
+                                    stream = next;
+                                }
+                                dirty = true;
+                            }
+                            Action::InlineSkills { line, skills } => {
+                                // The line is what was typed, with any files it named
+                                // shown beside it, and what the session receives is the
+                                // loaded skills with the line as their arguments.
+                                let wired = shared.app().wire(&line);
+                                let suffix = wired
+                                    .strip_prefix(&line)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let files = crate::mention::split(&wired)
+                                    .map(|(_, files)| files)
+                                    .unwrap_or_default();
+                                shared.app().slashed_with(&line, files);
+                                let loaded =
+                                    inline_skills_loaded(&shared, session, &skills).await;
+                                let sent = match loaded {
+                                    Some(turns) if !turns.is_empty() => {
+                                        let turn = format!(
+                                            "{}{suffix}",
+                                            crate::app::inline_skill_turn(&turns, &line)
+                                        );
+                                        send_command_turns(
+                                            &shared,
+                                            session,
+                                            &*manager,
+                                            &mut monitor,
+                                            vec![turn],
+                                            &line,
+                                        )
+                                        .await?
                                     }
+                                    _ => {
+                                        shared.app().discard_mention_notes(&line);
+                                        None
+                                    }
+                                };
+                                if let Some(next) = sent {
+                                    stream = next;
                                 }
                                 dirty = true;
                             }
@@ -1001,6 +1026,92 @@ async fn deliver(
     let wire = shared.app().wire(&line);
     session.send(&wire).await?;
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+}
+
+/// Load each skill named mid-prompt and give back the turns its command sent.
+///
+/// One that cannot be loaded sends nothing: what an earlier skill loaded is
+/// dropped with it, rather than sending half a prompt under a line that failed.
+async fn inline_skills_loaded(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    skills: &[String],
+) -> Option<Vec<String>> {
+    let mut turns = Vec::new();
+    for name in skills {
+        let Some(command) = shared.find(name) else {
+            shared.app().failed(
+                format!("there is no `/{name}`"),
+                Some("/help lists what this build has".to_owned()),
+            );
+            let _ = shared.draw();
+            return None;
+        };
+        if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
+            shared.app().failed(said, None);
+            shared.take_submitted();
+            let _ = shared.draw();
+            return None;
+        }
+        let submitted = shared.take_submitted();
+        if submitted.is_empty() {
+            shared
+                .app()
+                .failed(format!("`/{name}` loaded but sent nothing to answer"), None);
+            let _ = shared.draw();
+            return None;
+        }
+        turns.extend(submitted);
+    }
+    if turns.is_empty() {
+        shared
+            .app()
+            .failed("the skills loaded sent nothing to answer", None);
+        let _ = shared.draw();
+        return None;
+    }
+    Some(turns)
+}
+
+/// Place the session and send the turns a command submitted, the way a typed
+/// line is placed and sent. Returns the stream when placement moved the session.
+async fn send_command_turns(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+    monitor: &mut Monitor,
+    submitted: Vec<String>,
+    line: &str,
+) -> Result<Option<EventStream>> {
+    if submitted.is_empty() {
+        return Ok(None);
+    }
+    let moved = match settle_placement(shared, session, manager).await {
+        Ok(Settled::Moved(next)) => {
+            *monitor = Monitor::default();
+            Some(next)
+        }
+        Ok(Settled::Held(problem)) => {
+            shared.app().discard_mention_notes(line);
+            shared.app().failed(problem, None);
+            return Ok(None);
+        }
+        Ok(Settled::Kept | Settled::AlreadyPlaced) => None,
+        Err(error) => {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+    };
+    for turn in submitted {
+        shared.app().clear_startup_warnings();
+        shared.app().sent_by_command(line.to_owned());
+        if let Err(error) = session.send(&turn).await {
+            shared.app().discard_mention_notes(line);
+            return Err(error);
+        }
+        monitor.watch(Arc::clone(session));
+    }
+    Ok(moved)
 }
 
 /// Run the command a `/name` line names, and give back the session it asked to be
@@ -3109,6 +3220,168 @@ mod tests {
         ) -> Result<()> {
             Ok(())
         }
+    }
+
+    /// A skill command that submits its loaded instructions, as `/okf` does.
+    struct Loads(&'static str, &'static str);
+
+    #[async_trait]
+    impl SlashCommand for Loads {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "loads a skill"
+        }
+
+        fn kind(&self) -> Option<&str> {
+            Some("Skill")
+        }
+
+        fn yields(&self) -> bool {
+            true
+        }
+
+        async fn run(
+            &self,
+            args: &str,
+            services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            assert!(
+                args.is_empty(),
+                "an inline skill is loaded without arguments"
+            );
+            services.submit(format!("<skill name=\"{}\">\n{}\n</skill>", self.0, self.1))
+        }
+    }
+
+    /// A skill command that cannot load its file.
+    struct Unloadable(&'static str);
+
+    #[async_trait]
+    impl SlashCommand for Unloadable {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "fails to load"
+        }
+
+        fn kind(&self) -> Option<&str> {
+            Some("Skill")
+        }
+
+        fn yields(&self) -> bool {
+            true
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Err(Error::Other("the skill file is missing".to_owned()))
+        }
+    }
+
+    /// Every inline skill is loaded in the order it was typed, each keeping the
+    /// instructions its command submitted for the turn built around them.
+    #[tokio::test]
+    async fn inline_skills_load_every_skill_in_order() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![
+            Arc::new(Loads("okf", "follow the format")),
+            Arc::new(Loads("review", "check it twice")),
+        ]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns =
+            inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()])
+                .await
+                .expect("both skills load");
+
+        assert_eq!(
+            turns,
+            [
+                "<skill name=\"okf\">\nfollow the format\n</skill>",
+                "<skill name=\"review\">\ncheck it twice\n</skill>",
+            ]
+        );
+        assert!(shared.take_submitted().is_empty(), "the turns were taken");
+    }
+
+    /// A skill that fails to load sends nothing, and what an earlier skill had
+    /// submitted is dropped rather than sent as half a prompt.
+    #[tokio::test]
+    async fn an_inline_skill_failure_drops_what_earlier_skills_submitted() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![
+            Arc::new(Loads("okf", "follow the format")),
+            Arc::new(Unloadable("review")),
+        ]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns =
+            inline_skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()]).await;
+
+        assert!(turns.is_none(), "the prompt sends nothing");
+        assert!(
+            shared.take_submitted().is_empty(),
+            "the first skill's turn is dropped too"
+        );
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. }
+                    if problem == "the skill file is missing"
+            )),
+            "the failing skill says why"
+        );
+    }
+
+    /// Naming a skill this build does not have is refused where the line was
+    /// typed, with no turn sent.
+    #[tokio::test]
+    async fn an_inline_unknown_skill_sends_nothing() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns = inline_skills_loaded(&shared, &session, &["missing".to_owned()]).await;
+
+        assert!(turns.is_none());
+        assert!(shared.take_submitted().is_empty());
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. } if problem == "there is no `/missing`"
+            )),
+            "the missing skill is named"
+        );
+    }
+
+    /// A skill command that submits nothing cannot answer the prompt, so it is
+    /// reported rather than sending an empty turn.
+    #[tokio::test]
+    async fn an_inline_skill_that_submits_nothing_is_refused() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![Arc::new(Quiet("empty"))]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let turns = inline_skills_loaded(&shared, &session, &["empty".to_owned()]).await;
+
+        assert!(turns.is_none());
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. }
+                    if problem == "`/empty` loaded but sent nothing to answer"
+            )),
+            "the empty skill is named"
+        );
     }
 
     /// The surface names itself for the build that registered it, and the commands

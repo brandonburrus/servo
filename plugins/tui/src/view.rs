@@ -35,7 +35,7 @@ use crate::app::{
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
-use crate::menu::{Candidate, Kind, Menu};
+use crate::menu::{Candidate, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -222,46 +222,10 @@ fn prompt_marks(
 /// or by alias, for drawing in the accent role. A word only matches when the `/`
 /// begins a word, as the completion list reads it.
 fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
-    let skills: Vec<&str> = candidates
-        .iter()
-        .filter(|candidate| candidate.kind == Kind::Skill)
-        .flat_map(|candidate| {
-            std::iter::once(candidate.name.as_str())
-                .chain(candidate.aliases.iter().map(String::as_str))
-        })
-        .collect();
-    if skills.is_empty() {
-        return Vec::new();
-    }
-    let text = draft.text.as_str();
-    let mut marks = Vec::new();
-    let mut at = 0;
-    while let Some(ch) = text[at..].chars().next() {
-        let begins = at == 0
-            || text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace);
-        if ch != '/' || !begins {
-            at += ch.len_utf8();
-            continue;
-        }
-        let word = text[at + 1..]
-            .split(char::is_whitespace)
-            .next()
-            .unwrap_or_default();
-        let end = at + 1 + word.len();
-        let typed = draft.typed_at(at)
-            && !draft
-                .pasted
-                .iter()
-                .any(|range| range.start < end && at < range.end);
-        if typed && !word.is_empty() && skills.iter().any(|name| name.eq_ignore_ascii_case(word)) {
-            marks.push((at..end, Role::Accent));
-        }
-        at = end.max(at + 1);
-    }
-    marks
+    crate::menu::inline_skills(draft, candidates)
+        .into_iter()
+        .map(|(range, _)| (range, Role::Accent))
+        .collect()
 }
 
 impl<'a> From<&'a App> for View<'a> {
@@ -4442,6 +4406,7 @@ mod tests {
 
     use super::*;
     use crate::keymap::ALT;
+    use crate::menu::Kind;
 
     /// One palette for every test, fixed rather than detected: a snapshot is the
     /// rows a terminal is given, and which colours they are given in depends on

@@ -141,6 +141,57 @@ pub(crate) fn slash_at(text: &str, cursor: usize) -> Option<Slash> {
     })
 }
 
+/// The typed mid-prompt `/word` words that name a skill of `candidates`, exact
+/// or by alias, with the canonical skill name and the byte range of the spelling.
+/// A word only matches when the `/` begins a word, as the completion list reads
+/// it, and a slash that arrived in a paste is text.
+pub(crate) fn inline_skills(
+    draft: &crate::input::Draft,
+    candidates: &[Candidate],
+) -> Vec<(Range<usize>, String)> {
+    let text = draft.text.as_str();
+    let mut skills = Vec::new();
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        let begins = at == 0
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if ch != '/' || !begins {
+            at += ch.len_utf8();
+            continue;
+        }
+        let word = text[at + 1..]
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let end = at + 1 + word.len();
+        let typed = draft.typed_at(at)
+            && !draft
+                .pasted
+                .iter()
+                .any(|range| range.start < end && at < range.end);
+        if typed
+            && !word.is_empty()
+            && let Some(name) = candidates
+                .iter()
+                .filter(|candidate| candidate.kind == Kind::Skill)
+                .find(|candidate| {
+                    candidate.name.eq_ignore_ascii_case(word)
+                        || candidate
+                            .aliases
+                            .iter()
+                            .any(|alias| alias.eq_ignore_ascii_case(word))
+                })
+        {
+            skills.push((at..end, name.name.clone()));
+        }
+        at = end.max(at + 1);
+    }
+    skills
+}
+
 /// A file mention the cursor is in.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Mention {

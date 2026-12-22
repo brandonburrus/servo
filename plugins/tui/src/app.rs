@@ -352,24 +352,82 @@ fn accepted(line: &str, sent: &str) -> bool {
         .is_some_and(|secret| !secret.is_empty())
 }
 
-/// The skill a user turn loads, when the turn is one a slash command sent.
+/// The skills a user turn loads, when the turn is one or more skill turns sent
+/// by slash commands.
 ///
-/// The turn is the whole of what the skills plugin sends and what a stored session
-/// holds, so a resumed one reads the same way: a `<skill name="...">` line, the
-/// skill, a closing `</skill>` line, and then nothing or the `ARGUMENTS:` the person
-/// typed. All of it has to be there. Words that only begin the same way are the
-/// person's own, and are drawn as they wrote them.
+/// Each turn is the whole of what the skills plugin sends and what a stored
+/// session holds, so a resumed one reads the same way: a `<skill name="...">`
+/// line, the skill, a closing `</skill>` line, and either the next skill turn or
+/// the `ARGUMENTS:` the person typed. All of it has to be there. Words that only
+/// begin the same way are the person's own, and are drawn as they wrote them.
 ///
-/// This is the shape of the text and not a record that a command sent it, which the
-/// log does not keep, so a person who types that whole shape hides their own words
-/// from themselves and from no one else: the model is sent them as written.
-pub(crate) fn skill_turn(text: &str) -> Option<&str> {
-    let (name, rest) = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?;
-    if !is_skill_name(name) {
-        return None;
+/// This is the shape of the text and not a record that a command sent it, which
+/// the log does not keep, so a person who types that whole shape hides their own
+/// words from themselves and from no one else: the model is sent them as written.
+pub(crate) fn skill_turns(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    loop {
+        let Some(after) = rest.strip_prefix("<skill name=\"") else {
+            return Vec::new();
+        };
+        let Some((name, body)) = after.split_once("\">\n") else {
+            return Vec::new();
+        };
+        if !is_skill_name(name) {
+            return Vec::new();
+        }
+        let Some((_, after_close)) = skill_block_end(body) else {
+            return Vec::new();
+        };
+        names.push(name);
+        if after_close.is_empty() || after_close.starts_with("\n\nARGUMENTS: ") {
+            return names;
+        }
+        let Some(next) = after_close.strip_prefix("\n\n") else {
+            return Vec::new();
+        };
+        rest = next;
     }
-    let (_, after) = rest.rsplit_once("\n</skill>")?;
-    (after.is_empty() || after.starts_with("\n\nARGUMENTS: ")).then_some(name)
+}
+
+/// The close of one skill block inside `body`, with what follows it. A close
+/// inside the skill text is only the block's when what follows is another skill
+/// block, the arguments, or the end of the turn.
+fn skill_block_end(body: &str) -> Option<(&str, &str)> {
+    let mut from = 0;
+    while let Some(found) = body[from..].find("\n</skill>") {
+        let at = from + found;
+        let after = &body[at + "\n</skill>".len()..];
+        if after.is_empty()
+            || after.starts_with("\n\nARGUMENTS: ")
+            || after.starts_with("\n\n<skill name=\"")
+        {
+            return Some((&body[..at], after));
+        }
+        from = at + "\n</skill>".len();
+    }
+    None
+}
+
+/// Whether a skill turn sent for a prompt that named skills mid-line carries
+/// `line` as its arguments, after the same redaction a typed line gets.
+pub(crate) fn skill_accepted(typed: &str, line: &str) -> bool {
+    typed
+        .rsplit_once("\n\nARGUMENTS: ")
+        .is_some_and(|(_, args)| accepted(line.trim(), args))
+}
+
+/// The turn sent when skills are named in the middle of a prompt: the loaded
+/// skills in order, then the prompt as the person typed it for their arguments.
+pub(crate) fn inline_skill_turn(turns: &[String], line: &str) -> String {
+    let mut text = turns.join("\n\n");
+    let args = line.trim();
+    if !args.is_empty() {
+        text.push_str("\n\nARGUMENTS: ");
+        text.push_str(args);
+    }
+    text
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -721,6 +779,8 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
+    /// Load the skills named mid-prompt, then send `line` with them.
+    InlineSkills { line: String, skills: Vec<String> },
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
     /// Write the line in the person's own editor.
@@ -1893,10 +1953,22 @@ impl App {
                 if steered {
                     self.committed_steer(&typed);
                 }
-                if let Some(name) = skill_turn(&text) {
-                    self.push_block(Block::Skill {
-                        name: name.to_owned(),
-                    });
+                let skills = skill_turns(&text);
+                if !skills.is_empty() {
+                    let notes = self
+                        .mention_notes
+                        .iter()
+                        .position(|(line, _)| skill_accepted(&typed, line))
+                        .map(|at| self.mention_notes.remove(at).1)
+                        .unwrap_or_default();
+                    for name in skills {
+                        self.push_block(Block::Skill {
+                            name: name.to_owned(),
+                        });
+                    }
+                    for note in notes {
+                        self.warning(note);
+                    }
                 } else if !typed.trim().is_empty() || !attachments.is_empty() {
                     // A message of files alone is still a turn: dropping it
                     // would leave the reply that answers it with nothing above.
@@ -2933,9 +3005,22 @@ impl App {
         // what the history keeps and what the docks show.
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        let mut skills: Vec<String> = Vec::new();
+        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            if !skills.contains(&name) {
+                skills.push(name);
+            }
+        }
         let line = draft.text;
         if !named.warnings.is_empty() {
             self.mention_notes.push((line.clone(), named.warnings));
+        }
+        // A skill named anywhere in the line is loaded and the whole line is sent
+        // as its arguments: a slash only commands the surface when it opens the
+        // line, so `/okf` in a sentence names the skill the model would otherwise
+        // have to find for itself.
+        if !skills.is_empty() {
+            return Action::InlineSkills { line, skills };
         }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -3150,13 +3235,23 @@ impl App {
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
+        self.slashed_with(line, Vec::new());
+    }
+
+    /// The line a prompt sent for a command, with the files it named shown beside it.
+    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
-            files: Vec::new(),
+            files,
             attachments: Vec::new(),
         });
+    }
+
+    /// Drop what was said about a line that will never become a user message.
+    pub(crate) fn discard_mention_notes(&mut self, line: &str) {
+        self.mention_notes.retain(|(noted, _)| noted != line);
     }
 
     /// The turn the surface is showing, if one is running.
@@ -5102,13 +5197,10 @@ mod tests {
     /// naming something no skill is called, are the person's own words.
     #[test]
     fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
+        assert_eq!(skill_turns("<skill name=\"fix\">\nbody\n</skill>"), ["fix"]);
         assert_eq!(
-            skill_turn("<skill name=\"fix\">\nbody\n</skill>"),
-            Some("fix")
-        );
-        assert_eq!(
-            skill_turn("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
-            Some("a-b-2")
+            skill_turns("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
+            ["a-b-2"]
         );
         for text in [
             "please run <skill name=\"fix\">\nbody\n</skill>",
@@ -5125,7 +5217,7 @@ mod tests {
             "<skill name=\"fix\">\nbody\n</skill> trailing",
             "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS:",
         ] {
-            assert_eq!(skill_turn(text), None, "{text}");
+            assert!(skill_turns(text).is_empty(), "{text}");
         }
         let mut app = app();
         app.replay([user_said("<skill name=\"Fix\">\nbody\n</skill>")], &[]);
@@ -5141,6 +5233,49 @@ mod tests {
             matches!(&typed.blocks[0], Block::User { text, .. } if text.contains("what I typed")),
             "a message that only opens the way a skill's does is drawn as written"
         );
+    }
+
+    /// A prompt naming more than one skill sends every loaded skill first and the
+    /// prompt as the arguments after them: the transcript sees one skill row per
+    /// name, even with files after the arguments, and a malformed later block
+    /// keeps the whole turn as written.
+    #[test]
+    fn an_inline_prompt_loads_every_skill_then_its_arguments() {
+        let turns = vec![
+            "<skill name=\"fix\">\nDo the fix.\n</skill>".to_owned(),
+            "<skill name=\"review\">\nReview it.\n</skill>".to_owned(),
+        ];
+        let combined = inline_skill_turn(&turns, "  fix and review this  ");
+        assert_eq!(
+            combined,
+            "<skill name=\"fix\">\nDo the fix.\n</skill>\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
+        );
+        assert_eq!(skill_turns(&combined), ["fix", "review"]);
+        assert_eq!(
+            skill_turns(&format!(
+                "{combined}\n\n<file path=\"notes.txt\">\none\n</file>"
+            )),
+            ["fix", "review"],
+            "the mention suffix follows the arguments, not the skill tag"
+        );
+        assert!(
+            skill_turns(&format!(
+                "{turns0}\n\n<skill name=\"review\">\nunclosed",
+                turns0 = turns[0]
+            ))
+            .is_empty(),
+            "a malformed second block keeps the first from being read as a skill"
+        );
+
+        assert!(skill_accepted(&combined, "fix and review this"));
+        let redacted =
+            combined.replace("review this", "[redacted] this") + "\n[redacted 1 secret(s)]";
+        assert!(
+            skill_accepted(&redacted, "fix and review this"),
+            "what the session redacts still names the line that became the turn"
+        );
+        assert!(!skill_accepted(&redacted, "fix and review that"));
+        assert!(!skill_accepted(&turns[0], "fix and review this"));
     }
 
     /// The model loads a skill by running `skill load <name>`; only that whole
@@ -7271,6 +7406,120 @@ last line\n",
         );
     }
 
+    /// A skill named after the lead of a prompt is loaded and sent as the
+    /// arguments of that prompt, by canonical name and once, whichever alias was
+    /// typed.
+    #[test]
+    fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
+        let mut app = skills();
+        app.input.replace("What is /okf ?");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::InlineSkills {
+                line: "What is /okf ?".to_owned(),
+                skills: vec!["okf".to_owned()],
+            }
+        );
+
+        app.input
+            .replace("please /REFERENCE and /review and /okf and /review now");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::InlineSkills {
+                line: "please /REFERENCE and /review and /okf and /review now".to_owned(),
+                skills: vec!["okf".to_owned(), "review".to_owned()],
+            },
+            "aliases resolve to the canonical name and a repeated name loads once"
+        );
+
+        for text in [
+            "What is /missing ?",
+            "What is /help ?",
+            "read src/okf now",
+            "see https://x/okf now",
+        ] {
+            app.input.replace(text);
+            let action = pressed(&mut app, KeyCode::Enter);
+            assert!(
+                matches!(action, Action::Send(ref line) if line == text),
+                "{text}: {action:?}"
+            );
+        }
+
+        app.input.replace("What is ");
+        app.paste("/okf ?");
+        assert!(
+            matches!(pressed(&mut app, KeyCode::Enter), Action::Send(ref line) if line == "What is /okf ?"),
+            "a pasted slash names no skill"
+        );
+
+        app.input.replace("/okf now");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/okf now".to_owned()),
+            "a leading slash is still the command itself"
+        );
+        app.input.replace("!cat /okf");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("cat /okf".to_owned()),
+            "a leading bang is still shell mode"
+        );
+    }
+
+    /// Files named in a line that loads skills mid-prompt follow it as files,
+    /// and what could not be read stays beside the line when the skill turn
+    /// comes back, just as it does for a prompt with no skill.
+    #[test]
+    fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        app.candidates = skills().candidates;
+        chars(&mut app, "What is /okf about @notes.txt and @missing.txt");
+        let Action::InlineSkills { line, skills } = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a prompt naming a skill loads it");
+        };
+        let wire = app.wire(&line);
+        let suffix = wire
+            .strip_prefix(&line)
+            .expect("the line leads the wire text")
+            .to_owned();
+        let files = crate::mention::split(&wire)
+            .map(|(_, files)| files)
+            .unwrap_or_default();
+        app.slashed_with(&line, files);
+
+        let turns = vec!["<skill name=\"okf\">\nUse OKF.\n</skill>".to_owned()];
+        let sent = format!("{}{suffix}", inline_skill_turn(&turns, &line));
+        app.apply(user_said(&sent));
+
+        let loaded: Vec<&str> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Skill { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            loaded,
+            skills.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        let Some(Block::User { files, .. }) = app.blocks.first() else {
+            panic!("the typed line is shown first");
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "notes.txt");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the note waited for the skill turn its line became"
+        );
+        assert!(app.mention_notes.is_empty());
+    }
+
     /// A shifted arrow scrolls the transcript even while a list stands open.
     ///
     /// The list takes the plain arrows because the pick moves with them, but a
@@ -7425,6 +7674,31 @@ last line\n",
                 ..Candidate::default()
             })
             .collect();
+        app
+    }
+
+    fn skills() -> App {
+        let mut app = app();
+        app.candidates = vec![
+            Candidate {
+                name: "help".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "okf".to_owned(),
+                summary: String::new(),
+                aliases: vec!["reference".to_owned()],
+                kind: crate::menu::Kind::Skill,
+            },
+            Candidate {
+                name: "review".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                kind: crate::menu::Kind::Skill,
+            },
+        ];
         app
     }
 
