@@ -3476,7 +3476,10 @@ fn a_finished_thought_reports_its_reasoning_tokens_beside_its_duration() {
     assert!(drawn.contains("Thought for 1.2s (120 thinking)"), "{drawn}");
 
     let mut blocks = blocks;
-    let Block::Reply { reasoning_tokens, .. } = &mut blocks[0] else {
+    let Block::Reply {
+        reasoning_tokens, ..
+    } = &mut blocks[0]
+    else {
         panic!("a reply");
     };
     *reasoning_tokens = None;

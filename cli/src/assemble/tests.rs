@@ -1138,7 +1138,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::EventPayload> {
                         });
                     }
                 }
-                let text = String::new() ;
+                let text = String::new();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }

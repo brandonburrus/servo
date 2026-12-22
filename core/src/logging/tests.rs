@@ -104,7 +104,7 @@ fn model_response(
                     });
                 }
             }
-            let text = String::new() ;
+            let text = String::new();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -572,7 +572,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         msg_id: MsgId::from("msg_1"),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = Some("private thought".to_owned())  {
+            if let Some(reasoning) = Some("private thought".to_owned()) {
                 if !reasoning.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
                         text: reasoning,
@@ -580,7 +580,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
                     });
                 }
             }
-            let text = "private answer".to_owned() ;
+            let text = "private answer".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }

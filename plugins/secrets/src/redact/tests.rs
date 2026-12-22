@@ -351,7 +351,7 @@ async fn user_message_and_model_request_are_scrubbed() {
             Message::Assistant {
                 blocks: {
                     let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                    if let Some(reasoning) = Some("reasoning stored-secret-value".to_owned())  {
+                    if let Some(reasoning) = Some("reasoning stored-secret-value".to_owned()) {
                         if !reasoning.is_empty() {
                             blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
                                 text: reasoning,
@@ -359,7 +359,7 @@ async fn user_message_and_model_request_are_scrubbed() {
                             });
                         }
                     }
-                    let text = "assistant stored-secret-value".to_owned() ;
+                    let text = "assistant stored-secret-value".to_owned();
                     if !text.is_empty() {
                         blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                     }
@@ -631,7 +631,7 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
                         });
                     }
                 }
-                let text = "running".to_owned() ;
+                let text = "running".to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }

@@ -4041,7 +4041,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                             });
                         }
                     }
-                    let text = String::new() ;
+                    let text = String::new();
                     if !text.is_empty() {
                         blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                     }

@@ -47,7 +47,7 @@ fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> EventPayload {
                     });
                 }
             }
-            let text = String::new() ;
+            let text = String::new();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }

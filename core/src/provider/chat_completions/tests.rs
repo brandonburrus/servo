@@ -126,7 +126,7 @@ fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
                     });
                 }
             }
-            let text = String::new() ;
+            let text = String::new();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -2132,7 +2132,7 @@ fn an_assistant_turn_echoes_its_reasoning() {
     request.messages.push(Message::Assistant {
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = Some("counting".to_owned())  {
+            if let Some(reasoning) = Some("counting".to_owned()) {
                 if !reasoning.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
                         text: reasoning,
@@ -2140,7 +2140,7 @@ fn an_assistant_turn_echoes_its_reasoning() {
                     });
                 }
             }
-            let text = "three".to_owned() ;
+            let text = "three".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -2172,7 +2172,7 @@ fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
                     });
                 }
             }
-            let text = "on it".to_owned() ;
+            let text = "on it".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -2202,7 +2202,7 @@ fn an_assistant_turn_with_text_encodes_that_text() {
                     });
                 }
             }
-            let text = "on it".to_owned() ;
+            let text = "on it".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -2342,7 +2342,7 @@ fn call(id: &str) -> Message {
                     });
                 }
             }
-            let text = String::new() ;
+            let text = String::new();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }

@@ -162,7 +162,7 @@ impl Seeded {
                         });
                     }
                 }
-                let text = text.to_owned() ;
+                let text = text.to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -494,7 +494,7 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
                         });
                     }
                 }
-                let text = "checking".to_owned() ;
+                let text = "checking".to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }

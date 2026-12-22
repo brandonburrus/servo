@@ -2537,7 +2537,7 @@ fn reply_payload(text: &str) -> EventPayload {
                     });
                 }
             }
-            let text = text.to_owned() ;
+            let text = text.to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -4908,7 +4908,7 @@ fn reply_event_with_tokens(
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
             let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = reasoning.map(ToOwned::to_owned)  {
+            if let Some(reasoning) = reasoning.map(ToOwned::to_owned) {
                 if !reasoning.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
                         text: reasoning,
@@ -4916,7 +4916,7 @@ fn reply_event_with_tokens(
                     });
                 }
             }
-            let text = text.to_owned() ;
+            let text = text.to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -5189,15 +5189,21 @@ fn a_group_summary_adds_reasoning_tokens_and_keeps_a_reported_zero() {
         },
     ];
     assert_eq!(
-        summary_stats(&blocks).expect("something to say").reasoning_tokens,
+        summary_stats(&blocks)
+            .expect("something to say")
+            .reasoning_tokens,
         Some(120)
     );
     assert_eq!(
-        summary_stats(&blocks[..1]).expect("something to say").reasoning_tokens,
+        summary_stats(&blocks[..1])
+            .expect("something to say")
+            .reasoning_tokens,
         Some(100)
     );
     assert_eq!(
-        summary_stats(&blocks[2..]).expect("something to say").reasoning_tokens,
+        summary_stats(&blocks[2..])
+            .expect("something to say")
+            .reasoning_tokens,
         None
     );
     let zero = vec![Block::Reply {
@@ -5209,7 +5215,9 @@ fn a_group_summary_adds_reasoning_tokens_and_keeps_a_reported_zero() {
         reasoning_tokens: Some(0),
     }];
     assert_eq!(
-        summary_stats(&zero).expect("something to say").reasoning_tokens,
+        summary_stats(&zero)
+            .expect("something to say")
+            .reasoning_tokens,
         Some(0)
     );
 }

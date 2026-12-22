@@ -64,7 +64,7 @@ impl Seeded {
             msg_id: MsgId::from("msg_1"),
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = reasoning.map(str::to_owned)  {
+                if let Some(reasoning) = reasoning.map(str::to_owned) {
                     if !reasoning.is_empty() {
                         blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
                             text: reasoning,
@@ -72,7 +72,7 @@ impl Seeded {
                         });
                     }
                 }
-                let text = text.to_owned() ;
+                let text = text.to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }
@@ -160,7 +160,7 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
                     });
                 }
             }
-            let text = "the answer".to_owned() ;
+            let text = "the answer".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
@@ -451,7 +451,7 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
                     });
                 }
             }
-            let text = "partial".to_owned() ;
+            let text = "partial".to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }

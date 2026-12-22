@@ -671,7 +671,7 @@ fn responded() -> Event {
                         });
                     }
                 }
-                let text = "Hello again".to_owned() ;
+                let text = "Hello again".to_owned();
                 if !text.is_empty() {
                     blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
                 }

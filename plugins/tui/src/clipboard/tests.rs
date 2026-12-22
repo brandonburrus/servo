@@ -99,7 +99,7 @@ fn said_in_turn(text: &str) -> EventPayload {
                     });
                 }
             }
-            let text = text.to_owned() ;
+            let text = text.to_owned();
             if !text.is_empty() {
                 blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
             }
