@@ -56,7 +56,11 @@ use verbs::Needs;
 /// a process entry point and installs its plugin list once per process.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);
-    let mut args = std::env::args_os();
+    dispatch(program, std::env::args_os())
+}
+
+/// [`run`] over a command line the caller supplies, argv0 first.
+fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
     if let Some(name) = args
@@ -448,3 +452,6 @@ fn missing(problem: &str, hint: &str) -> ExitCode {
     Fail::new(problem, hint).print();
     ExitCode::from(2)
 }
+
+#[cfg(test)]
+mod tests;
