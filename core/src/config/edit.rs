@@ -1,0 +1,319 @@
+//! Reading and changing the user's own config file.
+
+use super::*;
+
+/// The user config file as it stands, for reading and editing it as a whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserConfig {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The text it holds, or `None` when there is no file.
+    pub text: Option<String>,
+    /// What the text parses to; an empty object when there is no file.
+    pub settings: Value,
+}
+
+impl UserConfig {
+    /// The value the file sets at `key`, if it sets one.
+    #[must_use]
+    pub fn get(&self, key: &[String]) -> Option<&Value> {
+        key.iter()
+            .try_fold(&self.settings, |value, segment| value.get(segment))
+    }
+
+    /// Every leaf the file sets, in key order. An empty object is a leaf, so a
+    /// block the person left empty is still listed.
+    #[must_use]
+    pub fn entries(&self) -> Vec<(Vec<String>, Value)> {
+        let mut entries = Vec::new();
+        collect_leaves(&self.settings, &mut Vec::new(), &mut entries);
+        entries
+    }
+}
+
+pub(super) fn collect_leaves(
+    value: &Value,
+    path: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, Value)>,
+) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, child) in map {
+                path.push(key.clone());
+                collect_leaves(child, path, out);
+                path.pop();
+            }
+        }
+        _ if !path.is_empty() => out.push((path.clone(), value.clone())),
+        _ => {}
+    }
+}
+
+/// The leaf keys whose value differs between two versions of a settings file,
+/// in key order: what an edit of the whole file changed.
+#[must_use]
+pub fn changed_keys(before: &Value, after: &Value) -> Vec<Vec<String>> {
+    let leaves = |value: &Value| {
+        let mut entries = Vec::new();
+        collect_leaves(value, &mut Vec::new(), &mut entries);
+        entries.into_iter().collect::<BTreeMap<_, _>>()
+    };
+    let (before, after) = (leaves(before), leaves(after));
+    let keys: BTreeSet<&Vec<String>> = before.keys().chain(after.keys()).collect();
+    keys.into_iter()
+        .filter(|key| before.get(*key) != after.get(*key))
+        .cloned()
+        .collect()
+}
+
+/// Read the user config file for `sources`.
+pub fn read_user_config(sources: &Sources) -> Result<UserConfig, ConfigError> {
+    let path = user_file(sources)?;
+    let (text, settings) = write::read(path)?;
+    Ok(UserConfig {
+        path: path.to_path_buf(),
+        text,
+        settings,
+    })
+}
+
+/// Set `key` to `value` in the user config, writing only when `check` accepts
+/// the whole file the edit produces. Comments, trailing commas, key order, and
+/// the file mode are kept; a missing file and its directories are created
+/// privately (0600/0700).
+pub fn set_user_key_if<E: From<ConfigError>>(
+    sources: &Sources,
+    key: &[String],
+    value: &Value,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::edit_key_if(user_file(sources)?, key, Some(value), check)
+}
+
+/// Remove `key` from the user config, like [`set_user_key_if`]. The block it
+/// was in stays, even when it is left empty.
+pub fn unset_user_key_if<E: From<ConfigError>>(
+    sources: &Sources,
+    key: &[String],
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::edit_key_if(user_file(sources)?, key, None, check)
+}
+
+/// Replace the whole user config with `text`, as long as the file still holds
+/// `expected` (what an editor was started on; `None` for no file) and `check`
+/// accepts what `text` parses to. `source` names `text` in a syntax error.
+pub fn replace_user_config_if<E: From<ConfigError>>(
+    sources: &Sources,
+    expected: Option<&str>,
+    text: &str,
+    source: &Path,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::replace_if(user_file(sources)?, expected, text, source, check)
+}
+
+/// The `SERVO_*` variables that override a setting, which a check of a file on
+/// its own leaves out: a bad variable is the environment's problem, and must not
+/// stop the file from being written.
+pub(super) const ENV_OVERRIDES: &[&str] = &[
+    "SERVO_MODEL",
+    "SERVO_BASE_URL",
+    "SERVO_API_KEY_ENV",
+    "SERVO_LOG_LEVEL",
+    "SERVO_THEME",
+];
+
+/// Validate `settings` as the whole user file at `source`, on its own.
+///
+/// It is checked as `load_prompt_config` checks a config, without resolving a
+/// model or reading a key, and without the project files: a broken `.servo.json`
+/// must not stop the person from fixing their own file. What it returns is what
+/// the plugins are then checked against.
+pub fn check_user_settings(
+    sources: &Sources,
+    source: &Path,
+    settings: &Value,
+) -> Result<PromptSetup, ConfigError> {
+    schema::check_layer(settings, source, false)?;
+    let mut origins = Origins::new();
+    files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
+    let env: BTreeMap<String, String> = sources
+        .env
+        .iter()
+        .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    // The candidate file alone: no project layers, so its own block is the only layer.
+    let only = [files::LayerSource {
+        scope: ConfigScope::User,
+        path: source.to_path_buf(),
+        value: settings.clone(),
+    }];
+    let candidate = Sources {
+        env,
+        ..sources.clone()
+    };
+    let layers = Layers {
+        value: settings.clone(),
+        origins,
+        sources: only.to_vec(),
+        skipped: Vec::new(),
+    };
+    Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
+}
+
+/// Set or clear `<id>.disabled` in the user config file for `sources`.
+///
+/// Missing directories and files are created privately (0700/0600); existing
+/// comments, formatting, and file modes are preserved.
+pub fn set_plugin_disabled(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+) -> Result<ConfigEdit, ConfigError> {
+    files::set_plugin_disabled(user_file(sources)?, id, disabled)
+}
+
+/// [`set_plugin_disabled`], refusing when `check` does. `check` runs under the
+/// lock the edit is made under.
+pub(crate) fn set_plugin_disabled_if<E: From<ConfigError>>(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+    check: impl FnOnce() -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    files::set_plugin_disabled_if(user_file(sources)?, id, disabled, check)
+}
+
+/// Keys inside a plugin's block that a surface may not write: the host owns the
+/// first two, and the others are reserved for the subprocess host.
+pub(super) const UNEDITABLE_PLUGIN_KEYS: &[&str] =
+    &["disabled", "hook_timeout_s", "command", "args"];
+
+/// Change one plugin's settings in the user config, or in the trusted project's.
+///
+/// `edit.path` is below the plugin's block. The write keeps the file's comments
+/// and formatting, like [`set_plugin_disabled`]. A project edit needs a project
+/// trust grant and a file the session's configuration reads: the project root's own
+/// `.servo.json` when `edit.file` is absent, or one of the discovered files.
+pub fn edit_plugin_setting(
+    sources: &Sources,
+    edit: &SettingEdit,
+) -> Result<SettingEditReport, ConfigError> {
+    let Some(first) = edit.path.first() else {
+        return Err(ConfigError::global(
+            "a setting edit names no key",
+            "name the key below the plugin's block to change",
+        ));
+    };
+    if UNEDITABLE_PLUGIN_KEYS.contains(&first.as_str()) {
+        return Err(ConfigError::global(
+            format!("`{}.{first}` cannot be changed this way", edit.plugin),
+            "use `servo plugin enable|disable` for `disabled`; the other keys are the host's",
+        ));
+    }
+    // A plugin's block is the only thing this writes. A core root named here would
+    // put core settings into a file through the plugin door, and in a project file
+    // leave one that the next load refuses.
+    if !servo_agent_sdk::Manifest::is_valid_id(&edit.plugin)
+        || schema::is_reserved_root(&edit.plugin)
+    {
+        return Err(ConfigError::global(
+            format!(
+                "`{}` is not a plugin whose settings can be edited",
+                edit.plugin
+            ),
+            "name an installed plugin; core settings are changed in the config file directly",
+        ));
+    }
+    let mut keys = vec![edit.plugin.clone()];
+    keys.extend(edit.path.iter().cloned());
+    let change = match &edit.change {
+        SettingChange::Set(value) => files::Change::Set(value.clone()),
+        SettingChange::Remove => files::Change::Remove,
+        _ => {
+            return Err(ConfigError::global(
+                "unknown setting change",
+                "use set or unset",
+            ));
+        }
+    };
+    let edited = match edit.scope {
+        ConfigScope::User => {
+            if edit.file.is_some() {
+                return Err(ConfigError::global(
+                    "a user setting edit names a file",
+                    "leave the file out; the user config is the file",
+                ));
+            }
+            files::edit_setting(user_file(sources)?, None, &keys, &change)?
+        }
+        ConfigScope::Project => {
+            let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+            let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+            if !trust.is_trusted() {
+                return Err(ConfigError::global(
+                    format!(
+                        "the project at {} is not trusted, so its config is not written",
+                        trust.root().as_path().display()
+                    ),
+                    "run `servo trust grant` in the project first",
+                ));
+            }
+            let discovered = files::project_files(&sources.cwd);
+            let root_file = files::repository_root(&sources.cwd)
+                .unwrap_or_else(|| sources.cwd.clone())
+                .join(files::PROJECT_FILE);
+            let file = match &edit.file {
+                Some(file) if discovered.contains(file) || *file == root_file => file.clone(),
+                Some(file) => {
+                    return Err(ConfigError::global(
+                        format!(
+                            "{} is not a project file this session reads",
+                            file.display()
+                        ),
+                        "name a `.servo.json` from the project root down to the working directory",
+                    ));
+                }
+                None => root_file,
+            };
+            let lock_dir = store.path().parent().map(|home| home.join("locks"));
+            files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
+        }
+        _ => {
+            return Err(ConfigError::global(
+                "unknown config scope",
+                "use user or project",
+            ));
+        }
+    };
+    Ok(SettingEditReport::new(edited.path).with_changed(edited.changed))
+}
+
+/// The user config file an edit for `sources` writes.
+pub(super) fn user_file(sources: &Sources) -> Result<&Path, ConfigError> {
+    sources.user_config.as_deref().ok_or_else(|| {
+        ConfigError::global(
+            "there is no user config file to edit",
+            "set SERVO_CONFIG or SERVO_HOME, or make sure HOME is set",
+        )
+    })
+}
+
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_jsonc_edit(
+    text: &str,
+    key: &[String],
+    value: Option<&Value>,
+) -> Result<String, String> {
+    write::edit_text(text, key, value).map_err(|(kind, detail)| format!("{kind}: {detail}"))
+}
+
+#[cfg(feature = "fuzz")]
+pub(crate) fn fuzz_jsonc_parse(text: &str) -> Result<String, String> {
+    match files::parse_jsonc(text)? {
+        Some(value) => Ok(value.to_string()),
+        None => Ok(String::new()),
+    }
+}
