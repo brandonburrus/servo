@@ -42,7 +42,8 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   under `roadmap/open/` and `roadmap/delivered/`. A slice is checked when the
   checkout holds its evidence; a feature is checked when all its slices are, and an
   epic is complete when it has no open features.
-- **Milestones** bundle features across epics. One closes when every feature
+- **Milestones** bundle features across epics and are listed in the order they are worked
+  on, which is not ID order. One closes when every feature
   under **Requires** is complete **and** every exit-gate item has evidence. The
   milestone after a feature's name is its primary home; a feature not named
   under **Requires** can land whenever its dependencies are ready.
@@ -53,7 +54,9 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   necessarily planned for the next milestone.
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
-  `S345` (folded into `S331`), `M11`, and `M12`. `S456`, `S457`, `S465`, and
+  `S345` (folded into `S331`), `M11`, `M12`, and `M17`; `F63`, `F96`, `F99`, `S174`,
+  `S315` to `S317`, and `S334` to `S336` (dropped); and `F97` and `S318` (folded into
+  `F54` and `S464`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
   elicitation slice is now `S510`. Milestone numbers in historical ADRs refer to
@@ -76,18 +79,20 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M1 | Terminal MVP | delivered | none |
 | M2 | Measurable runs | delivered | none |
 | M3 | Trusted core | delivered | none |
-| M4 | Context and instructions (proposed) | open | `F99` |
-| M5 | Configuration, distribution, and performance (proposed) | open | `F64`, `F75` |
-| M6 | Turn control and recovery (proposed) | open | none |
-| M7 | Delegation and fork isolation (proposed) | open | `F8`, `F54` |
-| M8 | Providers and inputs (proposed) | open | `F9`, `F94`, `F103` |
-| M9 | Extensions and policy (proposed) | open | `F53`, `F85`, `F96`, `F97` |
-| M10 | Session operations and controls (proposed) | open | `F23`, `F26`, `F34`, `F76` |
-| M13 | Automation and review (proposed) | open | `F58`, `F59`, `F95` |
-| M14 | Desktop surface and review (proposed) | open | `F67`, `F69` |
-| M15 | Budgets, diagnostics, and coverage (proposed) | open | `F61`, `F91` |
-| M16 | Portability and language SDKs (proposed) | open | `F39`, `F40`, `F80`, `F82`, `F83` |
-| M17 | Optional clients and surfaces (proposed) | open | `F66`, `F68`, `F71`, `F73`, `F86` |
+| M4 | Context and instructions | delivered | none |
+| M6 | Turn control and recovery | delivered | none |
+| M15 | Budgets and diagnostics | delivered | none |
+| M7 | Subagents | open | `F54` |
+| M18 | Command permissions | open | `F38` |
+| M19 | Agent visibility | open | `F91`, `F125` |
+| M8 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
+| M10 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128` |
+| M5 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
+| M14 | Desktop and web | open | `F65`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86` |
+| M20 | Automations | open | `F100` |
+| M9 | Plugin RPC and clients | open | `F53`, `F73`, `F80`, `F82`, `F83`, `F85` |
+| M13 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
+| M16 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
 
 ## Deliverables
@@ -97,54 +102,59 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
+| [F54](roadmap/open/e05-plugins.md) | Subagents | P1 | M7 | `F5`, `F6` |
+| [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M18 | `F36`, `F37` |
+| [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M19 | `F18` |
+| [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M19 | `F54` |
+| [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M8 | `S129` |
+| [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M8 | `S40`, `F87`, `F92` |
+| [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M8 |  |
+| [F103](roadmap/open/e02-cli.md) | Provider management | P2 | M8 | `F13`, `F89` |
+| [F124](roadmap/open/e04-execution.md) | Model-decided permissions | P2 | M8 | `F38` |
+| [F126](roadmap/open/e01-core.md) | Model and capability discovery | P2 | M8 | `F112` |
+| [F127](roadmap/open/e01-core.md) | Backup model | P2 | M8 | `F103` |
+| [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M10 | `F7`, `F101` |
+| [F23](roadmap/open/e02-cli.md) | Session library | P2 | M10 | `F19`, `F37` |
+| [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M10 |  |
+| [F34](roadmap/open/e04-execution.md) | Named persistent shells | P2 | M10 | `F31` |
+| [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M10 |  |
+| [F128](roadmap/open/e03-tui.md) | Voice input | P2 | M10 |  |
+| [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M5 |  |
+| [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M5 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M5 |  |
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M5 |  |
-| [F54](roadmap/open/e05-plugins.md) | Subagent command | P2 | M7 | `F5`, `F6` |
-| [F99](roadmap/open/e05-plugins.md) | Project instruction bootstrap | P3 | M4 | `F48` |
-| [F8](roadmap/open/e01-core.md) | Forked workspace isolation (proposed) | P3 | M7 | `F7`, `F101` |
-| [F9](roadmap/open/e01-core.md) | Alternate providers | P3 | M8 | `S129` |
-| [F94](roadmap/open/e03-tui.md) | Session preferences | P3 | M8 | `S40`, `F87`, `F92` |
-| [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P3 | M8 |  |
-| [F103](roadmap/open/e02-cli.md) | Provider management | P3 | M8 | `F9`, `F13`, `F89` |
-| [F38](roadmap/open/e04-execution.md) | Broader command permissions (proposed) | P3 | M9 | `F36`, `F37` |
+| [F76](roadmap/open/e10-release.md) | Self-update | P2 | M5 | `F75` |
+| [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M5 | `F38`, `F54`, `F9` |
+| [F30](roadmap/open/e03-tui.md) | Read-only terminal viewing (proposed) | P3 | M14 | `F70` |
+| [F65](roadmap/open/e07-desktop.md) | Session RPC service (proposed) | P3 | M14 | `F4` |
+| [F66](roadmap/open/e07-desktop.md) | Shared desktop sessions | P3 | M14 | `F65` |
+| [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F65` |
+| [F68](roadmap/open/e07-desktop.md) | Extensions and canvases | P3 | M14 | `F66` |
+| [F69](roadmap/open/e07-desktop.md) | Additional desktop inputs | P3 | M14 |  |
+| [F70](roadmap/open/e07-desktop.md) | Cross-client read-only following (conditional) | P3 | M14 | `F65` |
+| [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M14 | `F65`, `F36` |
+| [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46` |
+| [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M14 | `F125` |
+| [F100](roadmap/open/e02-cli.md) | Local automations (proposed) | P3 | M20 |  |
 | [F53](roadmap/open/e05-plugins.md) | External subprocess host | P3 | M9 | `F37`, `F81` |
-| [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M9 | `F38` |
+| [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M9 | `F4` |
+| [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M9 |  |
+| [F82](roadmap/open/e11-sdk.md) | Python SDK | P3 | M9 | `F81`, `F53`, `F80` |
+| [F83](roadmap/open/e11-sdk.md) | TypeScript SDK | P3 | M9 | `F82` |
 | [F85](roadmap/open/e05-plugins.md) | External plugin session operations | P3 | M9 | `F53` |
-| [F96](roadmap/open/e05-plugins.md) | Prompt template plugin | P3 | M9 | `F45`, `F53` |
-| [F97](roadmap/open/e05-plugins.md) | Named agent plugin | P3 | M9 | `F45`, `F54` |
-| [F23](roadmap/open/e02-cli.md) | Session library | P3 | M10 | `F19`, `F37` |
-| [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P3 | M10 |  |
-| [F34](roadmap/open/e04-execution.md) | Named persistent shells | P3 | M10 | `F31` |
-| [F65](roadmap/open/e07-desktop.md) | Session RPC service (proposed) | P3 | M10 | `F4` |
-| [F76](roadmap/open/e10-release.md) | Self-update | P3 | M10 |  |
+| [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M13 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M13 | `F5`, `F6`, `F36` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M13 | `F58` |
 | [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M13 | `F45`, `F59` |
-| [F100](roadmap/open/e02-cli.md) | Local automations (proposed) | P3 | M13 |  |
-| [F57](roadmap/open/e05-plugins.md) | Language-server integration (proposed) | P4 | M14 | `F37` |
-| [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P4 | M14 | `F22`, `F65` |
-| [F69](roadmap/open/e07-desktop.md) | Additional desktop inputs | P4 | M14 |  |
-| [F93](roadmap/open/e03-tui.md) | Keybindings | P4 | M14 |  |
-| [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P4 | M14 | `F37` |
-| [F116](roadmap/open/e03-tui.md) | Plan mode (proposed) | P4 | M14 | `F37` |
-| [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P4 | M15 | `F65` |
-| [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P4 | M15 | `F18` |
-| [F39](roadmap/open/e04-execution.md) | Linux containment | P4 | M16 | `F31`, `S129` |
-| [F40](roadmap/open/e04-execution.md) | Container execution | P4 | M16 | `F31`, `S129` |
-| [F82](roadmap/open/e11-sdk.md) | Python SDK | P4 | M16 | `F81`, `F53`, `F80` |
-| [F83](roadmap/open/e11-sdk.md) | TypeScript SDK | P4 | M16 | `F82` |
+| [F131](roadmap/open/e05-plugins.md) | Cross-session memory (proposed) | P4 | M9 |  |
+| [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M9 |  |
+| [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M16 | `F31`, `S129` |
+| [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M16 | `F31`, `S129` |
 | [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M16 |  |
-| [F80](roadmap/open/e11-sdk.md) | Version compatibility | P5 | M16 |  |
 | [F120](roadmap/open/e10-release.md) | Native Windows distribution | P5 | M16 | `F41`, `F75` |
-| [F30](roadmap/open/e03-tui.md) | Read-only terminal viewing (proposed) | P5 | M17 | `F70` |
-| [F66](roadmap/open/e07-desktop.md) | Shared desktop sessions | P5 | M17 | `F65` |
-| [F68](roadmap/open/e07-desktop.md) | Extensions and canvases | P5 | M17 | `F66` |
-| [F70](roadmap/open/e07-desktop.md) | Cross-client read-only following (conditional) | P5 | M17 | `F65` |
-| [F71](roadmap/open/e08-web.md) | Browser surface | P5 | M17 | `F65`, `F36` |
-| [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P5 | M17 | `F4` |
-| [F86](roadmap/open/e02-cli.md) | Surface entry points | P5 | M17 | `F46` |
-| [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline (deferred) |  | M2 | `F18` |
-| [F63](roadmap/open/e06-evals.md) | FreeHand parity (deferred) |  | M2 | `F62` |
+| [F130](roadmap/open/e01-core.md) | Bedrock and Vertex sign-in | P5 | M16 | `F9` |
+| [F57](roadmap/open/e05-plugins.md) | Language-server integration (deferred) |  |  |  |
+| [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
 <!-- /generated:open -->
 
 Each count links to the file that holds those features:
@@ -152,12 +162,12 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [2](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [5](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [6](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
-| E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
+| E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
+| E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
+| E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
+| E6 | Evaluation Harness | [3](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [6](roadmap/open/e07-desktop.md) | 0 |
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
@@ -170,13 +180,13 @@ Each count links to the file that holds those features:
 Recorded here so these do not get re-proposed as new scope. Each needs an owner
 decision before it becomes a feature.
 
-- **First Harbor benchmark baseline and FreeHand parity.** Recording the first live baseline (`S173`) and reaching FreeHand parity (`F63`) are deferred until a frontier-model run is scheduled; the harness and fixed task subset (`F62`) are in place, and the closed M2 gate does not wait on the run.
 - **Spend limits and automatic compaction.** Deferred out of the daily-driver gate
   into the `budgeting` and compaction plugins (`F12` in `M15`, `F11` in `M4`). Core
   keeps no default cap and never compacts on its own; re-propose only as a plugin
-  change.
-- **Plan and execute mode.** A no-write planning phase before execution is not
-  committed. `S82` keeps the evaluation open; nothing may be built on it first.
+  change. Automatic compaction is off by default on purpose: the model manages its own
+  context.
+- **Plan and execute mode.** A no-write planning phase before execution is parked
+  (`F116`). `S82` keeps the evaluation open; nothing may be built on it first.
 - **Model-managed task tracking.** A todo/task list the model updates is not
   committed. Long sessions show models stop maintaining such a list, so a design
   is needed before it is specced.
@@ -185,7 +195,15 @@ decision before it becomes a feature.
 - **Interactive provider login.** `F13` stores credentials and redacts secrets
   instead. A browser OAuth flow for a provider may be added later; MCP OAuth
   (`S307`) is the exception because the server requires it.
-- **Vim and modal editing.** `S300` holds it behind stable keybinding overrides.
+- **Language servers.** Diagnostics and definition lookup (`F57`) are parked.
+- **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
+  that kind of workflow.
+- **Prompt templates.** Dropped. A skill already gives a person `/<name>` with arguments.
+- **File-editing tools.** The model gets no dedicated tool or command for editing files.
+  Everything it does goes through `bash` commands, or possibly programmatic tool calling
+  (`F132`) later.
+- **FreeHand comparison.** Dropped. The benchmark compares Servo with its own recorded
+  baseline (`S173`).
 - **Provider model variants.** A `#variant` model suffix is not adopted. One
   reasoning level per turn (`F87`) carries this intent; a provider-specific
   preset list is not planned.

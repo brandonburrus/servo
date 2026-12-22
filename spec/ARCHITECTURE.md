@@ -167,7 +167,7 @@ planned, not an existing out-of-process session transport.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Minimal prompt underperforms FreeHand on the subset | Medium | High: the premise | Compare the eval baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
+| Minimal prompt underperforms on the benchmark subset | Medium | High: the premise | Compare each run with the recorded baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
 | Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
 | Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |

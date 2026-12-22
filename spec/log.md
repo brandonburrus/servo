@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+- Reordered the [roadmap](ROADMAP.md) by owner decision: subagents, command permissions,
+  agent visibility, providers, session management, hardening and release, desktop and web,
+  automations, plugin RPC and clients, workflows, then platforms.
+  [Milestones](roadmap/milestones.md) are listed in that order. `M4`, `M6`, and `M15` are
+  closed, `M17` is retired, and `M18` to `M20` are new. Added `F124` to `F132`. Dropped
+  `/init` (`F99`), prompt templates (`F96`), and the FreeHand comparison (`F63`) with its
+  PRD metric; folded named agents (`F97`) into `F54`. Updated the PRD, architecture,
+  journeys, open questions, quality, and config.
 - A trusted project may add `ask` and `deny` rules or a stricter permission mode, and never
   loosen one ([ADR-0054](adr/0054-command-permissions.md)). Recorded programmatic tool
   calling and cross-session memory as deferred

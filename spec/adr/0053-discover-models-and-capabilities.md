@@ -119,7 +119,7 @@ always wins, and unknown still means sent.
 - **Unchanged**: listing never grants anything. It does not add a provider, choose a
   model, or set a price.
 - **Order**: rules 1 and 7 stand alone and can ship first. Rules 2 to 4 land with provider
-  management (`F103`), and rule 5 after them.
+  management (`F103`), and rule 5 after them. The slices are in `F126`.
 
 ## Revisit When
 

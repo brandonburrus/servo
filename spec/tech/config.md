@@ -659,7 +659,7 @@ Future domains, owned by existing roadmap slices, are:
   (`{ command, decision: allow|ask|deny }`, no `tool` field), where the strictest match
   wins. Rules never widen sandbox containment. A trusted project may add `ask` and `deny`
   rules or a stricter mode, never an `allow` rule or a looser one.
-- **Voice** (`S189`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
+- **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential
   references. Explicit provider and model

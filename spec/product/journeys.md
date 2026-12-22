@@ -24,7 +24,7 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
 | First value (activation) | Finish one real repository change in the terminal UI without switching tools | Terminal UI, bash tool output, session log | Testing whether minimal really works | The model flails without a capability it needed; output floods the screen |
 | Habitual use | Reach for Servo first for every coding task | Resume, command index, plugins | Confident or frustrated depending on feature gaps | A missing parity feature (sandbox, AGENTS.md, subagents) sends the owner back to Claude Code |
 | Extension | Add a capability in an afternoon | Plugin interface, `servo session inspect --system-prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
-| Churn | Quietly stop using Servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results worse than FreeHand |
+| Churn | Quietly stop using Servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results falling below the recorded baseline |
 
 - **Activation moment**: the first real repository change completed end to end inside Servo's terminal UI.
 - **Highest-risk stages**: habitual use (closing the gaps that most often force switching) and extension (the zero-loop-change metric and extensibility acceptance tests).

@@ -32,7 +32,7 @@ Today the owner copes by switching between harnesses per task and living with be
 |---|---|---|
 | Daily driver (the owner) | Solo developer using an agent harness for most coding work in the terminal now, in a desktop app later | Uses frontier models only; wants to see and change everything the harness does |
 | Plugin author (the owner) | Extends Servo with new commands, providers, executors, and UI | Writes Rust first, Python second, TypeScript third |
-| Evaluator (the owner) | Measures Servo against FreeHand and first-party harnesses after changes | Needs repeatable, comparable runs with score, cost, and time |
+| Evaluator (the owner) | Measures Servo against its own recorded baseline after changes | Needs repeatable, comparable runs with score, cost, and time |
 
 Other people using Servo is possible later (source-available license), but no v1 decision is made for them.
 
@@ -45,7 +45,6 @@ Other people using Servo is possible later (source-available license), but no v1
 | Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 100 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
-| Eval parity | On the same 10-task subset and model, Servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
 | Warm-prefix reuse | On a provider that caches, a turn whose prefix is unchanged bills fewer full-price input tokens than the same turn without caching | Recorded usage per turn, compared per provider |
 | Habitual use | Servo is used for at least 5 sessions per week for 4 consecutive weeks | Session store counts |
 

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F75 — Distribution and first run** (M5) (P2)
   - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
-- [ ] **F76 — Self-update** (M10) (P3)
+- [ ] **F76 — Self-update** (M5) (P2) (after `F75`)
   - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
   - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.
 - [ ] **F120 — Native Windows distribution** (M16) (P5) (after `F41`, `F75`)

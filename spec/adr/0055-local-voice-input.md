@@ -15,8 +15,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 ## Context
 
-The PRD names voice among the features the owner uses in other tools. `S189` planned it
-for the desktop app only. The owner chose NVIDIA's Nemotron speech models, with English as
+The PRD names voice among the features the owner uses in other tools. The roadmap planned it
+for the desktop app only (`S189`). The owner chose NVIDIA's Nemotron speech models, with English as
 the default and multilingual as a choice.
 
 | | English | Multilingual |
@@ -45,7 +45,7 @@ Both stream, and both write punctuation and capitals.
    the source, and the license, checks the file against a hash fixed in the build, and
    keeps it under the servo home.
 6. **The terminal comes first.** Capture and transcription are written so the desktop app
-   can use them (`S189`).
+   can use them.
 7. **The agent cannot reach it.** Its commands are hidden from the agent and refused under
    `SERVO_BASH`, because a microphone is sensitive.
 
@@ -97,6 +97,6 @@ it is, one model serves every language.
 
 ## Related
 
-[Tech spec: Voice input](../tech/voice.md) · [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md) · [Roadmap: S189](../ROADMAP.md)
+[Tech spec: Voice input](../tech/voice.md) · [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md) · [Roadmap: F128](../ROADMAP.md)
 
 Sources: [English model](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) · [multilingual model](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) · [`parakeet-rs` model files](https://huggingface.co/altunenes/parakeet-rs)

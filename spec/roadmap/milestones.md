@@ -11,8 +11,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../ROADMAP.md)
 
-M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
-`M10` and `M13` to `M17` are proposed outcome groups ordered by owner priority.
+Listed in the order they are worked on, by owner decision on 2026-12-22, so the IDs do
+not count up. `M1` to `M4`, `M6`, and `M15` are delivered, and `M1` remains the agreed MVP
+boundary.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
   Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
@@ -23,7 +24,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] Demonstrate a killed run resumes with its history intact.
   - [x] Demonstrate headless runs work with the TUI disabled.
 - [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`.
-  The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
+  The Harbor harness and fixed 10-task subset (`F62`) are in place; recording the first live baseline (`S173`) belongs to `M5`.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
 - [x] **M3 — Trusted core.** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
@@ -34,80 +35,99 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] Demonstrate plugin enable/disable and prompt reload. ([E2E](../../testing/e2e/tests/tui.rs), `reload_and_plugin_work_from_the_surface`; [CLI](../../testing/e2e/scenarios/plugin-admin.yaml))
   - [x] Demonstrate reasoning-effort switching.
   - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](../adr/0016-publish-the-sandbox-plugin.md)), and `servo-agent-plugin-context` and `servo-agent-plugin-compaction` join it before `servo-agent` ([ADR-0020](../adr/0020-publish-the-context-and-compaction-plugins.md)), followed by `servo-agent-plugin-context-files` ([ADR-0022](../adr/0022-publish-the-context-files-plugin.md)) and `servo-agent-plugin-skills` ([ADR-0024](../adr/0024-publish-the-skills-plugin.md)).
-- [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
-  `F99` is pulled forward because project bootstrap depends on repo instructions.
+- [x] **M4 — Context and instructions.** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F102`.
   **Exit gate:**
   - [x] Use repository context files, skills, and MCP in a session without changing the loop. ([context files](../../testing/e2e/scenarios/context-files.yaml), [skills](../../testing/e2e/scenarios/skill-load.yaml), [MCP](../../testing/e2e/scenarios/mcp-tools.yaml))
-  - [ ] Bootstrap project instructions.
   - [x] Inspect and edit context across resume. ([E2E](../../testing/e2e/scenarios/context.yaml))
   - [x] Keep the cached prefix stable. ([E2E](../../testing/e2e/scenarios/prompt-cache-prefix.yaml))
   - [x] Enable and remove compaction. ([enabled](../../testing/e2e/scenarios/compaction.yaml), [removed](../../testing/e2e/scenarios/compaction-disabled.yaml))
-- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`, `F119`.
-  **Exit gate:**
-  - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
-  - [ ] Install a release and complete first run.
-  - [ ] Record performance evidence against the targets.
-  - [x] Publish the versioned documentation site at getservo.dev.
-- [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`.
+- [x] **M6 — Turn control and recovery.** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`.
   **Exit gate:**
   - [x] Demonstrate a running job. ([E2E](../../testing/e2e/scenarios/background-jobs.yaml) and [crash-resume](../../testing/e2e/scenarios/background-jobs-crash-resume.yaml), [docs](../../docs/content/latest/use/background-jobs.mdx))
   - [x] Demonstrate a checkpoint undo. ([E2E](../../testing/e2e/tests/tui.rs), `undo_restores_the_files_a_turn_changed_and_names_what_it_restored`; [docs](../../docs/content/latest/reference/slash-commands/undo.mdx))
   - [x] Demonstrate turn steering and delivery control. ([E2E](../../testing/e2e/tests/tui.rs), `a_line_typed_over_a_running_turn_steers_it_by_default` and `a_line_typed_over_a_running_turn_queues_when_the_config_says_to`)
   - [x] Demonstrate an ask-user round trip. ([E2E](../../testing/e2e/tests/tui.rs), `a_model_question_is_answered_on_the_surface_and_returns_to_the_model`; [docs](../../docs/content/latest/reference/built-in-plugins/core.mdx))
-  - [ ] Demonstrate clean nested cancellation.
-- [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`.
-  `F7` is pulled forward because `F8` depends on it, and `F8` gives a fork the worktree `F101` creates.
+  - [x] Demonstrate clean nested cancellation. ([E2E](../../testing/e2e/tests/tui.rs), `ctrl_c_stops_the_child_a_delegate_is_waiting_on`; [crash recovery](../../testing/e2e/scenarios/grandchild-crash.yaml))
+- [x] **M15 — Budgets and diagnostics.** Limit what a session spends and record what it did. **Requires:** `F12`, `F104`.
+  Automatic model pricing (`F118`) shipped here and did not gate the milestone.
+  **Exit gate:**
+  - [x] Enforce a budget plugin. ([plugin](../../plugins/budgeting/src/lib.rs), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [request limit](../../testing/e2e/scenarios/budget-requests.yaml), [cost limit](../../testing/e2e/scenarios/budget-cost.yaml), [resume](../../testing/e2e/scenarios/budget-resume.yaml))
+  - [x] Write a local diagnostic log.
+- [ ] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
+  Design first: how a child's spending counts against its parent, and how its changes come back.
   **Exit gate:**
   - [ ] Demonstrate a cancelable subagent.
+  - [ ] Run two children at once, each editing files in its own worktree.
+  - [ ] Stop a child at its parent's limit.
+  - [ ] Select a named agent from its definition file.
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
+- [ ] **M18 — Command permissions.** Check commands before they run, by rule or by asking the owner. **Requires:** `F38`.
+  The model-decided mode (`F124`) follows in `M8`.
+  **Exit gate:**
+  - [ ] Refuse and ask about commands nested in a longer shell line.
+  - [ ] Approve commands one at a time in `manual`.
+  - [ ] Answer a child's question at the parent's surface.
+  - [ ] Refuse a project file that loosens a permission.
+- [ ] **M19 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.
+  **Exit gate:**
+  - [ ] Read a session's cost and its workspace diff in the TUI.
+  - [ ] Be told outside the terminal that a turn finished or needs an answer.
+  - [ ] Extend the headless run contract.
+- [ ] **M8 — Providers.** Set up any provider with little typing, over four APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
+  The APIs are `chat_completions`, `messages`, `responses`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass in the review remediation should land before the new encoders.
+  **Exit gate:**
+  - [ ] Run a session through each of the four APIs, with per-session preferences.
+  - [ ] Add a known provider with only a key, then pick from the models it offers.
+  - [ ] Set an effort level on a model with no capabilities in config.
+  - [ ] Continue a session on a backup model when a provider is down.
+  - [ ] Run in `auto` and see which commands were asked about and why.
+  - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
+- [ ] **M10 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`.
+  Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
+  **Exit gate:**
+  - [ ] Search past prompts and sessions, and export, archive, and delete a session.
+  - [ ] Edit what the model sees from `/inspect`.
+  - [ ] Paste an image into the prompt field.
+  - [ ] Dictate a prompt and edit it before sending.
   - [ ] Demonstrate a durable fork restored independently with automatic worktree isolation.
-- [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`.
-  Local provider plugin (`F98`) remains a proposal and expanded Chat Completions field coverage (`F112`) has shipped; both are assigned here and neither gates the milestone.
+  - [ ] Use named persistent shells.
+- [ ] **M5 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
   **Exit gate:**
-  - [ ] Run a session through an alternate provider with per-session preferences.
-  - [ ] Manage providers and test keys.
-  - [ ] Accept images and PDFs.
-- [ ] **M9 — Extensions and policy (proposed).** Extend sessions through external plugins, hooks, templates, and named agents, and widen command and network policy. **Requires:** `F51`, `F53`, `F85`, `F96`, `F97`.
-  Broader command permissions (`F38`) and web search/fetch (`F56`) remain proposals assigned here and do not gate the milestone.
-  **Exit gate:**
-  - [ ] Invoke a user hook at documented points.
-  - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
-  - [ ] Use the prompt template and named agent plugins.
-- [ ] **M10 — Session operations and controls (proposed).** Inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F76`, `F90`.
-  Session RPC (`F65`) remains proposed and does not gate the milestone. Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
+  - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
+  - [x] Publish the versioned documentation site at getservo.dev.
+  - [ ] Record performance evidence against the targets.
+  - [ ] Close every finding of the security review.
+  - [ ] Record the first benchmark baseline.
+  - [ ] Install a release binary, complete first run, and update it.
+- [ ] **M14 — Desktop and web.** Drive Servo from a desktop app and a browser over one session RPC. **Requires:** `F27`, `F65`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86`.
+  Session RPC (`F65`) comes first. Diff review with accept and reject (`F115`) and following a live session (`F70`, `F30`) are assigned here and do not gate the milestone.
   **Exit gate:**
   - [ ] Inspect and control a session through the shared session API.
-  - [ ] Use named persistent shells and the session library.
-  - [ ] Record diagnostics and update the binary.
-- [ ] **M13 — Automation and review (proposed).** Run reviewable workflows, auto-merge, and GitHub mentions. **Requires:** `F58`, `F59`, `F95`.
-  Local automations (`F100`) need their own ADR first and do not gate the milestone.
+  - [ ] Send a turn, inspect the result, and interrupt it from the desktop app and from the browser.
+  - [ ] Share a desktop session with extensions and canvases.
+  - [ ] Use the unified surface entry points.
+  - [x] Apply a theme.
+- [ ] **M20 — Automations.** Wake a session on a schedule, inside the owner's limits. **Requires:** `F100`.
+  It needs its own ADR first, because waking sessions on a timer borders the excluded always-on service.
+  **Exit gate:**
+  - [ ] Run a scheduled automation, review what it did, and stop it.
+- [ ] **M9 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
+  Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
+  **Exit gate:**
+  - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
+  - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
+  - [ ] Publish the Python SDK under the version-compatibility policy.
+  - [ ] Publish the TypeScript SDK under the version-compatibility policy.
+  - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
+- [ ] **M13 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
+  Workflows, auto-merge, and web search each need a design before they are built.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
+  - [ ] Search the web and read a page inside the network policy.
   - [ ] Resolve GitHub issue and PR mentions.
-- [ ] **M14 — Desktop surface and review (proposed).** Expand the desktop surface with inspection, richer input, themes, editing aids, and review flows. **Requires:** `F27`, `F67`, `F69`.
-  Language-server integration (`F57`), plan mode (`F116`), and diff review (`F115`) remain proposals assigned here and do not gate the milestone. Keybinding overrides and the `/keybinds` screen (`F93`/`S299`, `S412`) have shipped; only modal editing (`S300`) is still planned here, and it does not gate the milestone either.
-  **Exit gate:**
-  - [ ] Inspect a session visually in the desktop app.
-  - [ ] Use additional desktop inputs.
-  - [x] Apply a theme.
-- [ ] **M15 — Budgets, diagnostics, and coverage (proposed).** Add budgets, headless contract extensions, diagnostics, and acceptance coverage. **Requires:** `F12`, `F61`, `F91`, `F104`.
-  Automatic model pricing (`F118`) is assigned here and does not gate the milestone.
-  **Exit gate:**
-  - [x] Enforce a budget plugin. ([plugin](../../plugins/budgeting/src/lib.rs), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [request limit](../../testing/e2e/scenarios/budget-requests.yaml), [cost limit](../../testing/e2e/scenarios/budget-cost.yaml), [resume](../../testing/e2e/scenarios/budget-resume.yaml))
-  - [ ] Extend the headless run contract.
-  - [x] Write a local diagnostic log.
-  - [ ] Keep acceptance and transport coverage current, including the session RPC contract.
-- [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`.
-  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) and its distribution (`F120`) are assigned here as an optional platform and do not gate.
+- [ ] **M16 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
+  Native Windows runtime (`F41`) and its distribution (`F120`) are optional, come last, and do not gate.
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
-  - [ ] Publish the Python SDK under the version-compatibility policy.
-  - [ ] Publish the TypeScript SDK under the version-compatibility policy.
-- [ ] **M17 — Optional clients and surfaces (proposed).** Drive the harness from a full browser surface and an ACP editor client, and share desktop sessions. **Requires:** `F66`, `F68`, `F71`, `F73`, `F86`.
-  Cross-client read-only following (`F70`) stays conditional and read-only terminal viewing (`F30`) depends on it; neither gates the milestone.
-  **Exit gate:**
-  - [ ] Send a turn, inspect the result, and interrupt it from the browser surface.
-  - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
-  - [ ] Share a desktop session with extensions and canvases.
-  - [ ] Use the unified surface entry points.
+  - [ ] Sign in to Bedrock and Vertex.
