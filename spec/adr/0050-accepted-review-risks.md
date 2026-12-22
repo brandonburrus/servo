@@ -21,7 +21,7 @@ return at this point. Leaving them unrecorded would let each read as an
 oversight, or be fixed without the reason that would justify it. The finding IDs
 (`ARCH-`, `PERF-`, `COR-`, `BLD-`) are that review's, and commits and other
 records cite them. Except where a row says otherwise, the owner made these
-decisions on 2026-12-22 and 2026-12-23.
+decisions on 2026-12-22.
 
 ## Decision
 
