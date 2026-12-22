@@ -250,69 +250,23 @@ a:hover {
 
 /* ---------- Scrollbars ---------- */
 
-@supports selector(::-webkit-scrollbar) {
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
+/* Standard properties keep native overlay scrollbars on macOS; the
+   ::-webkit-scrollbar pseudo-elements force classic gutter-taking bars
+   that shrink content inside the glass panels. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
 
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  /* Keep inner scrollbars clear of the rounded corners that clip them. */
-  :not(html):not(body)::-webkit-scrollbar-track {
-    margin: 14px;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 999px;
-    background-color: transparent;
-    background-clip: padding-box;
-  }
-
-  @media (hover: hover) and (min-width: 721px) {
-    :hover::-webkit-scrollbar-thumb {
-      background-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose));
-    }
-  }
-
-  @media (hover: none), (max-width: 720px) {
-    ::-webkit-scrollbar-thumb {
-      background-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose));
-    }
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in srgb, var(--accent) 62%, var(--rule-strong));
-  }
-
-  ::-webkit-scrollbar-thumb:active {
-    background-color: var(--accent);
-  }
-
-  ::-webkit-scrollbar-corner {
-    background: transparent;
+@media (hover: hover) and (min-width: 721px) {
+  :hover {
+    scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
   }
 }
 
-@supports not selector(::-webkit-scrollbar) {
+@media (hover: none), (max-width: 720px) {
   * {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-
-  @media (hover: hover) and (min-width: 721px) {
-    :hover {
-      scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
-    }
-  }
-
-  @media (hover: none), (max-width: 720px) {
-    * {
-      scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
-    }
+    scrollbar-color: color-mix(in srgb, var(--rule-strong) 88%, var(--prose)) transparent;
   }
 }
 
