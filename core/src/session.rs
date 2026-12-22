@@ -4588,8 +4588,6 @@ fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
         .unwrap_or_else(|| ReqId::from("req_unknown"))
 }
 
-/// A round that reached `model.response` always has a finish reason; the fallback
-/// only covers a reply cut short by cancellation.
 /// Whether an endpoint's name for the model that answered is the model that was
 /// asked for: the same id, or one that extends the other with a tag (`@` or `:`)
 /// or with `-` and a build number. A gateway may answer with the dated snapshot of
