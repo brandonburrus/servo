@@ -23,8 +23,9 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionHandle,
-    SessionManager, SlashCommandEntry, StartupQuestion, StreamItem, TurnOutcome,
+    FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion, StreamItem,
+    TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -92,7 +93,7 @@ impl Frontend for Interactive {
     }
 
     async fn run(&self, host: FrontendHost, mut start: FrontendStart) -> Result<u8> {
-        let manager = host.manager();
+        let caps = Capabilities::of(&host);
         // Build the syntax set off the UI task while the session opens, so the
         // first fenced block in a reply does not pay for it on a frame's path.
         let _warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
@@ -105,7 +106,8 @@ impl Frontend for Interactive {
         let mut startup_warnings = Vec::new();
         let signals = Signals::install();
         let mut kept_terminal = None;
-        if let Some(question) = manager.startup_question() {
+        let control = caps.control.clone();
+        if let Some(question) = control.as_deref().and_then(SessionControl::startup_question) {
             let Some((accept, kept)) = self
                 .startup(
                     host.clone(),
@@ -119,7 +121,11 @@ impl Frontend for Interactive {
                 return Ok(3);
             };
             kept_terminal = Some(kept);
-            let answer = manager.answer_startup(accept).await?;
+            let answer = control
+                .as_deref()
+                .expect("the question came from a control")
+                .answer_startup(accept)
+                .await?;
             if signals.shutdown_requested() {
                 return Ok(3);
             }
@@ -127,14 +133,8 @@ impl Frontend for Interactive {
                 return Ok(0);
             }
             startup_warnings.extend(answer.warnings);
-            if let Some(level) = answer.command_level {
-                start.commands = level;
-            }
-            if let Some(transcript) = answer.transcript {
-                start.transcript = transcript;
-            }
-            if let Some(mode) = answer.submit_while_running {
-                start.submit_while_running = mode;
+            if let Some(presentation) = answer.presentation {
+                start.presentation = presentation;
             }
             refreshed = answer.commands;
             refreshed_adornments = answer.prompt_adornments;
@@ -148,7 +148,7 @@ impl Frontend for Interactive {
         let Opened {
             session: opened,
             mut warnings,
-        } = open(&*manager, &start, &here).await?;
+        } = open(&*caps.sessions, &start, &here).await?;
         // Waiting here lets the warm-up overlap the session open without ever
         // leaving the first fenced block to build the set on a frame's path.
         let _ = _warming.await;
@@ -180,9 +180,27 @@ impl Frontend for Interactive {
                 // `/resume` may have replaced since this began. Keeping the handle
                 // rather than the session it first named is what closes the right
                 // one, and the one a switch closed stays closed.
-                let _ = manager.close(kept, EndReason::Error).await;
+                let _ = caps.sessions.close(kept, EndReason::Error).await;
                 Err(error)
             }
+        }
+    }
+}
+
+/// The capabilities a surface reads from its host, taken once per run.
+#[derive(Clone)]
+struct Capabilities {
+    sessions: Arc<dyn Sessions>,
+    control: Option<Arc<dyn SessionControl>>,
+    surfaces: Option<Arc<dyn SessionSurfaces>>,
+}
+
+impl Capabilities {
+    fn of(host: &FrontendHost) -> Self {
+        Self {
+            sessions: host.sessions(),
+            control: host.control(),
+            surfaces: host.surfaces(),
         }
     }
 }
@@ -256,7 +274,7 @@ impl Interactive {
         handoff: Handoff,
         signals: Arc<Signals>,
     ) -> Result<u8> {
-        let manager = host.manager();
+        let caps = Capabilities::of(&host);
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
         // needs: the title belongs to the session, not to the directory `servo`
@@ -277,9 +295,9 @@ impl Interactive {
             None => app.rooted(),
         }
         app.protected = protected(&**session);
-        app.commands = start.commands;
-        app.transcript = start.transcript;
-        app.submit_while_running = start.submit_while_running;
+        app.commands = start.presentation.commands;
+        app.transcript = start.presentation.transcript;
+        app.submit_while_running = start.presentation.submit_while_running;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
@@ -432,7 +450,7 @@ impl Interactive {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
-                                match deliver(&shared, &mut *session, &*manager, line).await? {
+                                match deliver(&shared, &mut *session, &caps, line).await? {
                                     Delivered::Sent => monitor.watch(Arc::clone(session)),
                                     Delivered::Moved(next) => {
                                         stream = next;
@@ -486,7 +504,7 @@ impl Interactive {
                                 // the surface started in, before a first prompt moved
                                 // the session into a worktree, would leave its output
                                 // in a session the prompt is not sent to.
-                                let placed = match settle_placement(&shared, session, &*manager)
+                                let placed = match settle_placement(&shared, session, &caps)
                                     .await?
                                 {
                                     Settled::Held(problem) => {
@@ -519,7 +537,7 @@ impl Interactive {
                                 }
                                 if let Some((next, said)) = ran {
                                     stream =
-                                        switch(&shared, &mut *session, next, said, &*manager).await?;
+                                        switch(&shared, &mut *session, next, said, &caps).await?;
                                     // The turn being watched belonged to the session
                                     // that was just put away.
                                     monitor = Monitor::default();
@@ -538,7 +556,7 @@ impl Interactive {
                                     let placed = match settle_placement(
                                         &shared,
                                         session,
-                                        &*manager,
+                                        &caps,
                                     )
                                     .await?
                                     {
@@ -730,7 +748,8 @@ impl Interactive {
             None => last_turn(left, busy, shared.app().last),
         };
         let id = session.id();
-        let closed = manager
+        let closed = caps
+            .sessions
             .close(Arc::clone(session), end_reason(reason))
             .await
             .err();
@@ -908,12 +927,16 @@ enum Settled {
 async fn settle_placement(
     shared: &Shared,
     session: &mut Arc<dyn SessionHandle>,
-    manager: &dyn SessionManager,
+    caps: &Capabilities,
 ) -> Result<Settled> {
     if shared.app().placed {
         return Ok(Settled::AlreadyPlaced);
     }
-    let settled = match manager.before_first_send(session).await {
+    let Some(control) = caps.control.as_deref() else {
+        shared.app().placed = true;
+        return Ok(Settled::Kept);
+    };
+    let settled = match control.before_first_send(session).await {
         Err(error) => return Ok(Settled::Held(error.to_string())),
         Ok(Placed::Kept { note }) => {
             if let Some(note) = note {
@@ -928,7 +951,7 @@ async fn settle_placement(
                 .chain(opened.warnings)
                 .map(Block::Output)
                 .collect();
-            Settled::Moved(switch(shared, session, opened.session, said, manager).await?)
+            Settled::Moved(switch(shared, session, opened.session, said, caps).await?)
         }
         Ok(_) => Settled::Kept,
     };
@@ -941,10 +964,10 @@ async fn settle_placement(
 async fn deliver(
     shared: &Shared,
     session: &mut Arc<dyn SessionHandle>,
-    manager: &dyn SessionManager,
+    caps: &Capabilities,
     line: String,
 ) -> Result<Delivered> {
-    let moved = match settle_placement(shared, session, manager).await? {
+    let moved = match settle_placement(shared, session, caps).await? {
         Settled::Held(problem) => {
             shared.app().unsent(line, problem);
             return Ok(Delivered::Held);
@@ -1160,7 +1183,7 @@ async fn switch(
     session: &mut Arc<dyn SessionHandle>,
     next: Arc<dyn SessionHandle>,
     said: Vec<Block>,
-    manager: &dyn SessionManager,
+    caps: &Capabilities,
 ) -> Result<EventStream> {
     let info = info_of(&*next).await;
     let model = asked(&*next, None);
@@ -1184,7 +1207,7 @@ async fn switch(
         None => app.rooted(),
     }
     app.protected = protected(&*next);
-    apply_presentation(&mut app, manager, cwd.as_deref());
+    apply_presentation(&mut app, caps.surfaces.as_deref(), cwd.as_deref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
     app.set_background_jobs(
@@ -1194,11 +1217,13 @@ async fn switch(
     app.blocks.extend(said);
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.
-    if let Some(commands) = manager.slash_commands(&next) {
-        shared.replace_slash_commands(commands);
-    }
-    if let Some(adornments) = manager.prompt_adornments(&next) {
-        shared.replace_prompt_adornments(adornments);
+    if let Some(surfaces) = caps.surfaces.as_deref() {
+        if let Some(commands) = surfaces.slash_commands(&next) {
+            shared.replace_slash_commands(commands);
+        }
+        if let Some(adornments) = surfaces.prompt_adornments(&next) {
+            shared.replace_prompt_adornments(adornments);
+        }
     }
     let old = std::mem::replace(session, next);
     shared.replace(app);
@@ -1215,7 +1240,7 @@ async fn switch(
     // A switch that served something is not undone by failing to close what it
     // left, but the replacement is where anyone would look for the failure: the
     // old session's hooks or its log did not finish, and the new one is running.
-    if let Err(error) = manager.close(old, reason).await {
+    if let Err(error) = caps.sessions.close(old, reason).await {
         shared
             .app()
             .warning(format!("the previous session could not be closed: {error}"));
@@ -1233,9 +1258,16 @@ fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.
-fn apply_presentation(app: &mut App, manager: &dyn SessionManager, cwd: Option<&str>) {
-    let presentation =
-        cwd.map_or_else(Default::default, |cwd| manager.presentation(Path::new(cwd)));
+fn apply_presentation(
+    app: &mut App,
+    surfaces: Option<&dyn SessionSurfaces>,
+    cwd: Option<&str>,
+) {
+    let presentation = cwd.map_or_else(Default::default, |cwd| {
+        surfaces.map_or_else(Default::default, |surfaces| {
+            surfaces.presentation(Path::new(cwd))
+        })
+    });
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;
     app.submit_while_running = presentation.submit_while_running;
@@ -1432,7 +1464,7 @@ fn exit_code(reason: TurnReason) -> u8 {
 }
 
 /// Open the session the start describes, resuming when it named one.
-async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) -> Result<Opened> {
+async fn open(sessions: &dyn Sessions, start: &FrontendStart, here: &Path) -> Result<Opened> {
     match &start.resume {
         Some(target) => {
             // The model goes in the resume rather than after it: it is applied
@@ -1448,14 +1480,14 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
             // either of them "no session to resume" would point away from. The
             // phrase itself lives in the manager, which this crate cannot name
             // across the plugin boundary, so nothing here may reword it.
-            manager.resume(opts).await
+            sessions.resume(opts).await
         }
         None => {
             let mut opts = CreateOpts::none().with_cwd(here);
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }
-            manager.create(opts).await
+            sessions.create(opts).await
         }
     }
 }

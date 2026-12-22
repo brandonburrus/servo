@@ -693,6 +693,12 @@ impl Sessions for Where {
         Ok(())
     }
 
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
+}
+
+impl servo_agent_sdk::SessionControl for Where {
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         *self.asked.lock().expect("the record is not poisoned") += 1;
         self.placements
@@ -700,9 +706,6 @@ impl Sessions for Where {
             .expect("the record is not poisoned")
             .pop_front()
             .unwrap_or(Ok(Placed::Kept { note: None }))
-    }
-    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
-        Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
 
@@ -1240,7 +1243,11 @@ fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
     if let Some(dir) = dir {
         app.opened(&dir.display().to_string());
     }
-    Shared::detached(app, Arc::clone(manager) as Arc<dyn SessionManager>)
+    let sessions = Arc::clone(manager) as Arc<dyn servo_agent_sdk::Sessions>;
+    let host = servo_agent_sdk::FrontendHost::new(sessions)
+        .with_control(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>)
+        .with_surfaces(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionSurfaces>);
+    Shared::detached_with(app, host)
 }
 
 /// The branch is read from where the session says it works, which is the

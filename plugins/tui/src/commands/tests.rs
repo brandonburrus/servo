@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionManager,
+    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin,
     SessionSurfaces, Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
@@ -555,7 +555,7 @@ fn meta(id: &str, title: Option<&str>) -> SessionMeta {
 
 /// A surface that only remembers what it was told.
 struct Said {
-    manager: Arc<dyn SessionManager>,
+    manager: Arc<dyn Sessions>,
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     pick: Option<usize>,
@@ -572,7 +572,7 @@ impl Said {
         Self::over(Arc::new(NoManager))
     }
 
-    fn over(manager: Arc<dyn SessionManager>) -> Self {
+    fn over(manager: Arc<dyn Sessions>) -> Self {
         Self {
             manager,
             config: None,
@@ -674,7 +674,7 @@ impl FrontendServices for Said {
         Ok(self.pick)
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
+    fn sessions(&self) -> Arc<dyn Sessions> {
         self.manager.clone()
     }
 
@@ -3645,7 +3645,7 @@ impl FrontendServices for Themed {
         Ok(())
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
+    fn sessions(&self) -> Arc<dyn Sessions> {
         self.manager.clone()
     }
 

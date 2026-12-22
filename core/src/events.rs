@@ -24,43 +24,7 @@ use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 
-/// The one exit for every event a session emits.
-///
-/// A running process broadcasts each event to the frontend and appends the
-/// committed ones to `events.jsonl`; a test records them. Both see the same
-/// stream in the same order, which is what lets the live path and the fold agree.
-pub trait EventSink: Send + Sync {
-    /// Take ownership of one stamped event. Must not block: it runs on the loop.
-    ///
-    /// An error means this event is not recorded and neither will be the next
-    /// one: a sink that promised durability has failed. The emitter latches the
-    /// first such error, which is what stops the turn.
-    fn write(&self, event: Event) -> io::Result<()>;
-
-    /// Whether this sink needs transient (uncommitted) events.
-    ///
-    /// A sink that only persists committed events can say so, and a fanout will
-    /// not clone a streamed delta for it on the way to the frontend.
-    fn wants_transient(&self) -> bool {
-        true
-    }
-
-    /// Flush anything the sink still holds. Called when a session ends, before
-    /// the sink is released.
-    fn sync(&self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A sink that throws events away, for a caller that only wants the result.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DiscardEvents;
-
-impl EventSink for DiscardEvents {
-    fn write(&self, _event: Event) -> io::Result<()> {
-        Ok(())
-    }
-}
+pub use servo_agent_sdk::{DiscardEvents, EventSink};
 
 /// A sink's first failure, kept so every later event reports the same cause.
 ///

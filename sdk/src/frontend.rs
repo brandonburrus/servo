@@ -13,7 +13,10 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 
 use crate::Result;
-use crate::manager::{ConfigAdmin, PluginAdmin, ResumeTarget, SessionManager, WorktreeAdmin};
+use crate::manager::{
+    ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
+    WorktreeAdmin,
+};
 use crate::session::SessionHandle;
 use crate::theme::{Role, Theme};
 
@@ -26,12 +29,8 @@ pub struct FrontendStart {
     pub model: Option<String>,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
-    /// How much of a command a surface shows without being asked.
-    pub commands: CommandLevel,
-    /// How much of a session's working a surface folds into a summary.
-    pub transcript: TranscriptVerbosity,
-    /// What a line sent while a turn runs does by default.
-    pub submit_while_running: SubmitWhileRunning,
+    /// How the surface presents the workspace's session.
+    pub presentation: Presentation,
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
@@ -301,7 +300,9 @@ pub trait PromptAdornment: Send + Sync {
 /// The session lifecycle and optional capabilities a host hands a frontend.
 #[derive(Clone)]
 pub struct FrontendHost {
-    manager: Arc<dyn SessionManager>,
+    sessions: Arc<dyn Sessions>,
+    control: Option<Arc<dyn SessionControl>>,
+    surfaces: Option<Arc<dyn SessionSurfaces>>,
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
@@ -310,6 +311,8 @@ pub struct FrontendHost {
 impl fmt::Debug for FrontendHost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrontendHost")
+            .field("control", &self.control.is_some())
+            .field("surfaces", &self.surfaces.is_some())
             .field("config", &self.config.is_some())
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
@@ -320,13 +323,29 @@ impl fmt::Debug for FrontendHost {
 impl FrontendHost {
     /// A host with session lifecycle and no optional capabilities.
     #[must_use]
-    pub fn new(manager: Arc<dyn SessionManager>) -> Self {
+    pub fn new(sessions: Arc<dyn Sessions>) -> Self {
         Self {
-            manager,
+            sessions,
+            control: None,
+            surfaces: None,
             config: None,
             plugins: None,
             worktrees: None,
         }
+    }
+
+    /// Add the lifecycle hooks a startup question and worktree placement need.
+    #[must_use]
+    pub fn with_control(mut self, control: Arc<dyn SessionControl>) -> Self {
+        self.control = Some(control);
+        self
+    }
+
+    /// Add the surface data a frontend reads back about a workspace or session.
+    #[must_use]
+    pub fn with_surfaces(mut self, surfaces: Arc<dyn SessionSurfaces>) -> Self {
+        self.surfaces = Some(surfaces);
+        self
     }
 
     /// Add config and theme administration.
@@ -352,8 +371,20 @@ impl FrontendHost {
 
     /// The session lifecycle.
     #[must_use]
-    pub fn manager(&self) -> Arc<dyn SessionManager> {
-        Arc::clone(&self.manager)
+    pub fn sessions(&self) -> Arc<dyn Sessions> {
+        Arc::clone(&self.sessions)
+    }
+
+    /// The optional lifecycle hooks, when this host has them.
+    #[must_use]
+    pub fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        self.control.clone()
+    }
+
+    /// The optional surface data, when this host has it.
+    #[must_use]
+    pub fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        self.surfaces.clone()
     }
 
     /// Config and theme administration, when this host has it.
@@ -743,8 +774,18 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
-    /// The manager, for opening, listing, and closing sessions.
-    fn manager(&self) -> Arc<dyn SessionManager>;
+    /// The session lifecycle, for opening, listing, and closing sessions.
+    fn sessions(&self) -> Arc<dyn Sessions>;
+
+    /// The optional lifecycle hooks, when the surface is backed by a host that has them.
+    fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        None
+    }
+
+    /// The optional surface data, when the surface is backed by a host that has it.
+    fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        None
+    }
 
     /// Config and theme administration, when the surface is backed by a host that has it.
     fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {

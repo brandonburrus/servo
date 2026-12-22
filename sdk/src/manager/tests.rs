@@ -42,6 +42,7 @@ impl Sessions for Bare {
     }
 }
 
+impl SessionControl for Bare {}
 impl SessionSurfaces for Bare {}
 
 #[test]

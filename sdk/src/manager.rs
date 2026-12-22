@@ -1,10 +1,12 @@
 //! Opening and listing sessions on behalf of a frontend.
 //!
-//! A frontend does not build sessions: it asks a [`SessionManager`] for one and is
+//! A frontend does not build sessions: it asks a [`Sessions`] for one and is
 //! handed a handle it can drive. Everything a session needs — the config layered
 //! for its directory, its commands, its provider, its store directory — is the
 //! manager's to assemble, so a second frontend does not have to reimplement the
-//! composition root to show a conversation.
+//! composition root to show a conversation. [`SessionControl`] carries the
+//! lifecycle hooks a manager may add, and [`SessionSurfaces`] the surface data a
+//! frontend may read back.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,11 @@ use crate::admin::{
 use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
 };
-use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
+use crate::attachment::Attachment;
+use crate::events::EventSink;
+use crate::protocol::{
+    ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, TurnReason,
+};
 use crate::session::SessionHandle;
 use crate::theme::Theme;
 use crate::{EndReason, Result};
@@ -64,7 +70,7 @@ pub struct Listing {
 pub enum WorktreeChoice {
     /// Follow the `worktree.auto` setting: a session in a main checkout may be
     /// moved into a new worktree before its first prompt, through
-    /// [`SessionManager::before_first_send`].
+    /// [`SessionControl::before_first_send`].
     #[default]
     Auto,
     /// Work in the directory itself, whatever the setting says.
@@ -74,8 +80,114 @@ pub enum WorktreeChoice {
     New(Option<String>),
 }
 
+/// How a session is opened: who answers its questions, how its first turn is
+/// tuned, and where its events go beyond the log.
+///
+/// The defaults describe an interactive frontend: a person answers approvals and
+/// owner questions, and the log is the only event sink. A headless caller sets
+/// [`headless`](OpenOptions::headless) and passes the turn's parameters here
+/// rather than after the session exists.
+#[derive(Clone)]
+pub struct OpenOptions {
+    /// Whether the session asks a person to approve tool calls.
+    pub asks: bool,
+    /// Whether a command may ask the owner a question.
+    pub owner_questions: bool,
+    /// The approval policy for runs with nobody to ask.
+    pub approval: Option<ApprovalPolicy>,
+    /// Provider request parameters for the first turn.
+    pub params: serde_json::Map<String, serde_json::Value>,
+    /// The reasoning effort for the first turn, when one is set.
+    pub effort: Option<ReasoningEffort>,
+    /// Files attached to the first turn.
+    pub attachments: Vec<Attachment>,
+    /// Another sink for the session's events, beyond the store's log.
+    pub forward: Option<Arc<dyn EventSink>>,
+}
+
+impl fmt::Debug for OpenOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenOptions")
+            .field("asks", &self.asks)
+            .field("owner_questions", &self.owner_questions)
+            .field("approval", &self.approval)
+            .field("params", &self.params)
+            .field("effort", &self.effort)
+            .field("attachments", &self.attachments)
+            .field("forward", &self.forward.is_some())
+            .finish()
+    }
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self::interactive()
+    }
+}
+
+impl OpenOptions {
+    /// Options for a surface where a person answers approvals and questions.
+    #[must_use]
+    pub fn interactive() -> Self {
+        Self {
+            asks: true,
+            owner_questions: true,
+            approval: None,
+            params: serde_json::Map::new(),
+            effort: None,
+            attachments: Vec::new(),
+            forward: None,
+        }
+    }
+
+    /// Options for a run with nobody to ask.
+    #[must_use]
+    pub fn headless() -> Self {
+        Self {
+            asks: false,
+            owner_questions: false,
+            ..Self::default()
+        }
+    }
+
+    /// The same options, with provider request parameters for the first turn.
+    #[must_use]
+    pub fn with_params(mut self, params: serde_json::Map<String, serde_json::Value>) -> Self {
+        self.params = params;
+        self
+    }
+
+    /// The same options, asking for `effort` on the first turn.
+    #[must_use]
+    pub fn with_effort(mut self, effort: ReasoningEffort) -> Self {
+        self.effort = Some(effort);
+        self
+    }
+
+    /// The same options, with the approval policy for runs with nobody to ask.
+    #[must_use]
+    pub fn with_approval(mut self, policy: ApprovalPolicy) -> Self {
+        self.approval = Some(policy);
+        self
+    }
+
+    /// The same options, attaching `attachments` to the first turn.
+    #[must_use]
+    pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
+    }
+
+    /// The same options, forwarding every event to `forward`.
+    #[must_use]
+    pub fn with_forward(mut self, forward: Arc<dyn EventSink>) -> Self {
+        self.forward = Some(forward);
+        self
+    }
+}
+
 /// What a caller wants a new session to be.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct CreateOpts {
     /// The directory the session works in; `None` is the manager's own.
     pub cwd: Option<PathBuf>,
@@ -84,6 +196,8 @@ pub struct CreateOpts {
     pub model: Option<String>,
     /// Whether the session gets a worktree of its own.
     pub worktree: WorktreeChoice,
+    /// How the session is opened.
+    pub open: OpenOptions,
 }
 
 impl CreateOpts {
@@ -118,6 +232,13 @@ impl CreateOpts {
     #[must_use]
     pub fn without_worktree(mut self) -> Self {
         self.worktree = WorktreeChoice::Off;
+        self
+    }
+
+    /// The same options, opened with `open`.
+    #[must_use]
+    pub fn with_open(mut self, open: OpenOptions) -> Self {
+        self.open = open;
         self
     }
 }
@@ -181,12 +302,12 @@ impl ResumeTarget {
 
 /// What a frontend asks a resume for.
 ///
-/// The target and the directory are the same pair [`SessionManager::resume`] has
+/// The target and the directory are the same pair [`Sessions::resume`] has
 /// always taken; the model is there because a resume opens the provider the
 /// session was stored with, and a provider that has since been removed or lost
 /// its key fails the resume before a frontend could switch it. Naming the model
 /// here is what lets the replacement be the one the session is opened on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ResumeOpts {
     /// Which stored session to bring back.
     pub target: ResumeTarget,
@@ -194,6 +315,8 @@ pub struct ResumeOpts {
     pub cwd: PathBuf,
     /// The model to open it on, instead of the one it was stored with.
     pub model: Option<String>,
+    /// How the session is opened.
+    pub open: OpenOptions,
 }
 
 impl ResumeOpts {
@@ -204,6 +327,7 @@ impl ResumeOpts {
             target,
             cwd: cwd.into(),
             model: None,
+            open: OpenOptions::default(),
         }
     }
 
@@ -211,6 +335,13 @@ impl ResumeOpts {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
+        self
+    }
+
+    /// The same resume, opened with `open`.
+    #[must_use]
+    pub fn with_open(mut self, open: OpenOptions) -> Self {
+        self.open = open;
         self
     }
 }
@@ -267,7 +398,7 @@ pub struct Presentation {
 ///
 /// The frontend owns how it asks: the manager supplies the words and the
 /// choices, and receives the choice back through
-/// [`SessionManager::answer_startup`].
+/// [`SessionControl::answer_startup`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartupQuestion {
     /// What is being decided, usually naming the project.
@@ -305,12 +436,8 @@ pub struct StartupAnswer {
     pub commands: Option<Vec<Arc<SlashCommandEntry>>>,
     /// The prompt adornments the surface should draw with, when they changed.
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
-    /// The command level the surface should show, when it changed.
-    pub command_level: Option<CommandLevel>,
-    /// The transcript verbosity the surface should show, when it changed.
-    pub transcript: Option<TranscriptVerbosity>,
-    /// What a line sent while a turn runs should do, when it changed.
-    pub submit_while_running: Option<SubmitWhileRunning>,
+    /// How the surface should present a workspace's session, when it changed.
+    pub presentation: Option<Presentation>,
 }
 
 impl fmt::Debug for StartupAnswer {
@@ -323,9 +450,7 @@ impl fmt::Debug for StartupAnswer {
                 "prompt_adornments",
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
-            .field("command_level", &self.command_level)
-            .field("transcript", &self.transcript)
-            .field("submit_while_running", &self.submit_while_running)
+            .field("presentation", &self.presentation)
             .finish()
     }
 }
@@ -339,9 +464,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
-            command_level: None,
-            transcript: None,
-            submit_while_running: None,
+            presentation: None,
         }
     }
 
@@ -353,9 +476,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
-            command_level: None,
-            transcript: None,
-            submit_while_running: None,
+            presentation: None,
         }
     }
 }
@@ -440,20 +561,28 @@ pub trait Sessions: Send + Sync + 'static {
     /// and a turn that has not finished are refused.
     ///
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
-    /// The question the frontend must ask before opening a session, if any.
-    fn startup_question(&self) -> Option<StartupQuestion> {
-        None
-    }
-    /// Record the answer to [`SessionManager::startup_question`] and reload
-    /// whatever the decision changes.
-    async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
-        Ok(StartupAnswer::proceed())
-    }
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
     /// calls this for the session it is replacing, after the replacement is open.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+}
+
+/// The optional lifecycle hooks a manager may add to a session.
+///
+/// A frontend asks for these only when its host provides them; the lifecycle
+/// itself is on [`Sessions`].
+#[async_trait]
+pub trait SessionControl: Send + Sync + 'static {
+    /// The question the frontend must ask before opening a session, if any.
+    fn startup_question(&self) -> Option<StartupQuestion> {
+        None
+    }
+    /// Record the answer to [`SessionControl::startup_question`] and reload
+    /// whatever the decision changes.
+    async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
+        Ok(StartupAnswer::proceed())
+    }
     /// Where a session this manager created belongs, asked before its first
     /// prompt is sent.
     ///
@@ -582,12 +711,6 @@ pub trait WorktreeAdmin: Send + Sync + 'static {
     /// deleted only when git agrees it is merged.
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
-
-/// Facade for frontends: opening, listing, and closing sessions and their surfaces.
-#[async_trait]
-pub trait SessionManager: Sessions + SessionSurfaces {}
-
-impl<T: Sessions + SessionSurfaces + ?Sized> SessionManager for T {}
 
 #[cfg(test)]
 mod tests;

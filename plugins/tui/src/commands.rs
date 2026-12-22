@@ -362,7 +362,7 @@ impl SlashCommand for New {
             _ => None,
         };
         let opened = services
-            .manager()
+            .sessions()
             .create(CreateOpts::none().with_cwd(here()?))
             .await?;
         say_warnings(services, &opened.warnings);
@@ -484,7 +484,7 @@ impl SlashCommand for Resume {
             id => ResumeTarget::from_arg(Some(id)),
         };
         let opts = ResumeOpts::new(target, here);
-        match services.manager().resume(opts).await {
+        match services.sessions().resume(opts).await {
             Ok(opened) => {
                 say_warnings(services, &opened.warnings);
                 services.switch_to(opened.session).await
@@ -574,7 +574,7 @@ impl SlashCommand for Fork {
             Some(turn) => opts.at(turn),
             None => opts,
         };
-        let manager = services.manager();
+        let manager = services.sessions();
         let forked = manager.fork(opts).await?;
         let said = format!(
             "Forked `{source}` at turn {}{} into `{}`",
@@ -939,7 +939,7 @@ async fn choose(
     services: &dyn FrontendServices,
     here: &std::path::Path,
 ) -> Result<Option<ResumeTarget>> {
-    let listed = services.manager().list(ListFilter::in_dir(here)).await?;
+    let listed = services.sessions().list(ListFilter::in_dir(here)).await?;
     // A session the walk had to leave out is named before the list is shown: the
     // one the person is looking for may be the one that could not be read.
     say_warnings(services, &listed.warnings);

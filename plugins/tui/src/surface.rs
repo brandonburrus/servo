@@ -23,8 +23,8 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
-    PluginAdmin, PromptAdornment, Result, SessionHandle, SessionManager, SlashCommandEntry,
-    StreamItem, WorktreeAdmin,
+    PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
+    Sessions, SlashCommandEntry, StreamItem, WorktreeAdmin,
 };
 
 use crate::app::{App, Block};
@@ -216,7 +216,14 @@ impl Shared {
     /// A surface that draws into nothing and owns no terminal, for a test that
     /// drives what the loop does without a person at a keyboard.
     #[cfg(test)]
-    pub(crate) fn detached(app: App, manager: Arc<dyn SessionManager>) -> Self {
+    pub(crate) fn detached(app: App, sessions: Arc<dyn Sessions>) -> Self {
+        Self::detached_with(app, FrontendHost::new(sessions))
+    }
+
+    /// A detached surface over a full host, for a test that needs the optional
+    /// capabilities as well as the session set.
+    #[cfg(test)]
+    pub(crate) fn detached_with(app: App, host: FrontendHost) -> Self {
         use ratatui::layout::Rect;
         use ratatui::{TerminalOptions, Viewport};
 
@@ -235,7 +242,7 @@ impl Shared {
             None,
             Vec::new(),
             Vec::new(),
-            FrontendHost::new(manager),
+            host,
             Arc::new(Signals::none()),
         )
     }
@@ -814,8 +821,16 @@ impl FrontendServices for Shared {
         self.draw()
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
-        self.host.manager()
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        self.host.sessions()
+    }
+
+    fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        self.host.control()
+    }
+
+    fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        self.host.surfaces()
     }
 
     fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {

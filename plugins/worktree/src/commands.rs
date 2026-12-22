@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionHandle,
-    SessionManager, SlashCommand,
+    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionControl,
+    SessionHandle, Sessions, SlashCommand,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -135,7 +135,7 @@ impl WorktreeCommand {
         }
         let dir = directory(&**session, self.cwd.as_deref()).await?;
         let opened = services
-            .manager()
+            .sessions()
             .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
             .await?;
         for warning in &opened.warnings {
@@ -176,14 +176,16 @@ impl WorktreeCommand {
             .iter()
             .find(|entry| entry.main)
             .map(|entry| entry.path.clone());
-        let manager = services.manager();
+        let sessions = services.sessions();
+        let control = services.control();
         let mut rows = vec![
             "| Path | Branch | Created by Servo | Open in | Dirty | Unmerged |".to_owned(),
             "|---|---|---|---|---|---|".to_owned(),
         ];
         let entries: Vec<_> = entries.into_iter().filter(|entry| !entry.bare).collect();
         let mut held = holders(
-            &*manager,
+            &*sessions,
+            control.as_deref(),
             &entries
                 .iter()
                 .map(|entry| entry.path.clone())
@@ -254,13 +256,15 @@ impl WorktreeCommand {
                 "This surface cannot remove worktrees".to_owned(),
             ));
         };
-        let manager = services.manager();
+        let sessions = services.sessions();
+        let control = services.control();
         let candidates: Vec<_> = entries
             .into_iter()
             .filter(|entry| !entry.main && self.manages(&entry.path))
             .collect();
         let held = holders(
-            &*manager,
+            &*sessions,
+            control.as_deref(),
             &candidates
                 .iter()
                 .map(|entry| entry.path.clone())
@@ -460,8 +464,13 @@ impl SlashCommand for BranchCommand {
             Err(refusal) => {
                 if let Some(other) = refusal.blocked_by_worktree() {
                     let other = other.to_path_buf();
-                    let held = holders(&*services.manager(), std::slice::from_ref(&other))
-                        .await?
+                    let control = services.control();
+                    let held = holders(
+                        &*services.sessions(),
+                        control.as_deref(),
+                        std::slice::from_ref(&other),
+                    )
+                    .await?
                         .pop()
                         .unwrap_or_default();
                     let by = held
@@ -525,8 +534,13 @@ async fn status(
         ),
     }];
     lines.push(head_line(&checkout, upstream.as_deref()));
-    let others: Vec<_> = holders(&*services.manager(), std::slice::from_ref(&checkout.root))
-        .await?
+    let control = services.control();
+    let others: Vec<_> = holders(
+        &*services.sessions(),
+        control.as_deref(),
+        std::slice::from_ref(&checkout.root),
+    )
+    .await?
         .pop()
         .unwrap_or_default()
         .into_iter()
@@ -601,14 +615,18 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
 /// `dir`, and the manager's own default page could leave a holder past its
 /// edge out of a safety check this cannot afford to get wrong.
 async fn holders(
-    manager: &dyn SessionManager,
+    sessions: &dyn Sessions,
+    control: Option<&dyn SessionControl>,
     dirs: &[PathBuf],
 ) -> Result<Vec<Vec<(String, u32)>>> {
     let canonical: Vec<_> = dirs.iter().map(|dir| canonicalize(dir)).collect();
-    let listing = manager
+    let listing = sessions
         .list(ListFilter::all().with_limit(usize::MAX))
         .await?;
     let mut held = vec![Vec::new(); dirs.len()];
+    let Some(control) = control else {
+        return Ok(held);
+    };
     for meta in listing.entries {
         let cwd = canonicalize(Path::new(&meta.cwd));
         let matching: Vec<_> = canonical
@@ -620,7 +638,7 @@ async fn holders(
         if matching.is_empty() {
             continue;
         }
-        if let Some(pid) = manager.holder(&meta.id).await? {
+        if let Some(pid) = control.holder(&meta.id).await? {
             for index in matching {
                 held[index].push((meta.id.to_string(), pid));
             }

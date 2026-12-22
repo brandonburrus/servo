@@ -21,7 +21,7 @@ use crate::{
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
-    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionSurfaces, Sessions, Spawned,
+    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions, Spawned,
     StreamItem, TurnOutcome,
 };
 use async_trait::async_trait;
@@ -997,7 +997,7 @@ impl Sessions for FakeManager {
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
-        let ResumeOpts { target, cwd, model } = opts;
+        let ResumeOpts { target, cwd, model, .. } = opts;
         let cwd = cwd.as_path();
         let opened = self.opened();
         let session = match target {
@@ -1096,6 +1096,8 @@ impl Sessions for FakeManager {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
 }
+
+impl SessionControl for FakeManager {}
 
 impl SessionSurfaces for FakeManager {}
 

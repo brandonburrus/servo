@@ -18,7 +18,7 @@
 //! cannot be observed or interrupted mid-turn except through a [`Hook`].
 //!
 //! A person reaches all of that through a [`Frontend`], which opens a session
-//! through a [`SessionManager`], drives it through its [`SessionHandle`], and routes
+//! through a [`Sessions`], drives it through its [`SessionHandle`], and routes
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
 #[cfg(feature = "plugin")]
@@ -35,6 +35,8 @@ mod context;
 mod error;
 #[cfg(feature = "plugin")]
 mod executor;
+#[cfg(feature = "plugin")]
+mod events;
 #[cfg(feature = "plugin")]
 mod extensions;
 #[cfg(feature = "plugin")]
@@ -117,6 +119,8 @@ pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 #[cfg(feature = "plugin")]
+pub use events::{DiscardEvents, EventSink};
+#[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, PickItem,
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand,
@@ -137,7 +141,7 @@ pub use hooks::{
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, PluginAdmin,
-    Presentation, ResumeOpts, ResumeTarget, SessionManager, SessionSurfaces, Sessions,
+    OpenOptions, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
     StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]

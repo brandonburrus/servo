@@ -129,7 +129,7 @@ impl FrontendServices for Bare {
         Ok(None)
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
+    fn sessions(&self) -> Arc<dyn Sessions> {
         unreachable!("the test never asks for the manager")
     }
 
