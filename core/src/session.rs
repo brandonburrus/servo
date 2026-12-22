@@ -3531,8 +3531,11 @@ impl Session {
                 });
                 // An endpoint that refuses a request carrying a file, for a model
                 // nobody said refuses files, is most likely telling us the model
-                // cannot read it. Said once, where the person can act on it.
-                if self.settings.reasoning.parts.is_none()
+                // cannot read it. Said once, where the person can act on it. A list
+                // the catalog narrowed counts as nobody saying: it only rules out
+                // audio, which never reaches the request.
+                if (self.settings.reasoning.parts.is_none()
+                    || self.settings.reasoning.parts_from_catalog)
                     && matches!(redacted.status(), Some(400 | 415 | 422))
                     && request.messages.iter().any(carries_attachment)
                 {
@@ -13434,12 +13437,11 @@ mod tests {
         assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
     }
 
-    /// Parts the catalog narrowed count as decided, like a declaration: the person is
-    /// not sent to write one, and an audio file already in the conversation is left
-    /// out with a warning that blames the catalog rather than a declaration.
+    /// An audio file already in a conversation whose model the catalog lists
+    /// without audio is left out with a warning that blames the catalog rather
+    /// than a declaration.
     #[tokio::test]
-    async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog_and_never_asks_for_a_declaration()
-     {
+    async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let captures = Arc::new(Captures::default());
@@ -13485,36 +13487,46 @@ mod tests {
         );
     }
 
+    /// The catalog only rules audio out, so it decided nothing about the image or
+    /// the PDF an endpoint just refused: the person is still told where to say what
+    /// the model takes. A failure that is not about the body says nothing.
     #[tokio::test]
-    async fn an_endpoint_refusal_for_a_catalog_narrowed_model_does_not_ask_for_a_declaration() {
-        let cwd = std::env::temp_dir();
-        let keeps = Keeps::default();
-        let captures = Arc::new(Captures::default());
-        let provider = Plays::new([vec![Err(super::Error::Status {
-            status: 400,
-            message: "bad request".to_owned(),
-            retry_after_ms: None,
-            api_error: None,
-        })]]);
-        let mut session = attaching(
-            &cwd,
-            &keeps,
-            &captures,
-            provider,
-            Some(&[super::Part::Image, super::Part::Pdf]),
-        );
-        session.settings.reasoning.parts_from_catalog = true;
+    async fn an_endpoint_refusal_for_a_catalog_narrowed_model_asks_for_a_declaration() {
+        for (status, warned) in [(400, 1), (415, 1), (422, 1), (401, 0)] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let captures = Arc::new(Captures::default());
+            let provider = Plays::new([vec![Err(super::Error::Status {
+                status,
+                message: "bad request".to_owned(),
+                retry_after_ms: None,
+                api_error: None,
+            })]]);
+            let mut session = attaching(
+                &cwd,
+                &keeps,
+                &captures,
+                provider,
+                Some(&[super::Part::Image, super::Part::Pdf]),
+            );
+            session.settings.reasoning.parts_from_catalog = true;
 
-        session
-            .send_with(
-                "look",
-                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
-                &CancellationToken::new(),
-            )
-            .await
-            .expect_err("the endpoint refused");
+            session
+                .send_with(
+                    "look",
+                    vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                    &CancellationToken::new(),
+                )
+                .await
+                .expect_err("the endpoint refused");
 
-        assert!(attachment_warnings(&keeps).is_empty());
+            let warnings = attachment_warnings(&keeps);
+            assert_eq!(warnings.len(), warned, "{status}: {warnings:?}");
+            assert!(
+                warnings.iter().all(|w| w.contains("capabilities.parts")),
+                "{status}: {warnings:?}"
+            );
+        }
     }
 
     #[tokio::test]

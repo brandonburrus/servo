@@ -25,6 +25,9 @@
 - A file is read as MP3 only when it opens on an ID3v2 tag of revision 2 to 4 or an
   MPEG Layer III frame header, so a UTF-16 text file is not sent as audio. Updated
   [providers](tech/providers.md).
+- A 400, 415, or 422 on a request that carried a file points at
+  `capabilities.parts` for a model whose kinds the catalog narrowed too. Updated
+  [providers](tech/providers.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between
