@@ -600,9 +600,9 @@ impl Transcript {
                 self.questions.push(QuestionRecord::new(
                     question_id.clone(),
                     call_id.clone(),
-                    question.clone(),
-                    title.clone(),
-                    choices.clone(),
+                    safe_string(question.clone()),
+                    title.clone().map(safe_string),
+                    choices.iter().cloned().map(safe_string).collect(),
                     *multiple,
                     None,
                 ));
@@ -1027,5 +1027,24 @@ mod tests {
             transcript.turns().last().and_then(|turn| turn.reason),
             Some(TurnReason::Stopped)
         );
+    }
+
+    #[test]
+    fn an_owner_question_is_held_without_its_direction_overrides() {
+        let mut transcript = Transcript::new();
+        transcript.apply(&EventPayload::QuestionRequested {
+            question_id: crate::protocol::QuestionId::from("q_1"),
+            call_id: crate::protocol::CallId::from("call_1"),
+            question: "delete \u{202e}it?".to_owned(),
+            title: Some("\u{2066}Confirm".to_owned()),
+            choices: vec!["\u{202e}No".to_owned()],
+            multiple: false,
+            allow_blank: false,
+        });
+
+        let asked = &transcript.snapshot().questions[0];
+        assert_eq!(asked.question, "delete it?");
+        assert_eq!(asked.title.as_deref(), Some("Confirm"));
+        assert_eq!(asked.choices, ["No"]);
     }
 }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    QuestionId, QuestionOutcome, QuestionReply, Result,
+    QuestionId, QuestionOutcome, QuestionReply, Result, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -189,11 +189,23 @@ impl OwnerRequests {
 
     /// Reply to the question named `id`, and only that one.
     pub(crate) fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {
-        let pending = {
+        let (pending, reply) = {
             let mut pending = self.questions();
             let request = pending
                 .get(id)
                 .ok_or_else(|| Error::Invalid(format!("no question {id} is pending")))?;
+            let reply = match reply {
+                QuestionReply::AnsweredChoices { choices, context } => {
+                    QuestionReply::AnsweredChoices {
+                        choices: choices
+                            .into_iter()
+                            .map(|choice| as_offered(&request.choices, choice))
+                            .collect(),
+                        context,
+                    }
+                }
+                other => other,
+            };
             let outcome = match &reply {
                 QuestionReply::Answered(answer) => {
                     if !request.choices.is_empty() {
@@ -258,9 +270,10 @@ impl OwnerRequests {
                 .outcome
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
-            pending
+            let request = pending
                 .remove(id)
-                .expect("the pending question was just found")
+                .expect("the pending question was just found");
+            (request, reply)
         };
         // The waiting call may have just been cancelled.
         let _ = pending.answer.send(reply);
@@ -294,6 +307,19 @@ impl OwnerRequests {
     ) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {
         self.approvals()
     }
+}
+
+/// The offered choice `answered` names. A surface reads the choices without their
+/// terminal and direction characters, so it answers with what it read.
+fn as_offered(offered: &[String], answered: String) -> String {
+    if offered.contains(&answered) {
+        return answered;
+    }
+    offered
+        .iter()
+        .find(|choice| display_safe(choice) == answered)
+        .cloned()
+        .unwrap_or(answered)
 }
 
 /// One pending question's lifetime.

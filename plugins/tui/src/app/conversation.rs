@@ -535,6 +535,16 @@ impl Conversation {
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
+            EventPayload::QuestionRequested {
+                question,
+                title,
+                choices,
+                ..
+            } => {
+                Self::safe(question);
+                Self::safe_option(title);
+                choices.iter_mut().for_each(Self::safe);
+            }
             EventPayload::ContextEdit { edit, .. } => {
                 if let Some(text) = edit.text.as_mut() {
                     Self::safe(text);

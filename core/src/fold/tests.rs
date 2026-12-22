@@ -1115,3 +1115,27 @@ fn an_escalation_is_stripped_of_terminal_control_sequences_when_folded() {
     assert!(detail.contains("evil"), "{detail}");
     assert!(detail.contains("/tmp/clean"), "{detail}");
 }
+
+#[test]
+fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
+    let snapshot = fold([
+        committed(1, created()),
+        committed(
+            2,
+            CommittedPayload::QuestionRequested {
+                question_id: servo_agent_sdk::QuestionId::from("q_1"),
+                call_id: CallId::from("call_1"),
+                question: "delete \u{202e}it?\nsecond line".to_owned(),
+                title: Some("\u{2066}Confirm".to_owned()),
+                choices: vec!["\u{202e}No".to_owned(), "Yes\u{1b}[31m".to_owned()],
+                multiple: false,
+                allow_blank: false,
+            },
+        ),
+    ]);
+
+    let asked = &snapshot.questions[0];
+    assert_eq!(asked.question, "delete it?\nsecond line");
+    assert_eq!(asked.title.as_deref(), Some("Confirm"));
+    assert_eq!(asked.choices, ["No", "Yes"]);
+}

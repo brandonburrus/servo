@@ -429,3 +429,40 @@ fn dropping_a_question_cancels_it_and_releases_once() {
         }
     ));
 }
+
+#[test]
+fn a_choice_answered_as_a_surface_shows_it_is_the_one_that_was_offered() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let recorded = Recorded::default();
+    let offered = "\u{202e}Tests".to_owned();
+    let (receiver, guard) = requests
+        .begin_question_with_choices(
+            QuestionId::from("q_1"),
+            CallId::from("call_1"),
+            vec!["Lint".to_owned(), offered.clone()],
+            true,
+            false,
+            Emitter::new(std::sync::Arc::new(recorded.clone())),
+            None,
+        )
+        .expect("question registers");
+    let answer = |choices: &[&str]| QuestionReply::AnsweredChoices {
+        choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+        context: None,
+    };
+
+    for refused in [&["Other"][..], &["Tests", "\u{202e}Tests"]] {
+        assert!(
+            requests
+                .resolve_question(&QuestionId::from("q_1"), answer(refused))
+                .is_err(),
+            "{refused:?}"
+        );
+    }
+    requests
+        .resolve_question(&QuestionId::from("q_1"), answer(&["Tests"]))
+        .expect("the choice as it is drawn");
+
+    assert_eq!(receiver.blocking_recv().unwrap(), answer(&[&offered]));
+    drop(guard);
+}

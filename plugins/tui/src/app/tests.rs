@@ -7072,3 +7072,22 @@ fn ctrl_c_interrupts_a_busy_turn_without_answering_the_question() {
     );
     assert!(app.question.is_some());
 }
+
+#[test]
+fn an_owner_question_is_drawn_without_its_direction_overrides() {
+    let mut app = app();
+
+    app.apply(owner_question_full(
+        "q_1",
+        "delete \u{202e}it?",
+        Some("\u{2066}Confirm"),
+        &["\u{202e}No", "Yes\u{1b}[31m"],
+        false,
+        false,
+    ));
+
+    let asked = app.question.as_ref().expect("the question is up");
+    assert_eq!(asked.text, "delete it?");
+    assert_eq!(asked.title.as_deref(), Some("Confirm"));
+    assert_eq!(asked.choices, ["No", "Yes"]);
+}

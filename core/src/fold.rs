@@ -239,9 +239,9 @@ pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload)
         } => snapshot.questions.push(QuestionRecord::new(
             question_id.clone(),
             call_id.clone(),
-            question.clone(),
-            title.clone(),
-            choices.clone(),
+            safe_string(question.clone()),
+            title.clone().map(safe_string),
+            choices.iter().cloned().map(safe_string).collect(),
             *multiple,
             None,
         )),
