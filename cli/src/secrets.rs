@@ -12,7 +12,7 @@ use std::sync::Mutex;
 #[cfg(unix)]
 use std::thread::JoinHandle;
 
-use servo_agent_core::PluginSet;
+use servo_agent_core::{ConfigOverride, PluginSet};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
 
@@ -22,8 +22,8 @@ use crate::style;
 /// Run one `servo secret` form. Usage, configuration, and keychain failures
 /// use the CLI's two-line error and exit 2; a missing secret on `get` exits 1
 /// after printing the same two-line error shape.
-pub(crate) fn run(args: SecretArgs) -> Result<u8, Fail> {
-    let plugins = crate::app::load_plugins()?;
+pub(crate) fn run(args: SecretArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let plugins = crate::app::load_plugins(overrides)?;
     let store = store_of(&plugins)?;
     let mut stdout = io::stdout().lock();
     match args {

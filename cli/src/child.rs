@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    ChildHost, ChildRequest, Children, DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession,
-    PluginSet, ProjectConfigPolicy, RedactionBoundary, Session, SessionStore,
-    TELEMETRY_WARNING_CODE, commands_from, granted_from,
+    ChildHost, ChildRequest, Children, ConfigOverride, DiscardEvents, Emitter,
+    LOGGING_WARNING_CODE, NewSession, PluginSet, ProjectConfigPolicy, RedactionBoundary, Session,
+    SessionStore, TELEMETRY_WARNING_CODE, commands_from, granted_from,
 };
 use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
@@ -53,6 +53,9 @@ pub(crate) struct ChildSessions {
     /// How the parent treated project config, so a child in the same untrusted
     /// workspace skips it too instead of demanding a second trust decision.
     policy: ProjectConfigPolicy,
+    /// The command line's `-c` overrides, which a child's config is read under
+    /// as its parent's was.
+    overrides: Vec<ConfigOverride>,
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
     headless: HeadlessPolicy,
@@ -74,6 +77,7 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
+        overrides: Vec<ConfigOverride>,
         headless: HeadlessPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -83,6 +87,7 @@ impl ChildSessions {
             telemetry,
             logging,
             policy,
+            overrides,
             headless,
         })
     }
@@ -139,6 +144,7 @@ impl ChildSessions {
             Some(request.parent_model),
             Some(&dir),
             self.policy,
+            &self.overrides,
         )?;
         // A spec that names a role and no model asks that role's model, read from
         // the child's own config. A role that resolves to the model it already
@@ -154,9 +160,9 @@ impl ChildSessions {
                 let plugins = prepared.plugins;
                 prepared = app::prepare_with_policy_reusing_plugins(
                     Some(&role),
-                    None,
                     Some(&dir),
                     self.policy,
+                    &self.overrides,
                     !same_provider,
                     plugins,
                 )?;

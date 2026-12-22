@@ -12,10 +12,10 @@ use crate::args::Fail;
 use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
-    CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectContent, Prompt,
-    PromptSetup, Shell, ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config,
-    load_tui_config, load_with, render, render_with, resolve_key, today,
+    CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
+    Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy,
+    ProjectContent, Prompt, PromptSetup, Shell, ShellSettings, Sources, TrustStore, TuiConfig,
+    load_prompt_config, load_tui_config, load_with, render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, Error as SdkError, HostContext, NetworkDenial,
@@ -50,6 +50,9 @@ pub(crate) struct Prepared {
     /// How project config was treated when this was loaded, so child sessions
     /// this process starts make the same trust decision.
     pub policy: ProjectConfigPolicy,
+    /// The `-c` overrides this was loaded with, so a child session and a reload
+    /// read config under the same command line.
+    pub overrides: Vec<ConfigOverride>,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -67,6 +70,7 @@ impl std::fmt::Debug for Prepared {
             .field("home", &self.home)
             .field("user_config", &self.user_config)
             .field("policy", &self.policy)
+            .field("overrides", &self.overrides)
             .finish()
     }
 }
@@ -85,9 +89,9 @@ pub(crate) fn prepare_with_policy(
     inherited: Option<&str>,
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<Prepared, Fail> {
-    let sources =
-        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
+    let sources = sources_at(cwd, policy, overrides)?;
     let mut prepared = prepare_from(sources, model, inherited, None)?;
     prepared.policy = policy;
     Ok(prepared)
@@ -98,20 +102,19 @@ pub(crate) fn prepare_with_policy(
 /// role model.
 pub(crate) fn prepare_with_policy_reusing_plugins(
     model: Option<&str>,
-    inherited: Option<&str>,
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
-    drop_overrides: bool,
+    overrides: &[ConfigOverride],
+    drop_default_overrides: bool,
     plugins: PluginSet,
 ) -> Result<Prepared, Fail> {
-    let sources =
-        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
-    let sources = if drop_overrides {
+    let sources = sources_at(cwd, policy, overrides)?;
+    let sources = if drop_default_overrides {
         without_default_overrides(sources)
     } else {
         sources
     };
-    let mut prepared = prepare_from(sources, model, inherited, Some(plugins))?;
+    let mut prepared = prepare_from(sources, model, None, Some(plugins))?;
     prepared.policy = policy;
     Ok(prepared)
 }
@@ -294,6 +297,7 @@ fn prepare_from(
         home,
         user_config,
         policy: ProjectConfigPolicy::RequireTrust,
+        overrides: sources.overrides,
     })
 }
 
@@ -309,8 +313,10 @@ pub(crate) struct Rendered {
 
 /// The prompt alone, which needs no model: `inspect` has to answer on a machine
 /// that has not been pointed at an endpoint yet.
-pub(crate) async fn render_prompt() -> Result<Rendered, Fail> {
-    let sources = Sources::from_process().map_err(fail_from)?;
+pub(crate) async fn render_prompt(overrides: &[ConfigOverride]) -> Result<Rendered, Fail> {
+    let sources = Sources::from_process()
+        .map_err(fail_from)?
+        .with_overrides(overrides);
     render_prompt_from(sources, plugins::builtins()).await
 }
 
@@ -347,8 +353,8 @@ async fn render_prompt_from(
 /// have to answer on a machine with no endpoint configured: what this build
 /// installs, and what each plugin registers, does not depend on which model
 /// serves it.
-pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
-    load_plugins_at(None)
+pub(crate) fn load_plugins(overrides: &[ConfigOverride]) -> Result<PluginSet, Fail> {
+    load_plugins_at(None, overrides)
 }
 
 /// [`load_plugins`], for a session that runs somewhere other than where the
@@ -357,21 +363,32 @@ pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
 /// `cwd` is the directory the project layers are read from, as in [`prepare`]: a
 /// resumed session runs in the directory it was stored in, so the settings that
 /// decide which plugins this build has are that directory's and not the resume's.
-pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
-    load_plugins_at_policy(cwd, ProjectConfigPolicy::RequireTrust)
+pub(crate) fn load_plugins_at(
+    cwd: Option<&Path>,
+    overrides: &[ConfigOverride],
+) -> Result<PluginSet, Fail> {
+    load_plugins_at_policy(cwd, ProjectConfigPolicy::RequireTrust, overrides)
 }
 
-/// [`load_plugins_at`], deciding what to do with an untrusted project's gated config.
-pub(crate) fn sources_at(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Result<Sources, Fail> {
-    Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy))
+/// Where a config read for `cwd` comes from: this process, under the command
+/// line's `-c` overrides and a trust policy.
+pub(crate) fn sources_at(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> Result<Sources, Fail> {
+    Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd)
+        .with_project_config(policy)
+        .with_overrides(overrides))
 }
 
 /// The validated non-model config for a workspace and trust policy.
 pub(crate) fn load_prompt_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<(Sources, PromptSetup), Fail> {
-    let sources = sources_at(cwd, policy)?;
+    let sources = sources_at(cwd, policy, overrides)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     Ok((sources, setup))
 }
@@ -394,8 +411,9 @@ pub(crate) fn plugins_from_setup(
 pub(crate) fn load_plugins_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<PluginSet, Fail> {
-    let (sources, setup) = load_prompt_at_policy(cwd, policy)?;
+    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
     plugins_from_setup(&sources, &setup)
 }
 
@@ -403,8 +421,9 @@ pub(crate) fn load_plugins_at_policy(
 pub(crate) fn load_plugins_and_tui_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<(PluginSet, TuiConfig), Fail> {
-    let (sources, setup) = load_prompt_at_policy(cwd, policy)?;
+    let (sources, setup) = load_prompt_at_policy(cwd, policy, overrides)?;
     let plugins = plugins_from_setup(&sources, &setup)?;
     Ok((plugins, setup.tui))
 }
@@ -414,8 +433,9 @@ pub(crate) fn load_plugins_and_tui_at_policy(
 pub(crate) fn load_plugins_to_list(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<PluginSet, Fail> {
-    let sources = sources_at(cwd, policy)?;
+    let sources = sources_at(cwd, policy, overrides)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)
 }
@@ -428,11 +448,13 @@ pub(crate) fn load_plugins_to_list(
 /// project B shows A's settings rather than B's. A config this cannot read is a
 /// display setting's failure, not a reason to refuse to open, so each setting
 /// falls back to the default.
-pub(crate) fn tui_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> TuiConfig {
-    Sources::from_process().map_or_else(
-        |_| TuiConfig::default(),
-        |sources| tui_of(&with_cwd(sources, cwd).with_project_config(policy)),
-    )
+pub(crate) fn tui_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> TuiConfig {
+    sources_at(cwd, policy, overrides)
+        .map_or_else(|_| TuiConfig::default(), |sources| tui_of(&sources))
 }
 
 fn tui_of(sources: &Sources) -> TuiConfig {

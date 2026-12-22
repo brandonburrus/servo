@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults, Hosting,
-    Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt, ReasoningSelector,
-    RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext, Shell,
+    BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
@@ -132,6 +133,7 @@ pub(crate) struct SessionPlan {
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
     pub(crate) policy: ProjectConfigPolicy,
+    overrides: Vec<ConfigOverride>,
     pub(crate) headless: HeadlessPolicy,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
@@ -315,6 +317,7 @@ impl SessionPlan {
             children,
             emitter,
             policy,
+            overrides: prepared.overrides.clone(),
             headless,
             prompt,
             redaction,
@@ -383,6 +386,7 @@ impl SessionPlan {
         session.set_refresher(Arc::new(CliRefresher {
             installed: Arc::clone(&self.installed),
             policy: self.policy,
+            overrides: self.overrides.clone(),
             open: Arc::clone(&self.open),
             workspace: self.workspace.clone(),
             host: Arc::clone(&self.host),

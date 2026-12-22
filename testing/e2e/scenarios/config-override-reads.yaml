@@ -1,0 +1,30 @@
+# `-c` reaches every command that reads config, not only a run: each one below
+# reports what the flag set, and the next run without it reports none of it.
+reply: []
+actions:
+  - run: ["-c", "jobs.disabled=true", "session", "inspect", "--system-prompt"]
+  - run: ["-c", "jobs.disabled=true", "plugin", "ls", "--json"]
+  - run: ["-c", "skills.disabled=true", "skill", "ls"]
+  - run: ["-c", "secrets.disabled=true", "secret", "ls"]
+  - run: ["-c", "sandbox.mode=from_the_flag", "sandbox", "status"]
+  - run: ["-c", "mcp.servers.fromflag.command=from-the-flag", "mcp", "ls"]
+  - run: ["-c", "tui.bash_verbosity=loud", "doctor"]
+  - run: ["session", "inspect", "--system-prompt"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_absent: ["- job:"]
+    - exit: 0
+      stdout_contains: ['"enabled":false']
+    - exit: 2
+      stderr_contains: ["the skills plugin is off"]
+    - exit: 2
+      stderr_contains: ["the secrets plugin is disabled"]
+    - exit: 0
+      stdout_contains: ["executor: from_the_flag"]
+    - stdout_contains: ["fromflag"]
+    - exit: 1
+      stdout_contains: ["-c: tui.bash_verbosity is loud"]
+    - exit: 0
+      stdout_contains: ["- job:"]

@@ -2884,6 +2884,32 @@ fn a_malformed_override_is_refused_before_anything_loads() {
     );
 }
 
+/// `-c` reaches a config through the sources it is given to: the later of two
+/// wins, and sources given none have none.
+#[test]
+fn overrides_apply_to_the_sources_they_are_given_to() {
+    let (_dir, sources) = ready();
+    let items = ["output", "command"].map(|level| {
+        Override::parse(&format!("tui.bash_verbosity={level}")).expect("a well-formed override")
+    });
+    let level = |sources: &Sources| {
+        load_tui_config(sources)
+            .expect("a usable config")
+            .bash_verbosity
+    };
+
+    let given = sources.clone().with_overrides(&items);
+
+    assert_eq!(given.overrides, items);
+    assert_eq!(level(&given), CommandLevel::Command, "the later one wins");
+    assert_eq!(level(&sources), CommandLevel::default());
+    assert!(sources.clone().with_overrides(&[]).overrides.is_empty());
+    let appended = sources
+        .with_override(items[0].clone())
+        .with_overrides(&items[1..]);
+    assert_eq!(appended.overrides, items, "after the ones already given");
+}
+
 #[test]
 fn the_servo_variables_yield_to_an_override_of_the_same_key() {
     let (_dir, sources) = ready();

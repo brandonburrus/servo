@@ -254,6 +254,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         startup: Mutex::new(None),
         cwd: None,
         frontend: None,
+        overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
     };
     let panicked = std::thread::scope(|scope| {
@@ -291,6 +292,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         startup: Mutex::new(None),
         cwd: None,
         frontend: None,
+        overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
     };
     let settled = Settled {
@@ -725,6 +727,7 @@ fn manager() -> Manager {
         startup: Mutex::new(None),
         cwd: None,
         frontend: None,
+        overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
     }
 }
@@ -1348,4 +1351,35 @@ fn a_replacement_does_not_insist_on_an_effort_no_longer_in_force() {
         assert_eq!(opts.model, None, "a session that names no model asks none");
         assert_eq!(opts.open.params, asked.params);
     }
+}
+
+/// Each manager reads config under the command line it was given: nothing in
+/// the process holds one for all of them.
+#[test]
+fn each_manager_reads_config_under_its_own_overrides() {
+    let temp = tempfile::tempdir().expect("temp");
+    let under = |level: &str| {
+        let item = ConfigOverride::parse(&format!("tui.bash_verbosity={level}"))
+            .expect("a well-formed override");
+        Manager::with_startup(
+            None,
+            ProjectConfigPolicy::RequireTrust,
+            None,
+            None,
+            vec![item],
+        )
+    };
+
+    // Neither is the default level.
+    let output = under("output");
+    let description = under("description");
+
+    assert_eq!(
+        output.presentation(temp.path()).commands,
+        servo_agent_sdk::CommandLevel::Output
+    );
+    assert_eq!(
+        description.presentation(temp.path()).commands,
+        servo_agent_sdk::CommandLevel::Description
+    );
 }

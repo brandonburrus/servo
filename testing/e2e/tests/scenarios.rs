@@ -238,6 +238,11 @@ fn an_override_sets_a_key_for_one_run_only() {
 }
 
 #[test]
+fn an_override_reaches_every_command_that_reads_config() {
+    servo_agent_e2e::common::run("config-override-reads");
+}
+
+#[test]
 fn the_user_config_is_edited_through_the_editor() {
     servo_agent_e2e::common::run("config-edit");
 }

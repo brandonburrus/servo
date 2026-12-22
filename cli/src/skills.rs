@@ -7,7 +7,9 @@ use std::io::Write;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use servo_agent_core::{PluginSet, ProjectConfigPolicy, load_prompt_config, plugin_config};
+use servo_agent_core::{
+    ConfigOverride, PluginSet, ProjectConfigPolicy, load_prompt_config, plugin_config,
+};
 use servo_agent_plugin_skills::{Audience, PLUGIN_ID, skill_command};
 use servo_agent_sdk::{CommandIo, Invocation};
 use tokio::io::AsyncWrite;
@@ -27,8 +29,12 @@ fn audience(access: Access) -> Audience {
 }
 
 /// Run one `servo skill` form and return its exit status.
-pub(crate) fn run(args: SkillArgs, access: Access) -> Result<u8, Fail> {
-    let sources = sources_at(None, ProjectConfigPolicy::RequireTrust)?;
+pub(crate) fn run(
+    args: SkillArgs,
+    access: Access,
+    overrides: &[ConfigOverride],
+) -> Result<u8, Fail> {
+    let sources = sources_at(None, ProjectConfigPolicy::RequireTrust, overrides)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     let set = plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)?;
     require_enabled(&set)?;

@@ -15,10 +15,11 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
-    FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession, PermissionsConfig,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ResumeFindings, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, turn_left_open,
+    ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
+    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession,
+    PermissionsConfig, ProviderConfig, REASONING_CAPABILITIES_HINT, ResumeFindings, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
@@ -506,11 +507,15 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
 }
 
 /// The config, the plugins and the shell a session is about to run in.
-pub(crate) fn prepare(spec: Option<&str>, cwd: Option<&str>) -> Result<app::Prepared, Fail> {
+pub(crate) fn prepare(
+    spec: Option<&str>,
+    cwd: Option<&str>,
+    overrides: &[ConfigOverride],
+) -> Result<app::Prepared, Fail> {
     // A run and a surface are both the top of the tree: nothing spawned above
     // them to inherit a model from. The stored directory is the workspace's, so
     // the project layers are the session's and not wherever this was typed.
-    prepare_with_policy(spec, cwd, ProjectConfigPolicy::RequireTrust)
+    prepare_with_policy(spec, cwd, ProjectConfigPolicy::RequireTrust, overrides)
 }
 
 /// [`prepare`], deciding what to do with an untrusted project's gated config.
@@ -518,8 +523,9 @@ pub(crate) fn prepare_with_policy(
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
 ) -> Result<app::Prepared, Fail> {
-    app::prepare_with_policy(spec, None, cwd.map(Path::new), policy)
+    app::prepare_with_policy(spec, None, cwd.map(Path::new), policy, overrides)
 }
 
 /// The workspace a session runs in.
@@ -766,6 +772,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         telemetry_cell.clone(),
         logging_cell.clone(),
         prepared.policy,
+        prepared.overrides.clone(),
         Arc::clone(&headless),
     );
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
@@ -841,6 +848,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
     pub(crate) policy: ProjectConfigPolicy,
+    /// The command line's `-c` overrides, which a reload reads config under too.
+    pub(crate) overrides: Vec<ConfigOverride>,
     pub(crate) open: Arc<OpenSession>,
     pub(crate) workspace: String,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -879,6 +888,7 @@ impl SessionRefresher for CliRefresher {
             None,
             Some(Path::new(&self.workspace)),
             self.policy,
+            &self.overrides,
         )
         .map_err(|fail| Error::Other(fail.message()))?;
         let handle: Arc<dyn SessionHandle> = CurrentSession::handle(

@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Attachment, Closer, DiscardEvents, NewSession, OpenSession, ProjectConfigPolicy, SessionStore,
-    Started, TuiConfig,
+    Attachment, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
+    ProjectConfigPolicy, SessionStore, Started, TuiConfig,
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
@@ -72,6 +72,8 @@ pub(crate) struct Manager {
     cwd: Option<PathBuf>,
     /// The frontend id this surface started, for plugin runtime refusals.
     frontend: Option<String>,
+    /// The command line's `-c` overrides, which every config read is under.
+    overrides: Vec<ConfigOverride>,
     /// The warnings about the process, rather than about any one session, that
     /// have been reported: what the plugins, the config, and the prompt budget have
     /// to say is the same for the next session, and is said once.
@@ -179,7 +181,7 @@ impl Manager {
     /// The manager for a test surface that has already chosen how to treat untrusted config.
     #[cfg(test)]
     pub(crate) fn with_policy(policy: ProjectConfigPolicy) -> Self {
-        Self::with_startup(None, policy, None, None)
+        Self::with_startup(None, policy, None, None, Vec::new())
     }
 
     /// The manager for a surface that must ask `question` before opening.
@@ -188,6 +190,7 @@ impl Manager {
         policy: ProjectConfigPolicy,
         question: Option<trust::Question>,
         frontend: Option<String>,
+        overrides: Vec<ConfigOverride>,
     ) -> Self {
         Self {
             open: Mutex::new(BTreeMap::new()),
@@ -197,6 +200,7 @@ impl Manager {
             startup: Mutex::new(question),
             cwd,
             frontend,
+            overrides,
             announced: Mutex::new(BTreeSet::new()),
         }
     }
@@ -442,7 +446,7 @@ impl Manager {
             .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
-        let sources = app::sources_at(cwd.as_deref(), policy)?;
+        let sources = app::sources_at(cwd.as_deref(), policy, &self.overrides)?;
         let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
         let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
         let selected_model = session.map(|handle| handle.model());
@@ -507,7 +511,7 @@ impl Manager {
     /// The sources a config command reads and writes: the user file this process
     /// resolved, whatever workspace the surface is in.
     fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
-        Ok(servo_agent_core::Sources::from_process()?)
+        Ok(servo_agent_core::Sources::from_process()?.with_overrides(&self.overrides))
     }
 
     /// One config write, with `<id>.disabled` toggled for `session` when there is
@@ -683,20 +687,26 @@ impl Sessions for Manager {
         let here = named(asked.as_deref())?;
         let policy = self.policy();
         let prepare_model = model.clone();
+        let overrides = self.overrides.clone();
+        let again = self.overrides.clone();
         // The store's opening, the config load, the key resolution, and the
         // session's directory are all filesystem work; a current-thread runtime
         // has no other thread to drive the frontend while they run.
         let (opening, prepared) = tokio::task::spawn_blocking(move || {
             let opening = assemble::opening(None, here.as_deref())?;
-            let prepared =
-                assemble::prepare_with_policy(prepare_model.as_deref(), here.as_deref(), policy)
-                    .map_err(failed)?;
+            let prepared = assemble::prepare_with_policy(
+                prepare_model.as_deref(),
+                here.as_deref(),
+                policy,
+                &overrides,
+            )
+            .map_err(failed)?;
             Ok::<_, Error>((opening, prepared))
         })
         .await
         .map_err(|error| Error::Other(format!("the session could not be opened: {error}")))??;
         self.create_prepared(opening, prepared, worktree, open, move |path| {
-            assemble::prepare_with_policy(model.as_deref(), Some(path), policy)
+            assemble::prepare_with_policy(model.as_deref(), Some(path), policy, &again)
         })
         .await
     }
@@ -720,13 +730,19 @@ impl Sessions for Manager {
         let here = workspace(&cwd)?;
         let opening = assemble::opening_without_blocking(Some(request), Some(here)).await?;
         let policy = self.policy();
+        let overrides = self.overrides.clone();
         self.resume_opened(opening, open, move |stored| {
             // The stored provider is what the session resumes on, and a provider
             // that has since been removed or lost its key would fail here: the
             // override is read into the spec so the replacement is chosen before
             // setup.
             let spec = assemble::spec(model.as_deref(), Some(stored));
-            assemble::prepare_with_policy(spec.as_deref(), Some(&stored.meta().cwd), policy)
+            assemble::prepare_with_policy(
+                spec.as_deref(),
+                Some(&stored.meta().cwd),
+                policy,
+                &overrides,
+            )
         })
         .await
     }
@@ -811,7 +827,8 @@ impl SessionControl for Manager {
             trust::Decision::Continue { policy, warning } => (policy, warning),
         };
         let (plugins, tui) =
-            app::load_plugins_and_tui_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
+            app::load_plugins_and_tui_at_policy(self.cwd.as_deref(), policy, &self.overrides)
+                .map_err(failed)?;
         *self
             .policy
             .lock()
@@ -897,7 +914,11 @@ impl SessionControl for Manager {
 
 impl SessionSurfaces for Manager {
     fn presentation(&self, cwd: &Path) -> Presentation {
-        presentation_of(&app::tui_at_policy(Some(cwd), self.policy()))
+        presentation_of(&app::tui_at_policy(
+            Some(cwd),
+            self.policy(),
+            &self.overrides,
+        ))
     }
 
     fn slash_commands(
@@ -936,7 +957,8 @@ impl SessionSurfaces for Manager {
 #[async_trait]
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
-        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy(), &self.overrides)
+            .map_err(failed)?;
         Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
     }
 
@@ -961,7 +983,8 @@ impl PluginAdmin for Manager {
         &self,
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
-        let sources = app::sources_at(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        let sources =
+            app::sources_at(self.cwd.as_deref(), self.policy(), &self.overrides).map_err(failed)?;
         servo_agent_core::edit_plugin_setting(&sources, edit)
             .map_err(|error| failed(app::fail_from(error)))
     }
@@ -1050,7 +1073,7 @@ impl Manager {
     /// The worktree settings of `dir`'s project, read without resolving a
     /// provider key: removing a checkout needs no model.
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
-        let sources = app::sources_at(Some(dir), self.policy())?;
+        let sources = app::sources_at(Some(dir), self.policy(), &self.overrides)?;
         let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
         let set = plugins::load_unvalidated(&setup, &sources)
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;

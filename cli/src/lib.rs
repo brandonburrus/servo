@@ -39,7 +39,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_agent_core::ProjectConfigPolicy;
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::{
     ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
     SessionSurfaces, Sessions, WorktreeAdmin,
@@ -101,19 +101,18 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             "`-c` changes one run; these read and write the user config file",
         ));
     }
-    servo_agent_core::set_config_overrides(overrides);
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Run(run_args) => match runtime() {
-            Ok(runtime) => match runtime.block_on(run::run(run_args, access)) {
+            Ok(runtime) => match runtime.block_on(run::run(run_args, access, overrides)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             },
             Err(fail) => usage(fail),
         },
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
-            inspect_prompt(json)
+            inspect_prompt(json, &overrides)
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
             match inspect::request(&session, seq) {
@@ -132,6 +131,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(None),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
+            overrides,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
             Ok(code) => ExitCode::from(code),
@@ -146,8 +146,9 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
+            overrides,
         ),
-        Command::Secret(secret_args) => match secrets::run(secret_args) {
+        Command::Secret(secret_args) => match secrets::run(secret_args, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -155,27 +156,27 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+        Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Doctor(mode) => match doctor::run(mode) {
+        Command::Doctor(mode) => match doctor::run(mode, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Skill(skill_args) => match skills::run(skill_args, access) {
+        Command::Skill(skill_args) => match skills::run(skill_args, access, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Usage(usage_args) => match usage::run(usage_args) {
+        Command::Usage(usage_args) => match usage::run(usage_args, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Mcp(mcp_args) => match mcp::run(mcp_args) {
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
+        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -235,12 +236,12 @@ fn as_command(name: &str, argv: &[String]) -> ExitCode {
     }
 }
 
-fn inspect_prompt(json: bool) -> ExitCode {
+fn inspect_prompt(json: bool, overrides: &[ConfigOverride]) -> ExitCode {
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let rendered = match runtime.block_on(app::render_prompt()) {
+    let rendered = match runtime.block_on(app::render_prompt(overrides)) {
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
@@ -291,7 +292,13 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
-fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+fn surface(
+    id: &str,
+    mut start: FrontendStart,
+    problem: &str,
+    hint: &str,
+    overrides: Vec<ConfigOverride>,
+) -> ExitCode {
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
@@ -302,7 +309,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
     let cwd = at.as_deref().map(Path::new);
-    let inspection = match trust::inspect(cwd) {
+    let inspection = match trust::inspect(cwd, &overrides) {
         Ok(inspection) => inspection,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
@@ -323,7 +330,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // config that will not load is the config's problem, said as one.
     let loaded = match inspection.loaded {
         Some(loaded) => Ok(loaded),
-        None => app::load_prompt_at_policy(cwd, policy),
+        None => app::load_prompt_at_policy(cwd, policy, &overrides),
     };
     let (sources, setup) = match loaded {
         Ok(loaded) => loaded,
@@ -382,6 +389,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         policy,
         question,
         Some(chosen.id.clone()),
+        overrides,
     ));
     let sessions: Arc<dyn Sessions> = assembled.clone();
     let control: Arc<dyn SessionControl> = assembled.clone();

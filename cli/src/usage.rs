@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    EVENTS_FILE, PluginSet, ProjectConfigPolicy, SESSION_ENV, SessionStore, Sources,
-    load_prompt_config,
+    ConfigOverride, EVENTS_FILE, PluginSet, ProjectConfigPolicy, SESSION_ENV, SessionStore,
+    Sources, load_prompt_config,
 };
 use servo_agent_plugin_budgeting::PLUGIN_ID;
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
@@ -240,11 +240,11 @@ fn report_for(sources: &Sources, args: &UsageArgs, access: Access) -> Result<Sai
 }
 
 /// Run `servo usage` and return its exit status.
-pub(crate) fn run(args: UsageArgs) -> Result<u8, Fail> {
+pub(crate) fn run(args: UsageArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     // A report reads stored records and prices that only the user's own config
     // can state, so a project that is not trusted is left out rather than refused:
     // there is nothing in it to ask about.
-    let sources = sources_at(None, ProjectConfigPolicy::IgnoreUntrusted)?;
+    let sources = sources_at(None, ProjectConfigPolicy::IgnoreUntrusted, overrides)?;
     let said = report_for(&rooted_in_session(sources), &args, Access::from_env())?;
     for warning in &said.warnings {
         eprintln!(

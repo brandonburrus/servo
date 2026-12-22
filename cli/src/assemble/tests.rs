@@ -82,6 +82,7 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         key,
         secondary_keys: Vec::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
+        overrides: Vec::new(),
     }
 }
 
@@ -2137,6 +2138,7 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         key,
         secondary_keys: Vec::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
+        overrides: Vec::new(),
     }
 }
 

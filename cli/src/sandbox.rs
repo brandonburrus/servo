@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_core::{SandboxSetup, Sources, load_sandbox_config};
+use servo_agent_core::{ConfigOverride, SandboxSetup, Sources, load_sandbox_config};
 use servo_agent_sdk::SandboxPosture;
 
 use crate::args::Fail;
@@ -12,13 +12,14 @@ use crate::plugins;
 
 const SCHEMA_VERSION: u32 = 1;
 
-pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
+pub(crate) fn status(json_output: bool, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     let sources = Sources::from_process().map_err(|error| {
         Fail::new(
             format!("the config could not be read: {error}"),
             "check the user and project config files",
         )
     })?;
+    let sources = sources.with_overrides(overrides);
     // The source stays in the line: a problem in a file, `$SERVO_*`, or `-c`
     // has to say which, or the reader cannot find what to fix.
     let setup: SandboxSetup = load_sandbox_config(&sources).map_err(crate::app::fail_from)?;

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
-use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
+use servo_agent_core::{ConfigOverride, CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
     PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
@@ -313,10 +313,11 @@ impl From<PluginListing> for Row {
 /// build has jobs and you turned it off" is the answer someone debugging a
 /// missing command is looking for, and leaving the row out would read as "this
 /// build has no jobs".
-pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
+pub(crate) fn ls(json: bool, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     let set = crate::app::load_plugins_to_list(
         None,
         servo_agent_core::ProjectConfigPolicy::RequireTrust,
+        overrides,
     )?;
     let rows = rows(&set);
     let mut out = Out::stdout();

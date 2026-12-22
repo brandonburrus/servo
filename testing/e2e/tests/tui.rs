@@ -1814,6 +1814,98 @@ fn reload_and_plugin_work_from_the_surface() {
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
 }
 
+/// `-c` reaches every config read the surface makes: what it starts with, the
+/// session it opens, the child that session starts, and what a `/reload` reads
+/// again.
+#[test]
+fn a_command_line_override_reaches_the_surface_its_child_and_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let reply = |text: &str, tool_calls| Reply {
+        assert: Assert {
+            body: Some(r#""servo_tag":\s*"from-the-flag""#.to_owned()),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    };
+    let delegate = servo_agent_e2e::common::scenario::ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({
+            "command": "delegate child work",
+            "description": "Ask a child session",
+        }),
+    };
+    let mock = Mock::start(vec![
+        reply("", vec![delegate]),
+        reply("the child looked", Vec::new()),
+        reply("the parent answered", Vec::new()),
+        reply("and again after the reload", Vec::new()),
+    ]);
+    let overrides = [
+        "-c",
+        "providers.mock.extra_body.servo_tag=from-the-flag",
+        "-c",
+        "btw.disabled=true",
+    ];
+
+    let mut surface = Surface::start_with(
+        "servo-fixture",
+        scratch.path(),
+        scratch.path(),
+        &overrides,
+        &mock,
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("/btw anything\r");
+    surface.wait_for("there is no `/btw`");
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("once more\r");
+    surface.wait_for("and again after the reload");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert_eq!(mock.received(), 4);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// The settings the surface reloads once the trust question is answered are the
+/// ones the command line asked for too.
+#[test]
+fn a_command_line_override_holds_once_the_trust_question_is_answered() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &["-c", "btw.disabled=true"], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("Esc Decline");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/btw anything\r");
+    surface.wait_for("there is no `/btw`");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "a refused slash command asks nothing");
+}
+
 /// `/config` reads and writes the user config from the surface: a set is written
 /// with the file's comments kept and says when it applies, a refused value
 /// leaves the file alone, and an unset takes the key back out. None of it is a

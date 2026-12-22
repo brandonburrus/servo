@@ -34,7 +34,6 @@ pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
@@ -1173,20 +1172,6 @@ impl Override {
 /// What every error and origin names the `-c` layer by.
 pub(super) const OVERRIDE_SOURCE: &str = "-c";
 
-/// This process's `-c` overrides, set once by the command line.
-///
-/// A process-wide value because `-c` is one per invocation by definition: every
-/// [`Sources::from_process`] reads it (the surface, the run, a child session
-/// started in-process, a `/reload`) without threading it through each caller,
-/// and a command the session spawns is another process, so it never inherits it.
-/// Tests build their sources with [`Sources::with_override`] instead.
-static PROCESS_OVERRIDES: OnceLock<Vec<Override>> = OnceLock::new();
-
-/// Record this process's `-c` overrides. Only the first call has an effect.
-pub fn set_process_overrides(overrides: Vec<Override>) {
-    let _ = PROCESS_OVERRIDES.set(overrides);
-}
-
 /// Read a key as a person types it: `tui.bash_verbosity`, with a segment that
 /// holds a dot quoted (`models."gpt-4.1"`) or bracketed (`models[gpt-4.1]`).
 pub fn parse_key(text: &str) -> Result<Vec<String>, ConfigError> {
@@ -1212,6 +1197,9 @@ impl Sources {
     }
 
     /// Read the real environment and working directory.
+    ///
+    /// The command line's `-c` overrides are not part of the process: whoever
+    /// parsed them adds them with [`Sources::with_overrides`].
     pub fn from_process() -> Result<Self, ConfigError> {
         let env: BTreeMap<String, String> = crate::env::vars().collect();
         let cwd = std::env::current_dir().map_err(|error| {
@@ -1225,7 +1213,7 @@ impl Sources {
             cwd,
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
-            overrides: PROCESS_OVERRIDES.get().cloned().unwrap_or_default(),
+            overrides: Vec::new(),
         })
     }
 
@@ -1259,6 +1247,13 @@ impl Sources {
     /// Add one `-c` override after the ones already given.
     pub fn with_override(mut self, item: Override) -> Self {
         self.overrides.push(item);
+        self
+    }
+
+    /// Add `-c` overrides after the ones already given, in their order.
+    #[must_use]
+    pub fn with_overrides(mut self, items: &[Override]) -> Self {
+        self.overrides.extend_from_slice(items);
         self
     }
 }

@@ -5,10 +5,10 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_core::TuiConfig;
 use servo_agent_core::{
     Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
 };
+use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, wake_prompt};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
 use servo_agent_sdk::Reaped;
@@ -43,7 +43,11 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
 }
 
 /// Run one task and return the exit code it earned.
-pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
+pub(crate) async fn run(
+    args: RunArgs,
+    access: Access,
+    overrides: Vec<ConfigOverride>,
+) -> Result<u8, Fail> {
     let RunArgs {
         task,
         json,
@@ -125,7 +129,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
 
     let spec = assemble::spec(model.as_deref(), stored.as_ref());
     let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
-    let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
+    let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref(), &overrides)?;
     // A resumed session keeps its workspace. A fresh one is placed only now,
     // after its task was read, so a run that ends on an empty task leaves no
     // checkout behind. git runs on the blocking pool, off the runtime's thread.
@@ -135,7 +139,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         let spec = spec.clone();
         let (prepared, lines) = tokio::task::spawn_blocking(move || {
             placed(prepared, &worktree, access, |path| {
-                assemble::prepare(spec.as_deref(), Some(path))
+                assemble::prepare(spec.as_deref(), Some(path), &overrides)
             })
         })
         .await

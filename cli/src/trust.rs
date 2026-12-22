@@ -8,8 +8,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ProjectConfigPolicy, ProjectContent, ProjectRoot, PromptSetup, Sources, TrustDenyBehavior,
-    TrustError, TrustStore, in_repository, load_prompt_config_report, project_config_files,
+    ConfigOverride, ProjectConfigPolicy, ProjectContent, ProjectRoot, PromptSetup, Sources,
+    TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
+    project_config_files,
 };
 use servo_agent_sdk::StartupQuestion;
 
@@ -84,8 +85,13 @@ pub(crate) struct Inspection {
     pub loaded: Option<(Sources, PromptSetup)>,
 }
 
-pub(crate) fn inspect(cwd: Option<&Path>) -> Result<Inspection, Fail> {
-    let mut sources = Sources::from_process().map_err(app::fail_from)?;
+pub(crate) fn inspect(
+    cwd: Option<&Path>,
+    overrides: &[ConfigOverride],
+) -> Result<Inspection, Fail> {
+    let mut sources = Sources::from_process()
+        .map_err(app::fail_from)?
+        .with_overrides(overrides);
     if let Some(cwd) = cwd {
         sources.cwd = cwd.to_path_buf();
     }

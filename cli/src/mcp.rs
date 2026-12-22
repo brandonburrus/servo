@@ -11,8 +11,8 @@ use std::io::{self, Write};
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ProjectConfigPolicy, ProjectContent, ProjectTrustGate, Sources, TrustError, TrustStore,
-    edit_plugin_setting, load_prompt_config_report, plugin_config,
+    ConfigOverride, ProjectConfigPolicy, ProjectContent, ProjectTrustGate, Sources, TrustError,
+    TrustStore, edit_plugin_setting, load_prompt_config_report, plugin_config,
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
@@ -27,8 +27,10 @@ use crate::out::{self, Out};
 use crate::{plugins, style, table};
 
 /// Run one `servo mcp` form.
-pub(crate) fn run(args: McpArgs) -> Result<u8, Fail> {
-    let sources = Sources::from_process().map_err(app::fail_from)?;
+pub(crate) fn run(args: McpArgs, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = Sources::from_process()
+        .map_err(app::fail_from)?
+        .with_overrides(overrides);
     let loaded = load(&sources)?;
     let mut stdout = Out::stdout();
     let mut stderr = io::stderr();

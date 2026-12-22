@@ -165,6 +165,11 @@ gitignored.
   `rm`, `remove`, and `delete`, and its help row and page name each alias. The
   inventory test in that file fails otherwise. A slash command's sub-verbs are not
   in the table, so add the spellings to its `details()` and its own tests.
+- **`-c` is passed, not ambient.** `Sources::from_process()` carries no
+  command-line overrides. A new config read takes `Invocation.overrides` and adds
+  them with `Sources::with_overrides` (in the CLI, through `app::sources_at`), or
+  it silently ignores `-c`. `cargo nextest` does not rebuild the `servo` binary
+  for `-p servo-agent-e2e` alone, so build it first or use `task test:e2e`.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
