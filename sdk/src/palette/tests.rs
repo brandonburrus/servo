@@ -482,3 +482,15 @@ fn role_and_group_names_are_unique() {
     assert!(Code::Keyword.italic());
     assert!(Code::ALL.iter().filter(|group| group.italic()).count() == 1);
 }
+
+#[test]
+fn a_set_no_color_turns_colour_off() {
+    assert!(asks_for_no_colour(Some(OsStr::new("1"))));
+    assert!(!asks_for_no_colour(None));
+}
+
+/// An empty `NO_COLOR` is a variable that was cleared, not a request for plain.
+#[test]
+fn an_empty_no_color_leaves_colour_on() {
+    assert!(!asks_for_no_colour(Some(OsStr::new(""))));
+}

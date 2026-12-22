@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
+use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
@@ -812,14 +813,15 @@ impl Interactive {
             shared.app().apply(item);
         }
         let committed = shared.app().committed;
+        let palette = shared.app().palette.clone();
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.
         drop(shared);
         if let Some(error) = &failure {
-            eprintln!("{}", notice::error(error));
+            eprintln!("{}", notice::error(&palette, error));
         }
-        Ok(finish(&id, committed, reason, closed.as_ref()))
+        Ok(finish(&id, committed, reason, closed.as_ref(), &palette))
     }
 }
 
@@ -848,22 +850,34 @@ async fn outcome_on_leaving(
 /// starting, so it is said and counted rather than raised: an error out of here
 /// reads as a surface that never appeared, and drops the resume line that is the
 /// only pointer to what the session did keep.
-fn finish(id: &SessionId, committed: bool, reason: TurnReason, closed: Option<&Error>) -> u8 {
+fn finish(
+    id: &SessionId,
+    committed: bool,
+    reason: TurnReason,
+    closed: Option<&Error>,
+    palette: &Palette,
+) -> u8 {
     if let Some(error) = closed {
         eprintln!(
             "{}",
-            notice::error(format_args!("the session could not be closed: {error}"))
+            notice::error(
+                palette,
+                format_args!("the session could not be closed: {error}")
+            )
         );
         eprintln!(
             "{}",
-            notice::hint("check that the session directory is writable, then run it again")
+            notice::hint(
+                palette,
+                "check that the session directory is writable, then run it again"
+            )
         );
     }
     // A session that committed nothing is one the store discards as it closes, so
     // the command that would bring it back names a directory that is already gone:
     // a parting line that cannot be followed is worse than none.
     if committed {
-        eprintln!("{}", notice::resume(id));
+        eprintln!("{}", notice::resume(palette, id));
     }
     match closed {
         Some(_) => exit_code(reason).max(1),

@@ -126,7 +126,8 @@ components:
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
 > [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
-> [`cli/src/sink.rs`](../cli/src/sink.rs). The frontmatter tokens and the tables
+> [`cli/src/sink.rs`](../cli/src/sink.rs) and
+> [`cli/src/style.rs`](../cli/src/style.rs). The frontmatter tokens and the tables
 > below are the `dark` and `light` themes; the other built-ins and user themes
 > are described under [Themes](#themes). The theme is the user-only top-level
 > `theme` key, and a user theme is `~/.servo/themes/<name>.json`
@@ -167,7 +168,7 @@ the row under the completion cursor.
 ## Colors
 
 Thirteen roles, each resolved once per process by `Palette::for_terminal` from
-the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
+the active theme, `COLORTERM` (`truecolor`/`24bit`) and a non-empty
 `NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
 `theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
 through config. Nothing behind a role's back picks a color: a new
@@ -712,7 +713,10 @@ inferred from the words, and the two never trade places.
   surface from `plugins/tui/src/notice.rs`, each through a single function, so no
   site spells the line itself. Both take the same colour decision the failure
   lines take — a pipe, `NO_COLOR`, `dumb`, or a test binary gets no escape — and
-  the accent is the cyan the surface's `ACCENT` already degrades to.
+  both paint from the theme's roles: `Error:` in `ALERT`, `Hint:` in `DIM`, the
+  command in `ACCENT`. The command line uses the configured theme once a run or
+  the surface has read it; before that, and in every other verb, it uses `ansi`,
+  the terminal's own 16 colours.
 - **Inline values are cyan, not backticked.** Prose marks a value the reader
   identifies or copies — a secret name, a command, a flag, a config key, an
   example — with backticks, and the command line renders each span in `ACCENT`
@@ -1351,7 +1355,7 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
   `resume with: servo session resume <id>` keeps its words plain and puts the
   command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
-  that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
+  that stream is a terminal and `NO_COLOR` is unset or empty, so a redirected log gets no
   escape sequences at all. A stream has no cell to fill, so it never paints the
   page, the band or the selected row, whatever the theme.
 - **The reply is plain, and arrives early:** the answer stream gets the deltas as
@@ -1390,6 +1394,7 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
   `◆`, the settled `●`, a command's `$`, the title row's `⤷` — and to
   states; never to the branch name, a state word, or a command's own text.
 - **Don't** emit an escape sequence on a stream that is not a terminal, or write
-  one from a call site instead of the stream's renderer — `cli/src/style.rs` for
-  command-line prose and the run stream's `Ink` for event blocks.
+  one from a call site instead of the stream's renderer — the `Ink` of
+  `cli/src/style.rs`, for command-line prose and the run stream's event blocks
+  alike.
 - **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

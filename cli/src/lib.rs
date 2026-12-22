@@ -388,6 +388,7 @@ fn surface(
     // only here: `started` read it from the directory the command was typed in,
     // and that is the wrong project whenever one is resumed from another.
     start.presentation = manager::presentation_of(&setup.tui);
+    style::adopt(&setup.tui.theme);
     start.theme = setup.tui.theme;
     let runtime = match runtime(needs) {
         Ok(runtime) => runtime,

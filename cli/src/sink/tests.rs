@@ -1271,3 +1271,23 @@ fn the_sink_names_why_the_last_turn_failed_and_nothing_for_another_warning() {
         .expect("a viewer takes it");
     assert_eq!(sink.failure().as_deref(), Some("the disk is full"));
 }
+
+/// The run's `Error:` and `Hint:` come from the theme its blocks and warnings are
+/// drawn in, not from colours of their own.
+#[test]
+fn a_failed_request_is_painted_in_the_runs_theme() {
+    let palette = Palette::new(Theme::dark(), true, false);
+    let mut out = writer(Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Command,
+    });
+    out.out_ink = Ink::of(palette.clone());
+
+    out.event(&unreachable());
+
+    let text = String::from_utf8(out.out).expect("the prose is text");
+    let error = format!("{}Error: connection refused", palette.ansi(Role::Alert));
+    assert!(text.contains(&error), "{text:?}");
+    let hint = format!("{}Hint: ", palette.ansi(Role::Dim));
+    assert!(text.contains(&hint), "{text:?}");
+}

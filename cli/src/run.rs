@@ -121,6 +121,12 @@ pub(crate) async fn run(
         manager.create_in(Some(opening), opts).await
     }
     .map_err(Unopened::into_fail)?;
+    let session = opened.session;
+    let (hint, tui) = manager
+        .style(&session)
+        .expect("the manager just opened this session");
+    style::adopt(&tui.theme);
+
     if !quiet {
         for line in &opened.notes {
             eprintln!("{}", style::stderr(line));
@@ -132,11 +138,6 @@ pub(crate) async fn run(
     for warning in &opened.shadowed {
         eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
     }
-    let session = opened.session;
-
-    let (hint, tui) = manager
-        .style(&session)
-        .expect("the manager just opened this session");
     let mode = if json {
         Mode::Jsonl
     } else {

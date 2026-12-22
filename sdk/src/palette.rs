@@ -6,10 +6,16 @@
 //! (`NO_COLOR`, or a stream that is not a terminal) every role is an attribute.
 
 use std::env;
+use std::ffi::OsStr;
 
 pub use crate::theme::{
     Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex,
 };
+
+/// Whether `NO_COLOR`, as the environment holds it, turns colour off.
+fn asks_for_no_colour(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
+}
 
 /// The surface's colours, resolved once for the terminal it is drawn on.
 #[derive(Clone, Debug)]
@@ -31,7 +37,7 @@ impl Palette {
     pub fn for_terminal(theme: Theme) -> Self {
         let truecolor = env::var("COLORTERM")
             .is_ok_and(|value| matches!(value.as_str(), "truecolor" | "24bit"));
-        let plain = env::var_os("NO_COLOR").is_some();
+        let plain = asks_for_no_colour(env::var_os("NO_COLOR").as_deref());
         Self::new(theme, truecolor, plain)
     }
 

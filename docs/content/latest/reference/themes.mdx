@@ -67,11 +67,13 @@ How a theme is drawn depends on the terminal:
 |---|---|
 | 24-bit colour (`COLORTERM` is `truecolor` or `24bit`) | The theme's exact colours, and its page when it has one. `ansi` is the exception: it always uses the 16 colours. |
 | 16 colours | Each role goes to the terminal colour it belongs to, listed below. No page is painted, so your terminal's own background shows. The turn band is not drawn, so a turn is marked by its `◆` alone, and the selected row is drawn reversed. |
-| `NO_COLOR` set | No colour at all, and no page. Glyphs and text attributes carry the meaning, and the selected row is reversed. |
+| `NO_COLOR` set to a non-empty value | No colour at all, and no page. Glyphs and text attributes carry the meaning, and the selected row is reversed. |
 | `servo run` on a stream that is not a terminal | No colour and no escape sequences, whatever the theme. |
 
 `servo run` writes lines instead of filling cells, so it uses the theme's colours
-for its stream and never paints a page, band, or selected row.
+for its stream and never paints a page, band, or selected row. Its `Error:`,
+`Hint:`, and `warning:` lines take the same theme. Other commands, and errors
+raised before the config is read, use the 16 terminal colours.
 
 Where a page is painted, text with no colour of its own is drawn in the theme's
 `prose` colour. A command's own colours are kept, except one that would be all

@@ -10,8 +10,7 @@
 //! stream what it could not take, rather than stopping the turn behind a write
 //! that cannot finish.
 
-use std::ffi::OsStr;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,14 +18,14 @@ use std::time::Duration;
 
 use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::palette::{Palette, Role, Theme};
+use servo_agent_sdk::palette::{Role, Theme};
 use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
     TransientPayload, TurnReason,
 };
 
 use crate::hint;
-use crate::style;
+use crate::style::{self, Ink};
 
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,26 +57,6 @@ enum Job {
     Break,
     /// Everything sent before has been written; say so and stop.
     Flush(SyncSender<()>),
-}
-
-/// Whether a stream wants colour: a terminal that has not said no.
-///
-/// A pipe gets none of it, and neither does a terminal that said no — `NO_COLOR`
-/// or `TERM=dumb`. This is the same three-part decision `style::color_on` makes
-/// for the run's own lines, so a run cannot draw its blocks in hue while the
-/// `error:` under them is plain: `servo run | tee` reads as plain text, and a
-/// redirected log never carries an escape.
-fn wants_colour(stream: impl IsTerminal) -> bool {
-    if !stream.is_terminal() {
-        return false;
-    }
-    // An empty `NO_COLOR` is a variable that was cleared, not a terminal that
-    // said no — the surface reads it the same way.
-    if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
-        return false;
-    }
-    // `dumb` is a terminal only in name: it prints the escapes as text.
-    std::env::var_os("TERM").is_none_or(|term| term.as_os_str() != OsStr::new("dumb"))
 }
 
 /// The process-wide sink.
@@ -337,13 +316,14 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             Mode::Human { .. } => Box::new(std::io::stderr()),
         };
         // A log has no prose to colour, so only the words that fall outside it do.
-        let out_colour = matches!(mode, Mode::Human { .. }) && wants_colour(std::io::stderr());
+        let out_colour =
+            matches!(mode, Mode::Human { .. }) && style::stream_color_on(std::io::stderr());
         Self {
             mode,
             stream,
             context,
             out_ink: Ink::new(theme, out_colour),
-            err_ink: Ink::new(theme, wants_colour(std::io::stderr())),
+            err_ink: Ink::new(theme, style::stream_color_on(std::io::stderr())),
             out,
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
@@ -544,9 +524,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 message,
                 ..
             } => {
-                let _ = writeln!(out, "{}", style::error(message));
+                let _ = writeln!(out, "{}", ink.error(message));
                 if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
-                    let _ = writeln!(out, "{}", style::hint(&hint));
+                    let _ = writeln!(out, "{}", ink.hint(&hint));
                 }
             }
             EventPayload::Warning { message, .. } => {
@@ -680,116 +660,6 @@ fn reaped(
         _ => format!("a command {owner} (pid {pid}) was left in an unrecognized state"),
     };
     Some(servo_agent_sdk::display_safe(&line).into_owned())
-}
-
-/// The escapes a human block is written in, resolved once for the stream it
-/// goes to.
-///
-/// `servo run` prints lines, not cells, so it has no buffer to style: the same
-/// roles the surface draws with go out as terminal sequences, and a stream that
-/// is not a terminal gets none of them. Glyphs and indentation carry the
-/// structure either way, which is why nothing is left unreadable when these are
-/// all empty.
-struct Ink {
-    accent: String,
-    dim: String,
-    alert: String,
-    warn: String,
-    reset: String,
-}
-
-impl Ink {
-    fn new(theme: &Theme, colour: bool) -> Self {
-        Self::of(Palette::for_terminal(theme.clone()).with_colour(colour))
-    }
-
-    fn of(palette: Palette) -> Self {
-        let reset = if palette.plain() {
-            String::new()
-        } else {
-            "\x1b[0m".to_owned()
-        };
-        Self {
-            accent: palette.ansi(Role::Accent),
-            dim: palette.ansi(Role::Dim),
-            alert: palette.ansi(Role::Alert),
-            warn: palette.ansi(Role::Warn),
-            reset,
-        }
-    }
-
-    fn open(&self, role: Role) -> &str {
-        match role {
-            Role::Accent => &self.accent,
-            Role::Alert => &self.alert,
-            Role::Warn => &self.warn,
-            _ => &self.dim,
-        }
-    }
-
-    fn paint(&self, role: Role, text: &str) -> String {
-        let text = servo_agent_sdk::display_safe(text);
-        let open = self.open(role);
-        if open.is_empty() {
-            text.into_owned()
-        } else {
-            format!("{open}{text}{}", self.reset)
-        }
-    }
-
-    /// Paint prose whose inline values are marked with backticks. Each value
-    /// takes the accent, restoring the outer tone before the prose continues;
-    /// plain output drops the ticks instead of leaving the markup behind.
-    fn paint_inline(&self, role: Role, text: &str) -> String {
-        let text = servo_agent_sdk::display_safe(text);
-        let open = self.open(role);
-        if self.accent.is_empty() {
-            return text.replace('`', "");
-        }
-        let mut painted = String::with_capacity(text.len());
-        let mut base_pending = false;
-        if !open.is_empty() {
-            painted.push_str(open);
-        }
-        let mut value = false;
-        for (index, part) in text.split('`').enumerate() {
-            if index > 0 {
-                value = !value;
-            }
-            if !value {
-                if base_pending && !part.is_empty() {
-                    painted.push_str(open);
-                    base_pending = false;
-                }
-                painted.push_str(part);
-                continue;
-            }
-            if !open.is_empty() {
-                painted.push_str(&self.reset);
-                base_pending = true;
-            }
-            painted.push_str(&self.accent);
-            painted.push_str(part);
-            painted.push_str(&self.reset);
-        }
-        if !open.is_empty() && !base_pending {
-            painted.push_str(&self.reset);
-        }
-        painted
-    }
-
-    /// One prefixed line of a block, painted in one piece so the tone survives
-    /// the indent. An empty line keeps a bare prefix, so a blank line of output
-    /// still reads as part of the block.
-    fn line(&self, role: Role, prefix: &str, body: &str) -> String {
-        let body = body.trim_end_matches('\r');
-        let text = if body.is_empty() {
-            prefix.trim_end().to_owned()
-        } else {
-            format!("{prefix}{body}")
-        };
-        self.paint(role, &text)
-    }
 }
 
 /// How a call failed, when it did. A call that did its job says nothing beyond
