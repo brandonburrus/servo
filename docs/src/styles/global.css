@@ -55,9 +55,6 @@
   --code-border: #d3dae4;
   --code-dim: #566173;
   --code-fg: #6c6c6c;
-  --code-token-command: #0b7285;
-  --code-token-file: #155eaf;
-  --code-token-shortcut: #157a3c;
 
   --callout-note-bg: #e3f0ee;
   --callout-note-border: #a8ccc7;
@@ -127,9 +124,6 @@
   --code-border: #2a333f;
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
-  --code-token-command: #22d3ee;
-  --code-token-file: #4b9cff;
-  --code-token-shortcut: #4ade80;
 
   --callout-note-bg: #1b3032;
   --callout-note-border: #34605d;
@@ -1947,11 +1941,11 @@ body.has-no-chrome {
 }
 
 .code-token--command {
-  color: var(--code-token-command);
+  color: var(--accent);
 }
 
 .code-token--file {
-  color: var(--code-token-file);
+  color: var(--steer);
 }
 
 .kbd-chord {
@@ -1965,13 +1959,16 @@ body.has-no-chrome {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.5em;
-  padding: 1px 5px;
-  border: 1px solid color-mix(in srgb, var(--code-token-shortcut) 34%, var(--rule-strong));
+  min-width: 1.55em;
+  padding: 1px 6px 2px;
+  border: 1px solid color-mix(in srgb, var(--user) 28%, var(--rule-strong));
+  border-bottom-color: color-mix(in srgb, var(--user) 46%, var(--rule-strong));
   border-radius: 5px;
-  background: color-mix(in srgb, var(--code-token-shortcut) 9%, transparent);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--code-token-shortcut) 26%, transparent);
-  color: var(--code-token-shortcut);
+  background: color-mix(in srgb, var(--user) 12%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--user) 12%, transparent),
+    0 1px 0 color-mix(in srgb, var(--rule-strong) 75%, transparent);
+  color: var(--user);
   font-family: var(--mono);
   font-size: 0.82em;
   font-weight: 620;
@@ -2783,9 +2780,6 @@ details[open] > summary .ft-icon--open {
   --steer: #6fc6f5;
   --alert: #ff7b72;
   --warn: #e3ba62;
-  --code-token-command: #22d3ee;
-  --code-token-file: #4b9cff;
-  --code-token-shortcut: #4ade80;
   --rule-strong: #3d4959;
   --code-band: #1c222c;
   --code-border: #2a333f;
