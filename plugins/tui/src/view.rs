@@ -3119,7 +3119,8 @@ fn thought_rows(
 
 /// Lay out a thought source in its column, without trailing blank rows.
 fn thought_layout(source: &str, room: usize, ink: Ink, style: Style) -> Vec<Line<'static>> {
-    let mut rows = crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style);
+    let mut rows =
+        crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style, MARK);
     while rows
         .last()
         .is_some_and(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
@@ -3498,8 +3499,13 @@ fn block_lines_stream(
             // as. It is the accent `$` and the branch glyph take, so the three are
             // the surface's own chrome and cannot drift apart.
             let style = ink.accent;
-            let mut body =
-                markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
+            let mut body = markdown::render_with_margin(
+                text,
+                width.saturating_sub(MARK).max(1),
+                ink.chrome,
+                MARK,
+            )
+            .into_iter();
             match body.next() {
                 Some(line) => out.push(marked_row(mark, style, line)),
                 // Words that rendered to nothing still came from the model, so the
@@ -3520,7 +3526,12 @@ fn block_lines_stream(
             // instead of running back to the edge and reading as a block of its own.
             // It carries no mark of its own: it is not a turn, and the one thing the
             // row would say is that nothing said it.
-            for line in markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome) {
+            for line in markdown::render_with_margin(
+                text,
+                width.saturating_sub(MARK).max(1),
+                ink.chrome,
+                MARK,
+            ) {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
                 spans.extend(line.spans);
                 out.push(Line::from(spans).style(line.style));

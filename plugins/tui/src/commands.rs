@@ -96,7 +96,7 @@ impl SlashCommand for Help {
 
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
-/// the end. Skill commands slot between `/effort` and `/mcp`.
+/// the end. Skills are not listed here: they follow every other command.
 const LISTED: [&str; 25] = [
     "new",
     "resume",
@@ -126,8 +126,8 @@ const LISTED: [&str; 25] = [
 ];
 
 /// Rank every command by the canonical cross-surface order. Known commands take
-/// their listed slot, skills sit after `/effort`, unknown ordinary commands follow
-/// the listed ones, and other kinds follow in the order they first appear.
+/// their listed slot, unknown ordinary commands follow the listed ones, other
+/// kinds follow in the order they first appear, and skills follow everything.
 pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
     let mut kinds: Vec<&str> = Vec::new();
     for &(_, kind) in items {
@@ -138,10 +138,6 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
             kinds.push(kind);
         }
     }
-    let skill_slot = LISTED
-        .iter()
-        .position(|name| *name == "effort")
-        .map_or(LISTED.len() * 10, |slot| slot * 10 + 5);
     items
         .iter()
         .map(|&(name, kind)| {
@@ -149,7 +145,7 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
                 return slot * 10;
             }
             match kind {
-                Some("Skill") => skill_slot,
+                Some("Skill") => 3000,
                 Some(kind) => {
                     let index = kinds.iter().position(|known| *known == kind).unwrap_or(0);
                     2000 + index * 10
@@ -168,8 +164,8 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
 /// arguments it takes, and what asking for it does. An alias is a spelling of that
 /// command rather than a command of its own, so it is named once, at the end of
 /// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it. Commands of a kind, such as skills, get a
-/// table of their own under the kind's name, placed by the canonical order.
+/// learns the shorter way to say it. Commands of a kind get a table of their own
+/// under the kind's name, placed by the canonical order, with skills last.
 fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     let keys: Vec<(&str, Option<&str>)> = docs
         .iter()
@@ -222,7 +218,7 @@ fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
         let _ = writeln!(
             text,
             "| `{}` | {} |",
-            cell(&doc.spelled()),
+            cell(&listed_spelled(doc)),
             cell(&description)
         );
     }
@@ -250,6 +246,25 @@ fn fitted(summary: &str, aliases: &str, room: usize) -> String {
 /// is left whole and wraps, because a cut to a word and a mark says nothing.
 const MIN_SUMMARY: usize = 12;
 
+/// The longest argument hint the `/help` listing spells out, in cells. A hint
+/// longer than this is reduced to `[cmd]` in the listing; `/help <name>` still
+/// spells the full usage.
+const USAGE_HINT_MAX: usize = 30;
+
+/// A command as the `/help` listing spells it: its name and the arguments it
+/// takes, with a hint too long for the table reduced to `[cmd]`.
+fn listed_spelled(doc: &CommandDoc) -> String {
+    let usage = doc.usage.as_str();
+    let usage = match list::cells(usage) > USAGE_HINT_MAX {
+        true => "[cmd]",
+        false => usage,
+    };
+    match usage.is_empty() {
+        true => format!("/{}", doc.name),
+        false => format!("/{} {usage}", doc.name),
+    }
+}
+
 /// The cells a two-column table spends outside its text: a border and a space on
 /// each side of both columns.
 const GRID: usize = 7;
@@ -257,12 +272,16 @@ const GRID: usize = 7;
 /// How many cells a description may take for its row to stay on one line in a
 /// terminal `width` cells wide, or `None` when the commands leave too few to cut to.
 ///
-/// It is the width the transcript gives a block, less the table's grid and the
-/// widest command as it is typed, since the table gives the first column what its
-/// longest row needs and the second what is left.
+/// It is the width the transcript gives a block — the terminal less the same
+/// margin on both sides — less the table's grid and the widest command as the
+/// listing spells it, since the table gives the first column what its longest row
+/// needs and the second what is left.
 fn summary_room(docs: &[CommandDoc], width: usize) -> Option<usize> {
-    let names = docs.iter().map(|doc| list::cells(&doc.spelled())).max()?;
-    let room = width.checked_sub(MARK + GRID + names)?;
+    let names = docs
+        .iter()
+        .map(|doc| list::cells(&listed_spelled(doc)))
+        .max()?;
+    let room = width.checked_sub(2 * MARK + GRID + names)?;
     (room >= MIN_SUMMARY).then_some(room)
 }
 
@@ -3354,9 +3373,9 @@ mod tests {
         );
     }
 
-    /// Commands of a kind are not mixed in with the ones a build ships: they follow
-    /// them in a table of their own under the kind's name, and the table does not
-    /// repeat the kind in every description.
+    /// Commands of a kind are not mixed in with the ones a build ships: skills follow
+    /// every other command in a table of their own at the very bottom under the kind's
+    /// name, and the table does not repeat the kind in every description.
     #[test]
     fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
         let mut docs = crate::surface::listed(&builtins());
@@ -3367,7 +3386,10 @@ mod tests {
             .split_once("\n**Skills**\n\n")
             .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
         assert!(shipped.contains("`/effort [level]`"), "{shipped}");
-        assert!(!shipped.contains("`/plugin"), "{shipped}");
+        assert!(
+            shipped.contains("`/quit`"),
+            "every listed command comes before the skills: {shipped}"
+        );
         assert!(
             !shipped.contains("/review") && !shipped.contains("/deploy"),
             "{shipped}"
@@ -3380,8 +3402,9 @@ mod tests {
         assert_eq!(said.matches("**Skills**").count(), 1);
     }
 
-    /// Each kind gets its own table, in the order the kinds first appear, and a
-    /// build with no commands of a kind has no heading for it.
+    /// Each kind gets its own table, in the order the kinds first appear, with
+    /// skills last after every other table, and a build with no commands of a
+    /// kind has no heading for it.
     #[test]
     fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
         let mut docs = vec![doc("quit", "", "Leave")];
@@ -3397,13 +3420,49 @@ mod tests {
         let said = listing(docs, None);
         let skills = said.find("**Skills**").expect("a Skills table");
         let macros = said.find("**Macros**").expect("a Macros table");
-        assert!(skills < macros, "{said}");
-        let between = &said[skills..macros];
+        assert!(macros < skills, "{said}");
+        let between = &said[macros..skills];
         assert!(
-            between.contains("/review") && between.contains("/deploy"),
+            between.contains("/record"),
+            "the macro sits in the table before skills: {said}"
+        );
+        assert!(
+            said[skills..].contains("/review") && said[skills..].contains("/deploy"),
             "{said}"
         );
-        assert!(!between.contains("/record"), "{said}");
+        assert!(!between.contains("/review"), "{said}");
+    }
+
+    /// A usage hint too long for the listing is reduced to `[cmd]`, while
+    /// `/help <name>` still spells the command's full usage.
+    #[test]
+    fn a_long_usage_hint_is_reduced_to_cmd_in_the_listing() {
+        let fits = format!("[{}]", "x".repeat(28));
+        let wide = format!("[{}]", "x".repeat(29));
+        let jobs = doc(
+            "jobs",
+            "[list | logs <id> [--tail N | --from BYTE] | kill <id>]",
+            "List jobs",
+        );
+        let said = listing(
+            vec![
+                doc("fits", &fits, "Fits"),
+                doc("wide", &wide, "Too long"),
+                jobs.clone(),
+            ],
+            None,
+        );
+        assert!(
+            said.contains(&format!("| `/fits {fits}` | Fits |")),
+            "{said}"
+        );
+        assert!(said.contains("| `/wide [cmd]` | Too long |"), "{said}");
+        assert!(said.contains("| `/jobs [cmd]` | List jobs |"), "{said}");
+        let full = explained(&[jobs], "jobs");
+        assert!(
+            full.starts_with("**`/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`**"),
+            "{full}"
+        );
     }
 
     /// Each table is cut to the room its own first column leaves: a long name in
@@ -3423,7 +3482,7 @@ mod tests {
                     "Leave the surface and all of the things in it for good",
                 ),
             ],
-            Some(70),
+            Some(75),
         );
         let row = |name: &str| {
             said.lines()

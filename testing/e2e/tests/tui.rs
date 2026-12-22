@@ -1303,8 +1303,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     // `/help` lists skills in a table of their own, where the heading says what
     // they are and the rows need not.
     surface.type_at("/help\r");
-    surface.wait_for("/quit");
-    surface.page_up_to("Demonstrates a skill.");
+    surface.wait_for("Demonstrates a skill.");
     let help = surface.screen.text();
     surface.page_up_to("Skills");
     surface.wait_for("Skills");
@@ -1440,7 +1439,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/quit");
+    surface.wait_for("/fix [issue-number]");
     surface.page_up_to("/deploy");
     surface.page_up_to("/fix [issue-number]");
     surface.wait_for(SETTLED);

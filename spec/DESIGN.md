@@ -1021,14 +1021,16 @@ at the size of the band, so the two read as one kind of object.
   table starts at its first command.
 - **A kind of command is a table of its own.** Commands that name a kind, such
   as skills, follow the ones a build ships in their own table under the kind's
-  name in the plural, and the rows do not repeat the kind. The list that opens
-  as a command is typed marks them `[Skill]` instead, since its rows are not
-  grouped.
+  name in the plural, and the rows do not repeat the kind. Skills are last: their
+  **Skills** table sits at the very bottom of the listing, after every other
+  table. The list that opens as a command is typed marks them `[Skill]` instead,
+  since its rows are not grouped.
 - **One row is one line.** A description that does not fit the terminal gives up
   its end, ending in `…`, before the row wraps; an alias note is kept until it
   would leave the description less than a dozen cells, and dropped then (`/help
-  <name>` still names it). A terminal with nothing to cut to leaves the table to
-  wrap, as it does for any table.
+  <name>` still names it). An argument hint over thirty cells is shown as `[cmd]`
+  in the listing; `/help <name>` still spells the command's full usage. A terminal
+  with nothing to cut to leaves the table to wrap, as it does for any table.
 - **`/help` takes a name.** `/help resume` answers for that command alone: the
   spelling it is typed by as a heading, its summary, then the sentences a row has
   no room for — what the arguments do, what it refuses — and the other spellings
@@ -1038,14 +1040,17 @@ at the size of the band, so the two read as one kind of object.
   `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
   `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
   is none of these, so it keeps its registered place after them rather than being
-  sorted among names this file does not own.
+  sorted among names this file does not own; skills follow everything, in their
+  own final table.
 - **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
   `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
-  as the widest cell in it, measured once the whole table has been read, then
-  the widest give way when the table is too wide for the surface, so a cell
-  wraps rather than running past the edge, and the row goes on under the cell it
-  broke in — a summary too long for the row continues in the summary's column
-  instead of running back under the names.
+  as the widest cell in it, measured once the whole table has been read, and any
+  room left over goes to the last column so the table spans the surface's body
+  from its left margin to the matching right margin. The widest give way when
+  the table is too wide for the surface, so a cell wraps rather than running past
+  the edge, and the row goes on under the cell it broke in — a summary too long
+  for the row continues in the summary's column instead of running back under the
+  names.
 - **An alias is named at the end of the summary**: ``Leave the surface (alias:
   `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
   the left column stays one clean list of what you can type; backticked, so it
@@ -1345,9 +1350,11 @@ at the size of the band, so the two read as one kind of object.
   the prose does.
 - **Tables:** a rounded Unicode grid — `╭ ┬ ╮`, `│`, `├ ┼ ┤`, `╰ ┴ ╯` and `─` in
   `FAINT` — with a bold header row and a mid rule beneath it; an entirely empty
-  header row is not drawn. Columns are as wide as their widest cell, then the
-  widest give way and cells wrap so the table stays inside the terminal, and a
-  cell's alignment is kept within its column. When even the narrowest grid will
+  header row is not drawn. Columns are as wide as their widest cell, and any room
+  left in the width the table is given goes to the last column so the table fills
+  it, up to a right margin matching the body's left inset; then the widest give
+  way and cells wrap so the table stays inside the terminal, and a cell's
+  alignment is kept within its column. When even the narrowest grid will
   not fit, the rules are dropped and columns are separated by spaces; when
   those do not fit either, cells stack, one per row, with a blank row between
   table rows.

@@ -95,7 +95,18 @@ struct Logical {
 /// table's columns and inline code each take one of the roles in [`Chrome`], and
 /// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
-    render_styled(text, width, chrome, Style::new())
+    render_styled(text, width, chrome, Style::new(), 0)
+}
+
+/// A reply as lines that fit in `width` cells, with `margin` cells kept clear
+/// on the right of every table so its frame does not run into the edge.
+pub(crate) fn render_with_margin(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    margin: usize,
+) -> Vec<Line<'static>> {
+    render_styled(text, width, chrome, Style::new(), margin)
 }
 
 /// A reply laid out under a base style that every span inherits.
@@ -107,6 +118,7 @@ pub(crate) fn render_styled(
     width: usize,
     chrome: Chrome,
     base: Style,
+    right_margin: usize,
 ) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut cur = Cursor::new(text);
@@ -118,6 +130,7 @@ pub(crate) fn render_styled(
         RenderContext {
             indent: 0,
             italic_prose: false,
+            right_margin,
         },
     );
     logicals
@@ -735,6 +748,7 @@ fn render_blocks(
 struct RenderContext {
     indent: usize,
     italic_prose: bool,
+    right_margin: usize,
 }
 
 struct ParagraphOptions<'a> {
@@ -1265,6 +1279,7 @@ fn render_quote(
         RenderContext {
             indent: 0,
             italic_prose: true,
+            right_margin: ctx.right_margin,
         },
     );
     let mut out = Vec::new();
@@ -1359,6 +1374,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1376,6 +1392,7 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         RenderContext {
                             indent: content_indent,
                             italic_prose: ctx.italic_prose,
+                            right_margin: ctx.right_margin,
                         },
                     ));
                     item_parts.push(rendered);
@@ -1493,7 +1510,9 @@ fn render_table(
             cells.push(Vec::new());
         }
     }
-    let available = width.saturating_sub(indent);
+    let available = width
+        .saturating_sub(indent)
+        .saturating_sub(ctx.right_margin);
     let min_grid = columns.saturating_mul(4).saturating_add(1);
     if available < min_grid {
         let gaps = columns.saturating_sub(1);
@@ -1600,6 +1619,10 @@ fn fit_table_widths(
             break;
         };
         widths[index] -= 1;
+    }
+    let used = widths.iter().sum::<usize>().saturating_add(overhead);
+    if let Some(last) = widths.last_mut() {
+        *last += available.saturating_sub(used);
     }
     widths
 }
@@ -2402,7 +2425,7 @@ mod tests {
     /// every row, which is the whole of what a table says that prose does not.
     #[test]
     fn a_table_keeps_its_rows_and_its_cells_apart() {
-        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 80));
+        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 11));
         assert_eq!(
             lines,
             [
@@ -2413,6 +2436,46 @@ mod tests {
                 "╰───┴─────╯",
             ]
         );
+    }
+
+    /// A table spans the width it is given, its last column taking what the
+    /// cells do not need, and a right margin keeps its frame off the edge while
+    /// leaving prose's room alone.
+    #[test]
+    fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
+        let rows = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 20));
+        assert_eq!(
+            rows,
+            [
+                "╭───┬──────────────╮",
+                "│ a │ b            │",
+                "├───┼──────────────┤",
+                "│ 1 │ two          │",
+                "╰───┴──────────────╯",
+            ],
+            "{rows:?}"
+        );
+        assert!(rows.iter().all(|row| display_width(row) == 20));
+        let rows = text(&render_with_margin(
+            "| a | b |\n| - | - |\n| 1 | two |\n",
+            20,
+            chrome(),
+            3,
+        ));
+        assert_eq!(
+            rows,
+            [
+                "╭───┬───────────╮",
+                "│ a │ b         │",
+                "├───┼───────────┤",
+                "│ 1 │ two       │",
+                "╰───┴───────────╯",
+            ],
+            "{rows:?}"
+        );
+        assert!(rows.iter().all(|row| display_width(row) == 17));
+        let prose = text(&render_with_margin(&"x".repeat(20), 20, chrome(), 3));
+        assert_eq!(display_width(&prose[0]), 20);
     }
 
     /// A tight nested list breaks where each item starts and indents the first
@@ -2653,7 +2716,7 @@ mod tests {
     /// table that is all body.
     #[test]
     fn a_table_with_an_empty_header_draws_no_header_row() {
-        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
+        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 20);
         let said = text(&lines);
         assert_eq!(
             said,
@@ -2670,7 +2733,7 @@ mod tests {
     /// are not.
     #[test]
     fn a_table_aligns_its_columns_and_bolds_the_header() {
-        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 80);
+        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 15);
         assert_eq!(
             text(&lines),
             [
@@ -2749,7 +2812,7 @@ mod tests {
     fn a_table_honours_left_center_and_right_alignment() {
         let lines = render(
             "| left | center | right |\n| :--- | :---: | ---: |\n| a | b | c |\n",
-            80,
+            25,
         );
         assert_eq!(
             text(&lines),
@@ -2771,7 +2834,7 @@ mod tests {
     fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
         let lines = render(
             "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
-            80,
+            19,
         );
         assert_eq!(
             text(&lines),
