@@ -3147,12 +3147,10 @@ impl Session {
     /// Names a model the endpoint served that is not the one this request sent.
     ///
     /// A gateway can route a request to another model and an alias answers with a
-    /// dated snapshot, and the first is a change the person did not ask for. A
-    /// served id that extends the requested one (`gpt-5` served as
-    /// `gpt-5-2025-08-07`), or that the requested id extends (a gateway returning
-    /// the short name), is the same model. Each other value is named once per
-    /// session so a gateway that always answers with its own alias does not repeat
-    /// itself on every reply.
+    /// dated snapshot, and the first is a change the person did not ask for.
+    /// [`names_the_same_model`] tells them apart. Each other value is named once
+    /// per session so a gateway that always answers with its own alias does not
+    /// repeat itself on every reply.
     fn note_served_model(&mut self, served: &servo_agent_sdk::ServedBy) {
         let Some(model) = served.model.as_deref().filter(|model| !model.is_empty()) else {
             return;
@@ -4576,16 +4574,32 @@ fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
 /// A round that reached `model.response` always has a finish reason; the fallback
 /// only covers a reply cut short by cancellation.
 /// Whether an endpoint's name for the model that answered is the model that was
-/// asked for: the same id, or one that extends the other past a `-`, `@`, or `:`
-/// (a dated snapshot, a tag, or a gateway that returns the short name).
+/// asked for: the same id, or one that extends the other with a tag (`@` or `:`)
+/// or with `-` and a build number. A gateway may answer with the dated snapshot of
+/// an alias, or with the short name for a qualified request.
+///
+/// After a `-` the first segment has to be three digits or more (`-2025-08-07`,
+/// `-0613`, `-001`), because `-` also separates the models of a family:
+/// `gpt-5-mini` is not `gpt-5`, and `claude-3-5` is not `claude-3`.
 fn names_the_same_model(requested: &str, served: &str) -> bool {
     let extends = |long: &str, short: &str| {
-        long.strip_prefix(short)
-            .is_some_and(|rest| rest.starts_with(['-', '@', ':']))
+        let Some(rest) = long.strip_prefix(short) else {
+            return false;
+        };
+        if rest.starts_with(['@', ':']) {
+            return true;
+        }
+        rest.strip_prefix('-')
+            .and_then(|build| build.split(['-', '@', ':']).next())
+            .is_some_and(|number| {
+                number.len() >= 3 && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
     };
     requested == served || extends(served, requested) || extends(requested, served)
 }
 
+/// A round that reached `model.response` always has a finish reason; the fallback
+/// only covers a reply cut short by cancellation.
 fn finish_of(reply: &Reply) -> FinishReason {
     reply
         .finish
@@ -10856,14 +10870,19 @@ mod tests {
         use crate::config::CacheMode::Prefix;
         for (requested, served) in [
             ("gpt-5", "gpt-5"),
-            // A dated snapshot answering to its alias.
+            // A dated snapshot answering to its alias, in each way builds are
+            // numbered.
             ("gpt-5", "gpt-5-2025-08-07"),
+            ("gpt-4", "gpt-4-0613"),
+            ("gemini-2.0-flash", "gemini-2.0-flash-001"),
+            ("claude-sonnet-4", "claude-sonnet-4-20250514"),
+            ("gpt-4", "gpt-4-1106-preview"),
             // A tagged extension.
             ("llama3", "llama3:8b"),
             ("claude-sonnet", "claude-sonnet@20250929"),
             // A gateway that returns the short name for a qualified request.
             ("gpt-5-2025-08-07", "gpt-5"),
-            ("gpt-5-mini", "gpt-5"),
+            ("llama3:8b", "llama3"),
         ] {
             let warnings =
                 warnings_across(requested, Prefix, vec![served_reply(Some(served), None)]).await;
@@ -10896,6 +10915,31 @@ mod tests {
                 "the endpoint served `another-alias` for the requested `gpt-5`",
             ]
         );
+    }
+
+    /// A `-` also separates one model of a family from another, so only a build
+    /// number after it, three digits or more, keeps the name the same model.
+    #[tokio::test]
+    async fn another_model_of_the_family_is_named_whichever_name_is_longer() {
+        use crate::config::CacheMode::Prefix;
+        for (requested, served) in [
+            ("gpt-5", "gpt-5-mini"),
+            ("gpt-5-mini", "gpt-5"),
+            ("gpt-4o", "gpt-4o-mini-2024-07-18"),
+            ("claude-3", "claude-3-5-sonnet"),
+            ("gpt-4", "gpt-4-32k"),
+            ("model", "model-12"),
+            ("model", "model-"),
+            ("model", "model-123b"),
+        ] {
+            let warnings =
+                warnings_across(requested, Prefix, vec![served_reply(Some(served), None)]).await;
+            assert_eq!(
+                messages_of(&warnings, "served_model").len(),
+                1,
+                "requested `{requested}` served `{served}`: {warnings:?}"
+            );
+        }
     }
 
     /// A prefix with no separator after it is another model, not an extension of

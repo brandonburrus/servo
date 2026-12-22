@@ -164,7 +164,9 @@ When the endpoint answers in a way Servo can name, the session says so. A reply
 that ends in a refusal is shown as its text, with a `refusal` warning. An ending
 Servo does not know, such as a content filter, still completes the turn with a
 `content_filter` or `finish_reason` warning. A reply from a model other than the
-one you asked for raises `served_model` once per model, and a change of the
+one you asked for raises `served_model` once per model (a dated build such as
+`-2025-08-07` or `-001`, and an `@` or `:` tag, count as the same model, while
+`-mini` or any other suffix does not), and a change of the
 endpoint's reported `system_fingerprint` raises `prompt_cache`, because the backend
 holding your cached prefix changed. That warning is given once for each new
 fingerprint in a session, and a model switch or a reload starts the comparison over.
