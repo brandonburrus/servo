@@ -123,7 +123,7 @@ test('doc groups have the approved reading order and labels', () => {
   assert.deepEqual([...DOC_GROUP_ORDER], ['start', 'use', 'customize', 'understand']);
   assert.deepEqual(
     DOC_GROUP_ORDER.map((group) => DOC_GROUP_LABELS[group]),
-    ['Get started', 'Use Servo', 'Customize Servo', 'Understand Servo'],
+    ['Getting Started', 'Use Servo', 'Customize Servo', 'Understand Servo'],
   );
   assert.deepEqual(parseDocKey('understand/how-a-turn-works'), {
     section: 'docs',
@@ -158,7 +158,7 @@ test('navigation groups current docs first and keeps legacy archived groups last
   assert.deepEqual(
     groups.map((group) => [group.area, group.label]),
     [
-      ['start', 'Get started'],
+      ['start', 'Getting Started'],
       ['use', 'Use Servo'],
       ['customize', 'Customize Servo'],
       ['understand', 'Understand Servo'],
@@ -203,7 +203,7 @@ test('section roots land on the first page in navigation order', () => {
   const groups = [
     {
       area: 'start',
-      label: 'Get started',
+      label: 'Getting Started',
       items: [
         { slug: 'start/install', title: 'Install', description: '', area: 'start', order: 10, href: '/docs/install/' },
         { slug: 'start/setup-provider', title: 'Set up a provider', description: '', area: 'start', order: 20, href: '/docs/setup-provider/' },

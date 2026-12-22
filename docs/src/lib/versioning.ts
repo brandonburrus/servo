@@ -66,7 +66,7 @@ export const DOC_GROUP_ORDER = ['start', 'use', 'customize', 'understand'] as co
 export type DocGroup = (typeof DOC_GROUP_ORDER)[number];
 
 export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
-  start: 'Get started',
+  start: 'Getting Started',
   use: 'Use Servo',
   customize: 'Customize Servo',
   understand: 'Understand Servo',
