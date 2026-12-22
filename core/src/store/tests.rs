@@ -1080,6 +1080,73 @@ fn a_golden_log_from_a_shipped_release_reads_and_forks() {
     );
 }
 
+/// The log a v0.10.0 binary wrote: its schema v1 spellings (`warning`,
+/// `raw_blob`, a `model.response` with `text`) read as this build's events,
+/// and a fork copies them and the replies they cite.
+#[test]
+fn a_golden_log_from_v0_10_0_reads_and_forks() {
+    let (_home, store) = store();
+    let (id, dir) = golden_session(&store);
+    fs::write(dir.join(EVENTS_FILE), GOLDEN_V0_10_0).expect("a log");
+    let replies = ["b".repeat(64), "c".repeat(64), "d".repeat(64)];
+    for reply in &replies {
+        fs::write(dir.join(BLOBS_DIR).join(reply), "a reply").expect("a blob");
+    }
+
+    let opened = store.open(&id).expect("open the golden log");
+    assert_eq!(opened.meta().cwd, "/work");
+    assert_eq!(opened.meta().title.as_deref(), Some("Golden log"));
+    assert_eq!(opened.meta().status, SessionStatus::Idle);
+    assert_eq!(opened.events().len(), 20);
+    let payloads: Vec<&EventPayload> = opened.events().iter().map(|e| &e.payload).collect();
+    assert!(
+        !payloads
+            .iter()
+            .any(|payload| matches!(payload, EventPayload::Unknown { .. })),
+        "every record a released build wrote is one this build knows"
+    );
+    assert!(
+        payloads.iter().any(
+            |payload| matches!(payload, EventPayload::Warning { code, .. } if code == "checkpoints")
+        ),
+        "`warning` reads as a session warning"
+    );
+    let cited: Vec<&str> = payloads
+        .iter()
+        .filter_map(|payload| match payload {
+            EventPayload::ModelResponse {
+                reply_blob, blocks, ..
+            } if !blocks.is_empty() => reply_blob.as_ref().map(BlobRef::as_str),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        cited,
+        replies
+            .iter()
+            .map(|reply| format!("sha256:{reply}"))
+            .collect::<Vec<_>>(),
+        "`raw_blob` reads as the reply blob, beside blocks built from the old fields"
+    );
+
+    let forked = store.fork(&id, None).expect("fork the golden log");
+    let fork_dir = store.dir(&forked.id).expect("fork path");
+    let source_lines: Vec<&[u8]> = GOLDEN_V0_10_0.split_inclusive(|b| *b == b'\n').collect();
+    let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
+    let fork_records: Vec<&[u8]> = fork_log.split_inclusive(|b| *b == b'\n').collect();
+    assert_eq!(
+        &fork_records[1..],
+        &source_lines[1..],
+        "untouched records stay verbatim"
+    );
+    for reply in &replies {
+        assert!(
+            fork_dir.join(BLOBS_DIR).join(reply).is_file(),
+            "a blob cited as `raw_blob` is in the fork"
+        );
+    }
+}
+
 /// A future additive event is unknown to this build: it stays readable,
 /// does not break metadata, and a fork copies its exact bytes rather than
 /// re-serializing fields this build does not model.
@@ -2822,6 +2889,7 @@ fn session_file_access_refuses_symlinks() {
 /// one file under `tests/fixtures/logs/`; adding a schema version must keep
 /// every earlier release readable through the store's public reads.
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
+const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
 
 /// Seed a session directory with a release's log and the one blob its
 /// `session.created` cites.

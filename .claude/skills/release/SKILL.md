@@ -119,15 +119,24 @@ Both phases require a clean checkout synced from `main`.
      cargo metadata --locked --no-deps --format-version 1 >/dev/null
      ```
 
+   - Add a golden log for `$VERSION`, so later builds keep reading what this
+     release writes. Build the bumped binary, run it headless with its own
+     `HOME`, then resume and rename the session, and copy its `events.jsonl` to
+     `core/tests/fixtures/logs/$VERSION.jsonl` with the session id, paths, and
+     blob hashes replaced by placeholders. Add its test beside the earlier
+     golden log tests in `core/src/store/tests.rs`, then run
+     `cargo nextest run -p servo-agent-core --locked -E 'test(golden_log)'`.
+     Never edit an earlier release's log.
    - Run `task docs:check`.
 
 5. **Commit and open the PR.**
    - Create the branch with `git switch -c "release/v$VERSION"`.
-   - Stage only the release files: `CHANGELOG.md`, `cli/changelog/$VERSION.md`, `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, and the archive directory when it exists:
+   - Stage only the release files: `CHANGELOG.md`, `cli/changelog/$VERSION.md`, `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, the golden log and its test, and the archive directory when it exists:
 
      ```sh
      git add CHANGELOG.md "cli/changelog/$VERSION.md" Cargo.toml Cargo.lock \
-       docs/versions.json "docs/content/changelog/$SLUG.md"
+       docs/versions.json "docs/content/changelog/$SLUG.md" \
+       "core/tests/fixtures/logs/$VERSION.jsonl" core/src/store/tests.rs
      if [ -d "docs/content/versions/$OUTGOING" ]; then
        git add "docs/content/versions/$OUTGOING"
      fi
