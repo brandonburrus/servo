@@ -45,7 +45,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Accepted, amends 0011, 0029, amended by 0046 | 2026-12-19 |
 | 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Accepted, amends 0011 | 2026-12-18 |
-| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Accepted, amends 0013, 0015, 0024, 0029, 0032, amended by 0042, 0044 | 2026-12-19 |
+| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Accepted, amends 0013, 0015, 0024, 0029, 0032, amended by 0042, 0044, 0058 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted | 2026-12-19 |
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Accepted, amends 0008, 0027, amended by 0057 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
@@ -65,3 +65,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
+| 0058 | [The checkpoint shadow takes the checkout's object format](0058-shadow-takes-the-checkouts-object-format.md) | Accepted, amends 0034 | 2026-12-22 |

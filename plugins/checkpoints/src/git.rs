@@ -201,15 +201,47 @@ fn isolated(command: &mut Command) {
         .env("GIT_CONFIG_NOSYSTEM", "1");
 }
 
-/// Create the bare repository `dir`, with no template, so nothing the machine
-/// ships for new repositories (hooks, ignore rules) comes with it.
-pub(crate) fn init_bare(dir: &Path) -> Result<(), Refusal> {
+/// The object format of the repository whose git directory is `common`:
+/// `sha256` when its config says so, and `sha1` otherwise.
+///
+/// This is the one thing read from the checkout's configuration. `--file` reads
+/// that file alone, with no include followed and nothing in it run, and the
+/// command runs from `/`, so git never takes the checkout as its repository.
+pub(crate) fn object_format(common: &Path) -> Result<&'static str, Refusal> {
+    let mut command = Command::new("git");
+    command
+        .current_dir("/")
+        .args(["config", "--no-includes", "--file"])
+        .arg(common.join("config"))
+        .args(["--get", "extensions.objectFormat"]);
+    isolated(&mut command);
+    let output = execute(command, "config", b"")?;
+    // A missing key exits non-zero, and so does a git that cannot answer.
+    let sha256 = output.success && output.stdout.trim_ascii() == b"sha256";
+    Ok(if sha256 { "sha256" } else { "sha1" })
+}
+
+/// Create the bare repository `dir` with the object format `format`, and with no
+/// template, so nothing the machine ships for new repositories (hooks, ignore
+/// rules) comes with it.
+pub(crate) fn init_bare(dir: &Path, format: &str) -> Result<(), Refusal> {
+    execute(init_command(dir, format), "init", b"")?
+        .bytes()
+        .map(drop)
+}
+
+/// The command [`init_bare`] runs.
+fn init_command(dir: &Path, format: &str) -> Command {
     let mut command = Command::new("git");
     command
         .args(["init", "--quiet", "--bare", "--template="])
         .arg(dir);
     isolated(&mut command);
-    execute(command, "init", b"")?.bytes().map(drop)
+    // Set either way, so the person's environment cannot choose. A variable
+    // rather than `--object-format`, which a Git before 2.29 would refuse: one
+    // that old ignores this and makes SHA-1, all it has.
+    command.env("GIT_DEFAULT_HASH", format);
+    command
 }
 
 /// The git repository a shadow command is pinned to: its own git directory, the

@@ -15,10 +15,24 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::around(|root| repository(root, false))
+    }
+
+    /// The same, with the checkout's object format chosen.
+    fn with_format(format: &str) -> Self {
+        Self::around(|root| {
+            fs::create_dir_all(root).expect("root");
+            let format = format!("--object-format={format}");
+            run(root, &["init", "--quiet", "--initial-branch=main", &format]);
+            commit(root, "README", "hello\n", "first");
+        })
+    }
+
+    fn around(checkout: impl FnOnce(&Path)) -> Self {
         let temp = tempfile::tempdir().expect("temp");
         let base = fs::canonicalize(temp.path()).expect("canonical");
         let root = base.join("proj");
-        repository(&root, false);
+        checkout(&root);
         let plugin_dir = base.join("plugin");
         fs::create_dir_all(&plugin_dir).expect("plugin dir");
         Self {
@@ -177,6 +191,118 @@ fn the_shadow_borrows_the_checkouts_objects() {
         alternates,
         format!("{}\n", fx.root.join(".git/objects").display())
     );
+}
+
+/// The object format the shadow repository was made with.
+fn shadow_format(fx: &Fixture) -> String {
+    fx.shadow_git(&["rev-parse", "--show-object-format"])
+        .trim()
+        .to_owned()
+}
+
+/// How many blobs the shadow stores itself rather than borrows, counted from its
+/// own loose objects.
+fn own_blobs(fx: &Fixture) -> usize {
+    let objects = fx.plugin_dir.join("repo/objects");
+    fs::read_dir(objects)
+        .expect("objects")
+        .map(|entry| entry.expect("entry"))
+        .filter(|entry| entry.file_name().len() == 2)
+        .flat_map(|fan| {
+            let prefix = fan.file_name().into_string().expect("hex");
+            fs::read_dir(fan.path()).expect("fan").map(move |entry| {
+                let rest = entry.expect("entry").file_name();
+                format!("{prefix}{}", rest.to_str().expect("hex"))
+            })
+        })
+        .filter(|id| fx.shadow_git(&["cat-file", "-t", id]).trim() == "blob")
+        .count()
+}
+
+/// Commit five files, so a snapshot has something to borrow or to copy.
+fn commit_five_files(root: &Path) {
+    for n in 1..=5 {
+        commit(root, &format!("f{n}.txt"), &format!("file {n}\n"), "add");
+    }
+}
+
+#[test]
+fn a_sha256_checkout_stores_no_blob_for_unchanged_files() {
+    let fx = Fixture::with_format("sha256");
+    commit_five_files(&fx.root);
+
+    started(&fx, 100);
+
+    assert_eq!(own_blobs(&fx), 0);
+    assert_eq!(shadow_format(&fx), "sha256");
+}
+
+#[test]
+fn a_sha1_checkout_stores_no_blob_for_unchanged_files() {
+    let fx = Fixture::with_format("sha1");
+    commit_five_files(&fx.root);
+
+    started(&fx, 100);
+
+    assert_eq!(own_blobs(&fx), 0);
+    assert_eq!(shadow_format(&fx), "sha1");
+}
+
+#[test]
+fn an_undo_restores_the_files_of_a_sha256_checkout() {
+    let fx = Fixture::with_format("sha256");
+    commit_five_files(&fx.root);
+    let shadow = started(&fx, 100);
+    write(&fx.root, "f1.txt", "changed\n");
+    fs::remove_file(fx.root.join("f2.txt")).expect("remove");
+    write(&fx.root, "new.txt", "new\n");
+    let row = call(&shadow, "edit");
+
+    let undone = shadow.undo(&row).expect("undoes");
+
+    assert_eq!(row.before.len(), 64, "a SHA-256 commit id");
+    assert_eq!(undone.changed_back, ["f1.txt"]);
+    assert_eq!(undone.recreated, ["f2.txt"]);
+    assert_eq!(undone.removed, ["new.txt"]);
+    assert_eq!(read(&fx.root, "f1.txt"), "file 1\n");
+    assert_eq!(read(&fx.root, "f2.txt"), "file 2\n");
+    assert!(!fx.root.join("new.txt").exists());
+}
+
+/// A shadow made before it took the checkout's format stays as it is. It cannot
+/// read the checkout's packs, so its own copies are what it restores from.
+#[test]
+fn an_existing_sha1_shadow_of_a_sha256_checkout_still_lists_and_restores_its_rows() {
+    let fx = Fixture::with_format("sha256");
+    commit_five_files(&fx.root);
+    let repo = fx.plugin_dir.join("repo");
+    let repo = repo.to_str().expect("utf8");
+    run(
+        &fx.base,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--template=",
+            "--object-format=sha1",
+            repo,
+        ],
+    );
+    let shadow = started(&fx, 100);
+    write(&fx.root, "f1.txt", "changed\n");
+    let first = call(&shadow, "edit");
+    run(&fx.root, &["gc", "--quiet"]);
+
+    let reopened = fx.open(100);
+    fs::remove_file(fx.root.join("f2.txt")).expect("remove");
+    let second = call(&reopened, "delete");
+    let rows = reopened.rows().expect("rows");
+    assert_eq!(rows, [second, first]);
+    reopened.undo(&rows[1]).expect("undoes");
+
+    assert_eq!(read(&fx.root, "f1.txt"), "file 1\n");
+    assert_eq!(read(&fx.root, "f2.txt"), "file 2\n");
+    assert_eq!(shadow_format(&fx), "sha1");
 }
 
 #[test]

@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+- [ADR-0058](adr/0058-shadow-takes-the-checkouts-object-format.md) amends
+  ADR-0034: a new checkpoint shadow takes the checkout's object format, so a
+  SHA-256 checkout's objects are borrowed instead of copied into every session.
+  `extensions.objectFormat` is the one thing read from the checkout's config.
 - The code review remediation is closed. The roadmap checks `S495`, `S496`,
   `S498` to `S503`, `F122`, `F123`, and `E12`; `S173` stays open until the owner
   records an evaluation baseline. [ADR-0050](adr/0050-accepted-review-risks.md)

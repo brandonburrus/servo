@@ -2,9 +2,10 @@
 //! repository the session owns.
 //!
 //! Every method is synchronous and blocking; a caller on an async runtime wraps
-//! them in `spawn_blocking`. The checkout's own git is never run and its
-//! configuration never read: its objects are borrowed through `alternates`, and
-//! everything written goes to the shadow's own object directory.
+//! them in `spawn_blocking`. The checkout's own git is never run, and the one
+//! thing read from its configuration is the object format, which a new shadow
+//! takes so that it can borrow the checkout's objects through `alternates`.
+//! Everything written goes to the shadow's own object directory.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -470,7 +471,8 @@ impl Shadow {
         let git_dir = plugin_dir.join("repo");
         create_private_dir(&git_dir)?;
         if !git_dir.join("HEAD").is_file() {
-            git::init_bare(&git_dir)?;
+            // Alternates are only usable between repositories of one format.
+            git::init_bare(&git_dir, git::object_format(&common)?)?;
         }
         let repo = Repo::new(
             git_dir.clone(),

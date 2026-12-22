@@ -143,6 +143,51 @@ fn a_repo_command_runs_with_git_isolated_from_the_machine() {
 }
 
 #[test]
+fn a_new_repositorys_format_is_never_left_to_the_environment() {
+    for format in ["sha1", "sha256"] {
+        let command = init_command(Path::new("shadow"), format);
+        let chosen = command
+            .get_envs()
+            .find(|(name, _)| *name == "GIT_DEFAULT_HASH")
+            .and_then(|(_, value)| value);
+        assert_eq!(chosen, Some(format.as_ref()), "{format}");
+    }
+}
+
+#[test]
+fn the_object_format_is_the_one_the_checkouts_config_names() {
+    for format in ["sha1", "sha256"] {
+        let temp = tempfile::tempdir().expect("temp");
+        let option = format!("--object-format={format}");
+        run(temp.path(), &["init", "--quiet", &option]);
+        let found = object_format(&temp.path().join(".git")).expect("reads");
+        assert_eq!(found, format);
+    }
+}
+
+#[test]
+fn a_config_that_is_missing_or_broken_means_sha1() {
+    let temp = tempfile::tempdir().expect("temp");
+    assert_eq!(object_format(temp.path()).expect("missing"), "sha1");
+
+    std::fs::write(temp.path().join("config"), "[extensions\n").expect("config");
+    assert_eq!(object_format(temp.path()).expect("broken"), "sha1");
+}
+
+#[test]
+fn an_object_format_in_an_included_file_is_not_followed() {
+    let temp = tempfile::tempdir().expect("temp");
+    std::fs::write(temp.path().join("config"), "[include]\n\tpath = other\n").expect("config");
+    std::fs::write(
+        temp.path().join("other"),
+        "[extensions]\n\tobjectFormat = sha256\n",
+    )
+    .expect("other");
+
+    assert_eq!(object_format(temp.path()).expect("reads"), "sha1");
+}
+
+#[test]
 fn ambient_variables_that_redirect_git_or_forge_an_identity_are_found() {
     let names = [
         "PATH",

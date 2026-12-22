@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-19T00:00:00Z" }
 
 # ADR-0034: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory
 
-**Status**: Accepted
+**Status**: Accepted, amended by [ADR-0058](0058-shadow-takes-the-checkouts-object-format.md)
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0032](0032-btw-plugin-and-ephemeral-forks.md)
