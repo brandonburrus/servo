@@ -72,7 +72,7 @@ sent. A declaration always wins.**
 3. **A request knob is refused at config load, not at the first request.** A configured
    `request` knob is refused when a declaration or a catalog fact says the model lacks
    it: `request_params` declared and missing the knob, the catalog's `tool_call: false`
-   for the tool knobs, its `structured_output: false` for `response_format`. A knob the
+   for the tool knobs, its `structured_output: false` for a JSON `response_format`. A knob the
    configuration does not name sends nothing.
 4. **The resolved result rides the recorded request.** The session resolves a model's
    capabilities when it builds the model's profile, copies the encoder-visible ones

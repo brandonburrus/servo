@@ -264,7 +264,8 @@ request keeps it. `"auto"` and `"none"` go on every request. The summarizer chil
 A knob is refused when the config loads, naming the key, if the model's
 `request_params` is declared without it, or if the catalog lists the model without
 tool calling (for `tool_choice`, `parallel_tool_calls`, and `strict_tools`) or
-without structured output (for `response_format`). Naming a knob in
+without structured output (for a `response_format` of `"json_object"` or
+`json_schema`; `"text"` needs none). Naming a knob in
 `request_params` says the model takes it despite the catalog. The refusal also names
 the cached catalog, `<servo home>/cache/models-dev.json`: the catalog is refreshed
 only after a config loads, so if it states a wrong fact, declare `request_params` or

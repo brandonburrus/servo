@@ -885,8 +885,8 @@ fn refuse_undeclared_knobs(
 }
 
 /// Refuse a configured knob the models.dev catalog says the model cannot take:
-/// the tool knobs for a model without tool calling, `response_format` for one
-/// without structured output.
+/// the tool knobs for a model without tool calling, a JSON `response_format` for
+/// one without structured output. `text` is the plain reply every model gives.
 ///
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
@@ -910,7 +910,9 @@ pub(super) fn check_request_against_catalog(
             for knob in profile.request.configured() {
                 let lacks = if knob.needs_tool_calling() {
                     (facts.tool_call == Some(false)).then_some("tool calling")
-                } else if knob == RequestParam::ResponseFormat {
+                } else if knob == RequestParam::ResponseFormat
+                    && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
+                {
                     (facts.structured_output == Some(false)).then_some("structured output")
                 } else {
                     None

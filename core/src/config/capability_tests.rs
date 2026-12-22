@@ -520,6 +520,39 @@ mod catalog_refusals {
         );
     }
 
+    /// `text` is the plain reply every model gives, so only the JSON forms need
+    /// structured output. Whether the parameter is taken at all is still the
+    /// declaration's to say.
+    #[test]
+    fn a_text_response_format_needs_no_structured_output() {
+        let catalog = catalog_of(&json!({"tool_call": true, "structured_output": false}));
+        config_with_catalog(json!({"request": {"response_format": "text"}}), &catalog)
+            .expect("plain text asks for no structured output");
+
+        let schema = json!({"json_schema": {"name": "a", "schema": {"type": "object"}}});
+        let error = config_with_catalog(json!({"request": {"response_format": schema}}), &catalog)
+            .expect_err("a schema needs structured output");
+        assert!(
+            error.problem().contains("structured output"),
+            "{}",
+            error.problem()
+        );
+
+        let error = config_with_catalog(
+            json!({
+                "capabilities": {"request_params": ["seed"]},
+                "request": {"response_format": "text"}
+            }),
+            &catalog,
+        )
+        .expect_err("the declaration leaves response_format out");
+        assert!(
+            error.problem().contains("capabilities.request_params"),
+            "{}",
+            error.problem()
+        );
+    }
+
     #[test]
     fn a_fact_the_catalog_does_not_state_refuses_nothing() {
         let unknown = catalog_of(&json!({"limit": {"context": 1000}}));
