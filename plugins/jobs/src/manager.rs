@@ -16,7 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    Error, Result, SessionCtx, SessionOps, without_escapes,
+    Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps,
+    without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -192,11 +193,11 @@ impl Host {
     }
 
     fn jobs_dir(&self) -> Option<PathBuf> {
-        self.session_dir.as_ref().map(|dir| dir.join("jobs"))
+        self.session_dir.as_ref().map(|dir| dir.join(JOBS_DIR))
     }
 
     fn guard_dir(&self) -> Option<PathBuf> {
-        self.jobs_dir().map(|dir| dir.join("run"))
+        self.jobs_dir().map(|dir| dir.join(SESSION_RUN_DIR))
     }
 
     pub(crate) fn guard_path(&self, id: &str) -> Option<PathBuf> {
@@ -221,7 +222,7 @@ impl Host {
 }
 
 fn plugin_state_dir(session_dir: &Path) -> PathBuf {
-    session_dir.join("plugins").join(PLUGIN_ID)
+    session_dir.join(PLUGIN_STATE_DIR).join(PLUGIN_ID)
 }
 
 fn unavailable() -> Error {
