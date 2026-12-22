@@ -93,14 +93,6 @@ impl SessionOps for Questioned {
         Err(Error::Other("this session starts no children".into()))
     }
 
-    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
-        Err(Error::Other("this session takes no tasks".into()))
-    }
-
-    async fn send(&self, _: servo_agent_sdk::Input) -> servo_agent_sdk::Result<TurnId> {
-        Err(Error::Other("this session takes no input".into()))
-    }
-
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
         self.asked.lock().expect("not poisoned").push(request);
         self.outcome.clone()
@@ -109,6 +101,14 @@ impl SessionOps for Questioned {
 
 #[async_trait]
 impl SessionDriver for Questioned {
+    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
+        Err(Error::Other("this session takes no tasks".into()))
+    }
+
+    async fn send(&self, _: servo_agent_sdk::Input) -> servo_agent_sdk::Result<TurnId> {
+        Err(Error::Other("this session takes no input".into()))
+    }
+
     async fn subscribe(&self, _: Option<u64>) -> servo_agent_sdk::Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
     }

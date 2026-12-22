@@ -200,17 +200,6 @@ impl SessionOps for Answers {
         Err(servo_agent_sdk::Error::Other("no children".into()))
     }
 
-    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
-        Err(servo_agent_sdk::Error::Other("no tasks".into()))
-    }
-
-    async fn send(
-        &self,
-        _: servo_agent_sdk::Input,
-    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
-        Err(servo_agent_sdk::Error::Other("no input".into()))
-    }
-
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome {
         self.asked.lock().expect("not poisoned").push(request);
         if self.hold {
@@ -222,6 +211,17 @@ impl SessionOps for Answers {
 
 #[async_trait::async_trait]
 impl SessionDriver for Answers {
+    async fn ask(&self, _: &str) -> servo_agent_sdk::Result<String> {
+        Err(servo_agent_sdk::Error::Other("no tasks".into()))
+    }
+
+    async fn send(
+        &self,
+        _: servo_agent_sdk::Input,
+    ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
+        Err(servo_agent_sdk::Error::Other("no input".into()))
+    }
+
     async fn subscribe(
         &self,
         _: Option<u64>,
@@ -291,12 +291,12 @@ fn a_call_without_a_session_keeps_the_one_already_attached() {
     bridge.attach(None);
     assert!(Arc::ptr_eq(
         &bridge.session().expect("attached"),
-        &(first as Arc<dyn SessionHandle>)
+        &(first as Arc<dyn SessionOps>)
     ));
     bridge.attach(Some(second.clone()));
     assert!(Arc::ptr_eq(
         &bridge.session().expect("attached"),
-        &(second as Arc<dyn SessionHandle>)
+        &(second as Arc<dyn SessionOps>)
     ));
 }
 

@@ -77,7 +77,10 @@ impl SessionOps for Fake {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("no children".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Fake {
     async fn ask(&self, task: &str) -> Result<String> {
         self.log.asked.lock().unwrap().push(task.to_owned());
         self.answer.clone().map_err(Error::Other)
@@ -94,10 +97,7 @@ impl SessionOps for Fake {
             None => Err(Error::Invalid("nothing committed to fork".to_owned())),
         }
     }
-}
 
-#[async_trait]
-impl SessionDriver for Fake {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("no events".to_owned()))
     }

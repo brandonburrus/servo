@@ -11,7 +11,7 @@ use tokio::io::AsyncWrite;
 use crate::CancellationToken;
 use crate::Result;
 use crate::protocol::{QuestionReply, QuestionRequest};
-use crate::session::SessionHandle;
+use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
 ///
@@ -181,7 +181,7 @@ pub struct Invocation {
     /// The caller's stdin, when it was not `/dev/null` and fit the size cap.
     pub stdin: Option<Vec<u8>>,
     /// The session this command is running inside, when a session hosts it.
-    pub session: Option<Arc<dyn SessionHandle>>,
+    pub session: Option<Arc<dyn SessionOps>>,
     /// Cancelled when the call, connection, or session that is running this
     /// command goes away. A command with child processes stops them itself (or
     /// through its executor) when it observes this.
@@ -220,7 +220,7 @@ impl Invocation {
 
     /// The session the command runs inside.
     #[must_use]
-    pub fn with_session(mut self, session: Arc<dyn SessionHandle>) -> Self {
+    pub fn with_session(mut self, session: Arc<dyn SessionOps>) -> Self {
         self.session = Some(session);
         self
     }

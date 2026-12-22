@@ -973,14 +973,6 @@ impl SessionOps for CurrentSession {
         spawn_child(&self.lineage, spec).await
     }
 
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(SessionError::Reentrant(format!(
-            "session {} is running the command that asked",
-            self.lineage.hosting.id
-        ))
-        .into())
-    }
-
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -1051,6 +1043,17 @@ impl SessionOps for CurrentSession {
             None => Ok(()),
         }
     }
+}
+
+#[async_trait]
+impl SessionDriver for CurrentSession {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(SessionError::Reentrant(format!(
+            "session {} is running the command that asked",
+            self.lineage.hosting.id
+        ))
+        .into())
+    }
 
     // Driving is for the surface that owns the session. A command runs inside the
     // turn it would have to queue behind, so every one of these is the same
@@ -1058,10 +1061,7 @@ impl SessionOps for CurrentSession {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(self.cannot_drive())
     }
-}
 
-#[async_trait]
-impl SessionDriver for CurrentSession {
     // Read from what the session published, like the context: the prompt is the
     // session's to change and a command or a frontend only looks at it.
     async fn system_prompt(&self) -> Result<PromptReport> {
@@ -1198,7 +1198,10 @@ impl SessionOps for ChildSession {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
+}
 
+#[async_trait]
+impl SessionDriver for ChildSession {
     async fn ask(&self, task: &str) -> Result<String> {
         // A handle on the session the command is running inside is the same session
         // as the one waiting for it, whichever handle it is: the ask would queue a
@@ -1225,10 +1228,7 @@ impl SessionOps for ChildSession {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(self.not_a_surface())
     }
-}
 
-#[async_trait]
-impl SessionDriver for ChildSession {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.not_a_surface())
     }

@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    Error, Result, SessionCtx, SessionHandle, without_escapes,
+    Error, Result, SessionCtx, SessionOps, without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -157,7 +157,7 @@ impl Host {
         }
     }
 
-    pub(crate) fn for_session(session: &dyn SessionHandle) -> Self {
+    pub(crate) fn for_session(session: &dyn SessionOps) -> Self {
         let session_dir = session.dir();
         let plugin_dir = session
             .plugin_dir(PLUGIN_ID)

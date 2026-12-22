@@ -1,16 +1,16 @@
 //! Sessions a plugin can start, and the turn it can ask one for.
 //!
-//! A command runs *inside* a session, so the handle it is given can start a child
-//! but cannot send to the session it is itself running in: that session is busy
-//! running the command. A child the plugin started is a handle of its own, and
-//! asking it for a turn is how a plugin reads a result.
+//! A command or a hook runs *inside* a session, so the handle it is given is a
+//! [`SessionOps`]: it can start a child, but it has no way to send to the session
+//! it is itself running in, which is busy running it. A child the plugin started
+//! is a full handle of its own, and asking it for a turn is how a plugin reads a
+//! result.
 //!
-//! The same handle is what a frontend drives: [`send`](SessionHandle::send) starts a
-//! turn without waiting for it, [`subscribe`](SessionHandle::subscribe) watches the
-//! events as the session writes them, and
-//! [`interrupt`](SessionHandle::interrupt) stops what is running. A frontend driving
-//! the session it is showing is the one caller that may not ask interrupt from
-//! inside a turn of it.
+//! A full [`SessionHandle`] is what a frontend drives and what a slash command is
+//! run against: [`send`](SessionDriver::send) starts a turn without waiting for
+//! it, [`subscribe`](SessionDriver::subscribe) watches the events as the session
+//! writes them, and [`interrupt`](SessionDriver::interrupt) stops what is running.
+//! The driving calls are refused when made from inside a turn of that session.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -129,17 +129,15 @@ impl ChildSpec {
     }
 }
 
-/// A session a plugin can ask for a turn.
-///
-/// The handle a command is invoked with is the session that command is running in,
-/// and [`ask`](SessionHandle::ask) on it fails with
-/// [`Error::Reentrant`](crate::Error::Reentrant): a session cannot answer while it
-/// is waiting for its own command. A handle returned by
-/// [`spawn`](SessionHandle::spawn) is the child's, and asking it runs one turn.
-/// A handle is a name for a session rather than a way of reaching it, so the
-/// refusal follows the session: the same session reached through another handle is
-/// refused too.
 /// Read-only facts about a session.
+///
+/// The handle a command is invoked with is the session that command is running
+/// in. It is a [`SessionOps`], which has no `ask`: a session cannot answer while
+/// it is waiting for its own command. A handle returned by
+/// [`spawn`](SessionOps::spawn) is the child's, and asking it runs one turn. A
+/// handle is a name for a session rather than a way of reaching it, so a full
+/// handle refuses to ask the session the caller is running inside, however it was
+/// come by.
 #[async_trait]
 pub trait SessionRef: Send + Sync {
     /// The id of the session this handle drives. It is also the name of its
@@ -244,6 +242,8 @@ pub trait SessionRef: Send + Sync {
 }
 
 /// Operations a command or hook runs on a session.
+///
+/// Nothing here drives the session: that is [`SessionDriver`].
 #[async_trait]
 pub trait SessionOps: SessionRef {
     /// Fire a hook point from inside a plugin without going through the
@@ -269,6 +269,57 @@ pub trait SessionOps: SessionRef {
     /// Dropping the returned future interrupts the child turn it started, so a
     /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    /// Name the session, replacing what a listing shows for it.
+    ///
+    /// The name is trimmed and cut to the length a title is shown at; an empty
+    /// one, or one with a control character in it, is refused. It is a committed
+    /// `session.renamed`, so it needs no turn to be idle and it survives a
+    /// resume. A session that has not started yet has no log to name: it is
+    /// refused until the first message makes it one.
+    async fn rename(&self, _title: &str) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be renamed".to_owned(),
+        ))
+    }
+    /// What the session's context holds: the messages an edit can name, how many
+    /// tokens the last request used, the model's limit, and the edits so far.
+    ///
+    /// A command running inside the session can ask this of it, and it has no
+    /// `snapshot`. A handle that cannot say, such as a child's, answers with an
+    /// error.
+    async fn context(&self) -> Result<ContextInfo> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot report its context".to_owned(),
+        ))
+    }
+    /// Change what the model is shown of the transcript, by committing a
+    /// `context.edit`. The log keeps every message.
+    ///
+    /// An edit naming no message, a message the session does not hold, or a
+    /// summary with no text is refused and commits nothing; the next request
+    /// carries an accepted one.
+    async fn edit_context(&self, _edit: ContextEdit) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot edit its context".to_owned(),
+        ))
+    }
+    /// The messages `ids` name, as text a model can read: each with its id and
+    /// role, and for an assistant message the calls it made and their results.
+    ///
+    /// This is what a plugin that summarizes context reads, since `context` reports
+    /// sizes and not content. Long results are shortened. A handle that cannot say
+    /// answers with an error.
+    async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read its context".to_owned(),
+        ))
+    }
+}
+
+/// Operations that drive a session: a frontend runs them, a slash command does for
+/// the person at it, and a plugin does on a child it spawned.
+#[async_trait]
+pub trait SessionDriver: SessionOps {
     /// Send one turn and return the text of the child's last reply.
     ///
     /// Fails with [`Error::Reentrant`](crate::Error::Reentrant) when this handle
@@ -310,51 +361,6 @@ pub trait SessionOps: SessionRef {
             .await
             .map(Delivery::Queued)
     }
-    /// Name the session, replacing what a listing shows for it.
-    ///
-    /// The name is trimmed and cut to the length a title is shown at; an empty
-    /// one, or one with a control character in it, is refused. It is a committed
-    /// `session.renamed`, so it needs no turn to be idle and it survives a
-    /// resume. A session that has not started yet has no log to name: it is
-    /// refused until the first message makes it one.
-    async fn rename(&self, _title: &str) -> Result<()> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot be renamed".to_owned(),
-        ))
-    }
-    /// What the session's context holds: the messages an edit can name, how many
-    /// tokens the last request used, the model's limit, and the edits so far.
-    ///
-    /// A command running inside the session can ask this of it, which `snapshot`
-    /// refuses. A handle that cannot say, such as a child's, answers with an
-    /// error.
-    async fn context(&self) -> Result<ContextInfo> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot report its context".to_owned(),
-        ))
-    }
-    /// Change what the model is shown of the transcript, by committing a
-    /// `context.edit`. The log keeps every message.
-    ///
-    /// An edit naming no message, a message the session does not hold, or a
-    /// summary with no text is refused and commits nothing; the next request
-    /// carries an accepted one.
-    async fn edit_context(&self, _edit: ContextEdit) -> Result<()> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot edit its context".to_owned(),
-        ))
-    }
-    /// The messages `ids` name, as text a model can read: each with its id and
-    /// role, and for an assistant message the calls it made and their results.
-    ///
-    /// This is what a plugin that summarizes context reads, since `context` reports
-    /// sizes and not content. Long results are shortened. A handle that cannot say
-    /// answers with an error.
-    async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot read its context".to_owned(),
-        ))
-    }
     /// A copy of this session as it has committed, kept in memory only.
     ///
     /// It is cut at the last point a new message can follow: a call still running,
@@ -374,11 +380,6 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot be forked".to_owned(),
         ))
     }
-}
-
-/// Operations a frontend driving a session runs.
-#[async_trait]
-pub trait SessionDriver: SessionOps {
     /// Answer the pending request named `approval_id`. A request that is not
     /// pending is refused, so a late or repeated answer grants nothing.
     async fn resolve_approval(
@@ -464,10 +465,9 @@ pub trait SessionDriver: SessionOps {
     /// the `shell.finished` it commits says it was interrupted. A
     /// [`send`](SessionHandle::send) made while it runs queues behind it.
     ///
-    /// Only the handle a frontend drives implements this. The one a command runs
-    /// with, and a child's, keep this refusal, and the driven handle also refuses
-    /// a caller that is running inside the session, so a command the model started
-    /// can never reach it.
+    /// Only the handle a frontend drives implements this. A child's keeps this
+    /// refusal, and the driven handle also refuses a caller that is running inside
+    /// the session, so a command the model started can never reach it.
     async fn run_shell(&self, _command: &str) -> Result<crate::protocol::CallId> {
         Err(crate::Error::Other(
             "this session handle cannot run a shell command for a person".to_owned(),
@@ -892,6 +892,15 @@ impl fmt::Debug for Spawned {
 impl fmt::Debug for dyn SessionHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SessionHandle")
+            .field("id", &self.id())
+            .field("depth", &self.depth())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for dyn SessionOps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionOps")
             .field("id", &self.id())
             .field("depth", &self.depth())
             .finish_non_exhaustive()

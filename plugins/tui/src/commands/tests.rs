@@ -262,13 +262,6 @@ impl SessionOps for Fake {
         Err(Error::Other("this session starts no children".into()))
     }
 
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(Error::Other("this session takes no tasks".into()))
-    }
-
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
-        Err(Error::Other("this session takes no input".into()))
-    }
     async fn rename(&self, title: &str) -> Result<()> {
         if self.refuse {
             return Err(Error::Other("the session log could not be written".into()));
@@ -283,6 +276,14 @@ impl SessionOps for Fake {
 
 #[async_trait]
 impl SessionDriver for Fake {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Other("this session takes no tasks".into()))
+    }
+
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+        Err(Error::Other("this session takes no input".into()))
+    }
+
     async fn system_prompt(&self) -> Result<PromptReport> {
         self.prompt
             .clone()

@@ -17,7 +17,7 @@ use rmcp::service::{
     RequestContext, RoleClient, RunningService,
 };
 use rmcp::transport::IntoTransport;
-use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionHandle};
+use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
 
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -29,7 +29,7 @@ pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// no handle declines every elicitation rather than guessing.
 #[derive(Default)]
 pub(crate) struct ElicitationBridge {
-    session: Mutex<Option<Weak<dyn SessionHandle>>>,
+    session: Mutex<Option<Weak<dyn SessionOps>>>,
     /// How many requests are waiting on the owner, so a tool call's time budget
     /// does not count the time a person takes to answer.
     pending: AtomicUsize,
@@ -47,14 +47,14 @@ impl Drop for Waiting<'_> {
 impl ElicitationBridge {
     /// Remember `session`, if there is one. A call with no session never erases the
     /// handle an earlier call attached.
-    pub(crate) fn attach(&self, session: Option<Arc<dyn SessionHandle>>) {
+    pub(crate) fn attach(&self, session: Option<Arc<dyn SessionOps>>) {
         if let Some(session) = session {
             *self.session.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(Arc::downgrade(&session));
         }
     }
 
-    fn session(&self) -> Option<Arc<dyn SessionHandle>> {
+    fn session(&self) -> Option<Arc<dyn SessionOps>> {
         self.session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

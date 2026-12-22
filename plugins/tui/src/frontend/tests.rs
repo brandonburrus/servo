@@ -520,7 +520,10 @@ impl SessionOps for Finished {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Finished {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }
@@ -528,10 +531,7 @@ impl SessionOps for Finished {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Finished {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
     }
@@ -1646,7 +1646,10 @@ impl SessionOps for Taking {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Taking {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }
@@ -1671,10 +1674,7 @@ impl SessionOps for Taking {
             .clone()
             .unwrap_or_else(|| Delivery::Queued(TurnId::new("turn"))))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Taking {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         use futures::StreamExt as _;
 

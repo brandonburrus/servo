@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, ContextEdit, ContextEntry, HookOutcome, HookPayload, HookPoint,
-    ModelRole, MsgId, ReplyEnd, SessionHandle, Summary, pinned_ids, removed_ids, summaries,
+    ModelRole, MsgId, ReplyEnd, SessionOps, Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -191,10 +191,7 @@ impl Outcome {
 ///
 /// A one-line reason, whichever step failed: reading the context, starting the
 /// summarizer, an empty answer, or the session refusing the edit.
-pub(crate) async fn compact(
-    session: &dyn SessionHandle,
-    trigger: Trigger,
-) -> Result<Outcome, String> {
+pub(crate) async fn compact(session: &dyn SessionOps, trigger: Trigger) -> Result<Outcome, String> {
     let info = session
         .context()
         .await
@@ -497,14 +494,6 @@ pub(crate) mod fake {
             }
         }
 
-        async fn ask(&self, _: &str) -> Result<String> {
-            Err(Error::Other("no asking".to_owned()))
-        }
-
-        async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
-            Err(Error::Other("no sending".to_owned()))
-        }
-
         async fn context(&self) -> Result<ContextInfo> {
             let mut info = self.info.lock().unwrap().clone();
             info.edits.extend(self.edits.lock().unwrap().clone());
@@ -549,6 +538,14 @@ pub(crate) mod fake {
 
     #[async_trait]
     impl SessionDriver for Fake {
+        async fn ask(&self, _: &str) -> Result<String> {
+            Err(Error::Other("no asking".to_owned()))
+        }
+
+        async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+            Err(Error::Other("no sending".to_owned()))
+        }
+
         async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
             Err(Error::Other("no events".to_owned()))
         }

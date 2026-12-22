@@ -484,7 +484,10 @@ impl SessionOps for Hosted {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("nothing to spawn".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Hosted {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Other("nothing to ask".to_owned()))
     }
@@ -492,10 +495,7 @@ impl SessionOps for Hosted {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("nothing to send".to_owned()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Hosted {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("nothing to read".to_owned()))
     }
@@ -1626,7 +1626,10 @@ mod through_a_driver {
         ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
             Err(servo_agent_sdk::Error::Other("nothing to spawn".to_owned()))
         }
+    }
 
+    #[async_trait]
+    impl SessionDriver for Unused {
         async fn ask(&self, _task: &str) -> servo_agent_sdk::Result<String> {
             Err(servo_agent_sdk::Error::Other("nothing to ask".to_owned()))
         }
@@ -1637,10 +1640,7 @@ mod through_a_driver {
         ) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
             Err(servo_agent_sdk::Error::Other("nothing to send".to_owned()))
         }
-    }
 
-    #[async_trait]
-    impl SessionDriver for Unused {
         async fn subscribe(
             &self,
             _since: Option<u64>,

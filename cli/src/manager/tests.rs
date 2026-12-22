@@ -42,7 +42,10 @@ impl SessionOps for Named {
             "a named session starts no children".to_owned(),
         ))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Named {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Invalid("a named session answers nothing".to_owned()))
     }
@@ -50,10 +53,7 @@ impl SessionOps for Named {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("a named session takes no turns".to_owned()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Named {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("a named session has no events".to_owned()))
     }

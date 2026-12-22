@@ -73,7 +73,10 @@ impl SessionOps for Session {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("no children".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Session {
     async fn ask(&self, _: &str) -> Result<String> {
         Err(Error::Other("no asking".to_owned()))
     }
@@ -81,10 +84,7 @@ impl SessionOps for Session {
     async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("a skill sends through the surface".to_owned()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Session {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         let stream: BoxStream<'static, _> = Box::pin(futures::stream::empty());
         Ok(stream)

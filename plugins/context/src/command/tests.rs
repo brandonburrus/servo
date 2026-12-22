@@ -88,14 +88,6 @@ impl SessionOps for Holds {
         Err(Error::Other("no children".to_owned()))
     }
 
-    async fn ask(&self, _: &str) -> Result<String> {
-        Err(Error::Other("no asking".to_owned()))
-    }
-
-    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
-        Err(Error::Other("no sending".to_owned()))
-    }
-
     async fn context(&self) -> Result<ContextInfo> {
         let mut info = self.info.clone();
         info.edits.extend(self.made());
@@ -113,6 +105,14 @@ impl SessionOps for Holds {
 
 #[async_trait]
 impl SessionDriver for Holds {
+    async fn ask(&self, _: &str) -> Result<String> {
+        Err(Error::Other("no asking".to_owned()))
+    }
+
+    async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
+        Err(Error::Other("no sending".to_owned()))
+    }
+
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("no events".to_owned()))
     }

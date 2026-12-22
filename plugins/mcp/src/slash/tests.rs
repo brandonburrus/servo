@@ -626,7 +626,10 @@ impl SessionOps for Idle {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Idle {
     async fn ask(&self, _: &str) -> Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }
@@ -634,10 +637,7 @@ impl SessionOps for Idle {
     async fn send(&self, _: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Idle {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
     }

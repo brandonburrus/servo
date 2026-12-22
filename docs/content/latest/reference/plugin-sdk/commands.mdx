@@ -46,7 +46,7 @@ come from the host, never from the caller, so in-process and external commands
 see the same session wiring as `bash`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
-`session: Option<Arc<dyn SessionHandle>>`, and `cancel: CancellationToken`.
+`session: Option<Arc<dyn SessionOps>>`, and `cancel: CancellationToken`.
 `env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are
 async writers. Return the exit code; the shim forwards it.
 `CommandIo::ask_question(request: &QuestionRequest)` asks the session's owner

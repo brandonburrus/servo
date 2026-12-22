@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
-use crate::session::SessionHandle;
+use crate::session::{SessionHandle, SessionOps};
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,11 +362,13 @@ impl SessionCtx {
     /// The session the hooks run in, as a command running there would hold it.
     ///
     /// Absent when the host has no handle to give. A hook runs in the session's own
-    /// turn, so [`ask`](SessionHandle::ask) and the driving calls are refused for the
-    /// same reason a command's are; `spawn`, `context`, and `edit_context` work.
+    /// turn, so the handle is a [`SessionOps`], which cannot drive the session;
+    /// `spawn`, `context`, and `edit_context` work.
     #[must_use]
-    pub fn session(&self) -> Option<Arc<dyn SessionHandle>> {
-        lock(&self.state.session).clone()
+    pub fn session(&self) -> Option<Arc<dyn SessionOps>> {
+        lock(&self.state.session)
+            .clone()
+            .map(|session| session as Arc<dyn SessionOps>)
     }
 
     /// Fire another hook point from inside this plugin's hook without going

@@ -321,6 +321,11 @@ A `SessionHandle` is three traits together: `SessionRef` reads the session,
 `SessionOps` acts inside it, and `SessionDriver` drives it from outside. Every
 `SessionDriver` is a `SessionHandle`.
 
+A command and a hook run inside the session's turn, so they hold
+`Arc<dyn SessionOps>`, which cannot drive it. A slash command acts for the
+person at the frontend and is given `Arc<dyn SessionHandle>`, and so is the
+plugin that spawns a child, through `Spawned::session`.
+
 ```rust
 pub trait SessionRef: Send + Sync {
     fn id(&self) -> SessionId;
@@ -342,18 +347,18 @@ pub trait SessionOps: SessionRef {
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome;
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
-    async fn ask(&self, task: &str) -> Result<String>;
-    async fn send(&self, input: Input) -> Result<TurnId>;
-    async fn steer(&self, input: &str) -> Result<Delivery>;
     async fn rename(&self, title: &str) -> Result<()>;
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
-    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>>;
 }
 
 #[async_trait]
 pub trait SessionDriver: SessionOps {
+    async fn ask(&self, task: &str) -> Result<String>;
+    async fn send(&self, input: Input) -> Result<TurnId>;
+    async fn steer(&self, input: &str) -> Result<Delivery>;
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>>;
     async fn resolve_approval(
         &self,
         approval_id: &ApprovalId,

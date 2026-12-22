@@ -179,7 +179,8 @@ turn ends with an error and no request is sent.
 A session can spawn a child through the session API. A child starts with its own
 log, working directory, and depth in the session tree. `child.spawned` records
 the child ID and the task spec on the parent. A session cannot ask itself
-reentrantly; `ask` on its own session returns an error.
+reentrantly: the handle a command or hook holds has no `ask`, and a child's
+handle returns an error when the caller is running inside that child.
 
 Interrupting a turn also interrupts the child turn it is waiting on, at every
 level of the tree. The child's log closes that turn as `interrupted`. A child

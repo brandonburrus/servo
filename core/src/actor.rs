@@ -396,6 +396,27 @@ impl SessionOps for Driven {
         self.hosted.spawn(spec).await
     }
 
+    async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
+        self.hosted.context().await
+    }
+
+    async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
+        self.hosted.edit_context(edit).await
+    }
+
+    // The same hosted handle: a name is a record in the log, not a call the turn
+    // that is running has to answer.
+    async fn rename(&self, title: &str) -> Result<()> {
+        self.hosted.rename(title).await
+    }
+
+    async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
+        self.hosted.context_text(ids).await
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Driven {
     async fn ask(&self, task: &str) -> Result<String> {
         self.ask_detailed(task).await.map(|answered| answered.text)
     }
@@ -448,23 +469,7 @@ impl SessionOps for Driven {
             }
         }
     }
-    async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
-        self.hosted.context().await
-    }
 
-    async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
-        self.hosted.edit_context(edit).await
-    }
-
-    // The same hosted handle: a name is a record in the log, not a call the turn
-    // that is running has to answer.
-    async fn rename(&self, title: &str) -> Result<()> {
-        self.hosted.rename(title).await
-    }
-
-    async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
-        self.hosted.context_text(ids).await
-    }
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
         // A handle outlives a close, and what the session published outlives it
         // too: without this a closed session could still be asked things.
@@ -479,10 +484,7 @@ impl SessionOps for Driven {
                 .committed(),
         )
     }
-}
 
-#[async_trait]
-impl SessionDriver for Driven {
     // The same published cell as the context: what the next request carries is
     // read, not asked for, so it answers while a turn runs.
     async fn system_prompt(&self) -> Result<servo_agent_sdk::PromptReport> {

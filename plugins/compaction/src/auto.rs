@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionHandle, TurnStartAnswer,
+    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionOps, TurnStartAnswer,
     TurnStartHook, TurnStartInput,
 };
 
@@ -64,7 +64,7 @@ fn context_mark(info: &ContextInfo) -> ContextMark {
     }
 }
 
-async fn read_context_mark(session: &dyn SessionHandle) -> Option<ContextMark> {
+async fn read_context_mark(session: &dyn SessionOps) -> Option<ContextMark> {
     session.context().await.ok().as_ref().map(context_mark)
 }
 

@@ -63,7 +63,10 @@ impl SessionOps for Handle {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Handle {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -71,10 +74,7 @@ impl SessionOps for Handle {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
-}
 
-#[async_trait]
-impl SessionDriver for Handle {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("not here".to_owned()))
     }

@@ -164,7 +164,10 @@ impl SessionOps for Stub {
             reply,
         })
     }
+}
 
+#[async_trait]
+impl SessionDriver for Stub {
     async fn ask(&self, _task: &str) -> Result<String> {
         Ok("more".to_owned())
     }
@@ -174,10 +177,7 @@ impl SessionOps for Stub {
     async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
         Err(self.not_a_surface())
     }
-}
 
-#[async_trait]
-impl SessionDriver for Stub {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.not_a_surface())
     }

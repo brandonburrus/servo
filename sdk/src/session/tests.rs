@@ -26,16 +26,18 @@ impl SessionOps for Rooted {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(crate::Error::Invalid("not here".to_owned()))
-    }
-    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
-        Err(crate::Error::Invalid("not here".to_owned()))
-    }
 }
 
 #[async_trait]
 impl SessionDriver for Rooted {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(crate::Error::Invalid("not here".to_owned()))
+    }
+
+    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
+        Err(crate::Error::Invalid("not here".to_owned()))
+    }
+
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
@@ -144,7 +146,38 @@ fn a_child_spec_offers_tools_until_told_not_to() {
     );
 }
 
-/// A handle that implements only what the trait requires, which is how a
+/// What a command or a hook needs of a handle: it answers for its session and
+/// starts children, and has no way to drive one.
+struct Hosted;
+
+#[async_trait]
+impl SessionRef for Hosted {
+    fn id(&self) -> SessionId {
+        SessionId::from("hosted")
+    }
+    fn depth(&self) -> u8 {
+        0
+    }
+}
+
+#[async_trait]
+impl SessionOps for Hosted {
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(crate::Error::Other("no children".to_owned()))
+    }
+}
+
+#[test]
+fn a_command_is_handed_a_handle_that_cannot_drive_its_session() {
+    let invocation = crate::Invocation::new(Vec::new(), PathBuf::from("/work"))
+        .with_session(std::sync::Arc::new(Hosted));
+    assert_eq!(
+        invocation.session.map(|session| session.id()),
+        Some(SessionId::from("hosted"))
+    );
+}
+
+/// A handle that implements only what the traits require, which is how a
 /// command's `CurrentSession`, a child's handle, and most test stubs read.
 struct Bare;
 
@@ -163,16 +196,18 @@ impl SessionOps for Bare {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(crate::Error::Other("no children".to_owned()))
     }
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(crate::Error::Other("no asking".to_owned()))
-    }
-    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
-        Err(crate::Error::Other("no sending".to_owned()))
-    }
 }
 
 #[async_trait]
 impl SessionDriver for Bare {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(crate::Error::Other("no asking".to_owned()))
+    }
+
+    async fn send(&self, _input: crate::Input) -> Result<TurnId> {
+        Err(crate::Error::Other("no sending".to_owned()))
+    }
+
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(crate::Error::Other("no events".to_owned()))
     }

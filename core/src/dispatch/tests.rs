@@ -2,9 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::EventPayload;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{
-    CommittedPayload, Event, Input, SessionDriver, SessionId, SessionOps, SessionRef,
-};
+use servo_agent_sdk::{CommittedPayload, Event, SessionDriver, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -143,9 +141,15 @@ impl EventSink for Failing {
     }
 }
 
-/// Asks the session it runs inside and writes whether that session was in
-/// scope, which is how a command can tell the handle it was given names the
-/// session that is running it.
+/// Which session the running task is inside, which is what a full handle reads to
+/// refuse an ask of that session from in here.
+fn in_scope() -> String {
+    crate::child::EXECUTING
+        .try_with(ToString::to_string)
+        .unwrap_or_else(|_| "none".to_owned())
+}
+
+/// Writes which session was in scope while it ran, once it has been handed one.
 struct Probe;
 
 #[async_trait::async_trait]
@@ -155,14 +159,13 @@ impl Command for Probe {
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
-        let Some(session) = invocation.session.clone() else {
+        if invocation.session.is_none() {
             return Err(servo_agent_sdk::Error::Other(
                 "no session hosted".to_owned(),
             ));
-        };
+        }
         use tokio::io::AsyncWriteExt as _;
-        let answer = session.ask("anything").await?;
-        io.stdout().write_all(answer.as_bytes()).await.unwrap();
+        io.stdout().write_all(in_scope().as_bytes()).await.unwrap();
         Ok(0)
     }
 }
@@ -187,22 +190,21 @@ impl SessionRef for Scoped {
 impl SessionOps for Scoped {
     async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
         Err(servo_agent_sdk::Error::Other(
-            "this test only asks".to_owned(),
+            "this test drives nothing".to_owned(),
         ))
-    }
-
-    async fn ask(&self, _task: &str) -> Result<String> {
-        let executing = crate::child::EXECUTING.try_with(Clone::clone).ok();
-        Ok(executing.map_or_else(|| "none".to_owned(), |id| id.to_string()))
-    }
-
-    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
-        Err(self.undrivable())
     }
 }
 
 #[async_trait]
 impl SessionDriver for Scoped {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(self.undrivable())
+    }
+
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<servo_agent_sdk::TurnId> {
+        Err(self.undrivable())
+    }
+
     async fn subscribe(&self, _since: Option<u64>) -> Result<servo_agent_sdk::EventStream> {
         Err(self.undrivable())
     }
@@ -226,7 +228,7 @@ impl SessionDriver for Scoped {
 
 impl Scoped {
     fn undrivable(&self) -> servo_agent_sdk::Error {
-        servo_agent_sdk::Error::Reentrant("this test only asks".to_owned())
+        servo_agent_sdk::Error::Reentrant("this test drives nothing".to_owned())
     }
 }
 
@@ -1811,9 +1813,8 @@ impl Command for Live {
             )),
             Helps::Panics => panic!("a help that crashes is the plugin's bug"),
             Helps::AsksSession => {
-                let session = invocation.session.clone().expect("a session hosts it");
-                let answer = session.ask("anything").await?;
-                io.stdout().write_all(answer.as_bytes()).await.unwrap();
+                assert!(invocation.session.is_some(), "a session hosts it");
+                io.stdout().write_all(in_scope().as_bytes()).await.unwrap();
                 Ok(Some(0))
             }
             Helps::Declines => Ok(None),
@@ -2420,50 +2421,6 @@ fn a_shim_replaces_what_it_finds_and_says_which_names_it_shadows() {
         std::fs::read_link(&elsewhere).expect("a link"),
         std::env::current_exe().expect("this binary")
     );
-}
-
-/// The handle a command is given answers for the parts of the contract a
-/// command may use on its own and refuses the rest, so a command runs the
-/// session it is inside rather than one it reached for.
-#[tokio::test]
-async fn a_scoped_handle_answers_only_for_what_a_command_may_ask() {
-    let scoped = Scoped(SessionId::from("01J0000000000000000000000B"));
-    assert_eq!(scoped.id().as_str(), "01J0000000000000000000000B");
-    assert_eq!(scoped.depth(), 0, "a command runs in its own session");
-    assert_eq!(
-        scoped.ask("anything").await.expect("a command may ask"),
-        "none",
-        "and is not inside a child, so nothing is executing"
-    );
-
-    assert!(matches!(
-        scoped.spawn(servo_agent_sdk::ChildSpec::new("do it")).await,
-        Err(servo_agent_sdk::Error::Other(_))
-    ));
-    assert!(matches!(
-        scoped.send(Input::new("go on")).await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
-    assert!(matches!(
-        scoped.subscribe(None).await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
-    assert!(matches!(
-        scoped.snapshot().await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
-    assert!(matches!(
-        scoped.interrupt().await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
-    assert!(matches!(
-        scoped.wait_idle().await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
-    assert!(matches!(
-        scoped.set_model("other/model").await,
-        Err(servo_agent_sdk::Error::Reentrant(_))
-    ));
 }
 
 struct EnvEcho;

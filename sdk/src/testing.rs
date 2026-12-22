@@ -593,7 +593,10 @@ impl SessionOps for FakeSession {
             "a fake session starts no children".to_owned(),
         ))
     }
+}
 
+#[async_trait]
+impl SessionDriver for FakeSession {
     async fn ask(&self, task: &str) -> Result<String> {
         // A fake turn is answered at once: this is the whole round trip, for a
         // test that does not care when the turn ends. A test that does uses
@@ -686,10 +689,7 @@ impl SessionOps for FakeSession {
         drop(closing);
         Ok(turn_id)
     }
-}
 
-#[async_trait]
-impl SessionDriver for FakeSession {
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
         // The last place this reader did not see, taken together with the live
         // receiver: a broadcast between the two would take a place this reader's
