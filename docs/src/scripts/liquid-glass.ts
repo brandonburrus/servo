@@ -16,6 +16,7 @@ interface GlassLook {
   lens: number;
   radius: number;
   highlight: number;
+  topHighlight?: boolean;
   shadowAlpha: number;
   shadowSpread: number;
   shadowInset: number;
@@ -72,6 +73,7 @@ interface PanelParams {
   chroma: number;
   lens: number;
   highlight: number;
+  topHighlight: number;
   shadowAlpha: number;
   shadowSpread: number;
   shadowInset: number;
@@ -108,7 +110,8 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 20,
       radius: 0,
       highlight: 0.42,
-      shadowAlpha: 0.18,
+      topHighlight: false,
+      shadowAlpha: 0,
       shadowSpread: 38,
       shadowInset: 26,
       shadowOffsetY: 16,
@@ -123,7 +126,8 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       lens: 20,
       radius: 0,
       highlight: 0.11,
-      shadowAlpha: 0.14,
+      topHighlight: false,
+      shadowAlpha: 0,
       shadowSpread: 38,
       shadowInset: 26,
       shadowOffsetY: 16,
@@ -322,6 +326,7 @@ uniform float u_refraction;
 uniform float u_chroma;
 uniform float u_lens;
 uniform float u_highlight;
+uniform float u_topHighlight;
 uniform float u_shadowAlpha;
 uniform float u_shadowSpread;
 uniform float u_shadowInset;
@@ -373,7 +378,7 @@ void main() {
   color = mix(color, u_tintColor, u_tint);
 
   float topDist = max(p.y + halfSize.y, 0.0);
-  float topLine = 1.0 - smoothstep(0.0, 1.8, topDist);
+  float topLine = (1.0 - smoothstep(0.0, 1.8, topDist)) * u_topHighlight;
   float rim = (1.0 - smoothstep(0.0, 1.1, d)) * (0.45 + 0.55 * (-n.y));
   color += vec3(1.0) * (topLine * u_highlight + rim * u_highlight * 0.35);
 
@@ -569,6 +574,7 @@ class GlassRenderer {
       'u_chroma',
       'u_lens',
       'u_highlight',
+      'u_topHighlight',
       'u_shadowAlpha',
       'u_shadowSpread',
       'u_shadowInset',
@@ -696,6 +702,7 @@ class GlassRenderer {
     gl.uniform1f(u.u_chroma, params.chroma);
     gl.uniform1f(u.u_lens, params.lens);
     gl.uniform1f(u.u_highlight, params.highlight);
+    gl.uniform1f(u.u_topHighlight, params.topHighlight);
     gl.uniform1f(u.u_shadowAlpha, params.shadowAlpha);
     gl.uniform1f(u.u_shadowSpread, params.shadowSpread);
     gl.uniform1f(u.u_shadowInset, params.shadowInset);
@@ -1186,6 +1193,7 @@ async function boot(): Promise<void> {
       chroma: look.chroma,
       lens: look.lens,
       highlight: look.highlight,
+      topHighlight: look.topHighlight === false ? 0 : 1,
       shadowAlpha: look.shadowAlpha,
       shadowSpread: look.shadowSpread,
       shadowInset: look.shadowInset,
