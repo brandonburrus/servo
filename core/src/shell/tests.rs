@@ -2093,21 +2093,25 @@ async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs(
     let root = tempfile::tempdir().expect("temp dir");
     let mut settings = ShellSettings::new(root.path());
     settings.session_dir = Some(root.path().join("session"));
+    settings.env_allow.push("FLAVOUR".to_owned());
     let mut shell = Shell::with_env(
         Arc::new(LocalExecutor::new()),
         settings,
         [
             ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-            ("API_KEY".to_owned(), "sk-hidden".to_owned()),
+            ("FLAVOUR".to_owned(), "plum".to_owned()),
         ],
     );
-    shell.withhold(vec!["API_KEY".to_owned()]);
+    let show = r#"printf '[%s]' "$FLAVOUR""#;
+    let before = shell
+        .run(call(show, 30), &CancellationToken::new())
+        .await
+        .expect("the command runs");
+    assert!(before.output.contains("[plum]"), "{}", before.output);
+    shell.withhold(vec!["FLAVOUR".to_owned()]);
 
     let outcome = shell
-        .run(
-            call(r#"printf '[%s]' "$API_KEY""#, 30),
-            &CancellationToken::new(),
-        )
+        .run(call(show, 30), &CancellationToken::new())
         .await
         .expect("the command runs");
     assert!(outcome.output.contains("[]"), "{}", outcome.output);
@@ -2119,7 +2123,7 @@ async fn a_withheld_variable_reaches_neither_later_commands_nor_background_jobs(
             &[
                 "/bin/sh".to_owned(),
                 "-c".to_owned(),
-                r#"printf '[%s]' "$API_KEY""#.to_owned(),
+                r#"printf '[%s]' "$FLAVOUR""#.to_owned(),
             ],
             root.path(),
         )
