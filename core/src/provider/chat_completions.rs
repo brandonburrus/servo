@@ -910,13 +910,23 @@ const FUNCTION_CALL_FINISH: &str = "function_call";
 const MAX_LABEL_CHARS: usize = 256;
 
 /// A name or code an endpoint reports, fit to be printed and logged: without
-/// control characters, which a terminal would act on, and no longer than
+/// control characters, which a terminal would act on, or bidirectional controls,
+/// which it would reorder the line around, and no longer than
 /// [`MAX_LABEL_CHARS`].
 fn label(text: &str) -> String {
     text.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .take(MAX_LABEL_CHARS)
         .collect()
+}
+
+/// Unicode's `Bidi_Control` set. These are format characters, so
+/// [`char::is_control`] does not cover them.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Translate the endpoint's ending into servo's vocabulary.
@@ -5137,6 +5147,25 @@ mod tests {
 
             let folded = labelled("gpt-5", "fp_1", "default", &"z".repeat(1_000)).await;
             assert_eq!(folded.finish.expect("a finish").0, "z".repeat(256));
+        }
+
+        /// A direction override is not a control character, yet a terminal that
+        /// honours it draws the rest of the warning backwards.
+        #[tokio::test]
+        async fn names_an_endpoint_reports_lose_direction_overrides() {
+            let folded = labelled(
+                "gpt\u{202e}-5\u{2066}x\u{2069}",
+                "fp\u{200f}_\u{61c}1",
+                "de\u{200e}fault",
+                "st\u{202a}op",
+            )
+            .await;
+
+            let served = folded.served.expect("the reply names what served it");
+            assert_eq!(served.model.as_deref(), Some("gpt-5x"));
+            assert_eq!(served.system_fingerprint.as_deref(), Some("fp_1"));
+            assert_eq!(served.service_tier.as_deref(), Some("default"));
+            assert_eq!(folded.finish.expect("a finish").0, "stop");
         }
 
         #[test]
