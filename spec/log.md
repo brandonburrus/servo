@@ -1,5 +1,20 @@
 # Log
 
+## 2026-12-22
+
+- Review fixes to the Chat Completions field coverage (`F112`). Entries of
+  `reasoning_details` that arrive together are kept as sent, and a later delta's
+  entry keeps the fields it first supplies. The refusals for a request about to be
+  sent no longer run when a stored one is re-encoded. The error envelope is read
+  before redaction can break it. The summarizer child and the title request send a
+  `null` `response_format`, which also turns off one set in `extra_body`, and an
+  answer ended by the content filter is no title. A `model.request` hook that
+  leaves no tool drops the profile's tool knobs, and may set `tool_choice` to the
+  object form. A `text` `response_format` needs no structured output. Updated
+  [config](tech/config.md), [providers](tech/providers.md),
+  [sessions](tech/sessions.md), and
+  [ADR-0041](adr/0041-capabilities-are-declared-or-read-from-the-catalog.md).
+
 ## 2026-12-21
 
 - Merged the Chat Completions field coverage (`F112`) with the work that landed
