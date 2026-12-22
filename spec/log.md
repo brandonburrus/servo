@@ -4,9 +4,10 @@
 
 - Added detached sessions (`F136`) as `M9` by owner decision, after permissions, with the session
   connection (`F65`) moved up to it. [Milestones](roadmap/milestones.md) `M9` to `M17` became `M10`
-  to `M18`. The planned [detached sessions](tech/detached-sessions.md) spec and
-  [ADR-0062](adr/0062-a-session-has-its-own-host.md) amend ADR-0005 and ADR-0036. Retired `F30` and
-  `F70`, since attaching shows a live session. Later work on it: attaching over SSH (`F137`) and cloud sessions (`F138`).
+  to `M18`. The owner approved the planned [detached sessions](tech/detached-sessions.md) spec, with
+  [ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends ADR-0005 and ADR-0036. Retired
+  `F30` and `F70`, since attaching shows a live session. Later work on it: attaching over SSH
+  (`F137`) and cloud sessions (`F138`).
 - The owner approved the storage and memory limits design (`F135`): the planned [storage](tech/storage.md) spec and
   [ADR-0061](adr/0061-storage-is-trimmed-before-sessions.md), which amends ADR-0011 and ADR-0034.
   `session.storage` replaces the reserved `session.storage_limit`, with `16GiB` as the default.

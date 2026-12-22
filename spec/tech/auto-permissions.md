@@ -289,7 +289,8 @@ cause, its reason, and the earlier flags.
 - **Several calls in one reply count as one flag**, since the model wrote them before it saw the
   first refusal.
 - **In a headless run** nobody can be asked, so it is refused. `--on-ask fail` ends the run where the
-  owner would have been asked, not at a first flag. A detached session waits.
+  owner would have been asked, not at a first flag. A detached session waits, unless
+  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
 The transcript shows a flagged command with `Held back` and the reason, so the owner sees it
 even when the model finds another way.

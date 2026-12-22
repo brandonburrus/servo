@@ -296,7 +296,8 @@ open, labelled with the agent.
 - **The agent holds no slot while it waits** ([subagents](subagents.md#limits)), and the
   others keep working.
 - With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
-  waits for one. The headless rule applies only to `servo run`.
+  waits for one, unless `session.on_ask_detached` says otherwise. The headless rule applies only to
+  `servo run`.
 - An agent that is stopped or interrupted takes its question with it.
 
 ## Hooks

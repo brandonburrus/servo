@@ -250,7 +250,8 @@ in the middle of a turn, between two requests.
 
 With `"ask"`, Servo asks before the first backup is tried: switch, keep trying, or stop. An
 agent's question queues like a [permission question](permissions.md#questions-from-agents). In a
-headless run it does not switch, and a detached session waits.
+headless run it does not switch. A detached session waits, unless
+[`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
 ### Going back
 

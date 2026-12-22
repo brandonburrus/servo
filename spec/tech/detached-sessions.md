@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Detached sessions
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F65`, `F136`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0005](../adr/0005-process-per-session.md)
 
 A session should keep working when its terminal goes away, and be reachable from any surface. This
@@ -17,8 +17,8 @@ spec moves an interactive session out of the terminal's process into a small one
 surface connects to and leaves. Automations, the desktop app, and remote sessions build on the same
 connection later.
 
-Every command, flag, config key, method, and event below is a proposal until the owner approves this
-spec.
+The owner approved the commands, flags, config keys, methods, and events below. A change to one goes
+back to the owner before it is built.
 
 ## How it is split
 
@@ -145,10 +145,27 @@ fork leaves them out.
 
 ## While nobody is attached
 
-**Questions wait.** A permission, an `ask-user` question, a sandbox rerun, or a backup model to
-confirm waits until the owner attaches, with no time limit. Agents that do not need the answer go
-on. This replaces the headless rule for a session that has a host, since its owner can come back.
-A keychain that needs unlocking also counts as needing the owner.
+**Questions wait**, unless the user sets otherwise. A permission, an `ask-user` question, a sandbox
+rerun, or a backup model to confirm waits until the owner attaches. Agents that do not need the answer
+go on. This replaces the headless rule for a session that has a host, since its owner can come back. A
+keychain that needs unlocking also counts as needing the owner.
+
+```jsonc
+"session": { "on_ask_detached": "wait" }   // "wait", "refuse", or a time such as "1h"
+```
+
+- **`wait`**, the default, has no time limit.
+- **`refuse`** answers no at once, also to a question that is open when the last surface leaves. The
+  model is told that nobody is there, and may find another way.
+- **A time**, in `s`, `m`, or `h`, waits that long and then refuses. It runs from when the last surface
+  left, or from the question if that came later. Attaching stops it.
+- **It covers every question**, since they share the problem that nobody is there. A backup model that
+  is refused leaves the session on the model it has, and an `ask-user` question is answered as
+  "nobody is available".
+- **In [`auto`](auto-permissions.md#when-a-command-is-flagged)** it decides only what happens when the
+  owner would be asked. A flagged command is still refused first with its reason.
+
+It is user-only. `--on-ask` overrides it for a detached run.
 
 **The owner is told** when the work ends, fails, or needs an answer, with the events, delays, and
 fixed wording of [notifications](visibility.md#notifications):
@@ -181,9 +198,9 @@ servo run -d "Update the dependencies and fix what breaks"
 - **Limits, the schema, and `--on-ask` hold until the run ends**, and are in the log, so a session
   that is opened again after a crash still has them. After that it is an ordinary session, with
   the limits of its config.
-- **Questions wait**, because the owner can attach. `--on-ask` gains the value `wait`, which is the
-  default here. With `refuse` or `fail`, no question waits, sandbox reruns included. `--approve`
-  answers those first, as today.
+- **Questions follow `session.on_ask_detached`**, because the owner can attach. `--on-ask` gains
+  the value `wait` and overrides it. With `refuse` or `fail`, no question waits, sandbox reruns
+  included. `--approve` answers those first, as today.
 
 **`servo session wait <id>`** blocks until the run ends, or for any other session until it is
 finished. It prints the last answer and exits as `servo run` would have, with `--json` too. While
@@ -393,7 +410,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F65` an
 | Leaving | `/detach` in a turn, with a job, and with an agent; a killed client; a closed terminal; each `on_disconnect` value, with a question waiting; each answer to `/quit`, and with a job or a `!` command only; `/quit` with a second surface and with a script connected |
 | Coming back | In the middle of a reply and of a command; with a queued message; with a question waiting; after the host ended; after a stop with messages queued, which do not start; a fork of that session; without an ID, with none, one, and several running; from another folder |
 | Several | Two surfaces type; both answer one question; one takes back a message the other queued; a list opened in one; a slow one; one with another size |
-| Alone | Each kind of question waits and is answered later; a notification for each event; none when attached; a line in another terminal |
+| Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal |
 | `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; a job that never ends |
 | `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
 | Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
@@ -423,7 +440,7 @@ A loopback test also runs a whole session over the connection inside one process
 | Slash commands run in the host | They act on its files, which may be on another machine later |
 | Every surface can type | They are all the owner, and there is no handing over |
 | Nothing starts again by itself | Work the owner stopped must not come back when they look at it |
-| Questions wait | The owner can come back, so nothing is refused for being away |
+| Questions wait by default | The owner can come back, and a refusal can make the model give up on something they would approve |
 | Files with their own locks find hosts | A list kept by a service could be wrong, and testing the session's lock disturbs a start |
 | One protocol number, and a restart when it differs | Supporting old versions is worth it only once other surfaces ship |
 
