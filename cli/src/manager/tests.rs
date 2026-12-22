@@ -256,6 +256,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        at_once: false,
         refreshes: Mutex::new(Vec::new()),
     };
     let panicked = std::thread::scope(|scope| {
@@ -295,6 +296,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        at_once: false,
         refreshes: Mutex::new(Vec::new()),
     };
     let settled = Settled {
@@ -603,6 +605,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let (prepared, deferred, notes) = arranged(
         automatic,
         WorktreeChoice::Auto,
+        false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
     )
@@ -614,6 +617,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let (prepared, deferred, notes) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Off,
+        false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
     )
@@ -637,6 +641,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     let (prepared, deferred, notes) = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        false,
         &OpenOptions::default(),
         |path| Ok(prepared_in(&config, Path::new(path))),
     )
@@ -654,6 +659,7 @@ fn new_outside_a_checkout_is_refused() {
     let fail = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::New(None),
+        false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
     )
@@ -678,6 +684,7 @@ fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
     let fail = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
+        false,
         &OpenOptions::default(),
         |_| Err(Fail::new("rejected config", "fix it")),
     )
@@ -739,6 +746,7 @@ fn manager() -> Manager {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        at_once: false,
         refreshes: Mutex::new(Vec::new()),
     }
 }
@@ -965,6 +973,88 @@ async fn an_auto_placement_blocked_by_a_hook_keeps_its_deferral_and_names_the_re
         .close(opened.session, EndReason::Completed)
         .await
         .expect("closed");
+}
+
+/// A run knows its prompt, so its worktree is made before a session exists:
+/// nothing is stored for the source directory, and the `worktree_create` hook,
+/// which is asked about a session already open, is not asked.
+#[tokio::test]
+async fn a_manager_placing_at_once_stores_only_the_session_in_the_worktree() {
+    use crate::assemble::tests::prepared_with;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let repo = dir.join("proj");
+    crate::worktree::testing::repository(&repo, false);
+    let config_dir = dir.join("config");
+    std::fs::create_dir_all(&config_dir).expect("a config directory");
+    let marker = dir.join("invoked");
+    let config = serde_json::json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {
+                "base_url": "https://api.example.test/v1",
+                "api_key_env": "PATH"
+            }
+        },
+        "worktree": {"auto": true, "root": dir.join("trees")},
+        "hooks": {
+            "handlers": [{
+                "event": "worktree_create",
+                "type": "command",
+                "command": "/bin/sh",
+                "args": ["-c", "touch \"$1\"; exit 2", "sh", marker.to_string_lossy()],
+                "timeout_s": 5
+            }]
+        }
+    })
+    .to_string();
+    let prepared_at = {
+        let config_dir = config_dir.clone();
+        move |cwd: &Path| {
+            let mut prepared = prepared_with(&config_dir, &config);
+            prepared.cwd = cwd.to_path_buf();
+            prepared
+        }
+    };
+    let store = SessionStore::new(dir.join("store"));
+    let sessions = manager().placing_at_once();
+    let prepared = prepared_at(&repo);
+
+    let opened = sessions
+        .create_prepared(
+            opening_in(store.clone(), &repo, None),
+            prepared,
+            WorktreeChoice::Auto,
+            OpenOptions::headless(),
+            move |path| Ok(prepared_at(Path::new(path))),
+        )
+        .await
+        .expect("a session");
+
+    assert!(!marker.exists(), "no hook is asked about a run's worktree");
+    let listed = store.list(None).expect("a listing").entries;
+    assert!(
+        listed
+            .iter()
+            .all(|meta| Path::new(&meta.cwd).starts_with(dir.join("trees"))),
+        "only the worktree's session is stored: {listed:?}"
+    );
+    assert!(
+        opened
+            .session
+            .cwd()
+            .expect("a directory")
+            .starts_with(dir.join("trees")),
+        "the session works in the worktree"
+    );
+    assert!(
+        matches!(
+            sessions.before_first_send(&opened.session).await,
+            Ok(Placed::Kept { note: None })
+        ),
+        "nothing is left to place"
+    );
 }
 
 /// git failing is not a decision about where the session belongs, so the
@@ -1538,6 +1628,7 @@ fn auto_with_the_setting_off_defers_nothing() {
     let (_, deferred, _) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Auto,
+        false,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
     )

@@ -23,7 +23,7 @@ use super::{
     Conversation, CtrlC, Finished, Pending, StoreError, Wake, check_declared_parts, command_level,
     encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake, on_ctrl_c,
     pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
-    report_teardown_failure, same_pid, settled_place, split_pending, stop_lines, torn_log_warning,
+    report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
     worktree_choice,
 };
 use servo_agent_sdk::TurnReason;
@@ -1264,24 +1264,24 @@ fn a_run_a_bash_tool_started_does_not_follow_the_worktree_setting() {
     );
 }
 
-/// A run's session that may move before its first prompt: in `dir`, with
-/// `worktree.auto` on and `hooks` configured.
-async fn movable(
-    manager: &Manager,
+/// A run's new session in `dir`, with `worktree.auto` on and `worktree` as the
+/// rest of that block.
+async fn auto_placed(
     dir: &std::path::Path,
-    hooks: serde_json::Value,
-) -> crate::manager::Assembled {
+    store: SessionStore,
+    mut worktree: serde_json::Value,
+) -> Result<crate::manager::Assembled, crate::manager::Unopened> {
+    worktree["auto"] = serde_json::Value::Bool(true);
     let config = serde_json::json!({
         "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {"base_url": "https://api.example.test/v1", "api_key_env": "PATH"}
         },
-        "worktree": {"auto": true},
-        "hooks": hooks
+        "worktree": worktree
     })
     .to_string();
     let opening = crate::assemble::Opening {
-        store: SessionStore::new(dir.join("store")),
+        store,
         cwd: dir.to_string_lossy().into_owned(),
         locked: None,
         left_behind: Vec::new(),
@@ -1291,7 +1291,8 @@ async fn movable(
         skipped: Vec::new(),
         descendants: Vec::new(),
     };
-    manager
+    Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust)
+        .placing_at_once()
         .create_prepared(
             opening,
             crate::assemble::tests::prepared_with(dir, &config),
@@ -1300,56 +1301,47 @@ async fn movable(
             |_| panic!("nothing is prepared again"),
         )
         .await
-        .expect("a session")
 }
 
 #[tokio::test]
-async fn a_session_with_nowhere_to_move_stays_and_says_why() {
+async fn a_run_with_nowhere_to_move_stays_and_says_why() {
     let dir = tempfile::tempdir().expect("temp");
     let base = fs::canonicalize(dir.path()).expect("canonical");
-    let manager = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
-    let opened = movable(&manager, &base, serde_json::json!({})).await;
-    let id = opened.session.id();
 
-    let (stayed, _) = settled_place(&manager, opened, Arc::default())
-        .await
-        .expect("kept");
+    let opened = auto_placed(
+        &base,
+        SessionStore::new(base.join("store")),
+        serde_json::json!({}),
+    )
+    .await
+    .expect("kept");
 
-    assert_eq!(stayed.session.id(), id);
     assert!(
-        stayed.notes.join(" ").contains("is not in a git checkout"),
+        opened.notes.join(" ").contains("is not in a git checkout"),
         "{:?}",
-        stayed.notes
+        opened.notes
     );
 }
 
 #[tokio::test]
-async fn a_session_that_could_not_be_placed_is_closed_and_fails_the_run() {
+async fn a_run_whose_worktree_cannot_be_made_stores_no_session() {
     let dir = tempfile::tempdir().expect("temp");
     let base = fs::canonicalize(dir.path()).expect("canonical");
     let repo = base.join("proj");
     crate::worktree::testing::repository(&repo, false);
-    let manager = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
-    let hooks = serde_json::json!({"handlers": [{
-        "event": "worktree_create",
-        "type": "command",
-        "command": "/bin/sh",
-        "args": ["-c", "echo 'no auto tree' >&2; exit 2"],
-        "timeout_s": 5
-    }]});
-    let opened = movable(&manager, &repo, hooks).await;
-    let session = opened.session.clone();
+    let blocked = base.join("trees");
+    fs::write(&blocked, "a file where the root should be").expect("block the root");
+    let store = SessionStore::new(base.join("store"));
 
-    let fail = settled_place(&manager, opened, Arc::default())
-        .await
-        .err()
-        .expect("blocked");
+    let Err(unopened) =
+        auto_placed(&repo, store.clone(), serde_json::json!({"root": blocked})).await
+    else {
+        panic!("refused");
+    };
+    let fail = unopened.into_fail();
 
-    assert!(fail.to_string().contains("no auto tree"), "{fail}");
-    assert!(
-        manager.style(&session).is_none(),
-        "the session is no longer held"
-    );
+    assert!(fail.to_string().contains("could not create"), "{fail}");
+    assert!(store.list(None).expect("a listing").entries.is_empty());
 }
 
 /// A send the session refuses, or a wait it cannot answer, is the run's failure

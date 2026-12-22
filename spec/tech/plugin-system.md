@@ -383,9 +383,10 @@ Failure never allows.
   `Nothing` or errors. Worktree placement fires `worktree_create` before
   `user_message`; `worktree_remove` fires after confirmation and safety checks
   and blocking retains the worktree and branch. A worktree made before the
-  session exists (`servo run --worktree`) is out of scope for hooks; automatic
-  placement, in `servo run` as in a frontend, fires `worktree_create` only while
-  `worktree.auto` is on. Model switching is asynchronous at the
+  session exists, which is every worktree `servo run` makes, is out of scope for
+  hooks. A frontend's automatic placement fires `worktree_create` on the first
+  send, and only while `worktree.auto` is on. Model switching is asynchronous at
+  the
   session/actor boundary: resolution, validation, and no-ops happen first; a
   `pre_model_switch` veto leaves the model unchanged; every production switch
   path fires the hooks.

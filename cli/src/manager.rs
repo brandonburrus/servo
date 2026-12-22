@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Attachment, Background, Closer, ConfigOverride, DiscardEvents, EventSink, NewSession,
-    OpenSession, ProjectConfigPolicy, SessionStore, Started, TuiConfig,
+    Attachment, Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
+    ProjectConfigPolicy, SessionStore, Started, TuiConfig,
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
@@ -91,6 +91,8 @@ pub(crate) struct Manager {
     announced: Mutex<BTreeSet<String>>,
     /// The catalog refreshes the sessions started, for an owner that ends.
     refreshes: Mutex<Vec<JoinHandle<()>>>,
+    /// Whether `Auto` is settled before a session is stored.
+    at_once: bool,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -205,6 +207,7 @@ impl Manager {
         overrides: Vec<ConfigOverride>,
     ) -> Self {
         Self {
+            at_once: false,
             open: Mutex::new(BTreeMap::new()),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
@@ -216,6 +219,14 @@ impl Manager {
             announced: Mutex::new(BTreeSet::new()),
             refreshes: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The same manager, settling `WorktreeChoice::Auto` before it stores a
+    /// session rather than before the first send: `servo run` knows its prompt
+    /// already, so there is no unused session to leave behind.
+    pub(crate) fn placing_at_once(mut self) -> Self {
+        self.at_once = true;
+        self
     }
 
     fn policy(&self) -> ProjectConfigPolicy {
@@ -593,10 +604,11 @@ impl Manager {
         // git runs on the blocking pool, off the thread driving the sessions.
         let attachments = open.attachments.clone();
         let asked = open.clone();
+        let at_once = self.at_once;
         let (prepared, deferred, notes) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
-            let arranged = arranged(prepared, worktree, &asked, |path| {
+            let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
                 accepted(&next, &attachments)?;
                 Ok(next)
@@ -813,7 +825,6 @@ impl Manager {
     pub(crate) async fn place(
         &self,
         session: &Arc<dyn SessionHandle>,
-        forward: Option<Arc<dyn EventSink>>,
     ) -> std::result::Result<Move, Unopened> {
         let Some(deferred) = self.take_deferred(session).map_err(Unopened::Manager)? else {
             return Ok(Move::Kept { note: None });
@@ -852,12 +863,8 @@ impl Manager {
                 return Err(Unopened::Refused(fail));
             }
         };
-        let mut open = deferred.open.clone();
-        if forward.is_some() {
-            open.forward = forward;
-        }
         let opts = replacement(
-            &open,
+            &deferred.open,
             &made.created.path,
             session.model(),
             session.reasoning().effort.as_deref(),
@@ -1001,7 +1008,7 @@ impl SessionControl for Manager {
     }
 
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
-        Ok(match self.place(session, None).await? {
+        Ok(match self.place(session).await? {
             Move::Kept { note } => Placed::Kept { note },
             Move::Moved { opened, note } => Placed::Moved {
                 opened: (*opened).into(),
@@ -1310,40 +1317,47 @@ fn accepted(prepared: &app::Prepared, attachments: &[Attachment]) -> std::result
 }
 
 /// What a new session is built from, given where it was asked to work: the
-/// prepared source, with a deferral for `Auto` that the first send settles, or a
-/// session `prepare_in` prepared again in the worktree `New` made, with what to
-/// say about that worktree.
+/// prepared source, with a deferral for `Auto` that the first send settles (or,
+/// `at_once`, the worktree made now), or a session `prepare_in` prepared again in
+/// the worktree `New` made, with what to say about where it works.
 fn arranged(
     prepared: app::Prepared,
     choice: WorktreeChoice,
+    at_once: bool,
     open: &OpenOptions,
     prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail>,
 ) -> std::result::Result<(app::Prepared, Option<Deferred>, Vec<String>), Fail> {
-    match choice {
-        WorktreeChoice::Off => Ok((prepared, None, Vec::new())),
+    let (worktrees, made) = match choice {
         WorktreeChoice::Auto => {
             let worktrees = Worktrees::of(&prepared)?;
-            // With the setting off nothing is going to be decided, so no hook is
-            // asked about it on the first send.
-            let deferred = worktrees.auto().then(|| Deferred {
-                source: prepared.cwd.clone(),
-                worktrees,
-                open: open.clone(),
-            });
-            Ok((prepared, deferred, Vec::new()))
+            if !at_once {
+                // With the setting off nothing is going to be decided, so no hook
+                // is asked about it on the first send.
+                let deferred = worktrees.auto().then(|| Deferred {
+                    source: prepared.cwd.clone(),
+                    worktrees,
+                    open: open.clone(),
+                });
+                return Ok((prepared, deferred, Vec::new()));
+            }
+            match worktrees.place(&prepared.cwd)? {
+                Placement::Kept(note) => return Ok((prepared, None, note.into_iter().collect())),
+                Placement::Made(made) => (worktrees, made),
+            }
         }
         WorktreeChoice::New(name) => {
             let worktrees = Worktrees::of(&prepared)?;
             let made = worktrees.create(&prepared.cwd, name.as_deref())?;
-            match prepare_in(made.workspace()?) {
-                Ok(next) => Ok((next, None, made.lines())),
-                Err(error) => {
-                    worktrees.discard(&prepared.cwd, &made.created);
-                    Err(error)
-                }
-            }
+            (worktrees, made)
         }
-        _ => Ok((prepared, None, Vec::new())),
+        _ => return Ok((prepared, None, Vec::new())),
+    };
+    match made.workspace().and_then(prepare_in) {
+        Ok(next) => Ok((next, None, made.lines())),
+        Err(error) => {
+            worktrees.discard(&prepared.cwd, &made.created);
+            Err(error)
+        }
     }
 }
 

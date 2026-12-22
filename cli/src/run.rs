@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
 use crate::assemble;
-use crate::manager::{Assembled, Manager, Move, Unopened};
+use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
@@ -112,7 +112,8 @@ pub(crate) async fn run(
         None,
         None,
         overrides,
-    );
+    )
+    .placing_at_once();
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.
@@ -124,7 +125,6 @@ pub(crate) async fn run(
         manager.create_in(Some(opening), opts).await
     }
     .map_err(Unopened::into_fail)?;
-    let (opened, relay) = settled_place(&manager, opened, relay).await?;
     if !quiet {
         for line in &opened.notes {
             eprintln!("{}", style::stderr(line));
@@ -220,45 +220,6 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
         WorktreeChoice::Auto if access == Access::AgentBash => WorktreeChoice::Off,
         choice => choice,
     }
-}
-
-/// Move a fresh session to where it belongs before its first prompt, folding what
-/// the move had to say into what the opening said.
-async fn settled_place(
-    manager: &Manager,
-    mut opened: Assembled,
-    relay: Arc<RelaySink>,
-) -> Result<(Assembled, Arc<RelaySink>), Fail> {
-    let next = Arc::new(RelaySink::default());
-    match manager.place(&opened.session, Some(next.clone())).await {
-        Ok(Move::Kept { note }) => {
-            opened.notes.extend(note);
-            Ok((opened, relay))
-        }
-        Ok(Move::Moved {
-            opened: moved,
-            note,
-        }) => {
-            // The session it replaces never sent a prompt, so closing it runs
-            // none of its session hooks.
-            unclosed(manager.end(&opened.session, EndReason::Completed).await);
-            next.inherit_faults(&relay);
-            let mut moved = *moved;
-            moved.notes.extend(note.lines().map(str::to_owned));
-            moved.warnings.splice(0..0, opened.warnings);
-            moved.shadowed.splice(0..0, opened.shadowed);
-            Ok((moved, next))
-        }
-        Err(unopened) => {
-            unclosed(manager.end(&opened.session, EndReason::Error).await);
-            Err(unopened.into_fail())
-        }
-    }
-}
-
-/// Say what closing a session that ran no turn could not do.
-fn unclosed((stopping, log_failure): (Option<Error>, Option<SinkError>)) {
-    report_teardown_failure(log_failure.as_ref(), stopping.as_ref(), false, 0);
 }
 
 /// What a run's turns came to.
