@@ -700,8 +700,12 @@ pub struct Session {
     /// In memory only: a resume names an alias again.
     served_models_noted: BTreeSet<String>,
     /// The last non-empty `system_fingerprint` an endpoint reported, which the
-    /// next reply's is compared with. Not read back from the log on a resume.
+    /// next reply's is compared with. Forgotten by a model switch and a reload,
+    /// and not read back from the log on a resume.
     last_fingerprint: Option<String>,
+    /// The fingerprints a change to has already been reported, so a gateway that
+    /// alternates between backends is not reported on every reply.
+    fingerprints_noted: BTreeSet<String>,
     /// The user messages that were steered into a turn rather than opening one,
     /// which the log says and the transcript does not.
     steered: BTreeSet<MsgId>,
@@ -816,6 +820,7 @@ impl Session {
             last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -1044,6 +1049,7 @@ impl Session {
             last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -1263,6 +1269,8 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            // Another model answers from another backend.
+            self.last_fingerprint = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
@@ -1973,6 +1981,8 @@ impl Session {
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
+        // The reload can have changed the model or the endpoint behind it.
+        self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
@@ -3166,7 +3176,7 @@ impl Session {
     /// kept per backend. A model with no cache has nothing to lose, so it stays
     /// quiet. The newest fingerprint is remembered either way, and a reply that
     /// reports none leaves the remembered one alone: it says nothing about the
-    /// backend.
+    /// backend. A change to a given fingerprint is reported once in a session.
     fn note_fingerprint(&mut self, served: &servo_agent_sdk::ServedBy) {
         let Some(fingerprint) = served
             .system_fingerprint
@@ -3179,6 +3189,7 @@ impl Session {
         if let Some(previous) = previous
             && previous != fingerprint
             && self.settings.reasoning.caching != CacheMode::None
+            && self.fingerprints_noted.insert(fingerprint.to_owned())
         {
             self.emitter.commit(EventPayload::Warning {
                 code: "prompt_cache".to_owned(),
@@ -11002,6 +11013,114 @@ mod tests {
                 "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
                  not be reused"
             ]
+        );
+    }
+
+    /// A gateway that balances between backends changes the fingerprint on every
+    /// reply, so each new value is reported once in a session.
+    #[tokio::test]
+    async fn alternating_backends_warn_once_for_each_new_fingerprint() {
+        use crate::config::CacheMode::Prefix;
+        let replies = ["fp_a", "fp_b", "fp_a", "fp_b", "fp_a", "fp_c"]
+            .into_iter()
+            .map(|fingerprint| served_reply(None, Some(fingerprint)))
+            .collect();
+
+        let warnings = warnings_across("gpt-5", Prefix, replies).await;
+
+        let changed = |from: &str, to: &str| {
+            format!(
+                "the endpoint's backend changed (`{from}` to `{to}`), so the cached prefix may \
+                 not be reused"
+            )
+        };
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                changed("fp_a", "fp_b"),
+                changed("fp_b", "fp_a"),
+                changed("fp_a", "fp_c"),
+            ]
+        );
+    }
+
+    /// Another model answers from another backend, so its first fingerprint is a
+    /// first sighting and not a change.
+    #[tokio::test]
+    async fn a_model_switch_forgets_the_last_fingerprint() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_z")),
+            served_reply(None, Some("fp_y")),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(DialectModels(provider.clone())));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session
+            .set_model("plain/model")
+            .await
+            .expect("the switch resolves");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let after_switch = warnings_in(&keeps);
+        session
+            .send("third", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert!(
+            messages_of(&after_switch, "prompt_cache").is_empty(),
+            "{after_switch:?}"
+        );
+        assert_eq!(
+            messages_of(&warnings_in(&keeps), "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_z` to `fp_y`), so the cached prefix may \
+                 not be reused"
+            ],
+            "a change on the new model is still reported"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_forgets_the_last_fingerprint() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_b")),
+        ]);
+        let mut session = reloading_to(
+            cwd.path(),
+            &keeps,
+            reasoning_profile(Some("high"), &["low", "high"]),
+            provider.clone(),
+        );
+        session.provider = provider;
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session.reload().await.expect("the reload succeeds");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let warnings = warnings_in(&keeps);
+        assert!(
+            messages_of(&warnings, "prompt_cache").is_empty(),
+            "{warnings:?}"
         );
     }
 

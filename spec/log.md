@@ -31,6 +31,10 @@
 - A summarizer child is sent no `request.response_format`, so a model configured for
   JSON answers still writes a prose summary. Updated [config](tech/config.md) and
   [plugin system](tech/plugin-system.md).
+- The `prompt_cache` warning for a changed `system_fingerprint` is given once per new
+  fingerprint per session, and a model switch or reload forgets the last one. Updated
+  [agent loop](tech/agent-loop.md), [providers](tech/providers.md), and the
+  [roadmap](ROADMAP.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between
