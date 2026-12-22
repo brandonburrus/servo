@@ -875,6 +875,9 @@ impl FrontendServices for Shared {
     }
 }
 
+/// The longest description the command list shows before cutting it at a word.
+const SUMMARY_MAX: usize = 80;
+
 /// The rows a line can be completed to, from the commands the build registered.
 ///
 /// The same list `/help` prints and the router dispatches, derived rather than
@@ -889,13 +892,14 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
         .iter()
         .zip(ranks)
         .map(|(command, rank)| {
+            let description = crate::list::fit_at_word(command.summary(), SUMMARY_MAX);
             let candidate = Candidate {
                 name: command.name().to_owned(),
                 // A command of a kind says so before what it does, so a list of
                 // commands that mixes kinds reads as one.
                 summary: match command.kind() {
-                    Some(kind) => format!("[{kind}] {}", command.summary()),
-                    None => command.summary().to_owned(),
+                    Some(kind) => format!("[{kind}] {description}"),
+                    None => description,
                 },
                 aliases: command
                     .aliases()
@@ -1277,6 +1281,40 @@ mod tests {
                 "help",
                 "quit",
             ]
+        );
+    }
+
+    struct Long;
+
+    #[async_trait]
+    impl SlashCommand for Long {
+        fn name(&self) -> &str {
+            "long"
+        }
+
+        fn summary(&self) -> &str {
+            "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The list a line opens keeps a command's description to one readable row,
+    /// cut at a word, while `/help` gets the whole description to fit the terminal.
+    #[test]
+    fn the_command_list_cuts_a_long_description_at_a_word() {
+        let commands: Vec<Arc<dyn SlashCommand>> = vec![Arc::new(Long)];
+        let rows = candidates(&commands);
+        assert_eq!(
+            rows[0].summary,
+            "This skill should be used when analyzing, aggregating, summarizing, or plotting…"
         );
     }
 

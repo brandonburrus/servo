@@ -192,6 +192,23 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
     format!("{kept}…")
 }
 
+/// A row's content cut to at most `max` characters at the last word that fits,
+/// with `…` for what is left out. A word longer than half of what fits is cut
+/// where it is: a list that keeps one word and drops the rest has said nothing.
+pub(crate) fn fit_at_word(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    let on_a_boundary = text.chars().nth(max - 1).is_some_and(char::is_whitespace);
+    let kept = match kept.rfind(' ') {
+        Some(space) if !on_a_boundary && space >= max / 2 => &kept[..space],
+        _ => &kept,
+    };
+    let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
+    format!("{kept}…")
+}
+
 /// A row's content cut to fit from its middle, with the head and the tail and the
 /// mark between them.
 ///
@@ -315,7 +332,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{cells, fit, mid};
+    use super::{cells, fit, fit_at_word, mid};
 
     /// The room a row has is in cells, and a wide label spends two of them per
     /// character: a cut counted in characters pushed the row's right edge off the
@@ -355,5 +372,28 @@ mod tests {
         assert_eq!(fit("reference", 20), "reference");
         assert_eq!(fit("reference", 5), "refe…");
         assert_eq!(mid("01M9R629G4SAM434V6H5BPR7PB", 9), "01M9…R7PB");
+    }
+
+    #[test]
+    fn a_cut_at_a_word_never_leaves_half_a_word_or_a_dangling_comma() {
+        let text =
+            "Use this when analyzing, aggregating, summarizing, or plotting data in any format";
+        assert_eq!(
+            fit_at_word(text, 40),
+            "Use this when analyzing, aggregating…"
+        );
+        assert_eq!(fit_at_word(text, 33), "Use this when analyzing…");
+    }
+
+    #[test]
+    fn a_single_long_word_is_cut_where_it_is() {
+        let cut = fit_at_word(&"x".repeat(200), 20);
+        assert_eq!(cut, format!("{}…", "x".repeat(19)));
+        let early = fit_at_word(&format!("a {}", "b".repeat(100)), 20);
+        assert_eq!(
+            early,
+            format!("a {}…", "b".repeat(17)),
+            "a short first word is not all that is kept"
+        );
     }
 }
