@@ -56,12 +56,15 @@ fn merge(last: &mut Value, entry: &Value) {
     let Some(last) = last.as_object_mut() else {
         return;
     };
+    // Extended in place: copying the text so far for every fragment would cost
+    // the square of its length, which an endpoint chooses.
     if let Some(more) = entry.get(field).and_then(Value::as_str) {
-        let joined = format!(
-            "{}{more}",
-            last.get(field).and_then(Value::as_str).unwrap_or_default()
-        );
-        last.insert(field.to_owned(), Value::String(joined));
+        match last.get_mut(field) {
+            Some(Value::String(held)) => held.push_str(more),
+            _ => {
+                last.insert(field.to_owned(), Value::String(more.to_owned()));
+            }
+        }
     }
     if field == "text"
         && let Some(signature) = entry.get("signature").filter(|value| !value.is_null())
@@ -176,6 +179,43 @@ mod tests {
         ];
         let merged = assembled(vec![odd.clone(), odd.clone()]);
         assert_eq!(merged, [odd.clone(), odd].concat());
+    }
+
+    /// A thought streams as thousands of fragments, so copying the text held so
+    /// far for each one would cost the square of its length.
+    #[test]
+    fn a_fragment_is_appended_into_the_text_already_held() {
+        for (field, kind) in [("text", TEXT), ("summary", SUMMARY)] {
+            let mut held = String::with_capacity(64);
+            held.push_str("one ");
+            let buffer = held.as_ptr();
+            let mut first = json!({"type": kind, "index": 0});
+            first[field] = Value::String(held);
+            let mut into = vec![first];
+
+            let mut more = json!({"type": kind, "index": 0});
+            more[field] = json!("two");
+            append(&mut into, vec![more]);
+
+            let Value::String(joined) = &into[0][field] else {
+                panic!("{field} is still text: {into:?}");
+            };
+            assert_eq!(joined, "one two");
+            assert_eq!(joined.as_ptr(), buffer, "{field} was copied, not extended");
+        }
+    }
+
+    #[test]
+    fn a_fragment_replaces_a_field_that_held_no_text() {
+        let merged = assembled(vec![
+            vec![json!({"type": TEXT, "text": null, "index": 0})],
+            vec![json!({"type": TEXT, "text": "late", "index": 0})],
+            vec![json!({"type": TEXT, "text": 7, "index": 0})],
+        ]);
+        assert_eq!(
+            merged,
+            vec![json!({"type": TEXT, "text": "late", "index": 0})]
+        );
     }
 
     #[test]
