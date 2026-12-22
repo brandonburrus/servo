@@ -126,6 +126,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # is chosen over termion/terminw because it is the one that works on both the
 # targets the release builds, and it is pure Rust like the rest of the stack.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+# `libc` only for the `O_NOFOLLOW` value, which differs by architecture.
+libc = "0.2"
 # `nix` is here for two things: `killpg` on a timed-out command's process group,
 # and the `flock` that gives a stored session a single writer. `unsafe_code` is
 # forbidden, so both libc calls need a wrapper.

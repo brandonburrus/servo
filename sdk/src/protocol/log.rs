@@ -63,17 +63,29 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for LogReadError<E> {}
 
 /// Open the file `named` describes, never through a symbolic link.
 ///
-/// `protocol` depends on serde alone, so there is no `O_NOFOLLOW` to pass.
-/// `named` comes from `symlink_metadata`, and on Unix the descriptor must be
-/// that same file, so a link swapped in between the two calls is refused too.
-/// The store only appends to an existing log, so no legitimate write changes
-/// which file the name holds.
+/// `named` comes from `symlink_metadata`. On Unix `O_NOFOLLOW` keeps a link
+/// swapped in after that from being opened at all, and the descriptor must be
+/// the file that was inspected. The store only appends to an existing log, so no
+/// legitimate write changes which file the name holds.
 fn open_inspected<E>(path: &Path, named: &Metadata) -> Result<File, LogReadError<E>> {
     let link = || LogReadError::Link(path.to_path_buf());
     if named.file_type().is_symlink() {
         return Err(link());
     }
-    let file = File::open(path).map_err(LogReadError::Io)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return link();
+        }
+        LogReadError::Io(error)
+    })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;

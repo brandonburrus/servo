@@ -7,13 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use servo_agent_sdk::{AuditSink, NetworkDenial, SessionId, TextRedactor};
 
-#[cfg(target_os = "macos")]
-const O_NOFOLLOW: i32 = 0x0100;
-#[cfg(target_os = "linux")]
-const O_NOFOLLOW: i32 = 0o400_000;
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
-const O_NOFOLLOW: i32 = 0x0100;
-
 #[derive(Clone)]
 pub(crate) struct Audit {
     pub(crate) path: Option<PathBuf>,
@@ -97,7 +90,7 @@ fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .custom_flags(O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW)
             .mode(0o600)
             .open(path)?;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;

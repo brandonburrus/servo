@@ -53,6 +53,7 @@ tokio = { workspace = true, optional = true, features = ["io-util", "time", "syn
 tokio-util = { workspace = true, optional = true, features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
+libc.workspace = true
 nix = { workspace = true, optional = true, features = ["signal", "process"] }
 
 [dev-dependencies]

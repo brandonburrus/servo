@@ -24,6 +24,9 @@ tokio = { workspace = true, features = ["rt"] }
 [lints]
 workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 insta.workspace = true
 tempfile = { workspace = true }
