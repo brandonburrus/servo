@@ -1201,7 +1201,7 @@ impl<'a> Live<'a> {
 /// would draw a replacement character for a letter that is about to arrive. The
 /// partial sequence stays behind for the next piece; only invalid bytes are
 /// replaced.
-fn take_text(pending: &mut Vec<u8>) -> String {
+pub(crate) fn take_text(pending: &mut Vec<u8>) -> String {
     let split = pending.len() - incomplete_tail(pending);
     let text = String::from_utf8_lossy(&pending[..split]).into_owned();
     pending.drain(..split);

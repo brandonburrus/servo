@@ -14154,3 +14154,56 @@ async fn a_panic_while_encoding_still_unwinds_the_turn() {
     let mut session = session_with(&cwd, &Keeps::default(), Arc::new(Panics));
     let _ = session.send("hi", &CancellationToken::new()).await;
 }
+
+/// A session whose shell keeps background jobs under `dir`.
+fn session_keeping_jobs(cwd: &Path, dir: &Path) -> Session {
+    let mut shell = ShellSettings::new(cwd);
+    shell.session_dir = Some(dir.to_path_buf());
+    Session::start(
+        settings(cwd),
+        reload_prompt("jobs"),
+        Arc::new(UnusedProvider),
+        Shell::new(Arc::new(LocalExecutor::new()), shell),
+        Emitter::new(Arc::new(Keeps::default())),
+    )
+}
+
+async fn job_log_of(session: &Session, cwd: &Path) -> String {
+    use servo_agent_sdk::BackgroundProcesses as _;
+    let jobs = session.background().expect("a session directory");
+    let argv = ["/bin/sh", "-c", "echo session-secret"].map(str::to_owned);
+    jobs.start("job", &argv, cwd).await.expect("starts");
+    let status = jobs
+        .wait("job", Some(std::time::Duration::from_secs(30)))
+        .await
+        .expect("finishes");
+    std::fs::read_to_string(status.log).expect("the log")
+}
+
+#[tokio::test]
+async fn the_sessions_boundary_redacts_its_background_job_logs() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut session = session_keeping_jobs(cwd.path(), dir.path());
+
+    session.set_redaction(test_redaction());
+
+    assert_eq!(job_log_of(&session, cwd.path()).await, "[redacted]\n");
+}
+
+#[tokio::test]
+async fn a_reload_that_brings_a_redactor_reaches_later_job_logs() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut session = session_keeping_jobs(cwd.path(), dir.path());
+    let reloaded = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&reloaded, reload_prompt("jobs"));
+        fresh.redaction = test_redaction();
+        Ok(fresh)
+    })));
+
+    session.reload().await.expect("the reload succeeds");
+
+    assert_eq!(job_log_of(&session, cwd.path()).await, "[redacted]\n");
+}

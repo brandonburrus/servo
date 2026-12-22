@@ -1781,3 +1781,129 @@ async fn stopping_everything_also_settles_guards_no_job_claims() {
     let job = bg.status("orphan").await.expect("listed");
     assert!(matches!(job.state, BackgroundState::Killed(_)));
 }
+
+fn redacting(known: &str) -> crate::plugins::RedactionBoundary {
+    crate::plugins::RedactionBoundary::new(
+        Some(Arc::new(
+            servo_agent_sdk::redaction::PatternRedactor::default(),
+        )),
+        None,
+    )
+    .with_seeds([known])
+}
+
+/// What the log holds after a fake child printed `output` and exited, and
+/// whether it was marked truncated.
+async fn logged(
+    boundary: crate::plugins::RedactionBoundary,
+    cap: u64,
+    output: impl Into<Vec<u8>>,
+) -> (Vec<u8>, bool) {
+    let root = dir();
+    let executor = Arc::new(FakeExecutor::pushing([SpawnPlan::exit(0).output(output)]));
+    let bg = background(executor, root.path());
+    bg.set_redaction(boundary);
+    bg.set_log_cap(cap);
+    bg.start("job", &argv(&["/bin/true"]), &workdir(root.path()))
+        .await
+        .unwrap();
+    let status = bg.wait("job", Some(Duration::from_secs(2))).await.unwrap();
+    (std::fs::read(&status.log).unwrap(), status.truncated)
+}
+
+#[tokio::test]
+async fn a_job_log_never_names_a_value_the_redactor_knows() {
+    let (log, truncated) = logged(
+        redacting("known-value-0123"),
+        1024,
+        "started\nvalue known-value-0123 inline\ndone\n",
+    )
+    .await;
+
+    assert_eq!(
+        String::from_utf8(log).unwrap(),
+        "started\nvalue [redacted] inline\ndone\n"
+    );
+    assert!(!truncated);
+}
+
+#[tokio::test]
+async fn a_value_spanning_lines_stays_out_of_the_log_while_the_job_runs() {
+    let root = dir();
+    let (send_exit, exit) = tokio::sync::oneshot::channel();
+    let executor = Arc::new(FakeExecutor::pushing([
+        SpawnPlan::pending(exit).output("started\nfirst-line-of-it\n")
+    ]));
+    let bg = background(executor, root.path());
+    bg.set_redaction(redacting("first-line-of-it\nsecond-line-of-it"));
+    let status = bg
+        .start("job", &argv(&["/bin/true"]), &workdir(root.path()))
+        .await
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !std::fs::read_to_string(&status.log)
+            .unwrap()
+            .contains("started\n")
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a complete line reaches the log while the job runs");
+
+    assert_eq!(std::fs::read_to_string(&status.log).unwrap(), "started\n");
+    send_exit.send(EXIT_ZERO).unwrap();
+    bg.wait("job", Some(Duration::from_secs(2))).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_redactor_that_cannot_stream_withholds_rather_than_writing_raw_bytes() {
+    struct Opaque;
+    impl servo_agent_sdk::Redactor for Opaque {
+        fn id(&self) -> &str {
+            "opaque"
+        }
+        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
+            servo_agent_sdk::Redaction {
+                text: text.to_owned(),
+                count: 0,
+            }
+        }
+    }
+    let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Opaque)), None);
+
+    let (log, _) = logged(boundary, 1 << 20, "x y\n".repeat(8 * 1024)).await;
+
+    assert_eq!(String::from_utf8(log).unwrap(), "[redacted]");
+}
+
+#[tokio::test]
+async fn a_redacted_log_keeps_a_character_split_across_reads() {
+    // The reader hands over 8 KiB at a time, which lands inside the `é`.
+    let output = format!("{}bé ok\n", "a ".repeat(4095));
+
+    let (log, _) = logged(redacting("unrelated-value"), 1 << 20, output.clone()).await;
+
+    assert_eq!(String::from_utf8(log).unwrap(), output);
+}
+
+#[tokio::test]
+async fn the_log_cap_holds_for_what_the_redactor_releases_last() {
+    let (log, truncated) = logged(redacting("unrelated-value"), 5, "abc\ndef ghi").await;
+
+    assert_eq!(String::from_utf8(log).unwrap(), "abc\n");
+    assert!(truncated);
+}
+
+#[tokio::test]
+async fn without_a_redactor_the_log_keeps_the_commands_own_bytes() {
+    let (log, _) = logged(
+        crate::plugins::RedactionBoundary::default(),
+        1024,
+        vec![0xff, b' ', 0xfe, b'\n'],
+    )
+    .await;
+
+    assert_eq!(log, [0xff, b' ', 0xfe, b'\n']);
+}

@@ -1,8 +1,9 @@
 //! Session-scoped background processes.
 //!
 //! The host owns the process, its guard record under `<session>/jobs/run/`, and
-//! its capped private log under `<session>/jobs/`. A plugin names the job, asks
-//! what happened, and decides what a person sees; it never holds a child.
+//! its capped private log under `<session>/jobs/`, which holds only what the
+//! session's redaction released. A plugin names the job, asks what happened, and
+//! decides what a person sees; it never holds a child.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -16,13 +17,14 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeEvent, BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus,
-    ProcessSignal, Reaped, Result, Signal, SpawnSpec, Stdin,
+    ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec, Stdin,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 
-use crate::shell::DRAIN;
+use crate::plugins::RedactionBoundary;
+use crate::shell::{DRAIN, take_text};
 
 /// How long a job that was sent KILL may take to be observed exiting.
 const KILL_SETTLE: Duration = Duration::from_secs(2);
@@ -131,6 +133,7 @@ pub struct Background {
     jobs_dir: PathBuf,
     guard_dir: PathBuf,
     config: RwLock<BackgroundConfig>,
+    redaction: RwLock<RedactionBoundary>,
     log_cap: Arc<AtomicU64>,
     jobs: Mutex<BTreeMap<String, Arc<Job>>>,
     inflight: Mutex<BTreeSet<String>>,
@@ -165,6 +168,7 @@ impl Background {
                 env,
                 grace,
             }),
+            redaction: RwLock::default(),
             log_cap: Arc::new(AtomicU64::new(servo_agent_sdk::DEFAULT_BACKGROUND_LOG_CAP)),
             jobs: Mutex::new(BTreeMap::new()),
             inflight: Mutex::new(BTreeSet::new()),
@@ -196,6 +200,20 @@ impl Background {
         config.executor = executor;
         config.env = env;
         config.grace = grace;
+    }
+
+    /// Redact the logs of jobs started from here on through `boundary`.
+    pub(crate) fn set_redaction(&self, boundary: RedactionBoundary) {
+        *self.redaction.write().unwrap_or_else(|e| e.into_inner()) = boundary;
+    }
+
+    /// The pass for one job's output, with the values known as it starts.
+    fn log_redaction(&self) -> Option<LogRedaction> {
+        let boundary = self.redaction.read().unwrap_or_else(|e| e.into_inner());
+        boundary.pass().map(|pass| LogRedaction {
+            stream: pass.bounded_stream(),
+            decoder: Vec::new(),
+        })
     }
 
     /// Keep the host-withheld variable names out of future background spawns.
@@ -621,8 +639,17 @@ impl Background {
             .insert(id.to_owned(), Arc::clone(&job));
         let sender = job.status.clone();
         let log_cap = self.log_cap.load(Ordering::Relaxed);
+        let log = JobLog {
+            file: tokio::fs::File::from_std(log_file),
+            cap: log_cap,
+            written: 0,
+            pending: Vec::new(),
+            stopped: false,
+            status: sender.clone(),
+        };
+        let redaction = self.log_redaction();
         tokio::spawn(supervise(
-            child, output, log_file, guard_path, log_cap, executor, signal, sender,
+            child, output, log, redaction, guard_path, executor, signal, sender,
         ));
         Ok(status)
     }
@@ -1060,21 +1087,92 @@ impl BackgroundProcesses for Background {
     }
 }
 
+/// A job's output on its way to a redacted log.
+struct LogRedaction {
+    stream: Box<dyn RedactionStream>,
+    /// The bytes of a character that has not all arrived.
+    decoder: Vec<u8>,
+}
+
+impl LogRedaction {
+    fn push(&mut self, bytes: &[u8]) -> String {
+        self.decoder.extend_from_slice(bytes);
+        self.stream.push(&take_text(&mut self.decoder))
+    }
+
+    /// Everything still held, now that no more output is coming.
+    fn finish(&mut self) -> String {
+        let rest = std::mem::take(&mut self.decoder);
+        let mut released = self.stream.push(&String::from_utf8_lossy(&rest));
+        released.push_str(&self.stream.finish());
+        released
+    }
+}
+
+/// A job's log file: whole lines up to the cap.
+struct JobLog {
+    file: tokio::fs::File,
+    cap: u64,
+    written: u64,
+    /// A line whose end has not arrived.
+    pending: Vec<u8>,
+    stopped: bool,
+    status: watch::Sender<BackgroundStatus>,
+}
+
+impl JobLog {
+    async fn push(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() && !self.stopped {
+            let end = bytes.iter().position(|&byte| byte == b'\n');
+            let (piece, rest) = bytes.split_at(end.map_or(bytes.len(), |newline| newline + 1));
+            bytes = rest;
+            if (self.pending.len() + piece.len()) as u64 > self.cap.saturating_sub(self.written) {
+                self.stop();
+                return;
+            }
+            self.pending.extend_from_slice(piece);
+            if end.is_some() {
+                self.write_pending().await;
+            }
+        }
+    }
+
+    async fn write_pending(&mut self) {
+        match self.file.write_all(&self.pending).await {
+            Ok(()) => {
+                self.written += self.pending.len() as u64;
+                self.pending.clear();
+            }
+            Err(_) => self.stop(),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.pending.clear();
+        self.stopped = true;
+        mark_truncated(&self.status);
+    }
+
+    /// Write the last line, which no newline ended, and close the file.
+    async fn close(mut self) {
+        if !self.pending.is_empty() {
+            self.write_pending().await;
+        }
+        let _ = self.file.flush().await;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn supervise(
     mut child: Box<dyn ExecChild>,
     mut output: Box<dyn AsyncRead + Send + Unpin>,
-    log_file: File,
+    mut log: JobLog,
+    mut redaction: Option<LogRedaction>,
     guard: PathBuf,
-    log_cap: u64,
     executor: Arc<dyn Executor>,
     signal: Option<Arc<dyn ProcessSignal>>,
     status: watch::Sender<BackgroundStatus>,
 ) {
-    let mut log = tokio::fs::File::from_std(log_file);
-    let mut written: u64 = 0;
-    let mut stop_writing = false;
-    let mut pending: Vec<u8> = Vec::new();
     let mut buffer = [0u8; 8 * 1024];
     let mut exited: Option<Result<ExitStatus>> = None;
     let mut wait_failure: Option<String> = None;
@@ -1108,59 +1206,25 @@ async fn supervise(
                 Ok(0) | Err(_) => {
                     reader_done = true;
                 }
-                Ok(count) => {
-                    let mut offset = 0;
-                    while offset < count && !stop_writing {
-                        let remaining = log_cap.saturating_sub(written);
-                        let slice = &buffer[offset..count];
-                        if let Some(newline) = slice.iter().position(|&byte| byte == b'\n') {
-                            let piece = &slice[..=newline];
-                            offset += newline + 1;
-                            let line_len = pending.len() as u64 + piece.len() as u64;
-                            if line_len > remaining {
-                                pending.clear();
-                                stop_writing = true;
-                                mark_truncated(&status);
-                                break;
-                            }
-                            let write_result = async {
-                                if !pending.is_empty() {
-                                    log.write_all(&pending).await?;
-                                    written += pending.len() as u64;
-                                    pending.clear();
-                                }
-                                log.write_all(piece).await?;
-                                written += piece.len() as u64;
-                                Ok::<(), io::Error>(())
-                            }
-                            .await;
-                            if write_result.is_err() {
-                                pending.clear();
-                                stop_writing = true;
-                                mark_truncated(&status);
-                            }
-                        } else {
-                            if pending.len() as u64 + slice.len() as u64 > remaining {
-                                pending.clear();
-                                stop_writing = true;
-                                mark_truncated(&status);
-                                break;
-                            }
-                            pending.extend_from_slice(slice);
-                            offset = count;
-                        }
+                // A capped log takes nothing more, so nothing more is redacted.
+                Ok(count) if !log.stopped => match redaction.as_mut() {
+                    Some(redaction) => {
+                        let released = redaction.push(&buffer[..count]);
+                        log.push(released.as_bytes()).await;
                     }
-                }
+                    None => log.push(&buffer[..count]).await,
+                },
+                Ok(_) => {}
             },
         }
     }
 
-    if !stop_writing && !pending.is_empty() {
-        let remaining = log_cap.saturating_sub(written);
-        if pending.len() as u64 > remaining || log.write_all(&pending).await.is_err() {
-            mark_truncated(&status);
-        }
+    if !log.stopped
+        && let Some(mut redaction) = redaction
+    {
+        log.push(redaction.finish().as_bytes()).await;
     }
+    log.close().await;
     let exit = exited.unwrap_or(Ok(ExitStatus {
         code: None,
         signal: None,
@@ -1173,8 +1237,6 @@ async fn supervise(
             signal: None,
         }),
     };
-    let _ = log.flush().await;
-    drop(log);
     let settle_failure = if wait_failure.is_none() {
         match signal {
             Some(signal) => settle_process_group(executor, &guard, signal).await.err(),

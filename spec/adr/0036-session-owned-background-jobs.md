@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:22:33Z" }
 
 # ADR-0036: Session-owned background jobs
 
-**Status**: Accepted, amends [ADR-0008](0008-reconcile-an-orphaned-command.md), [ADR-0027](0027-settle-descendants-on-resume.md)
+**Status**: Accepted, amends [ADR-0008](0008-reconcile-an-orphaned-command.md), [ADR-0027](0027-settle-descendants-on-resume.md), amended by [ADR-0053](0053-redact-job-logs-as-written.md)
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 

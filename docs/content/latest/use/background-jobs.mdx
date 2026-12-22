@@ -74,9 +74,12 @@ Each job's log lives at `<session>/jobs/<id>.log`. By default Servo keeps up to
 and the job is marked `truncated`. Changing the setting does not affect a job
 that already started.
 
-Displayed logs have control sequences stripped and secrets known to the session
-redacted. The log on disk holds the raw output for the session with the same
-permissions as other session state. Logs are removed with the session.
+Secrets known to the session are redacted before output reaches the log, so the
+file never holds them, and a running job's log can trail its output while a match
+could still be incomplete. Displayed logs are also redacted and have control
+sequences stripped. Without the secrets plugin the file holds the command's own
+bytes. Logs have the same permissions as other session state and are removed with
+the session.
 
 ## Session lifetime
 

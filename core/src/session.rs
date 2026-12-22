@@ -1701,7 +1701,16 @@ impl Session {
         self.shell.withhold(redaction.withheld());
         self.hooks.set_redaction(&redaction);
         self.redaction = redaction;
+        self.redact_job_logs();
         self.publish_aside();
+    }
+
+    /// Background job logs are redacted as they are written, so the service
+    /// holds the session's boundary too.
+    fn redact_job_logs(&self) {
+        if let Some(background) = self.shell.background() {
+            background.set_redaction(self.redaction.clone());
+        }
     }
 
     /// Record which plugins' hooks fault in `shared`, so the handles built over it
@@ -1892,6 +1901,7 @@ impl Session {
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
+        self.redact_job_logs();
         self.hooks.set_redaction(&self.redaction);
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.set_redaction(self.redaction.clone());
