@@ -1134,13 +1134,13 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             msg_id: MsgId::from("msg_3"),
             blocks: {
                 let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-                if let Some(reasoning) = None::<String> {
-                    if !reasoning.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
-                    }
+                if let Some(reasoning) = None::<String>
+                    && !reasoning.is_empty()
+                {
+                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
+                        text: reasoning,
+                        opaque: None,
+                    });
                 }
                 let text = String::new();
                 if !text.is_empty() {
@@ -1710,23 +1710,6 @@ async fn a_session_that_is_not_there_is_not_a_session_that_is_locked() {
         "a lock that cannot be taken is not an absence"
     );
     drop(held);
-}
-
-/// A build with nothing to host starts no socket: an empty command table is a
-/// session with no plugin commands, not a dispatcher with no commands in it.
-#[test]
-fn a_session_that_hosts_no_commands_starts_no_dispatcher() {
-    let started = super::start_dispatcher(
-        None,
-        None,
-        &[],
-        servo_agent_core::Emitter::new(Arc::new(DiscardEvents)),
-        None,
-    );
-    assert!(
-        matches!(started, Ok(None)),
-        "there is nothing to dispatch to"
-    );
 }
 
 /// The command line's answer is the store's own words, whatever class the

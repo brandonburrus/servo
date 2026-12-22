@@ -1,8 +1,10 @@
+use crate::version::VERSION as SERVO_VERSION;
 use async_trait::async_trait;
 use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION};
 use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
 use servo_agent_sdk::{
-    Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
+    ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
+    RegisteredCommand, Registry,
 };
 
 use super::*;
@@ -162,6 +164,25 @@ fn names(commands: &[RegisteredCommand]) -> Vec<&str> {
 
 fn resumed_names(resumed: &Resumed) -> Vec<&str> {
     resumed.allowed.iter().map(String::as_str).collect()
+}
+
+fn allowed_commands(
+    hosted: Vec<RegisteredCommand>,
+    spec: &ChildSpec,
+    parent_commands: &[String],
+) -> Vec<RegisteredCommand> {
+    let role = crate::plan::Role::Child {
+        base: spec.system_prompt.clone(),
+        scope: crate::plan::Scope::Spawned {
+            filter: spec.commands.clone(),
+            parent: parent_commands.to_vec(),
+        },
+        no_tools: spec.no_tools,
+    };
+    hosted
+        .into_iter()
+        .filter(|registered| role.keeps(&registered.spec().name))
+        .collect()
 }
 
 #[test]

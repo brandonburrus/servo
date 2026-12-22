@@ -17,6 +17,7 @@ mod logging;
 mod manager;
 mod mcp;
 mod out;
+mod plan;
 mod plugins;
 mod run;
 mod sandbox;
