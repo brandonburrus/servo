@@ -5652,18 +5652,20 @@ mod tests {
             assert_eq!(folded.reasoning, "step one, step two");
         }
 
-        /// The entries of a whole body that arrived unmerged are assembled the way
-        /// the same entries would be streamed, so the record never depends on mode.
+        /// A whole body is the endpoint's finished array: two entries in it are
+        /// two thoughts, however alike, and merging them would echo back a shape
+        /// the endpoint never wrote.
         #[test]
-        fn a_whole_bodys_consecutive_text_entries_are_merged_like_a_streams() {
-            let whole = json!({"choices": [{"message": {"reasoning_details": [
-                text_entry("a", Value::Null), text_entry("b", json!("sig"))]}}]})
-            .to_string();
+        fn a_whole_bodys_reasoning_entries_are_kept_as_sent() {
+            let entries = vec![
+                text_entry("a", Value::Null),
+                text_entry("b", json!("sig")),
+                json!({"type": "reasoning.text", "id": "r2", "text": "c"}),
+            ];
+            let whole = json!({"choices": [{"message": {"reasoning_details": entries.clone()}}]})
+                .to_string();
             let deltas = decode_body(whole.as_bytes()).expect("decodes");
-            assert_eq!(
-                fold(&deltas).details,
-                Some(vec![text_entry("ab", json!("sig"))])
-            );
+            assert_eq!(fold(&deltas).details, Some(entries));
         }
 
         #[tokio::test]
