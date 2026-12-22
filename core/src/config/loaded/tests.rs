@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -110,6 +111,92 @@ fn the_catalog_is_read_once_and_a_new_read_sees_a_refreshed_one() {
     );
     let again = LoadedConfig::read(&sources).expect("reads");
     assert_eq!(window_of(&again.config(None).expect("a model")), Some(2000));
+}
+
+/// The cache file sizing `openai/first` at 1000, parsed by one read, with what it
+/// takes to rewrite it: its bytes and modification time.
+fn parsed_cache(dir: &Path, sources: &Sources) -> (PathBuf, String, SystemTime) {
+    cache_window(dir, 1000);
+    assert_eq!(window_read(sources), Some(1000));
+    let file = ModelCatalog::cache_path(dir);
+    let text = fs::read_to_string(&file).expect("the cache");
+    let stamped = fs::metadata(&file)
+        .and_then(|metadata| metadata.modified())
+        .expect("mtime");
+    (file, text, stamped)
+}
+
+/// The window a fresh read gives the model.
+fn window_read(sources: &Sources) -> Option<u64> {
+    let loaded = LoadedConfig::read(sources).expect("reads");
+    window_of(&loaded.config(None).expect("a model"))
+}
+
+/// Rewrite `file` where it is, so it stays the same file, and stamp it `modified`.
+fn rewrite(file: &Path, text: &str, modified: SystemTime) {
+    fs::write(file, text).expect("write");
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .expect("open")
+        .set_modified(modified)
+        .expect("set the mtime");
+}
+
+#[test]
+fn a_later_read_does_not_parse_an_unchanged_catalog_again() {
+    let (dir, sources) = workspace(&user_config("first"));
+    let (file, text, stamped) = parsed_cache(dir.path(), &sources);
+
+    // The same file, length and modification time: only a parse would tell.
+    rewrite(&file, &text.replace("1000", "2000"), stamped);
+
+    assert_eq!(window_read(&sources), Some(1000));
+}
+
+#[test]
+fn a_later_read_parses_a_changed_catalog() {
+    let (dir, sources) = workspace(&user_config("first"));
+    let (file, text, stamped) = parsed_cache(dir.path(), &sources);
+
+    let later = stamped + Duration::from_secs(1);
+    rewrite(&file, &text.replace("1000", "2000"), later);
+    assert_eq!(window_read(&sources), Some(2000));
+
+    rewrite(&file, &text.replace("1000", "300000"), later);
+    assert_eq!(window_read(&sources), Some(300_000));
+
+    fs::remove_file(&file).expect("remove");
+    assert_eq!(window_read(&sources), None);
+}
+
+/// A refresh renames a new file into place, which a coarse filesystem clock can
+/// stamp like the one it replaces.
+#[cfg(unix)]
+#[test]
+fn a_later_read_parses_a_catalog_renamed_into_place() {
+    let (dir, sources) = workspace(&user_config("first"));
+    let (file, text, stamped) = parsed_cache(dir.path(), &sources);
+
+    let next = file.with_extension("next");
+    rewrite(&next, &text.replace("1000", "2000"), stamped);
+    fs::rename(&next, &file).expect("rename");
+
+    assert_eq!(window_read(&sources), Some(2000));
+}
+
+/// A read that failed, for want of a descriptor say, must not stand for the file.
+#[test]
+fn a_catalog_that_did_not_parse_is_not_remembered() {
+    let (dir, sources) = workspace(&user_config("first"));
+    let (file, text, stamped) = parsed_cache(dir.path(), &sources);
+    let later = stamped + Duration::from_secs(1);
+    rewrite(&file, &"x".repeat(text.len()), later);
+    assert_eq!(window_read(&sources), None);
+
+    rewrite(&file, &text, later);
+
+    assert_eq!(window_read(&sources), Some(1000));
 }
 
 #[test]

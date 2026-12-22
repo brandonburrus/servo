@@ -772,6 +772,25 @@ impl Factory {
             .find(|meta| meta.parent_id.as_ref() == Some(&parent))
             .expect("a child was stored"))
     }
+
+    /// Build a child and return the `provider/model` it was stored with.
+    fn built_model(&self, spec: &ChildSpec) -> String {
+        let before = self.children_stored();
+        self.build(spec).expect("built");
+        let child = self
+            .children_stored()
+            .into_iter()
+            .find(|child| before.iter().all(|old| old.id != child.id))
+            .expect("a new child was stored");
+        format!("{}/{}", child.provider, child.model)
+    }
+
+    fn children_stored(&self) -> Vec<SessionMeta> {
+        let parent = self.parent.meta().id;
+        let mut entries = self.store.list(None).expect("listed").entries;
+        entries.retain(|meta| meta.parent_id.as_ref() == Some(&parent));
+        entries
+    }
 }
 
 #[test]
@@ -836,6 +855,41 @@ fn a_child_asks_the_model_it_named_or_the_model_of_its_role() {
                 (child.provider.as_str(), child.model.as_str()),
                 ("other", "small")
             );
+        },
+    );
+}
+
+#[test]
+fn a_child_asks_what_the_config_says_when_it_is_spawned() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_child_asks_what_the_config_says_when_it_is_spawned",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let summarizer = ChildSpec::new("t").with_model_role(ModelRole::Summarizer);
+            assert_eq!(factory.built_model(&summarizer), "other/small");
+
+            // What a `/reload` in the parent would pick up, a later child does too.
+            std::fs::write(
+                root.join("home/.servo/config.json"),
+                FACTORY_CONFIG.replace("other/small", "other/edited"),
+            )
+            .expect("edited");
+            assert_eq!(factory.built_model(&summarizer), "other/edited");
+
+            // Another workspace has its own settings.
+            let elsewhere = factory.project.join("elsewhere");
+            std::fs::create_dir(&elsewhere).expect("workspace");
+            std::fs::write(
+                elsewhere.join(".servo.json"),
+                r#"{"model": {"summarizer": "local/theirs"}}"#,
+            )
+            .expect("project config");
+            let theirs = summarizer.clone().with_cwd("elsewhere");
+            assert_eq!(factory.built_model(&theirs), "local/theirs");
+
+            // And the parent's workspace keeps its own afterwards.
+            assert_eq!(factory.built_model(&summarizer), "other/edited");
         },
     );
 }

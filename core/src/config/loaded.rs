@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 use serde_json::Value;
 use servo_agent_sdk::EndpointSecrets;
@@ -23,6 +24,56 @@ fn env_provides(env: &BTreeMap<String, String>) -> bool {
     DEFAULT_ENDPOINT_OVERRIDES
         .iter()
         .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+}
+
+/// The catalogues this process has parsed, by cache file. Parsing one costs more
+/// than the rest of a read, and every child session, reload and session switch
+/// reads again.
+static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, ModelCatalog)>> = Mutex::new(BTreeMap::new());
+
+/// What tells one version of a file from the next: a catalogue refresh renames a
+/// new file into place, which a coarse clock can stamp like the old one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: SystemTime,
+    len: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+            inode,
+        })
+    }
+}
+
+/// [`read_catalog`], parsing the file only when it changed since the last read.
+fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
+    // Stamped before it is read, so a refresh in between leaves a stamp that no
+    // longer matches.
+    let Some((path, stamp)) = path.and_then(|path| Some((path, FileStamp::of(path)?))) else {
+        return read_catalog(path);
+    };
+    let mut parsed = PARSED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((held, catalog)) = parsed.get(path)
+        && *held == stamp
+    {
+        return catalog.clone();
+    }
+    let catalog = read_catalog(Some(path));
+    // An empty one is what a failed read gives, which must not stand for the file.
+    if catalog != ModelCatalog::default() {
+        parsed.insert(path.to_path_buf(), (stamp, catalog.clone()));
+    }
+    catalog
 }
 
 /// The configuration files as one read found them, merged and validated once.
@@ -329,7 +380,7 @@ impl LoadedConfig {
 
     fn catalog(&self) -> &ModelCatalog {
         self.catalog
-            .get_or_init(|| read_catalog(catalog_cache(&self.sources.env).as_deref()))
+            .get_or_init(|| parsed_catalog(catalog_cache(&self.sources.env).as_deref()))
     }
 }
 
