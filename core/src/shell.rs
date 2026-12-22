@@ -764,32 +764,7 @@ impl Shell {
         }
         let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
-        // Whatever the executor has to wait for before a spawn, waited for here
-        // rather than inside the synchronous spawn, on a runtime that is also
-        // drawing a surface.
-        self.executor.prepare().await;
-        let child = self
-            .executor
-            .spawn(SpawnSpec {
-                program: "bash".to_owned(),
-                args: vec!["-c".to_owned(), call.command.to_owned()],
-                cwd: cwd.clone(),
-                env: self.env.clone(),
-                stdin: Stdin::Null,
-                command_id: Some(call.call_id.to_owned()),
-                grant: call.grant.cloned(),
-            })
-            .map_err(ShellError::Executor)?;
-        // The record is written as the very first thing after `spawn` returns:
-        // before any output is read, before the child is asked for anything else,
-        // and before stdin could be written. That ordering is the invariant, not an
-        // accident -- until the record exists a killed servo has no way to find this
-        // group. The shell cannot close the gap between `spawn` returning and the
-        // write landing without a supervisor process, so it keeps that gap to one
-        // write and nothing else.
-        let mut child = Supervisor::start(child, self.settings.guard_dir.as_deref())
-            .await
-            .map_err(unrecorded)?;
+        let mut child = self.start_child(&call, &cwd).await?;
         let mut output = child.output();
         let started = Instant::now();
         if let Some(clock) = clock {
@@ -840,6 +815,63 @@ impl Shell {
         live.flush(true);
         let duration = clock.map_or_else(|| started.elapsed(), CallClock::elapsed);
 
+        let outcome = self
+            .outcome(&mut child, capture, (status, stopped), duration, cwd)
+            .await;
+        // The record is the last thing the call lets go of: everything else it
+        // does has finished, so a killed servo that finds the record still here
+        // has the whole call to reconcile and not a half-written one. A record
+        // left behind by a call that returned an error above names a group that
+        // was already stopped or waited on, and the next resume reads it as such.
+        // A `kill -9` between the save and this delete is the one window left,
+        // and recovery's no-verdict note is what covers it.
+        child.disarm();
+        Ok(outcome)
+    }
+
+    /// Spawn the call's `bash` in `cwd` and record its process group.
+    async fn start_child(
+        &self,
+        call: &ShellCall<'_>,
+        cwd: &Path,
+    ) -> Result<Supervisor, ShellError> {
+        // Whatever the executor has to wait for before a spawn, waited for here
+        // rather than inside the synchronous spawn, on a runtime that is also
+        // drawing a surface.
+        self.executor.prepare().await;
+        let child = self
+            .executor
+            .spawn(SpawnSpec {
+                program: "bash".to_owned(),
+                args: vec!["-c".to_owned(), call.command.to_owned()],
+                cwd: cwd.to_path_buf(),
+                env: self.env.clone(),
+                stdin: Stdin::Null,
+                command_id: Some(call.call_id.to_owned()),
+                grant: call.grant.cloned(),
+            })
+            .map_err(ShellError::Executor)?;
+        // The record is written as the very first thing after `spawn` returns:
+        // before any output is read, before the child is asked for anything else,
+        // and before stdin could be written. That ordering is the invariant, not an
+        // accident -- until the record exists a killed servo has no way to find this
+        // group. The shell cannot close the gap between `spawn` returning and the
+        // write landing without a supervisor process, so it keeps that gap to one
+        // write and nothing else.
+        Supervisor::start(child, self.settings.guard_dir.as_deref())
+            .await
+            .map_err(unrecorded)
+    }
+
+    /// What a command that has exited or been stopped reports.
+    async fn outcome(
+        &self,
+        child: &mut Supervisor,
+        capture: Capture,
+        (status, stopped): (ExitStatus, Option<Stop>),
+        duration: Duration,
+        cwd: PathBuf,
+    ) -> Outcome {
         let finished = capture.finish().await;
         let view = finished.view;
         let output_path = finished.path;
@@ -851,7 +883,7 @@ impl Shell {
         } else {
             Vec::new()
         };
-        let outcome = Outcome {
+        Outcome {
             denials,
             status,
             stopped,
@@ -864,16 +896,7 @@ impl Shell {
             output_bytes: view.bytes,
             output_lines: view.lines,
             binary: view.binary,
-        };
-        // The record is the last thing the call lets go of: everything else it
-        // does has finished, so a killed servo that finds the record still here
-        // has the whole call to reconcile and not a half-written one. A record
-        // left behind by a call that returned an error above names a group that
-        // was already stopped or waited on, and the next resume reads it as such.
-        // A `kill -9` between the save and this delete is the one window left,
-        // and recovery's no-verdict note is what covers it.
-        child.disarm();
-        Ok(outcome)
+        }
     }
 
     /// Save the whole output as `outputs/bash-<n>.txt` so the model can read

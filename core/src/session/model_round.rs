@@ -1,5 +1,7 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
+use futures::stream::BoxStream;
+
 use super::*;
 
 struct BuiltRequest {
@@ -10,6 +12,22 @@ struct BuiltRequest {
     context_edits: u64,
     messages_blob: Option<BlobRef>,
     tools_blob: Option<BlobRef>,
+}
+
+/// What the attempts of one round share.
+struct Sending {
+    built: BuiltRequest,
+    provider: Arc<dyn Provider>,
+    redaction: Option<RedactionPass>,
+    /// What has arrived of the attempt in flight.
+    partial: Mutex<Reply>,
+}
+
+/// A request in its wire form, with the hashes its record names.
+struct Encoded {
+    wire: servo_agent_sdk::WireRequest,
+    system_prompt_sha256: Sha256Hex,
+    body_sha256: Sha256Hex,
 }
 
 fn context_policy_is_replayable(policy: &dyn ContextPolicy) -> bool {
@@ -52,16 +70,7 @@ impl<'a> ModelRound<'a> {
         let context_edits = snapshot.edits.len() as u64;
         let message_count = self.session.transcript.message_count() as u64;
         let message_ids_hash = self.session.transcript.message_ids_hash();
-        let mut request = ModelRequest::new(
-            self.session.prompt.text().to_owned(),
-            self.session.context_policy.view(&snapshot),
-            self.session.request_tools(),
-            self.session.request_params(opening),
-            self.session.effective_effort().cloned(),
-            self.session.settings.reasoning.caching == CacheMode::Markers,
-            servo_agent_sdk::Media::default(),
-        );
-        request.dialect = self.session.settings.reasoning.dialect;
+        let mut request = self.new_request(&snapshot, opening);
         let mut messages_changed = false;
         // Asked once per round rather than per attempt: a hook that describes the
         // request is describing the round, and a retry is the same round sent again.
@@ -77,17 +86,7 @@ impl<'a> ModelRound<'a> {
                 return Err(Round::Stopped(verdict));
             }
         }
-        // The tool knobs were filled in before the hooks ran. An endpoint rejects
-        // them on a request with no tool, so when a hook left none, those still
-        // as the profile set them come off. One a hook wrote itself differs and
-        // stays. `strict_tools` needs nothing: it only rewrites the tools sent.
-        if request.tools.is_empty() {
-            let configured = &self.session.settings.reasoning.request;
-            request.params.retain(|key, value| {
-                !matches!(key.as_str(), "tool_choice" | "parallel_tool_calls")
-                    || configured.get(key) != Some(value)
-            });
-        }
+        self.drop_unused_tool_knobs(&mut request);
         if let Some(pass) = self.session.redaction.pass() {
             // Only what it did change is worth a second view to compare against.
             messages_changed |= pass.request(&mut request);
@@ -95,11 +94,7 @@ impl<'a> ModelRound<'a> {
         if let Some(effort) = &request.reasoning_effort
             && let Err(error) = self.session.accept_effort(effort)
         {
-            return Err(Round::Failed {
-                error,
-                // Nothing was asked of the model, so nothing was said.
-                said: Reply::default(),
-            });
+            return Err(unsent(error));
         }
         // After the hooks and the redaction, so a hook that rewrote the messages is
         // answered for too, and before the request is recorded, so what
@@ -109,46 +104,13 @@ impl<'a> ModelRound<'a> {
             .leave_out_refused_attachments(&mut request.messages);
         if !left_out.is_empty() {
             messages_changed = true;
+            self.note_left_out(&left_out);
         }
-        if !left_out.is_empty()
-            && !self
-                .session
-                .turn
-                .degrade_noted
-                .swap(true, Ordering::Relaxed)
-        {
-            self.session.emitter.commit(CommittedPayload::Warning {
-                code: ATTACHMENTS_WARNING.to_owned(),
-                message: format!(
-                    "{} attachments already in this conversation were left out of the request: \
-                     provider `{}` model `{}` {}. They stay in the log and are sent again to a \
-                     model that takes them",
-                    left_out
-                        .iter()
-                        .map(|part| part.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" and "),
-                    self.session.settings.provider,
-                    self.session.settings.model,
-                    if self.session.settings.reasoning.parts_from_catalog {
-                        "is listed without audio input in the models.dev catalog, and declaring \
-                         capabilities.parts with audio overrides it"
-                    } else {
-                        "is declared not to accept them"
-                    },
-                ),
-            });
-        }
-        match self.session.load_media(&request.messages).await {
-            Ok(media) => request.media = media,
-            Err(error) => {
-                return Err(Round::Failed {
-                    error,
-                    // Nothing was asked of the model, so nothing was said.
-                    said: Reply::default(),
-                });
-            }
-        }
+        request.media = self
+            .session
+            .load_media(&request.messages)
+            .await
+            .map_err(unsent)?;
         // The transcript plus the recorded policy id and edit count reproduce a
         // built-in policy's view on replay. A hook, host redaction, refused
         // attachments, or a custom policy can change what goes out independently
@@ -163,20 +125,11 @@ impl<'a> ModelRound<'a> {
             false
         };
         let request = Arc::new(request);
-        let (messages_blob, tools_blob) = match self
+        let (messages_blob, tools_blob) = self
             .session
             .store_request(&request, needs_messages_blob)
             .await
-        {
-            Ok(blobs) => blobs,
-            Err(error) => {
-                return Err(Round::Failed {
-                    error,
-                    // Nothing was asked of the model, so nothing was said.
-                    said: Reply::default(),
-                });
-            }
-        };
+            .map_err(unsent)?;
         Ok(BuiltRequest {
             request,
             message_count,
@@ -188,174 +141,89 @@ impl<'a> ModelRound<'a> {
         })
     }
 
+    /// The request as the session would send it, before hooks and redaction.
+    fn new_request(
+        &self,
+        snapshot: &servo_agent_sdk::SessionSnapshot,
+        opening: bool,
+    ) -> ModelRequest {
+        let mut request = ModelRequest::new(
+            self.session.prompt.text().to_owned(),
+            self.session.context_policy.view(snapshot),
+            self.session.request_tools(),
+            self.session.request_params(opening),
+            self.session.effective_effort().cloned(),
+            self.session.settings.reasoning.caching == CacheMode::Markers,
+            servo_agent_sdk::Media::default(),
+        );
+        request.dialect = self.session.settings.reasoning.dialect;
+        request
+    }
+
+    /// The tool knobs were filled in before the hooks ran. An endpoint rejects
+    /// them on a request with no tool, so when a hook left none, those still
+    /// as the profile set them come off. One a hook wrote itself differs and
+    /// stays. `strict_tools` needs nothing: it only rewrites the tools sent.
+    fn drop_unused_tool_knobs(&self, request: &mut ModelRequest) {
+        if request.tools.is_empty() {
+            let configured = &self.session.settings.reasoning.request;
+            request.params.retain(|key, value| {
+                !matches!(key.as_str(), "tool_choice" | "parallel_tool_calls")
+                    || configured.get(key) != Some(value)
+            });
+        }
+    }
+
+    /// Warn, once a turn, that attachments were left out of the request.
+    fn note_left_out(&self, left_out: &BTreeSet<Part>) {
+        if self
+            .session
+            .turn
+            .degrade_noted
+            .swap(true, Ordering::Relaxed)
+        {
+            return;
+        }
+        self.session.emitter.commit(CommittedPayload::Warning {
+            code: ATTACHMENTS_WARNING.to_owned(),
+            message: format!(
+                "{} attachments already in this conversation were left out of the request: \
+                 provider `{}` model `{}` {}. They stay in the log and are sent again to a \
+                 model that takes them",
+                left_out
+                    .iter()
+                    .map(|part| part.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                self.session.settings.provider,
+                self.session.settings.model,
+                if self.session.settings.reasoning.parts_from_catalog {
+                    "is listed without audio input in the models.dev catalog, and declaring \
+                     capabilities.parts with audio overrides it"
+                } else {
+                    "is declared not to accept them"
+                },
+            ),
+        });
+    }
+
     /// Send the built request with retries and fold the streamed reply.
     async fn attempt(&self, built: BuiltRequest, cancel: &CancellationToken) -> Round {
-        let BuiltRequest {
-            request,
-            message_count,
-            message_ids_hash,
-            context_policy,
-            context_edits,
-            messages_blob,
-            tools_blob,
-        } = built;
-        let turn_id = self.turn_id;
-        let provider = Arc::clone(&self.session.provider);
-        let stream_redaction = self.session.redaction.pass();
-        let partial: Mutex<Reply> = Mutex::new(Reply::default());
+        let sending = Sending {
+            built,
+            provider: Arc::clone(&self.session.provider),
+            redaction: self.session.redaction.pass(),
+            partial: Mutex::new(Reply::default()),
+        };
         let last: Mutex<Option<ReqId>> = Mutex::new(None);
         let attempts = AtomicU32::new(0);
-        let (emitter, settings) = (&self.session.emitter, &self.session.settings);
+        let emitter = &self.session.emitter;
 
         let attempt = || {
             let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
             let req_id = ReqId::from(self.session.mint("req"));
             *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
-            let request = Arc::clone(&request);
-            let messages_blob = messages_blob.clone();
-            let tools_blob = tools_blob.clone();
-            let context_policy = context_policy.clone();
-            let provider = Arc::clone(&provider);
-            let cancel = cancel.clone();
-            let stream_redaction = stream_redaction.clone();
-            let partial = &partial;
-            async move {
-                // Encoding and hashing walk the whole conversation, so they run
-                // off the thread every session is driven on.
-                let (encoder, asked) = (Arc::clone(&provider), Arc::clone(&request));
-                let (wire, system_prompt_sha256, body_sha256) = blocking(move || {
-                    let wire = encoder.encode(&asked)?;
-                    // Hashed from what is about to be sent, not from the session's
-                    // prompt: a `model.request` hook may have rewritten it, and
-                    // the record has to name the text the model will actually read.
-                    let system_prompt_sha256 = sha256_hex(asked.system_prompt.as_bytes());
-                    let body_sha256 = sha256_hex(&wire.body);
-                    Ok((wire, system_prompt_sha256, body_sha256))
-                })
-                .await?;
-                emitter.commit(CommittedPayload::ModelRequest {
-                    turn_id: turn_id.clone(),
-                    req_id: req_id.clone(),
-                    attempt: n,
-                    provider: settings.provider.clone(),
-                    api: settings.api.clone(),
-                    encoder_version: provider.encoder_version(),
-                    model: settings.model.clone(),
-                    reasoning_effort: request.reasoning_effort.clone(),
-                    cache_markers: request.cache_markers,
-                    message_ids: Vec::new(),
-                    message_count,
-                    message_ids_hash,
-                    context_policy,
-                    context_edits,
-                    messages_blob,
-                    tools_blob,
-                    params: request.params.clone(),
-                    system_prompt_sha256,
-                    body_sha256,
-                    body_len: wire.body.len() as u64,
-                    dialect: request.dialect,
-                });
-                // A request the log could not take must not reach the network:
-                // this runs on every attempt, so a retry cannot slip past it.
-                if let Some(error) = emitter.failure() {
-                    return Err(store_error(error));
-                }
-
-                *partial.lock().expect("the reply slot is only locked here") = Reply::default();
-                let started = Instant::now();
-                let mut thinking: Option<Instant> = None;
-                let mut thought_ms = None;
-                let mut stream = provider.send(wire, cancel).await?;
-                let mut stream_error = None;
-                let mut redacted_stream = StreamedReply::default();
-                let mut tool_slots = ToolCallSlots::default();
-                while let Some(delta) = futures::StreamExt::next(&mut stream).await {
-                    let delta = match delta {
-                        Ok(delta) => tool_slots.admit(delta),
-                        Err(error) => {
-                            stream_error = Some(error);
-                            break;
-                        }
-                    };
-                    // With a redactor active, each field streams through its own
-                    // holdback buffer: safe prefixes go out as they arrive, while a
-                    // tail that may still complete a secret stays buffered. A later
-                    // field waits while an earlier one is still holding bytes so the
-                    // live transcript never shows answer text or a tool call ahead
-                    // of the reasoning or prose it follows.
-                    match &stream_redaction {
-                        Some(pass) => {
-                            for event in redacted_stream.push(&req_id, &delta, pass) {
-                                emitter.transient(event);
-                            }
-                        }
-                        None => {
-                            if let Some(event) = delta_event(&req_id, &delta) {
-                                emitter.transient(event);
-                            }
-                        }
-                    }
-                    // Measured as the window the model spent reasoning, not as the
-                    // wait before it started: a surface counting a thought it is
-                    // watching and a log reporting one that already passed are the
-                    // same clock, and the window is the number a reader wants.
-                    match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
-                        (None, true) => thinking = Some(Instant::now()),
-                        (Some(since), false) if thought_ms.is_none() => {
-                            thought_ms = Some(since.elapsed().as_millis() as u64);
-                        }
-                        _ => {}
-                    }
-                    let mut shared = partial.lock().expect("the reply slot is only locked here");
-                    shared.apply(delta);
-                    // The window is closed on the shared reply as soon as it ends,
-                    // not copied out of these locals on success alone: a stream that
-                    // is interrupted or fails still has a thought that was measured,
-                    // and the surface has already drawn it counting.
-                    shared.thought_ms = thought_ms;
-                }
-                if let Some(pass) = &stream_redaction {
-                    for event in redacted_stream.finish(&req_id, pass) {
-                        emitter.transient(event);
-                    }
-                    let snapshot = partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone();
-                    for event in redacted_tool_call_events(&req_id, &snapshot, pass) {
-                        emitter.transient(event);
-                    }
-                }
-                if let Some(error) = stream_error {
-                    return Err(error);
-                }
-                // A reply that streamed nothing but thoughts never left the window,
-                // so the window is closed here instead, and on the shared reply as
-                // well: a stream that ends without a reason is a failure the caller
-                // reports, and it still took the time it took to think.
-                let thought_ms =
-                    thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
-                partial
-                    .lock()
-                    .expect("the reply slot is only locked here")
-                    .thought_ms = thought_ms;
-                let reply = Reply {
-                    req_id: req_id.clone(),
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    thought_ms,
-                    ..partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone()
-                };
-                if reply.finish.is_none() {
-                    return Err(Error::Stream(
-                        "the reply ended before saying why it stopped".to_owned(),
-                    ));
-                }
-                Ok(reply)
-            }
+            self.send(&sending, n, req_id, cancel.clone())
         };
 
         let outcome = attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
@@ -369,62 +237,264 @@ impl<'a> ModelRound<'a> {
         })
         .await;
 
+        let arrived = || {
+            sending
+                .partial
+                .lock()
+                .expect("the reply slot is only locked here")
+                .clone()
+        };
         match outcome {
             Ok(Some(reply)) => Round::Reply(reply),
             Ok(None) => {
-                let partial = partial
-                    .lock()
-                    .expect("the reply slot is only locked here")
-                    .clone();
+                let partial = arrived();
                 Round::Interrupted(Reply {
                     req_id: last_req(&last),
                     ..partial
                 })
             }
             Err(error) => {
-                // Provider errors can echo the key or a URL credential, so they
-                // cross the same boundary as model text before being recorded.
-                let redacted = self.session.redaction.redact_error(error);
-                emitter.commit(CommittedPayload::ModelError {
-                    req_id: last_req(&last),
-                    error_kind: error_kind(&redacted),
-                    status: redacted.status(),
-                    message: redacted.to_string(),
-                });
-                // An endpoint that refuses a request carrying a file, for a model
-                // nobody said refuses files, is most likely telling us the model
-                // cannot read it. Said once, where the person can act on it. A list
-                // the catalog narrowed counts as nobody saying: it only rules out
-                // audio, which never reaches the request.
-                if (self.session.settings.reasoning.parts.is_none()
-                    || self.session.settings.reasoning.parts_from_catalog)
-                    && matches!(redacted.status(), Some(400 | 415 | 422))
-                    && request.messages.iter().any(carries_attachment)
-                {
-                    emitter.commit(CommittedPayload::Warning {
-                        code: ATTACHMENTS_WARNING.to_owned(),
-                        message: format!(
-                            "the endpoint refused a request that carried an attachment; if \
-                             `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
-                             servo refuses them before sending",
-                            self.session.settings.model
-                        ),
-                    });
-                }
+                let error = self.record_failure(error, &sending.built.request, last_req(&last));
                 let said = Reply {
                     req_id: last_req(&last),
-                    ..partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .clone()
+                    ..arrived()
                 };
-                Round::Failed {
-                    error: redacted,
-                    said,
-                }
+                Round::Failed { error, said }
             }
         }
     }
+
+    /// One attempt: encode the request, record it, send it, and fold the reply.
+    async fn send(
+        &self,
+        sending: &Sending,
+        attempt: u32,
+        req_id: ReqId,
+        cancel: CancellationToken,
+    ) -> Result<Reply> {
+        let Sending {
+            built,
+            provider,
+            redaction,
+            partial,
+        } = sending;
+        let encoded = encode(Arc::clone(provider), Arc::clone(&built.request)).await?;
+        self.commit_request(sending, attempt, &req_id, &encoded)?;
+
+        *partial.lock().expect("the reply slot is only locked here") = Reply::default();
+        let started = Instant::now();
+        let mut stream = provider.send(encoded.wire, cancel).await?;
+        let thought_ms = self
+            .fold_stream(&mut stream, &req_id, redaction.as_ref(), partial)
+            .await?;
+        let reply = Reply {
+            req_id: req_id.clone(),
+            latency_ms: started.elapsed().as_millis() as u64,
+            thought_ms,
+            ..partial
+                .lock()
+                .expect("the reply slot is only locked here")
+                .clone()
+        };
+        if reply.finish.is_none() {
+            return Err(Error::Stream(
+                "the reply ended before saying why it stopped".to_owned(),
+            ));
+        }
+        Ok(reply)
+    }
+
+    /// Commit the record of one attempt's request.
+    fn commit_request(
+        &self,
+        sending: &Sending,
+        attempt: u32,
+        req_id: &ReqId,
+        encoded: &Encoded,
+    ) -> Result<()> {
+        let (emitter, settings) = (&self.session.emitter, &self.session.settings);
+        let built = &sending.built;
+        emitter.commit(CommittedPayload::ModelRequest {
+            turn_id: self.turn_id.clone(),
+            req_id: req_id.clone(),
+            attempt,
+            provider: settings.provider.clone(),
+            api: settings.api.clone(),
+            encoder_version: sending.provider.encoder_version(),
+            model: settings.model.clone(),
+            reasoning_effort: built.request.reasoning_effort.clone(),
+            cache_markers: built.request.cache_markers,
+            message_ids: Vec::new(),
+            message_count: built.message_count,
+            message_ids_hash: built.message_ids_hash,
+            context_policy: built.context_policy.clone(),
+            context_edits: built.context_edits,
+            messages_blob: built.messages_blob.clone(),
+            tools_blob: built.tools_blob.clone(),
+            params: built.request.params.clone(),
+            system_prompt_sha256: encoded.system_prompt_sha256.clone(),
+            body_sha256: encoded.body_sha256.clone(),
+            body_len: encoded.wire.body.len() as u64,
+            dialect: built.request.dialect,
+        });
+        // A request the log could not take must not reach the network:
+        // this runs on every attempt, so a retry cannot slip past it.
+        if let Some(error) = emitter.failure() {
+            return Err(store_error(error));
+        }
+        Ok(())
+    }
+
+    /// Fold a reply's stream into `partial`, showing each delta as it arrives.
+    /// Answers how long the model spent reasoning.
+    async fn fold_stream(
+        &self,
+        stream: &mut BoxStream<'static, Result<ModelDelta>>,
+        req_id: &ReqId,
+        redaction: Option<&RedactionPass>,
+        partial: &Mutex<Reply>,
+    ) -> Result<Option<u64>> {
+        let emitter = &self.session.emitter;
+        let mut thinking: Option<Instant> = None;
+        let mut thought_ms = None;
+        let mut stream_error = None;
+        let mut redacted_stream = StreamedReply::default();
+        let mut tool_slots = ToolCallSlots::default();
+        while let Some(delta) = futures::StreamExt::next(stream).await {
+            let delta = match delta {
+                Ok(delta) => tool_slots.admit(delta),
+                Err(error) => {
+                    stream_error = Some(error);
+                    break;
+                }
+            };
+            // With a redactor active, each field streams through its own
+            // holdback buffer: safe prefixes go out as they arrive, while a
+            // tail that may still complete a secret stays buffered. A later
+            // field waits while an earlier one is still holding bytes so the
+            // live transcript never shows answer text or a tool call ahead
+            // of the reasoning or prose it follows.
+            match redaction {
+                Some(pass) => {
+                    for event in redacted_stream.push(req_id, &delta, pass) {
+                        emitter.transient(event);
+                    }
+                }
+                None => {
+                    if let Some(event) = delta_event(req_id, &delta) {
+                        emitter.transient(event);
+                    }
+                }
+            }
+            // Measured as the window the model spent reasoning, not as the
+            // wait before it started: a surface counting a thought it is
+            // watching and a log reporting one that already passed are the
+            // same clock, and the window is the number a reader wants.
+            match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+                (None, true) => thinking = Some(Instant::now()),
+                (Some(since), false) if thought_ms.is_none() => {
+                    thought_ms = Some(since.elapsed().as_millis() as u64);
+                }
+                _ => {}
+            }
+            let mut shared = partial.lock().expect("the reply slot is only locked here");
+            shared.apply(delta);
+            // The window is closed on the shared reply as soon as it ends,
+            // not copied out of these locals on success alone: a stream that
+            // is interrupted or fails still has a thought that was measured,
+            // and the surface has already drawn it counting.
+            shared.thought_ms = thought_ms;
+        }
+        if let Some(pass) = redaction {
+            for event in redacted_stream.finish(req_id, pass) {
+                emitter.transient(event);
+            }
+            let snapshot = partial
+                .lock()
+                .expect("the reply slot is only locked here")
+                .clone();
+            for event in redacted_tool_call_events(req_id, &snapshot, pass) {
+                emitter.transient(event);
+            }
+        }
+        if let Some(error) = stream_error {
+            return Err(error);
+        }
+        // A reply that streamed nothing but thoughts never left the window,
+        // so the window is closed here instead, and on the shared reply as
+        // well: a stream that ends without a reason is a failure the caller
+        // reports, and it still took the time it took to think.
+        let thought_ms =
+            thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
+        partial
+            .lock()
+            .expect("the reply slot is only locked here")
+            .thought_ms = thought_ms;
+        Ok(thought_ms)
+    }
+
+    /// Record a round that failed, answering the error as it may be shown.
+    fn record_failure(&self, error: Error, request: &ModelRequest, req_id: ReqId) -> Error {
+        let emitter = &self.session.emitter;
+        // Provider errors can echo the key or a URL credential, so they
+        // cross the same boundary as model text before being recorded.
+        let redacted = self.session.redaction.redact_error(error);
+        emitter.commit(CommittedPayload::ModelError {
+            req_id,
+            error_kind: error_kind(&redacted),
+            status: redacted.status(),
+            message: redacted.to_string(),
+        });
+        // An endpoint that refuses a request carrying a file, for a model
+        // nobody said refuses files, is most likely telling us the model
+        // cannot read it. Said once, where the person can act on it. A list
+        // the catalog narrowed counts as nobody saying: it only rules out
+        // audio, which never reaches the request.
+        if (self.session.settings.reasoning.parts.is_none()
+            || self.session.settings.reasoning.parts_from_catalog)
+            && matches!(redacted.status(), Some(400 | 415 | 422))
+            && request.messages.iter().any(carries_attachment)
+        {
+            emitter.commit(CommittedPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "the endpoint refused a request that carried an attachment; if \
+                     `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
+                     servo refuses them before sending",
+                    self.session.settings.model
+                ),
+            });
+        }
+        redacted
+    }
+}
+
+/// A round that failed before anything was asked of the model, so nothing was
+/// said.
+fn unsent(error: Error) -> Round {
+    Round::Failed {
+        error,
+        said: Reply::default(),
+    }
+}
+
+/// Encoding and hashing walk the whole conversation, so they run off the thread
+/// every session is driven on.
+async fn encode(provider: Arc<dyn Provider>, request: Arc<ModelRequest>) -> Result<Encoded> {
+    blocking(move || {
+        let wire = provider.encode(&request)?;
+        // Hashed from what is about to be sent, not from the session's
+        // prompt: a `model.request` hook may have rewritten it, and
+        // the record has to name the text the model will actually read.
+        let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
+        let body_sha256 = sha256_hex(&wire.body);
+        Ok(Encoded {
+            wire,
+            system_prompt_sha256,
+            body_sha256,
+        })
+    })
+    .await
 }
 
 /// The blobs a rewritten request's message list and tool list are stored in.

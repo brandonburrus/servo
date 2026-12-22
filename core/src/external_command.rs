@@ -12,9 +12,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Error, Executor, Invocation, Result, SpawnSpec, Stdin,
+    Command, CommandIo, CommandSpec, Error, Executor, ExitStatus, Invocation, Result, SpawnSpec,
+    Stdin,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::shell::{DEFAULT_GRACE, DRAIN};
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
@@ -146,6 +149,73 @@ impl Command for ExternalCommand {
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let mut child = self
+            .start(
+                invocation.argv,
+                invocation.cwd,
+                &invocation.env,
+                invocation.stdin.is_some(),
+            )
+            .await?;
+        let mut output = child.output();
+        let mut stdin_task = None;
+        if let Some(bytes) = invocation.stdin {
+            stdin_task = Some(self.feed_stdin(&mut child, bytes)?);
+        }
+
+        let mut relay = Relay {
+            output: &mut output,
+            stdout: io.stdout(),
+            open: true,
+            buf: [0u8; CHUNK],
+        };
+        let (status, cancelled) = self
+            .follow(&mut child, &mut relay, &invocation.cancel)
+            .await?;
+        // What the program wrote before exiting may still be in the pipe. It is
+        // collected before it is written, so a slow reader cannot use up the
+        // window and lose the tail.
+        let rest = self.drain(&mut relay).await?;
+        relay
+            .stdout
+            .write_all(&rest)
+            .await
+            .map_err(|error| self.output_error("written", &error))?;
+        relay
+            .stdout
+            .flush()
+            .await
+            .map_err(|error| self.output_error("flushed", &error))?;
+        if let Some(task) = stdin_task {
+            task.abort();
+            let _ = task.await;
+        }
+        child.disarm();
+        if cancelled {
+            return Ok(1);
+        }
+        Ok(status.code_or_signal())
+    }
+}
+
+/// A running program's merged output on its way to the caller.
+struct Relay<'a> {
+    output: &'a mut Box<dyn AsyncRead + Send + Unpin>,
+    stdout: &'a mut (dyn AsyncWrite + Send + Unpin),
+    /// False once the output has reached its end.
+    open: bool,
+    buf: [u8; CHUNK],
+}
+
+impl ExternalCommand {
+    /// Check the program, spawn it, and record its process group.
+    async fn start(
+        &self,
+        args: Vec<String>,
+        cwd: PathBuf,
+        env: &BTreeMap<String, String>,
+        piped_stdin: bool,
+    ) -> Result<Supervisor> {
         self.check_program()?;
         let program = self
             .program
@@ -158,8 +228,8 @@ impl Command for ExternalCommand {
                 ))
             })?
             .to_owned();
-        let env = self.filtered_env(&invocation.env);
-        let stdin = if invocation.stdin.is_some() {
+        let env = self.filtered_env(env);
+        let stdin = if piped_stdin {
             Stdin::Piped
         } else {
             Stdin::Null
@@ -169,8 +239,8 @@ impl Command for ExternalCommand {
             .executor
             .spawn(SpawnSpec {
                 program,
-                args: invocation.argv,
-                cwd: invocation.cwd,
+                args,
+                cwd,
                 env,
                 stdin,
                 command_id: Some(self.spec.name.clone()),
@@ -189,104 +259,99 @@ impl Command for ExternalCommand {
         // Record the process group before anything is read or written, matching
         // the shell manager's invariant: a killed servo has to be able to find
         // this group from the moment the spawn returns.
-        let mut child = Supervisor::start(child, self.guard_dir.as_deref())
+        Supervisor::start(child, self.guard_dir.as_deref())
             .await
-            .map_err(|failure| self.guard_failure(failure))?;
+            .map_err(|failure| self.guard_failure(failure))
+    }
 
-        let mut output = child.output();
-        let mut stdin_task = None;
-        if let Some(bytes) = invocation.stdin {
-            let mut writer = child.stdin().ok_or_else(|| {
-                Error::Process(format!(
-                    "command `{}` could not be given stdin",
-                    self.spec.name
-                ))
-            })?;
-            stdin_task = Some(tokio::spawn(async move {
-                // A program that exits without reading its stdin closes the
-                // pipe under this write; that is its choice, not this task's
-                // failure, so the broken pipe is ignored.
-                let _ = writer.write_all(&bytes).await;
-                let _ = writer.shutdown().await;
-            }));
-        }
+    /// Write the caller's stdin from its own task, so output is read meanwhile.
+    fn feed_stdin(&self, child: &mut Supervisor, bytes: Vec<u8>) -> Result<JoinHandle<()>> {
+        let mut writer = child.stdin().ok_or_else(|| {
+            Error::Process(format!(
+                "command `{}` could not be given stdin",
+                self.spec.name
+            ))
+        })?;
+        Ok(tokio::spawn(async move {
+            // A program that exits without reading its stdin closes the
+            // pipe under this write; that is its choice, not this task's
+            // failure, so the broken pipe is ignored.
+            let _ = writer.write_all(&bytes).await;
+            let _ = writer.shutdown().await;
+        }))
+    }
 
-        let stdout = io.stdout();
-        let mut buf = [0u8; CHUNK];
-        // The call is over when the program exits, not when the pipe closes: a
-        // process it left in the background holds the pipe for as long as it runs.
-        let mut open = true;
-        let mut cancelled = false;
-        let status = loop {
+    /// Copy output to the caller until the program exits or the call is
+    /// cancelled. Answers the exit status and whether it was cancelled.
+    ///
+    /// The call is over when the program exits, not when the pipe closes: a
+    /// process it left in the background holds the pipe for as long as it runs.
+    async fn follow(
+        &self,
+        child: &mut Supervisor,
+        relay: &mut Relay<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<(ExitStatus, bool)> {
+        loop {
             tokio::select! {
                 biased;
-                _ = invocation.cancel.cancelled() => {
-                    cancelled = true;
-                    let stopping = child.stop(DEFAULT_GRACE);
-                    tokio::pin!(stopping);
-                    let status = loop {
-                        tokio::select! {
-                            biased;
-                            status = stopping.as_mut() => break status,
-                            read = output.read(&mut buf), if open => {
-                                let read = read
-                                    .map_err(|error| self.output_error("read", &error))?;
-                                open = read > 0;
-                                stdout
-                                    .write_all(&buf[..read])
-                                    .await
-                                    .map_err(|error| self.output_error("written", &error))?;
-                            }
-                        }
-                    }
-                    .map_err(|error| self.wait_error(error))?;
-                    break status;
+                _ = cancel.cancelled() => {
+                    return Ok((self.stop(child, relay).await?, true));
                 }
-                status = child.wait() => break status.map_err(|error| self.wait_error(error))?,
-                read = output.read(&mut buf), if open => {
-                    let read = read.map_err(|error| self.output_error("read", &error))?;
-                    open = read > 0;
-                    stdout
-                        .write_all(&buf[..read])
-                        .await
-                        .map_err(|error| self.output_error("written", &error))?;
+                status = child.wait() => {
+                    return Ok((status.map_err(|error| self.wait_error(error))?, false));
+                }
+                read = relay.output.read(&mut relay.buf), if relay.open => {
+                    self.forward(read, relay).await?;
                 }
             }
-        };
-        // What the program wrote before exiting may still be in the pipe. It is
-        // collected before it is written, so a slow reader cannot use up the
-        // window and lose the tail.
+        }
+    }
+
+    /// Stop the program, still copying what it writes while it winds down.
+    async fn stop(&self, child: &mut Supervisor, relay: &mut Relay<'_>) -> Result<ExitStatus> {
+        let stopping = child.stop(DEFAULT_GRACE);
+        tokio::pin!(stopping);
+        loop {
+            tokio::select! {
+                biased;
+                status = stopping.as_mut() => break status,
+                read = relay.output.read(&mut relay.buf), if relay.open => {
+                    self.forward(read, relay).await?;
+                }
+            }
+        }
+        .map_err(|error| self.wait_error(error))
+    }
+
+    /// Write one read of the output to the caller.
+    async fn forward(&self, read: std::io::Result<usize>, relay: &mut Relay<'_>) -> Result<()> {
+        let read = read.map_err(|error| self.output_error("read", &error))?;
+        relay.open = read > 0;
+        relay
+            .stdout
+            .write_all(&relay.buf[..read])
+            .await
+            .map_err(|error| self.output_error("written", &error))
+    }
+
+    /// Collect what an exited program left unread, up to [`DRAIN_LIMIT`].
+    async fn drain(&self, relay: &mut Relay<'_>) -> Result<Vec<u8>> {
         let mut rest = Vec::new();
         let window = tokio::time::sleep(DRAIN);
         tokio::pin!(window);
-        while open && rest.len() < DRAIN_LIMIT {
+        while relay.open && rest.len() < DRAIN_LIMIT {
             tokio::select! {
                 biased;
                 _ = &mut window => break,
-                read = output.read(&mut buf) => {
+                read = relay.output.read(&mut relay.buf) => {
                     let read = read.map_err(|error| self.output_error("read", &error))?;
-                    open = read > 0;
-                    rest.extend_from_slice(&buf[..read]);
+                    relay.open = read > 0;
+                    rest.extend_from_slice(&relay.buf[..read]);
                 }
             }
         }
-        stdout
-            .write_all(&rest)
-            .await
-            .map_err(|error| self.output_error("written", &error))?;
-        stdout
-            .flush()
-            .await
-            .map_err(|error| self.output_error("flushed", &error))?;
-        if let Some(task) = stdin_task {
-            task.abort();
-            let _ = task.await;
-        }
-        child.disarm();
-        if cancelled {
-            return Ok(1);
-        }
-        Ok(status.code_or_signal())
+        Ok(rest)
     }
 }
 

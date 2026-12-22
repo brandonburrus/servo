@@ -1220,46 +1220,31 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Build the child, log that it exists, and run the task it was started with.
-async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
-    // A process on its way out does not start children: `Children::shutdown` ends
-    // them, and this one would be driven after it had returned.
-    let building = lineage.children.begin_build()?;
+/// The depth a child of `hosting` runs at, refusing one past either limit.
+fn child_depth(hosting: &Hosting, spec: &ChildSpec) -> Result<u8> {
     // `depth` is one byte, so the deepest session is at 255 and it may not start
     // another: a saturating count would let the limit be passed in silence.
-    let Some(depth) = lineage.hosting.depth.checked_add(1) else {
+    let Some(depth) = hosting.depth.checked_add(1) else {
         return Err(Error::Invalid(format!(
             "session {} is {} deep, the deepest a session can be; it cannot start another",
-            lineage.hosting.id, lineage.hosting.depth
+            hosting.id, hosting.depth
         )));
     };
     if depth > spec.max_depth {
         return Err(Error::Invalid(format!(
             "session {} is already {} deep; this child would be {depth}, past max_depth {}",
-            lineage.hosting.id, lineage.hosting.depth, spec.max_depth
+            hosting.id, hosting.depth, spec.max_depth
         )));
     }
+    Ok(depth)
+}
 
-    // A session that has never been used still has to be named before anything is
-    // recorded against it: this command runs inside it, so spawning a child is a
-    // use of it, and a fold cannot read a link that comes before the record it
-    // belongs to. Writing it here is also what a session opened and spawned from
-    // without a turn of its own gets. A handle whose session has not been opened
-    // yet has no record to write, and a child is refused rather than linked to a
-    // session nothing names.
-    if !lineage.hosting.identity.ensure_created(&lineage.emitter) {
-        return Err(Error::Invalid(format!(
-            "session {} is still opening and cannot be named yet: no child was started",
-            lineage.hosting.id
-        )));
-    }
-
-    // Cloned so the host keeps its own reference: the child's handle needs one too.
-    let host = lineage.host.clone();
+/// Ask the host for the child's session, built from what its parent holds.
+async fn build_child(lineage: &Lineage, spec: &ChildSpec, depth: u8) -> Result<Session> {
     let hosting = &lineage.hosting;
     let parent_commands = hosting.commands();
     let parent_redaction = hosting.redaction();
-    let mut session = Arc::clone(&host)
+    let mut session = Arc::clone(&lineage.host)
         .build(ChildRequest {
             parent: hosting.id.clone(),
             parent_cwd: &hosting.cwd,
@@ -1267,35 +1252,32 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             parent_commands: &parent_commands,
             parent_model: &hosting.model.get(),
             parent_redaction: &parent_redaction,
-            spec: &spec,
+            spec,
         })
         .await?;
     // Here rather than in each host, so no composition root can forget it.
     if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
-    let id = session.id().clone();
-    // The child resolves its own directory, so its own children default to that
-    // one rather than to this session's. Its commands and model are its own too:
-    // a grandchild inherits what this child ended up with, not what it asked for.
-    let cwd = PathBuf::from(session.cwd());
-    let dir = session.session_dir().map(std::path::Path::to_path_buf);
-    let commands = session.commands().to_vec();
-    let model = session.shared_model();
-    let reasoning = session.shared_reasoning();
-    let identity = session.identity();
-    let faults = session.faults();
-    // The child's handle commits to the child's log, so a grandchild is recorded
-    // by the session that started it and not by this one.
-    let emitter = session.emitter().clone();
+    Ok(session)
+}
 
+/// Record the link from the parent to a built child. A child that cannot be
+/// linked, or that arrives as the process is leaving, is ended and not run.
+async fn link_child(
+    lineage: &Lineage,
+    session: &mut Session,
+    spec: &ChildSpec,
+    commands: &[String],
+) -> Result<()> {
+    let id = session.id().clone();
     // The parent's log is the only place the link to this child exists. A child
     // whose link could not be written is one no frontend can find, so it does not
     // run: the store error is the answer instead.
     lineage.emitter.commit(CommittedPayload::ChildSpawned {
         child_id: id.clone(),
         kind: ChildKind::Child,
-        spec: spec_json(&spec, &commands, &lineage.hosting.redaction()),
+        spec: spec_json(spec, commands, &lineage.hosting.redaction()),
     });
     if let Some(error) = lineage.emitter.failure() {
         let _ = session.end(EndReason::Interrupted).await;
@@ -1311,31 +1293,71 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             "session {id} was not started: the process is shutting down"
         )));
     }
+    Ok(())
+}
 
+/// What the child's handle is hosted with: what the child itself resolved.
+fn child_hosting(session: &Session, depth: u8, commands: Vec<String>) -> Hosting {
+    // The child resolves its own directory, so its own children default to that
+    // one rather than to this session's. Its commands and model are its own too:
+    // a grandchild inherits what this child ended up with, not what it asked for.
     let background = session.background();
-    let hosting = Hosting {
-        id,
+    Hosting {
+        id: session.id().clone(),
         depth,
-        cwd,
-        dir,
+        cwd: PathBuf::from(session.cwd()),
+        dir: session.session_dir().map(std::path::Path::to_path_buf),
         // What the child resolved for itself: its own model, and the
         // commands its own filter left it, which its children inherit.
         commands: Arc::new(Mutex::new(commands)),
-        model,
-        reasoning,
+        model: session.shared_model(),
+        reasoning: session.shared_reasoning(),
         // The plugin drives a child with asks and never edits its
         // context through this handle, so nothing publishes here.
         context: SharedContext::default(),
-        identity,
+        identity: session.identity(),
         redaction: Arc::new(Mutex::new(session.redaction())),
         posture: None,
-        faults,
+        faults: session.faults(),
         background: BackgroundSlot::from_option(
             background.map(|service| service as Arc<dyn BackgroundProcesses>),
         ),
         hooks: HookService::default(),
     }
-    .with_hook_runner(session.hook_runner());
+    .with_hook_runner(session.hook_runner())
+}
+
+/// Build the child, log that it exists, and run the task it was started with.
+async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
+    // A process on its way out does not start children: `Children::shutdown` ends
+    // them, and this one would be driven after it had returned.
+    let building = lineage.children.begin_build()?;
+    let depth = child_depth(&lineage.hosting, &spec)?;
+
+    // A session that has never been used still has to be named before anything is
+    // recorded against it: this command runs inside it, so spawning a child is a
+    // use of it, and a fold cannot read a link that comes before the record it
+    // belongs to. Writing it here is also what a session opened and spawned from
+    // without a turn of its own gets. A handle whose session has not been opened
+    // yet has no record to write, and a child is refused rather than linked to a
+    // session nothing names.
+    if !lineage.hosting.identity.ensure_created(&lineage.emitter) {
+        return Err(Error::Invalid(format!(
+            "session {} is still opening and cannot be named yet: no child was started",
+            lineage.hosting.id
+        )));
+    }
+
+    let mut session = build_child(lineage, &spec, depth).await?;
+    let commands = session.commands().to_vec();
+    link_child(lineage, &mut session, &spec, &commands).await?;
+
+    // Cloned so the host keeps its own reference: the child's handle needs one too.
+    let host = lineage.host.clone();
+    let hosting = child_hosting(&session, depth, commands);
+    // The child's handle commits to the child's log, so a grandchild is recorded
+    // by the session that started it and not by this one.
+    let emitter = session.emitter().clone();
     let child_lineage = Lineage {
         hosting: hosting.clone(),
         host: host.clone(),
