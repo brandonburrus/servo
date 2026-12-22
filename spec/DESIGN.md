@@ -439,9 +439,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **A scrolled view is frozen.** Moving up off the bottom stops following and
   snapshots the rows as the reader left them, so a fast turn or a large block
-  arriving below can neither scroll nor reflow what is being read. A resize drops
-  the snapshot and rebuilds at the new width while keeping the scroll position
-  and the unseen count. Returning to the bottom of the frozen snapshot — by
+  arriving below can neither scroll nor reflow what is being read. A new width
+  drops the snapshot and rebuilds, and that or a new verbosity holds the reader
+  on the same message and row within it, not the same row number. The unseen
+  count is kept. Returning to the bottom of the frozen snapshot — by
   scrolling down, paging down, or `Ctrl+End` — follows the live transcript again
   in the same frame.
 - **Following only moves up.** While following, the view keeps the highest top

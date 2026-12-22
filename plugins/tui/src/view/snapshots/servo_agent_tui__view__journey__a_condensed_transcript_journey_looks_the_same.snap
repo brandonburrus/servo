@@ -254,13 +254,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 13 narrower while scrolled [48x20 top=73 bottom=118 follow=false opens=Some(17) unseen=0 styles=fd2c95da3b633b4f]
+== 13 narrower while scrolled [48x20 top=77 bottom=118 follow=false opens=Some(17) unseen=0 styles=34fa72add76dd78f]
 /work/project                  1.2k in · 300 out
   ⋯
-   paragraph long enough to wrap at every width
-   this test draws.
-
-   • first item
    • second item
 
    ╭──────────────────────────────────── rust ─╮
@@ -269,19 +265,19 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
    │ ough to wrap when narrow                  │
    │     println!("{answer}");                 │
    │ }                                         │
+   ╰───────────────────────────────────────────╯
+
+   ╭──────┬─────────────────────────────────╮
+   │ name │ value                           │
 
 ╭──────────────────────────────────────────────╮
 │                                            → │
 ╰──────────────────────────────────────────────╯
 
 a/model       Shift+Enter Newline  Ctrl+O Expand
-== 14 taller while scrolled [48x32 top=73 bottom=106 follow=false opens=Some(17) unseen=0 styles=ef36db0fc3525318]
+== 14 taller while scrolled [48x32 top=77 bottom=106 follow=false opens=Some(23) unseen=0 styles=b417df0d90edfc5e]
 /work/project                  1.2k in · 300 out
   ⋯
-   paragraph long enough to wrap at every width
-   this test draws.
-
-   • first item
    • second item
 
    ╭──────────────────────────────────── rust ─╮
@@ -301,6 +297,10 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
    │ quoted
 
  ◆ question 4
+
+ ◌ Thought for 3.7s and ran 3 commands
+
+ ● Result
 
 
 ╭──────────────────────────────────────────────╮
@@ -766,13 +766,13 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 37 very narrow [30x12 top=112 bottom=160 follow=false opens=Some(23) unseen=0 styles=0a830f3f2b5d44ff]
+== 37 very narrow [30x12 top=128 bottom=160 follow=false opens=Some(23) unseen=0 styles=a4c7c17590078cd4]
 /work/project
   ⋯
-   enough to wrap at every
-   width this test draws.
-
-   • first item
+   ╭──────┬───────────────╮
+   │ name │ value         │
+   ├──────┼───────────────┤
+   │ a    │ 1             │
 
 ╭────────────────────────────╮
 │                          → │

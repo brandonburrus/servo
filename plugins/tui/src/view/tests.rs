@@ -7424,3 +7424,54 @@ fn rows_above_the_window_are_marked_without_a_count() {
     let fits = screen_rows(&mut surface_of(wrapped_replies(1)), 60);
     assert!(!fits.iter().any(|row| row.contains('⋯')), "{fits:#?}");
 }
+
+/// A new width rewraps everything above a scrolled reader, so they are held on
+/// the message and the row within it they were reading.
+#[test]
+fn a_width_change_keeps_a_scrolled_reader_on_the_same_message_and_row() {
+    let blocks = wrapped_replies(200);
+    let wide = reply_height(&blocks, 60);
+    assert!(reply_height(&blocks, 40) > wide, "the width has to matter");
+    let mut app = surface_of(blocks);
+    screen_rows(&mut app, 60);
+    // A reply's words start on its second row, under its gap.
+    app.follow = false;
+    app.scroll = 50 * wide + 1;
+    let before = screen_rows(&mut app, 60);
+    assert!(before[2].contains("answer 050"), "{before:#?}");
+
+    let narrowed = screen_rows(&mut app, 40);
+    let restored = screen_rows(&mut app, 60);
+
+    assert!(narrowed[2].contains("answer 050"), "{narrowed:#?}");
+    assert_eq!(restored, before);
+}
+
+/// The other verbosity folds the work between messages, which moves every row
+/// number; the reader stays on the message they were reading.
+#[test]
+fn a_verbosity_change_keeps_a_scrolled_reader_on_the_same_message() {
+    let blocks: Vec<Block> = wrapped_replies(60)
+        .into_iter()
+        .flat_map(|reply| [Block::Tool(finished("one\ntwo\n")), reply])
+        .collect();
+    let mut rendered = Rendered::default();
+    let above: usize = rendered
+        .lines(&blocks, 60, 0, ink(), level(), 8, None)
+        .iter()
+        .take(2 * 30 + 1)
+        .map(|unit| unit.len())
+        .sum();
+    let mut app = surface_of(blocks);
+    screen_rows(&mut app, 60);
+    app.follow = false;
+    app.scroll = above + 1;
+    let before = screen_rows(&mut app, 60);
+    assert!(before[2].contains("answer 030"), "{before:#?}");
+
+    app.transcript = TranscriptVerbosity::Condensed;
+    app.refresh_frozen();
+    let after = screen_rows(&mut app, 60);
+
+    assert!(after[2].contains("answer 030"), "{after:#?}");
+}

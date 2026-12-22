@@ -1443,10 +1443,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         turn_start: view.turn_start,
         hide_timers: view.hide_timers,
     };
-    // Rows of another width, palette, or verbosity have nothing to anchor to.
-    let anchor = rendered
-        .anchor
-        .filter(|_| !rendered.stale(&settings) && rendered.top == view.scroll);
+    // The anchor names a message and a row in it, so it outlives a new width or
+    // verbosity; an explicit scroll since the last draw overrides it.
+    let anchor = rendered.anchor.filter(|_| rendered.top == view.scroll);
     let changed = Changed {
         from: view.dirty,
         touched: view.touched,

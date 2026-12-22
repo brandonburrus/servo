@@ -254,13 +254,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 13 narrower while scrolled [48x20 top=112 bottom=216 follow=false opens=Some(17) unseen=0 styles=1d60d58ea4fc75f0]
+== 13 narrower while scrolled [48x20 top=116 bottom=216 follow=false opens=Some(20) unseen=0 styles=b1e5a92718a37d3d]
 /work/project                  1.2k in · 300 out
   ⋯
-   ╰───────────────────────────────────────────╯
-
-   ╭──────┬─────────────────────────────────╮
-   │ name │ value                           │
    ├──────┼─────────────────────────────────┤
    │ a    │ 1                               │
    ╰──────┴─────────────────────────────────╯
@@ -269,19 +265,19 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 
  ◆ question 4
 
+ ◌ Thought for 2.5s
+
+ $ running step-4-1                       ✓ 1.5s
+ ↳ step-4-1
 
 ╭──────────────────────────────────────────────╮
 │                                            → │
 ╰──────────────────────────────────────────────╯
 
 a/model       Shift+Enter Newline  Ctrl+O Expand
-== 14 taller while scrolled [48x32 top=112 bottom=204 follow=false opens=Some(21) unseen=0 styles=e23ed7388e1a9fd7]
+== 14 taller while scrolled [48x32 top=116 bottom=204 follow=false opens=Some(21) unseen=0 styles=8d84f00e3df4bced]
 /work/project                  1.2k in · 300 out
   ⋯
-   ╰───────────────────────────────────────────╯
-
-   ╭──────┬─────────────────────────────────╮
-   │ name │ value                           │
    ├──────┼─────────────────────────────────┤
    │ a    │ 1                               │
    ╰──────┴─────────────────────────────────╯
@@ -302,6 +298,10 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
      step-4-2 output line 2 with a tail long eno
      ugh
      step-4-2 output line 3 with a tail long eno
+     ugh
+     step-4-2 output line 4 with a tail long eno
+     ugh
+     step-4-2 output line 5 with a tail long eno
 
 ╭──────────────────────────────────────────────╮
 │                                            → │
@@ -766,13 +766,13 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 37 very narrow [30x12 top=133 bottom=206 follow=false opens=Some(20) unseen=0 styles=f437a8312c744613]
+== 37 very narrow [30x12 top=149 bottom=206 follow=false opens=Some(23) unseen=0 styles=b467c701b2cdae91]
 /work/project
   ⋯
-
- ◌ Thought for 2.5s
-
- $ running step-4-1     ✓ 1.5s
+   The suite passes after the
+   fix, with a paragraph long
+   enough to wrap at every
+   width this test draws.
 
 ╭────────────────────────────╮
 │                          → │

@@ -5,6 +5,7 @@
 //! transcript is stored or cached cannot change what a reader sees. The
 //! differential check beside it holds the transcript cache to a fresh render.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -19,7 +20,7 @@ use servo_agent_sdk::{
     TurnId, TurnReason, Usage,
 };
 
-use super::{Settled, View, draw};
+use super::{Rendered, Settled, View, draw};
 use crate::app::App;
 use crate::history::History;
 
@@ -234,11 +235,19 @@ impl Surface {
         let mut terminal =
             Terminal::new(TestBackend::new(self.width, self.height)).expect("a buffer");
         let mut settled = Settled::default();
+        // A width change holds a scrolled reader on their message, which is all
+        // a render with nothing built has to be told.
+        let fresh = RefCell::new(Rendered::default());
+        {
+            let (mut clean, kept) = (fresh.borrow_mut(), self.app.rendered.borrow());
+            clean.anchor = kept.anchor;
+            clean.top = kept.top;
+        }
         terminal
             .draw(|frame| {
                 let mut view = View::from(&self.app);
                 if !cached {
-                    view.cache = None;
+                    view.cache = Some(&fresh);
                 }
                 settled = draw(frame, &view);
             })
