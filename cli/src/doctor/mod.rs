@@ -30,13 +30,13 @@ pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -
 fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> {
     let config = diagnose_config(sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
-        diagnose_plugins(
+        crate::blocking::block_on(diagnose_plugins(
             &crate::plugins::builtins(),
             &settings.plugins,
             crate::plugins::REQUIRED,
             crate::plugins::program(),
             &crate::app::host_context(sources),
-        )
+        ))
     });
     let repository_root = if servo_agent_core::in_repository(&sources.cwd) {
         ProjectRoot::resolve(&sources.cwd)

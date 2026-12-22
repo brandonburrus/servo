@@ -394,7 +394,8 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(NoProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::clone(&finished) as Arc<dyn EventSink>),
@@ -1586,12 +1587,13 @@ mod through_a_driver {
         shell_settings.session_dir = session_dir;
         let mut session = Session::start(
             session_settings,
-            crate::prompt::render(
+            futures::FutureExt::now_or_never(crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,
-            ),
+            ))
+            .expect("a prompt with nothing to wait for renders at once"),
             as_provider,
             Shell::new(Arc::new(LocalExecutor::new()), shell_settings),
             Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),

@@ -2300,8 +2300,13 @@ fn an_api_this_build_does_not_ship_is_rejected_after_registration() {
         .with_env("K", "v");
     let config = load(&sources, None).expect("structural config loads before plugins register");
     let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
-    let set = PluginSet::load(&plugins, &Default::default(), &["core"], "servo")
-        .expect("the core plugin registers");
+    let set = drive(PluginSet::load(
+        &plugins,
+        &Default::default(),
+        &["core"],
+        "servo",
+    ))
+    .expect("the core plugin registers");
     let error = set
         .validate_config(&config)
         .expect_err("unknown api is rejected");
@@ -4296,6 +4301,7 @@ use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Resu
 /// generic narrowing engine rather than the plugin crate.
 struct BudgetingStub;
 
+#[async_trait::async_trait]
 impl Plugin for BudgetingStub {
     fn manifest(&self) -> Manifest {
         const RULES: &[NarrowRule] = &[
@@ -4308,7 +4314,7 @@ impl Plugin for BudgetingStub {
         Manifest::new("budgeting", "0.0.0", "budgeting stub").with_narrow(RULES)
     }
 
-    fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
         Ok(())
     }
 }
@@ -4350,8 +4356,13 @@ fn load_with_plugin(
 ) -> Result<Config, Refusal> {
     let config = load(sources, None).map_err(Refusal::Config)?;
     let plugins: Vec<std::sync::Arc<dyn Plugin>> = vec![plugin];
-    crate::plugins::PluginSet::load(&plugins, &config.plugins, &[], "servo")
-        .map_err(Refusal::Plugin)?;
+    drive(crate::plugins::PluginSet::load(
+        &plugins,
+        &config.plugins,
+        &[],
+        "servo",
+    ))
+    .map_err(Refusal::Plugin)?;
     Ok(config)
 }
 
@@ -4367,13 +4378,14 @@ fn narrowed_error(sources: &Sources) -> Refusal {
 
 struct ThrottleStub;
 
+#[async_trait::async_trait]
 impl Plugin for ThrottleStub {
     fn manifest(&self) -> Manifest {
         const RULES: &[NarrowRule] = &[NarrowRule::limit("limits.burst")];
         Manifest::new("throttle", "0.0.0", "throttle stub").with_narrow(RULES)
     }
 
-    fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
         Ok(())
     }
 }
@@ -6642,4 +6654,9 @@ fn a_role_set_on_the_command_line_that_cannot_resolve_still_names_the_role() {
         );
         assert!(!said.contains("home/config.json"), "{value}: {said}");
     }
+}
+
+/// Loads and renders finish on their first poll here: no test plugin waits.
+fn drive<T>(future: impl std::future::Future<Output = T>) -> T {
+    futures::FutureExt::now_or_never(future).expect("nothing here waits on anything")
 }

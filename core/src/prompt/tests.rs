@@ -1,4 +1,5 @@
-use servo_agent_sdk::Registry;
+use async_trait::async_trait;
+use servo_agent_sdk::{PromptBlock, Registry};
 
 use super::*;
 
@@ -56,6 +57,7 @@ impl Stub {
     }
 }
 
+#[async_trait]
 impl PromptContribution for Stub {
     fn id(&self) -> &'static str {
         self.id
@@ -65,8 +67,8 @@ impl PromptContribution for Stub {
         self.order
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        self.text.clone()
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        self.text.clone().map(PromptBlock::new)
     }
 }
 
@@ -77,15 +79,15 @@ fn commands() -> Vec<IndexEntry> {
     ]
 }
 
-#[test]
-fn the_prompt_is_the_draft_filled_in() {
-    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn the_prompt_is_the_draft_filled_in() {
+    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     insta::assert_snapshot!(prompt.text());
 }
 
-#[test]
-fn the_environment_block_lists_one_field_per_line() {
-    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn the_environment_block_lists_one_field_per_line() {
+    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
             prompt.text().contains(
                 "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
@@ -95,13 +97,13 @@ fn the_environment_block_lists_one_field_per_line() {
         );
 }
 
-#[test]
-fn the_base_prompt_fits_its_budget() {
+#[tokio::test]
+async fn the_base_prompt_fits_its_budget() {
     // The workspace path is the one valid input with no natural length bound.
     let long_path = format!("/Users/someone/{}", "checkout-name/".repeat(18));
     assert!(long_path.len() > 250, "{}", long_path.len());
     let long = PromptEnv::new("macos", "aarch64", long_path, "2026-12-09");
-    let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
+    let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
         "base prompt is about {} tokens",
@@ -125,9 +127,9 @@ fn a_long_cwd_is_cut_on_a_character_boundary() {
     assert!(cwd.starts_with('…'));
 }
 
-#[test]
-fn no_commands_means_no_index_section_at_all() {
-    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn no_commands_means_no_index_section_at_all() {
+    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         !prompt.text().contains("installed on PATH"),
         "{}",
@@ -143,9 +145,9 @@ fn no_commands_means_no_index_section_at_all() {
     );
 }
 
-#[test]
-fn the_index_lists_one_line_per_command_in_order() {
-    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn the_index_lists_one_line_per_command_in_order() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
             "The commands below are installed on PATH for this session. Run `<name> --help`\n\
@@ -166,24 +168,25 @@ fn the_index_lists_one_line_per_command_in_order() {
     );
 }
 
-#[test]
-fn the_sizes_account_for_every_byte() {
+#[tokio::test]
+async fn the_sizes_account_for_every_byte() {
     for commands in [Vec::new(), commands()] {
-        let prompt = render(&env(), &base_only(), &commands, SYSTEM_PROMPT_WARN_LIMIT);
+        let prompt = render(&env(), &base_only(), &commands, SYSTEM_PROMPT_WARN_LIMIT).await;
         let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
         assert_eq!(summed, prompt.text().len());
     }
 }
 
-#[test]
-fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
+#[tokio::test]
+async fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
     let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
     let prompt = render(
         &env(),
         &contributions,
         &commands(),
         SYSTEM_PROMPT_WARN_LIMIT,
-    );
+    )
+    .await;
     let text = prompt.text();
     let environment = text.find("- shell: bash").expect("environment block");
     let block = text.find("\n\nstatus").expect("the contribution");
@@ -194,15 +197,16 @@ fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
     assert_eq!(ids, vec![CORE_BASE, "jobs.status", CORE_INDEX]);
 }
 
-#[test]
-fn a_contribution_above_the_index_renders_before_the_closing_line() {
+#[tokio::test]
+async fn a_contribution_above_the_index_renders_before_the_closing_line() {
     let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
     let prompt = render(
         &env(),
         &contributions,
         &commands(),
         SYSTEM_PROMPT_WARN_LIMIT,
-    );
+    )
+    .await;
     let text = prompt.text();
     let index = text.find("installed on PATH").expect("the index");
     let block = text.find("\n\nroot").expect("the contribution");
@@ -210,13 +214,13 @@ fn a_contribution_above_the_index_renders_before_the_closing_line() {
     assert!(index < block && block < closing, "{text}");
 }
 
-#[test]
-fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbours() {
+#[tokio::test]
+async fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbours() {
     let contributions = with_base(registry(
         "skills",
         vec![Stub::silent("none", 40), Stub::text("list", 60)],
     ));
-    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
+    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(!prompt.text().contains("\n\n\n"), "{}", prompt.text());
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(
@@ -226,12 +230,12 @@ fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbo
     );
 }
 
-#[test]
-fn priority_orders_blocks_that_chose_the_same_order() {
+#[tokio::test]
+async fn priority_orders_blocks_that_chose_the_same_order() {
     let mut contributions = base_only();
     contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10.into()));
     contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority((-10).into()));
-    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
+    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -240,8 +244,8 @@ fn priority_orders_blocks_that_chose_the_same_order() {
     );
 }
 
-#[test]
-fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
+#[tokio::test]
+async fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
     let contributions = with_base(registry("other", vec![Stub::text("block", 0)]));
     let prompt = render_with(
         &env(),
@@ -249,7 +253,8 @@ fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
         &commands(),
         SYSTEM_PROMPT_WARN_LIMIT,
         Some("You are a child agent."),
-    );
+    )
+    .await;
     assert!(prompt.text().starts_with("You are a child agent."));
     assert!(!prompt.text().contains(INTRODUCTION));
     assert!(
@@ -260,15 +265,16 @@ fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
     assert_eq!(ids, vec![CORE_BASE, "other.block", CORE_INDEX]);
 }
 
-#[test]
-fn a_base_handed_in_reaches_a_set_with_no_base_block() {
+#[tokio::test]
+async fn a_base_handed_in_reaches_a_set_with_no_base_block() {
     let prompt = render_with(
         &env(),
         &Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
         Some("You are a child agent."),
-    );
+    )
+    .await;
     assert_eq!(
         prompt.text(),
         format!("You are a child agent.\n\n{CLOSING}"),
@@ -276,14 +282,15 @@ fn a_base_handed_in_reaches_a_set_with_no_base_block() {
     );
 }
 
-#[test]
-fn a_set_with_no_blocks_renders_the_closing_line_alone() {
+#[tokio::test]
+async fn a_set_with_no_blocks_renders_the_closing_line_alone() {
     let prompt = render(
         &env(),
         &Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    );
+    )
+    .await;
     assert_eq!(prompt.text(), CLOSING);
     let sizes = prompt.sizes();
     assert_eq!(sizes.len(), 1);
@@ -291,22 +298,22 @@ fn a_set_with_no_blocks_renders_the_closing_line_alone() {
     assert_eq!(sizes[0].bytes, CLOSING.len());
 }
 
-#[test]
-fn two_blocks_with_one_id_share_a_budget_line() {
+#[tokio::test]
+async fn two_blocks_with_one_id_share_a_budget_line() {
     let contributions = with_base(registry(
         "context",
         vec![Stub::text("meter", 20), Stub::text("meter", 30)],
     ));
-    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
+    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
     assert_eq!(ids, vec![CORE_BASE, "context.meter"]);
     let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
     assert_eq!(summed, prompt.text().len());
 }
 
-#[test]
-fn the_closing_line_is_attributed_to_the_base() {
-    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn the_closing_line_is_attributed_to_the_base() {
+    let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     let base = prompt
         .sizes()
         .iter()
@@ -326,23 +333,23 @@ fn a_token_is_four_bytes() {
     assert_eq!(estimate_tokens(4096), 1024);
 }
 
-#[test]
-fn the_same_inputs_render_the_same_bytes() {
-    let first = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
-    let second = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn the_same_inputs_render_the_same_bytes() {
+    let first = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let second = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     assert_eq!(first, second);
 }
 
-#[test]
-fn a_prompt_inside_the_budget_has_no_warning() {
-    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
+#[tokio::test]
+async fn a_prompt_inside_the_budget_has_no_warning() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(!prompt.over_system_prompt_warn_limit());
     assert_eq!(prompt.budget_warning(), None);
 }
 
-#[test]
-fn an_over_budget_prompt_names_its_largest_contributions() {
-    let prompt = render(&env(), &base_only(), &commands(), 10);
+#[tokio::test]
+async fn an_over_budget_prompt_names_its_largest_contributions() {
+    let prompt = render(&env(), &base_only(), &commands(), 10).await;
     assert!(prompt.over_system_prompt_warn_limit());
     let warning = prompt.budget_warning().expect("over budget");
     assert!(
@@ -359,8 +366,76 @@ fn an_over_budget_prompt_names_its_largest_contributions() {
 
 /// A rendered prompt says which budget it was measured against, so a caller
 /// can print the limit it was judged by rather than the default.
-#[test]
-fn a_prompt_reports_the_budget_it_was_measured_against() {
-    let prompt = render(&env(), &base_only(), &commands(), 12_345);
+#[tokio::test]
+async fn a_prompt_reports_the_budget_it_was_measured_against() {
+    let prompt = render(&env(), &base_only(), &commands(), 12_345).await;
     assert_eq!(prompt.system_prompt_warn_limit(), 12_345);
+}
+
+/// A contribution that gives up its thread before answering, the way one reading
+/// from a slow source would, and names the file it read.
+struct Slow(&'static str, i32);
+
+#[async_trait]
+impl PromptContribution for Slow {
+    fn id(&self) -> &'static str {
+        self.0
+    }
+
+    fn order(&self) -> i32 {
+        self.1
+    }
+
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        Some(
+            PromptBlock::new(self.0).with_instructions(vec![InstructionSource {
+                path: format!("/repo/{}.md", self.0),
+                contribution: format!("plugin.{}", self.0),
+                kind: "rules".to_owned(),
+                bytes: 1,
+                truncated: false,
+            }]),
+        )
+    }
+}
+
+#[tokio::test]
+async fn blocks_are_placed_by_order_however_long_each_takes() {
+    let contributions = with_base(registry(
+        "plugin",
+        vec![Arc::new(Slow("slow", -10)), Stub::text("quick", -5)],
+    ));
+
+    let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT).await;
+
+    let text = prompt.text();
+    assert!(
+        text.find("slow").unwrap() < text.find("quick").unwrap(),
+        "{text}"
+    );
+    assert_eq!(prompt.sources().len(), 1);
+    assert_eq!(prompt.sources()[0].path, "/repo/slow.md");
+}
+
+#[tokio::test]
+async fn a_replaced_base_reports_no_files_from_the_block_it_replaced() {
+    let mut contributions = Contributions::default();
+    let mut core = Registry::new("core");
+    core.prompt(Arc::new(Slow("base", 0)));
+    contributions.add(core);
+
+    let prompt = render_with(
+        &env(),
+        &contributions,
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("chosen"),
+    )
+    .await;
+
+    assert!(prompt.text().starts_with("chosen"), "{}", prompt.text());
+    assert!(prompt.sources().is_empty());
 }

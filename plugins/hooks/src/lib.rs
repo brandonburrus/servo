@@ -22,6 +22,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Hooks;
 
+#[async_trait::async_trait]
 impl Plugin for Hooks {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -32,7 +33,7 @@ impl Plugin for Hooks {
         .with_hook_timeout_s(600)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         if settings.handlers.is_empty() {
             return Ok(());

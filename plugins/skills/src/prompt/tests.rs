@@ -24,15 +24,15 @@ fn env() -> PromptEnv {
     PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17")
 }
 
-#[test]
-fn each_skill_is_one_line_of_name_and_description() {
+#[tokio::test]
+async fn each_skill_is_one_line_of_name_and_description() {
     let index = SkillsIndex::new(&catalog(&[
         ("alpha", "Does alpha."),
         ("beta", "Does beta,\n  over two lines."),
     ]))
     .unwrap();
     assert_eq!(
-        index.render(&env()).unwrap(),
+        index.render(&env()).await.unwrap().text,
         "Skills are instructions for particular kinds of task. When a task matches one below, run\n\
              `skill load <name>` before starting and follow it.\n\n\
              - alpha: Does alpha.\n\
@@ -52,17 +52,29 @@ fn with_no_skills_there_is_no_block() {
     assert!(SkillsIndex::new(&Catalog::default()).is_none());
 }
 
-#[test]
-fn the_block_never_carries_a_skills_instructions() {
+#[tokio::test]
+async fn the_block_never_carries_a_skills_instructions() {
     let index = SkillsIndex::new(&catalog(&[("a", "Short.")])).unwrap();
-    assert!(!index.render(&env()).unwrap().contains("/skills/a"));
+    assert!(
+        !index
+            .render(&env())
+            .await
+            .unwrap()
+            .text
+            .contains("/skills/a")
+    );
 }
 
-#[test]
-fn a_skill_the_model_may_not_invoke_is_not_named() {
+#[tokio::test]
+async fn a_skill_the_model_may_not_invoke_is_not_named() {
     let mut catalog = catalog(&[("open", "Open to the model."), ("held", "Held back.")]);
     catalog.skills[1].model_invocable = false;
-    let text = SkillsIndex::new(&catalog).unwrap().render(&env()).unwrap();
+    let text = SkillsIndex::new(&catalog)
+        .unwrap()
+        .render(&env())
+        .await
+        .unwrap()
+        .text;
     assert!(text.contains("- open: Open to the model."), "{text}");
     assert!(!text.contains("held"), "{text}");
     assert!(!text.contains("Held back."), "{text}");
@@ -75,10 +87,15 @@ fn skills_the_model_may_not_invoke_leave_no_block_at_all() {
     assert!(SkillsIndex::new(&catalog).is_none());
 }
 
-#[test]
-fn a_skill_only_the_model_may_invoke_is_named_like_any_other() {
+#[tokio::test]
+async fn a_skill_only_the_model_may_invoke_is_named_like_any_other() {
     let mut catalog = catalog(&[("quiet", "Not typed by people.")]);
     catalog.skills[0].user_invocable = false;
-    let text = SkillsIndex::new(&catalog).unwrap().render(&env()).unwrap();
+    let text = SkillsIndex::new(&catalog)
+        .unwrap()
+        .render(&env())
+        .await
+        .unwrap()
+        .text;
     assert!(text.contains("- quiet: Not typed by people."), "{text}");
 }

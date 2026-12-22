@@ -31,8 +31,8 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
     // Registering the production plugin opens nothing: the keychain waits for
     // the first read or write.
     let mut registry = Registry::new("secrets");
-    plugin()
-        .register(&mut registry, &PluginConfig::default())
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &PluginConfig::default()))
+        .expect("registration waits on nothing")
         .expect("register");
     let contributions = registry.into_contributions();
     assert_eq!(contributions.secret_stores().len(), 1);
@@ -57,7 +57,10 @@ fn settings_are_rejected() {
     let mut settings = serde_json::Map::new();
     settings.insert("unknown".to_owned(), serde_json::Value::Bool(true));
     let mut registry = Registry::new("secrets");
-    let result = plugin().register(&mut registry, &PluginConfig::new(settings));
+    let result = futures::FutureExt::now_or_never(
+        plugin().register(&mut registry, &PluginConfig::new(settings)),
+    )
+    .expect("registration waits on nothing");
     assert!(result.is_err());
     assert!(registry.into_contributions().secret_stores().is_empty());
 }
@@ -68,9 +71,11 @@ fn the_memory_fixture_store_round_trips_and_indexes_at_the_given_path() {
     let dir = tempdir().expect("tempdir");
     let index = dir.path().join("index.json");
     let mut registry = Registry::new("secrets");
-    fixture_memory_plugin(&index)
-        .register(&mut registry, &PluginConfig::default())
-        .expect("register");
+    futures::FutureExt::now_or_never(
+        fixture_memory_plugin(&index).register(&mut registry, &PluginConfig::default()),
+    )
+    .expect("registration waits on nothing")
+    .expect("register");
     let contributions = registry.into_contributions();
     let store = contributions.secret_stores()[0].item();
 

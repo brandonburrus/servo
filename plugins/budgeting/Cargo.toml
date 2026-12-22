@@ -18,6 +18,7 @@ servo-agent-sdk = { workspace = true, features = ["pricing"] }
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
+futures.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
 servo-agent-sdk = { workspace = true, features = ["host"] }
 tempfile.workspace = true

@@ -354,12 +354,12 @@ fn a_closed_stdout_is_a_clean_error() {
 
 #[test]
 fn the_keychain_store_is_lazy_and_registered_by_default() {
-    let set = PluginSet::load(
+    let set = crate::blocking::block_on(PluginSet::load(
         &plugins::builtins(),
         &settings(serde_json::json!({})),
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("loads");
     let store = store_of(&set).expect("the default build has the secrets plugin");
     assert_eq!(store.id(), "keychain");
@@ -380,12 +380,12 @@ fn the_keychain_store_is_lazy_and_registered_by_default() {
 
 #[test]
 fn a_disabled_secrets_plugin_reports_how_to_enable_it() {
-    let set = PluginSet::load(
+    let set = crate::blocking::block_on(PluginSet::load(
         &plugins::builtins(),
         &settings(serde_json::json!({ "secrets": { "disabled": true } })),
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("loads with secrets disabled");
     let ls = crate::verbs::resolve(crate::args::HelpTopic::Secret, "ls").expect("a verb");
     let fail = crate::app::require_plugin(&set, ls.plugin).expect_err("no store");
@@ -403,12 +403,12 @@ fn a_disabled_secrets_plugin_reports_how_to_enable_it() {
 
 #[test]
 fn a_missing_secrets_plugin_names_the_build() {
-    let set = PluginSet::load(
+    let set = crate::blocking::block_on(PluginSet::load(
         &[Arc::new(servo_agent_core::CorePlugin) as Arc<dyn servo_agent_sdk::Plugin>],
         &settings(serde_json::json!({})),
         &[],
         "servo",
-    )
+    ))
     .expect("loads without secrets");
     let fail = store_of(&set).err().expect("no store");
     assert!(fail.message().contains("no `secrets` plugin"), "{fail}");

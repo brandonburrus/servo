@@ -138,12 +138,13 @@ fn session_with(shell: ShellSettings, keeps: &Keeps) -> Session {
     };
     Session::start(
         settings,
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         Arc::new(NoModel),
         Shell::with_env(Arc::new(LocalExecutor::new()), shell, Vec::new()),
         Emitter::new(Arc::new(keeps.clone())),

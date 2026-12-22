@@ -26,12 +26,13 @@ fn main() -> std::process::ExitCode {
 /// how a scenario sees which sessions had the policy installed.
 struct CustomCore;
 
+#[async_trait::async_trait]
 impl Plugin for CustomCore {
     fn manifest(&self) -> Manifest {
         Manifest::new("core", "0.0.0", "a core with its own context policy")
     }
 
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         registry.executor(Arc::new(Local));
         registry.provider(Arc::new(ChatCompletionsFactory));
         registry.context_policy(Arc::new(Marking));

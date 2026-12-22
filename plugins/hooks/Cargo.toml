@@ -22,6 +22,7 @@ url.workspace = true
 nix = { workspace = true, features = ["signal"] }
 
 [dev-dependencies]
+futures.workspace = true
 servo-agent-sdk = { workspace = true, features = ["host"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }

@@ -134,7 +134,7 @@ impl PluginSet {
     /// links, so the composition root passes its own set rather than core guessing.
     /// `program` is the binary's own name, which a command cannot take: a shim
     /// sharing it could not be told apart from starting the harness.
-    pub fn load(
+    pub async fn load(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
@@ -147,6 +147,7 @@ impl PluginSet {
             program,
             &HostContext::default(),
         )
+        .await
     }
 
     /// [`load`](Self::load) for the session whose workspace is `host`.
@@ -154,21 +155,21 @@ impl PluginSet {
     /// Every plugin registers with that context, so one that contributes from the
     /// workspace (skills in a repository, say) reads the session's directory and
     /// trust rather than the process's.
-    pub fn load_in(
+    pub async fn load_in(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
         program: &str,
         host: &HostContext,
     ) -> std::result::Result<Self, PluginError> {
-        Self::load_checking(plugins, settings, required, program, true, host)
+        Self::load_checking(plugins, settings, required, program, true, host).await
     }
 
     /// [`load`](Self::load) for the commands that repair a config.
     ///
     /// An external program that cannot run is not refused, so the plugin naming it
     /// can still be listed and turned off. Nothing loaded this way hosts commands.
-    pub fn load_for_administration(
+    pub async fn load_for_administration(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
@@ -181,21 +182,22 @@ impl PluginSet {
             program,
             &HostContext::default(),
         )
+        .await
     }
 
     /// [`load_for_administration`](Self::load_for_administration) for the session
     /// whose workspace is `host`.
-    pub fn load_for_administration_in(
+    pub async fn load_for_administration_in(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
         program: &str,
         host: &HostContext,
     ) -> std::result::Result<Self, PluginError> {
-        Self::load_checking(plugins, settings, required, program, false, host)
+        Self::load_checking(plugins, settings, required, program, false, host).await
     }
 
-    fn load_checking(
+    async fn load_checking(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
@@ -222,7 +224,7 @@ impl PluginSet {
         let host = host.clone().with_secrets(secrets.handle());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
-                if !runnable && owns_frontend(plugin.as_ref(), manifest) {
+                if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
                     dormant_frontends.push(manifest.id.to_string());
                 }
                 installed.push(Installed {
@@ -233,16 +235,19 @@ impl PluginSet {
             }
             let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
             let scoped = plugin_config(settings, &manifest.id, &host);
-            plugin.register(&mut registry, &scoped).map_err(|error| {
-                PluginError::new(
-                    format!("the `{}` plugin could not register: {error}", manifest.id),
-                    format!(
-                        "check the `{}` entry in the config; if the settings are right, \
+            plugin
+                .register(&mut registry, &scoped)
+                .await
+                .map_err(|error| {
+                    PluginError::new(
+                        format!("the `{}` plugin could not register: {error}", manifest.id),
+                        format!(
+                            "check the `{}` entry in the config; if the settings are right, \
                          this is a bug in the plugin",
-                        manifest.id
-                    ),
-                )
-            })?;
+                            manifest.id
+                        ),
+                    )
+                })?;
             contributions.add(registry);
             installed.push(Installed {
                 manifest: manifest.clone(),
@@ -903,10 +908,11 @@ fn check_env_allowlist(
 /// It is asked to register into a registry that is thrown away, with no
 /// settings, and nothing else it says is kept. One that cannot register that way
 /// is taken to own none.
-fn owns_frontend(plugin: &dyn Plugin, manifest: &Manifest) -> bool {
+async fn owns_frontend(plugin: &dyn Plugin, manifest: &Manifest) -> bool {
     let mut registry = Registry::new(&*manifest.id);
     plugin
         .register(&mut registry, &PluginConfig::new(Map::new()))
+        .await
         .is_ok()
         && !registry.into_contributions().frontends().is_empty()
 }
@@ -2235,6 +2241,7 @@ fn is_enabled(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
+#[async_trait::async_trait]
 impl Plugin for CorePlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -2244,7 +2251,7 @@ impl Plugin for CorePlugin {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         // The base prompt is a contribution so another plugin can render above it.
         // The command index is not: it is built from the commands the other plugins
         // registered, which are not known until they have all registered.
@@ -2289,7 +2296,7 @@ pub struct PluginDiagnosis {
 /// Registration runs with `runnable = false`, so external commands are not executed and
 /// no frontend, session, or executor starts. The existing fail-fast loaders are unchanged.
 #[allow(clippy::too_many_arguments)]
-pub fn diagnose_plugins(
+pub async fn diagnose_plugins(
     plugins: &[Arc<dyn Plugin>],
     settings: &PluginSettings,
     required: &[&str],
@@ -2414,7 +2421,7 @@ pub fn diagnose_plugins(
         }
         let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
         let scoped = plugin_config(settings, &manifest.id, host);
-        match plugin.register(&mut registry, &scoped) {
+        match plugin.register(&mut registry, &scoped).await {
             Ok(()) => contributions.add(registry),
             Err(error) => {
                 diagnosis.plugins[entry_index].issues.push(PluginError::new(

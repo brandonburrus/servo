@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 };
 
 use crate::args::Fail;
+use crate::blocking::block_on;
 use crate::out::Out;
 use crate::verbs::{self, Load, Verb};
 
@@ -215,7 +216,7 @@ pub(crate) fn owner(id: &str) -> Result<Option<String>> {
     for plugin in builtins() {
         let manifest = plugin.manifest();
         let mut registry = Registry::new(&*manifest.id);
-        plugin.register(&mut registry, &PluginConfig::new(Map::new()))?;
+        block_on(plugin.register(&mut registry, &PluginConfig::new(Map::new())))?;
         let contributions = registry.into_contributions();
         if contributions
             .frontends()
@@ -404,12 +405,23 @@ pub(crate) fn register_from(
     sources: &Sources,
     load: Load,
 ) -> Result<PluginSet, PluginError> {
-    let register = match load {
-        Load::Full => PluginSet::load_in,
-        Load::Listing => PluginSet::load_for_administration_in,
-    };
     let host = crate::app::host_context(sources).with_extension(pricing.clone());
-    register(builtins, settings, REQUIRED, program(), &host)
+    match load {
+        Load::Full => block_on(PluginSet::load_in(
+            builtins,
+            settings,
+            REQUIRED,
+            program(),
+            &host,
+        )),
+        Load::Listing => block_on(PluginSet::load_for_administration_in(
+            builtins,
+            settings,
+            REQUIRED,
+            program(),
+            &host,
+        )),
+    }
 }
 
 /// [`register_from`] over the plugins this build installs.

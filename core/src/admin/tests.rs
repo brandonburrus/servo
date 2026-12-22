@@ -177,11 +177,12 @@ struct FullPlugin {
     with_frontend: bool,
 }
 
+#[async_trait]
 impl Plugin for FullPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new("alpha", "0.1.0", "full contribution test plugin")
     }
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(CommandOne));
         registry.hook_session_start(Arc::new(HookOne));
@@ -202,11 +203,12 @@ impl Plugin for FullPlugin {
 }
 
 struct PlainPlugin;
+#[async_trait]
 impl Plugin for PlainPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new("plain", "0.2.0", "plain test plugin")
     }
-    fn register(&self, _: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> Result<()> {
         Ok(())
     }
 }
@@ -234,7 +236,13 @@ fn executable(dir: &Path) -> std::path::PathBuf {
 }
 
 fn load(program: std::path::PathBuf, settings: PluginSettings) -> PluginSet {
-    PluginSet::load(&plugin_list(program), &settings, &["core"], "servo").expect("loads")
+    drive(PluginSet::load(
+        &plugin_list(program),
+        &settings,
+        &["core"],
+        "servo",
+    ))
+    .expect("loads")
 }
 
 fn runtime(
@@ -302,11 +310,12 @@ struct Counted {
     broken: bool,
 }
 
+#[async_trait]
 impl Plugin for Counted {
     fn manifest(&self) -> Manifest {
         Manifest::new("counted", "0.1.0", "counts its registrations")
     }
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         self.registered
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.broken {
@@ -333,12 +342,12 @@ fn disabled(ids: &[&str]) -> PluginSettings {
 fn a_disabled_frontend_plugin_still_applies_in_the_next_session() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = plugin_list(executable(dir.path()));
-    let set = PluginSet::load_for_administration(
+    let set = drive(PluginSet::load_for_administration(
         &plugins,
         &disabled(&["alpha", "plain"]),
         &["core"],
         "servo",
-    )
+    ))
     .expect("loads");
 
     let alpha = row(&set, &["core"], "alpha").unwrap();
@@ -360,8 +369,13 @@ fn a_disabled_plugin_that_cannot_register_is_still_listed() {
         registered: Arc::clone(&registered),
         broken: true,
     })];
-    let set = PluginSet::load_for_administration(&plugins, &disabled(&["counted"]), &[], "servo")
-        .expect("a plugin that is off cannot stop a listing");
+    let set = drive(PluginSet::load_for_administration(
+        &plugins,
+        &disabled(&["counted"]),
+        &[],
+        "servo",
+    ))
+    .expect("a plugin that is off cannot stop a listing");
     let counted = row(&set, &[], "counted").unwrap();
     assert_eq!(counted.apply(), PluginApply::Reload);
 }
@@ -373,18 +387,25 @@ fn a_startup_load_never_asks_a_disabled_plugin_to_register() {
         registered: Arc::clone(&registered),
         broken: false,
     })];
-    PluginSet::load(&plugins, &disabled(&["counted"]), &[], "servo").expect("loads");
+    drive(PluginSet::load(
+        &plugins,
+        &disabled(&["counted"]),
+        &[],
+        "servo",
+    ))
+    .expect("loads");
     assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 /// Registers the one command `clash`, so only one of two can be enabled.
 struct Clashing(&'static str);
 
+#[async_trait]
 impl Plugin for Clashing {
     fn manifest(&self) -> Manifest {
         Manifest::new(self.0, "0.1.0", "registers a command its twin does too")
     }
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         registry.command(Arc::new(CommandOne));
         Ok(())
     }
@@ -405,7 +426,7 @@ fn candidate(
     if let Some(entry) = enabled.and_then(|id| settings.get_mut(id)) {
         entry.remove("disabled");
     }
-    PluginSet::load(&twins(), &settings, &[], "servo")
+    drive(PluginSet::load(&twins(), &settings, &[], "servo"))
 }
 
 /// Enable `id`, running `validated` while its candidate is held valid.
@@ -707,7 +728,13 @@ fn a_plugin_that_disappears_after_the_write_is_reported() {
     let config_path = dir.path().join("config.json");
     let sources = Sources::new(dir.path()).with_user_config(&config_path);
     let plain: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(PlainPlugin)];
-    let set = PluginSet::load(&plain, &PluginSettings::new(), &["core"], "servo").unwrap();
+    let set = drive(PluginSet::load(
+        &plain,
+        &PluginSettings::new(),
+        &["core"],
+        "servo",
+    ))
+    .unwrap();
     let view = runtime(None, None, None, None);
     let failed = set_enabled(
         ToggleRequest {
@@ -722,7 +749,12 @@ fn a_plugin_that_disappears_after_the_write_is_reported() {
         || Ok(()),
         || {
             let only_core: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin)];
-            PluginSet::load(&only_core, &PluginSettings::new(), &["core"], "servo")
+            drive(PluginSet::load(
+                &only_core,
+                &PluginSettings::new(),
+                &["core"],
+                "servo",
+            ))
         },
     )
     .unwrap_err();
@@ -777,7 +809,13 @@ fn a_missing_user_config_is_reported_as_a_write_failure() {
     let dir = tempfile::tempdir().unwrap();
     let sources = Sources::new(dir.path());
     let button: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(PlainPlugin)];
-    let set = PluginSet::load(&button, &PluginSettings::new(), &["core"], "servo").unwrap();
+    let set = drive(PluginSet::load(
+        &button,
+        &PluginSettings::new(),
+        &["core"],
+        "servo",
+    ))
+    .unwrap();
     let view = runtime(None, None, None, None);
     let failed = set_enabled(
         ToggleRequest {
@@ -803,7 +841,13 @@ fn a_plain_toggle_reports_after_reload() {
     let config_path = dir.path().join("config.json");
     let sources = Sources::new(dir.path()).with_user_config(&config_path);
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(PlainPlugin)];
-    let set = PluginSet::load(&plugins, &PluginSettings::new(), &["core"], "servo").unwrap();
+    let set = drive(PluginSet::load(
+        &plugins,
+        &PluginSettings::new(),
+        &["core"],
+        "servo",
+    ))
+    .unwrap();
     let view = runtime(None, None, None, None);
     let toggle = set_enabled(
         ToggleRequest {
@@ -822,7 +866,7 @@ fn a_plain_toggle_reports_after_reload() {
                 "plain".to_owned(),
                 serde_json::from_value(serde_json::json!({"disabled": true})).unwrap(),
             );
-            PluginSet::load(&plugins, &settings, &["core"], "servo")
+            drive(PluginSet::load(&plugins, &settings, &["core"], "servo"))
         },
     )
     .expect("plain toggles");
@@ -931,11 +975,12 @@ impl servo_agent_sdk::StatusContribution for Gauge {
     }
 }
 
+#[async_trait]
 impl Plugin for Decorations {
     fn manifest(&self) -> Manifest {
         Manifest::new("decor", "0.1.0", "adornments and statuses")
     }
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         registry.prompt_adornment(Arc::new(Ribbon));
         registry.status(Arc::new(Gauge));
         Ok(())
@@ -945,7 +990,13 @@ impl Plugin for Decorations {
 #[test]
 fn a_listing_names_each_adornment_and_status_a_plugin_contributes() {
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Decorations)];
-    let set = PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(
+        &plugins,
+        &PluginSettings::default(),
+        &[],
+        "servo",
+    ))
+    .expect("loads");
 
     let row = row(&set, &[], "decor").expect("a row");
 
@@ -963,4 +1014,9 @@ fn a_listing_names_each_adornment_and_status_a_plugin_contributes() {
     assert_eq!(row.contributions.statuses[0].id, "gauge");
     let listed = listing(&set, &[]);
     assert_eq!(listed[0].contributions.statuses[0].id, "gauge");
+}
+
+/// Loads and renders finish on their first poll here: no test plugin waits.
+fn drive<T>(future: impl std::future::Future<Output = T>) -> T {
+    futures::FutureExt::now_or_never(future).expect("nothing here waits on anything")
 }

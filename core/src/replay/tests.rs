@@ -1727,7 +1727,7 @@ fn driven(
         reasoning: crate::config::ReasoningProfile::default(),
         reasoning_effort: None,
     };
-    let prompt = crate::render(
+    let prompt = futures::FutureExt::now_or_never(crate::render(
         &servo_agent_sdk::PromptEnv::new(
             "macos",
             "aarch64",
@@ -1737,7 +1737,8 @@ fn driven(
         &servo_agent_sdk::Contributions::default(),
         &[],
         crate::SYSTEM_PROMPT_WARN_LIMIT,
-    );
+    ))
+    .expect("a prompt with nothing to wait for renders at once");
     // The frontend stores the prompt the session will send before its first
     // event, so the hash the log records always resolves.
     open.write_blob(prompt.text().as_bytes())

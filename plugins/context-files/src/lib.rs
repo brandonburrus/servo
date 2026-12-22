@@ -49,6 +49,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug)]
 struct ContextFiles;
 
+#[async_trait::async_trait]
 impl Plugin for ContextFiles {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -58,7 +59,7 @@ impl Plugin for ContextFiles {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         for key in ["rule_files", "instruction_files"] {
             if let Some(value) = config.settings().get(key)
                 && !value.is_object()

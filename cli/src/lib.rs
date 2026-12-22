@@ -6,6 +6,7 @@
 mod app;
 mod args;
 mod assemble;
+mod blocking;
 mod changelog;
 mod child;
 mod config;

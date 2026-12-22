@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::args::Fail;
+use crate::blocking::block_on;
 use crate::hint;
 use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
@@ -442,12 +443,12 @@ fn render_for(
     plugins: &PluginSet,
     owner: bool,
 ) -> Prompt {
-    render(
+    block_on(render(
         &env_for(cwd),
         plugins.contributions(),
         &plugins.index_for(owner),
         system_prompt_warn_limit,
-    )
+    ))
 }
 
 /// What a prompt is filled in with: the machine it renders on, and the directory
@@ -486,13 +487,13 @@ impl Prepared {
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
-        render_with(
+        block_on(render_with(
             &env_for(cwd),
             self.plugins.contributions(),
             &index,
             self.config.budgets.system_prompt_warn_limit,
             base,
-        )
+        ))
     }
 
     /// The models a session may switch to, resolved against this config.

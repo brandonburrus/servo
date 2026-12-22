@@ -29,7 +29,10 @@ fn registered_in(settings: serde_json::Value, host: HostContext) -> Result<Contr
         panic!("settings are an object");
     };
     let mut registry = Registry::new(PLUGIN_ID);
-    plugin().register(&mut registry, &PluginConfig::new(map).with_host(host))?;
+    futures::FutureExt::now_or_never(
+        plugin().register(&mut registry, &PluginConfig::new(map).with_host(host)),
+    )
+    .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 

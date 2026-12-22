@@ -19,9 +19,9 @@ use servo_agent_sdk::{
     ChildSpec, Command, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error, Executor,
     ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest,
     Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    Plugin, PluginConfig, PromptContribution, Provider, ProviderEndpoint, ProviderFactory,
-    Registry, Result, SessionCtx, SessionHandle, SessionSnapshot, SlashCommand, StopKind,
-    WireRequest,
+    Plugin, PluginConfig, PromptBlock, PromptContribution, Provider, ProviderEndpoint,
+    ProviderFactory, Registry, Result, SessionCtx, SessionHandle, SessionSnapshot, SlashCommand,
+    StopKind, WireRequest,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -89,6 +89,7 @@ pub fn fixture_plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Fixture;
 
+#[async_trait]
 impl Plugin for Fixture {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -98,7 +99,7 @@ impl Plugin for Fixture {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(Hello));
         registry.command(Arc::new(Delegate));
@@ -386,6 +387,7 @@ async fn write(sink: &mut (dyn tokio::io::AsyncWrite + Send + Unpin), bytes: &[u
 #[derive(Clone, Copy, Debug, Default)]
 struct Rules;
 
+#[async_trait]
 impl PromptContribution for Rules {
     fn id(&self) -> &'static str {
         "rules"
@@ -397,8 +399,8 @@ impl PromptContribution for Rules {
         50
     }
 
-    fn render(&self, _env: &PromptEnv) -> Option<String> {
-        Some(RULES.to_owned())
+    async fn render(&self, _env: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(RULES))
     }
 }
 

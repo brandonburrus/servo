@@ -248,7 +248,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | Method | Params | Result |
 |---|---|---|
 | `initialize` | `{api_version, config}` | `{manifest, commands: [CommandSpec], hooks: [{point, priority}], prompt: [{order}], slash_commands: [{name, summary}]}` |
-| `prompt.render` | `{order, env}` | `{text?}` |
+| `prompt.render` | `{id, env}` | `{block?}`, a `PromptBlock` (`{text, instructions?}`) |
 | `command.invoke` | `{invocation_id, session_id, argv, cwd, env, stdin_b64?}` | `{exit_code}`. Output arrives as `command.output` notifications from the plugin, same shape as the dispatcher. |
 | `hook.call` | `{session_id, point, event, view: SessionView}` | `{outcome: "continue"\|"stop"\|"deny"\|"allow"\|"ask"\|"block", reason?, mutated?}`. Most points allow only `continue`, `stop`, or `deny`; `block` is accepted on block-capable points and `allow`/`ask` only at permission requests. `mutated` replaces the mutable part of the event. |
 | `slash.run` | `{session_id, name, args}` | `{}` |

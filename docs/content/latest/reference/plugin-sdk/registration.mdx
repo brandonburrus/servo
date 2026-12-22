@@ -54,6 +54,7 @@ A plugin that owns a cap or safeguard declares it with `with_narrow`, naming
 keys relative to its own settings block:
 
 ```rust
+use async_trait::async_trait;
 use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 const NARROW: &[NarrowRule] = &[
@@ -63,13 +64,14 @@ const NARROW: &[NarrowRule] = &[
 
 struct Example;
 
+#[async_trait]
 impl Plugin for Example {
     fn manifest(&self) -> Manifest {
         Manifest::new("example", env!("CARGO_PKG_VERSION"), "Example plugin")
             .with_narrow(NARROW)
     }
 
-    fn register(&self, _registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
         Ok(())
     }
 }
@@ -98,11 +100,16 @@ layered scope to check.
 ## Plugin contract
 
 ```rust
+#[async_trait]
 pub trait Plugin: Send + Sync + 'static {
     fn manifest(&self) -> Manifest;
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 ```
+
+Plugins register one at a time in list order, each finishing before the next
+starts. Some commands run a registration on a short-lived runtime, so `register`
+must not leave behind a task or an I/O handle that a session needs later.
 
 `PluginConfig` carries the plugin's own settings block, with host-owned keys
 (`disabled`, `hook_timeout_s`) already removed.
@@ -349,12 +356,14 @@ A plugin with no settings that adds one system prompt block:
 ```rust
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, PromptContribution, PromptEnv, Registry, Result,
+    Manifest, Plugin, PluginConfig, PromptBlock, PromptContribution, PromptEnv, Registry, Result,
 };
 
 struct GreetingPlugin;
 
+#[async_trait]
 impl Plugin for GreetingPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -364,7 +373,7 @@ impl Plugin for GreetingPlugin {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(Greeting));
         Ok(())
@@ -373,6 +382,7 @@ impl Plugin for GreetingPlugin {
 
 struct Greeting;
 
+#[async_trait]
 impl PromptContribution for Greeting {
     fn id(&self) -> &'static str {
         "greeting"
@@ -382,8 +392,8 @@ impl PromptContribution for Greeting {
         50
     }
 
-    fn render(&self, _env: &PromptEnv) -> Option<String> {
-        Some("Keep the opening reply brief.".to_owned())
+    async fn render(&self, _env: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new("Keep the opening reply brief."))
     }
 }
 ```

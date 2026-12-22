@@ -76,8 +76,13 @@ fn require_enabled(set: &PluginSet) -> Result<(), Fail> {
 }
 
 fn set_with(settings: &PluginSettings) -> PluginSet {
-    PluginSet::load(&plugins::builtins(), settings, plugins::REQUIRED, "servo")
-        .expect("the build loads")
+    crate::blocking::block_on(PluginSet::load(
+        &plugins::builtins(),
+        settings,
+        plugins::REQUIRED,
+        "servo",
+    ))
+    .expect("the build loads")
 }
 
 #[test]

@@ -94,7 +94,8 @@ fn the_plugin_behind_a_turned_off_surface_is_still_named() {
         "tui".to_owned(),
         serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
     )]);
-    let set = PluginSet::load(&builtins(), &settings, REQUIRED, "servo").expect("the build loads");
+    let set = crate::blocking::block_on(PluginSet::load(&builtins(), &settings, REQUIRED, "servo"))
+        .expect("the build loads");
     assert!(
         surface("tui", &set).is_none(),
         "a turned-off plugin registers no surface to start"
@@ -134,7 +135,8 @@ fn a_disabled_plugin_contributes_no_commands_to_a_surface() {
 }
 
 fn loaded(settings: &PluginSettings) -> PluginSet {
-    PluginSet::load(&builtins(), settings, REQUIRED, "servo").expect("the build loads")
+    crate::blocking::block_on(PluginSet::load(&builtins(), settings, REQUIRED, "servo"))
+        .expect("the build loads")
 }
 
 fn rows_of(settings: &PluginSettings) -> Vec<Row> {
@@ -276,7 +278,8 @@ fn a_disabled_plugin_is_listed_with_nothing_under_it() {
         "hooked".to_owned(),
         serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
     )]);
-    let set = PluginSet::load(&plugins, &settings, &["core"], "servo").expect("the list loads");
+    let set = crate::blocking::block_on(PluginSet::load(&plugins, &settings, &["core"], "servo"))
+        .expect("the list loads");
     let rows = rows(&set);
     let hooked = row(&rows, "hooked");
     assert!(!hooked.enabled);
@@ -288,12 +291,13 @@ fn a_disabled_plugin_is_listed_with_nothing_under_it() {
 /// something in it and the phase is not the default one.
 struct Hooked;
 
+#[async_trait::async_trait]
 impl Plugin for Hooked {
     fn manifest(&self) -> Manifest {
         Manifest::new("hooked", "1.2.3", "Registers one hook")
     }
 
-    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
         registry.hook_tool_before(Arc::new(First));
         Ok(())
     }
@@ -322,8 +326,13 @@ impl ToolBeforeHook for First {
 #[test]
 fn a_plugin_is_listed_with_the_hooks_it_registered() {
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
-    let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
-        .expect("the list loads");
+    let set = crate::blocking::block_on(PluginSet::load(
+        &plugins,
+        &PluginSettings::default(),
+        &["core"],
+        "servo",
+    ))
+    .expect("the list loads");
     let rows = rows(&set);
     let hooked = row(&rows, "hooked");
     assert_eq!(
@@ -361,7 +370,7 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
 
     struct First;
 
-    #[async_trait]
+    #[async_trait::async_trait]
     impl Command for First {
         fn spec(&self) -> CommandSpec {
             CommandSpec::new("first", "First", "first")
@@ -374,7 +383,7 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
 
     struct Second;
 
-    #[async_trait]
+    #[async_trait::async_trait]
     impl Command for Second {
         fn spec(&self) -> CommandSpec {
             CommandSpec::new("second", "Second", "second")
@@ -387,12 +396,13 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
 
     struct Commands;
 
+    #[async_trait]
     impl Plugin for Commands {
         fn manifest(&self) -> Manifest {
             Manifest::new("commands", "1.2.3", "Registers two commands")
         }
 
-        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+        async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
             registry.command(Arc::new(First));
             registry.command(Arc::new(Second));
             Ok(())
@@ -400,8 +410,13 @@ fn a_plugin_is_listed_with_the_commands_it_registered() {
     }
 
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Commands)];
-    let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
-        .expect("the list loads");
+    let set = crate::blocking::block_on(PluginSet::load(
+        &plugins,
+        &PluginSettings::default(),
+        &["core"],
+        "servo",
+    ))
+    .expect("the list loads");
     let rows = rows(&set);
     let commands = row(&rows, "commands");
     assert!(!commands.required, "the plugin is optional");
@@ -580,6 +595,7 @@ struct Reporter {
     states: &'static [&'static str],
 }
 
+#[async_trait::async_trait]
 impl Plugin for Reporter {
     fn manifest(&self) -> Manifest {
         let mut manifest = Manifest::new(self.id, "1.0.0", "reports a live status");
@@ -587,7 +603,7 @@ impl Plugin for Reporter {
         manifest
     }
 
-    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
         for id in self.states {
             registry.status(Arc::new(Reported(id)));
         }
@@ -614,8 +630,13 @@ fn statuses_are_ordered_by_plugin_priority_then_load_order() {
             states: &["last"],
         }),
     ];
-    let set =
-        PluginSet::load(&plugins, &PluginSettings::default(), &[], "servo").expect("the set loads");
+    let set = crate::blocking::block_on(PluginSet::load(
+        &plugins,
+        &PluginSettings::default(),
+        &[],
+        "servo",
+    ))
+    .expect("the set loads");
     let statuses = statuses(&set);
     let ids: Vec<&str> = statuses.iter().map(|status| status.id()).collect();
     assert_eq!(ids, ["urgent", "first", "last"]);

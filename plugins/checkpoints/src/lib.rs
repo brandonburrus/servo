@@ -43,6 +43,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Checkpoints;
 
+#[async_trait::async_trait]
 impl Plugin for Checkpoints {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -53,7 +54,7 @@ impl Plugin for Checkpoints {
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let shared = Arc::new(Shared::new(settings));
         for hook in hooks::all(&shared) {

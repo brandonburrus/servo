@@ -85,9 +85,12 @@ impl NarrowRule {
     pub const fn default_on(key: &'static str) -> Self;
 }
 
+#[async_trait]
 pub trait Plugin: Send + Sync + 'static {
     fn manifest(&self) -> Manifest;
-    fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
+    // Called one plugin at a time, in list order. A host may run it on a runtime
+    // that ends with the load.
+    async fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
 /// Top-level `<id>` object, deserializable into the plugin's own config type, with
@@ -474,10 +477,17 @@ pub struct PromptEnv {
     pub date: String,            // YYYY-MM-DD, the day the prompt was rendered
 }
 
+#[async_trait]
 pub trait PromptContribution: Send + Sync {
     fn id(&self) -> &str;                                     // unique within the plugin
     fn order(&self) -> i32;                                   // base = 0, index = 100
-    fn render(&self, env: &PromptEnv) -> Option<String>;     // None = contributes nothing
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock>;  // None = contributes nothing
+}
+
+#[non_exhaustive]
+pub struct PromptBlock {                                      // serde; `new`, `with_instructions`
+    pub text: String,
+    pub instructions: Vec<InstructionSource>,                // files it loaded, omitted when empty
 }
 
 #[async_trait]

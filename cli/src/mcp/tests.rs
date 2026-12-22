@@ -774,12 +774,12 @@ fn removing_from_a_scope_that_does_not_define_it_is_refused_naming_where_it_is()
 
 fn secrets_holding(held: &[&str]) -> (SecretsHandle, std::sync::Arc<dyn SecretStore>) {
     let plugins = crate::plugins::builtins();
-    let set = servo_agent_core::PluginSet::load_for_administration(
+    let set = crate::blocking::block_on(servo_agent_core::PluginSet::load_for_administration(
         &plugins,
         &Default::default(),
         crate::plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the plugins load");
     let store = set
         .secret_store()

@@ -21,6 +21,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Btw;
 
+#[async_trait::async_trait]
 impl Plugin for Btw {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -30,7 +31,7 @@ impl Plugin for Btw {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.slash_command(Arc::new(SideQuestion));
         Ok(())

@@ -10,8 +10,9 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use servo_agent_sdk::PromptEnv;
-use servo_agent_sdk::{Contributions, InstructionSource, PromptContribution};
+use servo_agent_sdk::{Contributions, InstructionSource, PromptBlock, PromptContribution};
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
 ///
@@ -202,6 +203,7 @@ pub(crate) fn base() -> Arc<dyn PromptContribution> {
 
 struct Base;
 
+#[async_trait]
 impl PromptContribution for Base {
     fn id(&self) -> &'static str {
         "base"
@@ -211,14 +213,14 @@ impl PromptContribution for Base {
         0
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        Some(format!(
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(format!(
             "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
             env.os,
             env.arch,
             clip_cwd(&env.workspace_root),
             env.date
-        ))
+        )))
     }
 }
 
@@ -240,13 +242,13 @@ struct Block {
 ///
 /// `system_prompt_warn_limit` comes from config; the caller decides whether an
 /// over-budget prompt is a warning or a failure. Here it only measures.
-pub fn render(
+pub async fn render(
     env: &PromptEnv,
     contributions: &Contributions,
     commands: &[IndexEntry],
     system_prompt_warn_limit: u64,
 ) -> Prompt {
-    render_with(env, contributions, commands, system_prompt_warn_limit, None)
+    render_with(env, contributions, commands, system_prompt_warn_limit, None).await
 }
 
 /// Render the prompt with `base` in place of the `core.base` block.
@@ -255,7 +257,7 @@ pub fn render(
 /// is the only block replaced, so every plugin still contributes at its own order
 /// and the index and the closing line are still appended. `None` renders the base
 /// the plugins registered, which is what [`render`] does.
-pub fn render_with(
+pub async fn render_with(
     env: &PromptEnv,
     contributions: &Contributions,
     commands: &[IndexEntry],
@@ -264,32 +266,33 @@ pub fn render_with(
 ) -> Prompt {
     let mut replaced = false;
     let mut sources = Vec::new();
-    let mut blocks: Vec<Block> = contributions
-        .prompts()
-        .iter()
-        .filter_map(|registered| {
-            let id = format!("{}.{}", registered.plugin(), registered.item().id());
-            // The replacement takes the place the original block would have had,
-            // order and priority included: a base a caller chose renders exactly
-            // where the registered one would, and the rest of the prompt is
-            // arranged around it as before.
-            let text = match base {
-                Some(base) if id == CORE_BASE => {
-                    replaced = true;
-                    base.to_owned()
-                }
-                _ => registered
-                    .item()
-                    .render_reporting(env, &mut |source| sources.push(source))?,
-            };
-            Some(Block {
-                order: registered.item().order(),
-                priority: registered.priority(),
-                id,
-                text,
-            })
-        })
-        .collect();
+    let mut blocks: Vec<Block> = Vec::new();
+    for registered in contributions.prompts() {
+        let id = format!("{}.{}", registered.plugin(), registered.item().id());
+        // The replacement takes the place the original block would have had,
+        // order and priority included: a base a caller chose renders exactly
+        // where the registered one would, and the rest of the prompt is
+        // arranged around it as before.
+        let text = match base {
+            Some(base) if id == CORE_BASE => {
+                replaced = true;
+                base.to_owned()
+            }
+            _ => {
+                let Some(block) = registered.item().render(env).await else {
+                    continue;
+                };
+                sources.extend(block.instructions);
+                block.text
+            }
+        };
+        blocks.push(Block {
+            order: registered.item().order(),
+            priority: registered.priority(),
+            id,
+            text,
+        });
+    }
     // A plugin set without `core.base` still has to be told the base: it is the
     // one block a prompt cannot do without.
     if let Some(base) = base

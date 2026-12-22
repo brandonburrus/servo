@@ -15,6 +15,7 @@ servo-agent-sdk = { workspace = true, features = ["process"] }
 tokio = { workspace = true, features = ["io-util", "time"] }
 
 [dev-dependencies]
+futures.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

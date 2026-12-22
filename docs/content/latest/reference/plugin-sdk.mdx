@@ -107,16 +107,18 @@ re-exported at the root.
 The smallest complete plugin, with a manifest and no contributions:
 
 ```rust
+use async_trait::async_trait;
 use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
 struct Hello;
 
+#[async_trait]
 impl Plugin for Hello {
     fn manifest(&self) -> Manifest {
         Manifest::new("hello", env!("CARGO_PKG_VERSION"), "Minimal plugin")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         Ok(())
     }

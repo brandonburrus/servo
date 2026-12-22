@@ -10,12 +10,23 @@ A plugin adds a block to the session system prompt by implementing
 ## Prompt contributions
 
 ```rust
+#[async_trait]
 pub trait PromptContribution: Send + Sync {
     fn id(&self) -> &str;
     fn order(&self) -> i32;
-    fn render(&self, env: &PromptEnv) -> Option<String>;
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock>;
+}
+
+#[non_exhaustive]
+pub struct PromptBlock {
+    pub text: String,
+    pub instructions: Vec<InstructionSource>,
 }
 ```
+
+Build a block with `PromptBlock::new(text)`. A block loaded from instruction
+files names them with `with_instructions`, which is how the `InstructionsLoaded`
+hooks learn what was loaded.
 
 `PromptEnv` carries `os`, `arch`, `workspace_root`, and `date`, fixed while a
 process holds the session. The prompt renders at session start, on resume, and
@@ -37,10 +48,12 @@ attribution in `servo session inspect --system-prompt` is
 A block that tells the model where the session workspace is rooted:
 
 ```rust
-use servo_agent_sdk::{PromptContribution, PromptEnv};
+use async_trait::async_trait;
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
 
 struct WorkspaceRules;
 
+#[async_trait]
 impl PromptContribution for WorkspaceRules {
     fn id(&self) -> &'static str {
         "workspace-rules"
@@ -50,11 +63,11 @@ impl PromptContribution for WorkspaceRules {
         50
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        Some(format!(
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(format!(
             "The workspace root is {}. Keep generated files inside it.",
             env.workspace_root
-        ))
+        )))
     }
 }
 ```

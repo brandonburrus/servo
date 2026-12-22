@@ -20,10 +20,11 @@ fn registered(
     host: HostContext,
 ) -> servo_agent_sdk::Result<servo_agent_sdk::Contributions> {
     let mut registry = Registry::new(PLUGIN_ID);
-    plugin().register(
+    futures::FutureExt::now_or_never(plugin().register(
         &mut registry,
         &PluginConfig::new(object(settings)).with_host(host),
-    )?;
+    ))
+    .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 
@@ -174,8 +175,8 @@ fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
         let config = PluginConfig::new(Map::new())
             .with_extension(vec![user.clone(), project.clone()])
             .with_host(HostContext::new().with_project("/repo", trusted));
-        plugin()
-            .register(&mut registry, &config)
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
             .expect("registers");
         registry.into_contributions()
     };
@@ -196,7 +197,9 @@ fn untrusted_project_layer_is_skipped_without_a_project_root() {
     let config = PluginConfig::new(Map::new())
         .with_extension(vec![layer])
         .with_host(HostContext::new());
-    plugin().register(&mut registry, &config).expect("skips");
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("skips");
     assert!(registry.into_contributions().hooks().is_empty());
 }
 
@@ -211,7 +214,9 @@ fn invalid_untrusted_project_layer_is_skipped() {
     let config = PluginConfig::new(Map::new())
         .with_extension(vec![layer])
         .with_host(HostContext::new().with_project("/repo", false));
-    plugin().register(&mut registry, &config).expect("skips");
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("skips");
     assert!(registry.into_contributions().hooks().is_empty());
 }
 

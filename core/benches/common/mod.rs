@@ -121,12 +121,13 @@ impl Provider for Scripted {
 }
 
 pub(crate) fn prompt() -> Prompt {
-    render(
+    futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
         &Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 fn settings(id: &SessionId) -> SessionSettings {

@@ -3282,6 +3282,7 @@ dependencies = [
 name = "servo-agent-e2e"
 version = "0.10.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "portable-pty",
@@ -3304,6 +3305,7 @@ name = "servo-agent-fixture-plugin"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "servo-agent-sdk",
  "tokio",
 ]
@@ -3324,6 +3326,7 @@ name = "servo-agent-plugin-budgeting"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "nix 0.31.4",
  "serde",
  "serde_json",
@@ -3337,6 +3340,7 @@ name = "servo-agent-plugin-checkpoints"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3349,6 +3353,7 @@ name = "servo-agent-plugin-compaction"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3360,6 +3365,7 @@ name = "servo-agent-plugin-context"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "serde_json",
  "servo-agent-sdk",
  "tokio",
@@ -3370,6 +3376,7 @@ name = "servo-agent-plugin-context-files"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "globset",
  "proptest",
  "serde",
@@ -3384,6 +3391,7 @@ name = "servo-agent-plugin-hooks"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "nix 0.31.4",
  "regex",
  "reqwest 0.12.28",
@@ -3399,6 +3407,7 @@ name = "servo-agent-plugin-jobs"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3451,6 +3460,7 @@ version = "0.10.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
+ "futures",
  "jiff",
  "keyring-core",
  "serde_json",
@@ -3480,6 +3490,7 @@ name = "servo-agent-plugin-worktree"
 version = "0.10.0"
 dependencies = [
  "async-trait",
+ "futures",
  "getrandom 0.3.4",
  "serde",
  "serde_json",

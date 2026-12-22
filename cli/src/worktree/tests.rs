@@ -419,12 +419,12 @@ fn a_prepared_session_is_read_with_its_plugin_set() {
         dir.path().join("home/worktrees")
     );
 
-    prepared.plugins = servo_agent_core::PluginSet::load(
+    prepared.plugins = crate::blocking::block_on(servo_agent_core::PluginSet::load(
         &crate::plugins::builtins(),
         &settings(serde_json::json!({"disabled": true})),
         crate::plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the build loads");
     let off = Worktrees::of(&prepared).expect("read");
     assert!(off.root().is_err(), "a disabled plugin makes no worktree");

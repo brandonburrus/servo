@@ -49,7 +49,9 @@ fn register(workspace: &Workspace, trusted: bool, settings: serde_json::Value) -
         .with_servo_home(workspace.home.join(".servo"));
     let config = PluginConfig::new(settings.as_object().cloned().unwrap()).with_host(host);
     let mut registry = Registry::new(PLUGIN_ID);
-    plugin().register(&mut registry, &config).unwrap();
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .unwrap();
     registry
 }
 
@@ -80,8 +82,7 @@ fn a_trusted_project_contributes_the_command_the_index_and_a_slash_command_per_s
     slash.sort_unstable();
     assert_eq!(slash, ["from-home", "from-project"]);
 
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
-    let block = contributions.prompts()[0].item().render(&env).unwrap();
+    let block = prompt_text(&contributions).unwrap();
     assert!(
         block.contains("- from-home: The from-home skill."),
         "{block}"
@@ -195,8 +196,7 @@ fn a_skill_whose_name_cannot_be_typed_is_loadable_but_has_no_slash_command() {
         said.contains("`3d-model` cannot be typed as a slash command"),
         "{said}"
     );
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
-    let block = contributions.prompts()[0].item().render(&env).unwrap();
+    let block = prompt_text(&contributions).unwrap();
     assert!(
         block.contains("- 3d-model:"),
         "the model still sees it: {block}"
@@ -212,7 +212,9 @@ fn bad_settings_stop_registration_with_a_message_naming_the_entry() {
             .unwrap(),
     );
     let mut registry = Registry::new(PLUGIN_ID);
-    let error = plugin().register(&mut registry, &config).unwrap_err();
+    let error = futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .unwrap_err();
     assert!(error.to_string().contains("project_dirs"), "{error}");
 }
 
@@ -241,7 +243,11 @@ fn prompt_text(contributions: &servo_agent_sdk::Contributions) -> Option<String>
     contributions
         .prompts()
         .first()
-        .and_then(|prompt| prompt.item().render(&env))
+        .and_then(|prompt| {
+            futures::FutureExt::now_or_never(prompt.item().render(&env))
+                .expect("the index is built at registration")
+        })
+        .map(|block| block.text)
 }
 
 #[test]

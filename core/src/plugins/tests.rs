@@ -3,8 +3,9 @@ use serde_json::json;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
     API_VERSION, Command, CommandIo, CommandSpec, Error, Frontend, FrontendHost, FrontendServices,
-    FrontendStart, Invocation, MIN_API_VERSION, PromptContribution, Redaction, Redactor,
-    SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand, StatusContribution,
+    FrontendStart, Invocation, MIN_API_VERSION, PromptBlock, PromptContribution, Redaction,
+    Redactor, SecretEntry, SecretStore, SecretValue, SessionHandle, SlashCommand,
+    StatusContribution,
 };
 
 use super::*;
@@ -135,12 +136,13 @@ impl TestPlugin {
     }
 }
 
+#[async_trait]
 impl Plugin for TestPlugin {
     fn manifest(&self) -> Manifest {
         self.manifest.clone()
     }
 
-    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
         if self.fail {
             return Err(Error::Invalid("bad settings".to_owned()));
         }
@@ -384,6 +386,7 @@ struct Block {
     order: i32,
 }
 
+#[async_trait]
 impl PromptContribution for Block {
     fn id(&self) -> &'static str {
         "block"
@@ -393,8 +396,8 @@ impl PromptContribution for Block {
         self.order
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        Some((*self.text).to_owned())
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(self.text))
     }
 }
 
@@ -408,16 +411,22 @@ struct Strict {
     mine: u32,
 }
 
+#[async_trait]
 impl Plugin for StrictPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new("jobs", "0.0.1", "a plugin with strict settings")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings: Strict = config.parse()?;
         assert_eq!(settings.mine, 7);
         Ok(())
     }
+}
+
+/// Loads and renders finish on their first poll here: no test plugin waits.
+fn drive<T>(future: impl std::future::Future<Output = T>) -> T {
+    futures::FutureExt::now_or_never(future).expect("nothing here waits on anything")
 }
 
 /// A top-level plugin table, built the way the config layer builds it: an entry
@@ -449,7 +458,13 @@ fn an_enabled_plugin_contributes_with_its_id_attached() {
         TestPlugin::new("core").with_block("base", 0),
         TestPlugin::new("jobs").with_block("jobs", 120),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
+    let set = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap();
     let ids: Vec<&str> = set
         .contributions()
         .prompts()
@@ -465,12 +480,12 @@ fn a_disabled_plugin_is_not_asked_to_register() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").failing(),
     ]);
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"jobs": {"disabled": true}}"#),
         &["core"],
         "servo",
-    )
+    ))
     .expect("a disabled plugin does not register");
     let ids: Vec<&str> = set.enabled().map(|manifest| &*manifest.id).collect();
     assert_eq!(ids, ["core"]);
@@ -479,7 +494,7 @@ fn a_disabled_plugin_is_not_asked_to_register() {
 #[test]
 fn the_enabled_set_is_the_static_list_order() {
     let plugins = arced(vec![TestPlugin::new("zeta"), TestPlugin::new("alpha")]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     let ids: Vec<&str> = set.enabled().map(|manifest| &*manifest.id).collect();
     assert_eq!(ids, ["zeta", "alpha"], "priority does not reorder plugins");
 }
@@ -487,7 +502,7 @@ fn the_enabled_set_is_the_static_list_order() {
 #[test]
 fn the_log_records_id_and_version() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     let refs: Vec<(String, String)> = set
         .refs()
         .into_iter()
@@ -499,12 +514,12 @@ fn the_log_records_id_and_version() {
 #[test]
 fn a_required_plugin_cannot_be_disabled() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let error = PluginSet::load(
+    let error = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"core": {"disabled": true}}"#),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         error.problem().contains("`core` plugin cannot be disabled"),
@@ -516,12 +531,12 @@ fn a_required_plugin_cannot_be_disabled() {
 #[test]
 fn disabling_a_plugin_that_is_not_required_is_allowed() {
     let plugins = arced(vec![TestPlugin::new("core"), TestPlugin::new("jobs")]);
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"jobs": {"disabled": true}}"#),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(set.enabled().count(), 1);
 }
@@ -529,12 +544,12 @@ fn disabling_a_plugin_that_is_not_required_is_allowed() {
 #[test]
 fn a_disabled_plugin_is_still_installed() {
     let plugins = arced(vec![TestPlugin::new("core"), TestPlugin::new("jobs")]);
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"jobs": {"disabled": true}}"#),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap();
     let installed: Vec<(&str, bool)> = set
         .installed()
@@ -551,12 +566,12 @@ fn a_disabled_plugin_is_still_installed() {
 #[test]
 fn a_false_disable_leaves_the_plugin_on() {
     let plugins = arced(vec![TestPlugin::new("jobs")]);
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"jobs": {"disabled": false}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(set.enabled().count(), 1);
 }
@@ -564,7 +579,13 @@ fn a_false_disable_leaves_the_plugin_on() {
 #[test]
 fn an_unknown_plugin_block_is_refused() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let error = PluginSet::load(&plugins, &settings(r#"{"seats": {}}"#), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings(r#"{"seats": {}}"#),
+        &[],
+        "servo",
+    ))
+    .unwrap_err();
     assert!(error.problem().contains("no plugin"), "{error}");
     assert!(error.hint().contains("core"), "{error}");
 }
@@ -583,7 +604,7 @@ fn plugin_ids_cannot_collide_with_current_planned_or_legacy_roots() {
         "plugins",
     ] {
         let plugins = arced(vec![TestPlugin::new(id)]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+        let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
         assert!(
             error
                 .problem()
@@ -593,12 +614,12 @@ fn plugin_ids_cannot_collide_with_current_planned_or_legacy_roots() {
     }
 
     for id in ["tui", "sandbox"] {
-        PluginSet::load(
+        drive(PluginSet::load(
             &arced(vec![TestPlugin::new(id)]),
             &settings("{}"),
             &[],
             "servo",
-        )
+        ))
         .unwrap_or_else(|error| panic!("`{id}` is a documented shared-root exception: {error}"));
     }
 }
@@ -606,12 +627,12 @@ fn plugin_ids_cannot_collide_with_current_planned_or_legacy_roots() {
 #[test]
 fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let error = PluginSet::load(
+    let error = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"tui": {"disabled": true, "bash_verbosity": "command"}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         error
@@ -621,24 +642,24 @@ fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
     );
 
     let with_tui = arced(vec![TestPlugin::new("core"), TestPlugin::new("tui")]);
-    PluginSet::load(
+    drive(PluginSet::load(
         &with_tui,
         &settings(r#"{"tui": {"disabled": true, "hook_timeout_s": 5}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("a build that links `tui` owns the host settings");
 }
 
 #[test]
 fn host_sandbox_settings_are_refused_when_the_sandbox_plugin_is_absent() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let error = PluginSet::load(
+    let error = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"sandbox": {"disabled": true, "mode": "none"}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         error
@@ -648,18 +669,24 @@ fn host_sandbox_settings_are_refused_when_the_sandbox_plugin_is_absent() {
     );
 
     let with_sandbox = arced(vec![TestPlugin::new("core"), TestPlugin::new("sandbox")]);
-    PluginSet::load(
+    drive(PluginSet::load(
         &with_sandbox,
         &settings(r#"{"sandbox": {"disabled": true, "mode": "none"}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("a build that links `sandbox` owns the host settings without receiving policy keys");
 }
 
 #[test]
 fn an_empty_build_names_no_plugins_to_configure() {
-    let error = PluginSet::load(&[], &settings(r#"{"seats": {}}"#), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &[],
+        &settings(r#"{"seats": {}}"#),
+        &[],
+        "servo",
+    ))
+    .unwrap_err();
     assert!(
         error.hint().contains("plugins in this build: none"),
         "{error}"
@@ -669,7 +696,7 @@ fn an_empty_build_names_no_plugins_to_configure() {
 #[test]
 fn a_malformed_id_is_refused() {
     let plugins = arced(vec![TestPlugin::new("Bad_Id")]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("not a usable plugin id"),
         "{error}"
@@ -679,7 +706,7 @@ fn a_malformed_id_is_refused() {
 #[test]
 fn two_plugins_with_one_id_are_refused() {
     let plugins = arced(vec![TestPlugin::new("jobs"), TestPlugin::new("jobs")]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(error.problem().contains("named `jobs`"), "{error}");
     assert_eq!(
         error.hint(),
@@ -691,7 +718,13 @@ fn two_plugins_with_one_id_are_refused() {
 fn a_plugin_from_another_api_major_is_refused() {
     let mut newer = TestPlugin::new("jobs");
     newer.manifest.api_version = API_VERSION + 1;
-    let error = PluginSet::load(&arced(vec![newer]), &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &arced(vec![newer]),
+        &settings("{}"),
+        &[],
+        "servo",
+    ))
+    .unwrap_err();
     assert!(
         error.problem().contains("targets servo-agent-sdk")
             && error.problem().contains("newer than this servo"),
@@ -701,7 +734,13 @@ fn a_plugin_from_another_api_major_is_refused() {
 
     let mut older = TestPlugin::new("jobs");
     older.manifest.api_version = MIN_API_VERSION - 1;
-    let error = PluginSet::load(&arced(vec![older]), &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &arced(vec![older]),
+        &settings("{}"),
+        &[],
+        "servo",
+    ))
+    .unwrap_err();
     assert!(
         error.problem().contains("targets servo-agent-sdk")
             && error.problem().contains("requires at least"),
@@ -713,7 +752,7 @@ fn a_plugin_from_another_api_major_is_refused() {
 #[test]
 fn a_register_failure_names_the_plugin() {
     let plugins = arced(vec![TestPlugin::new("jobs").failing()]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("`jobs` plugin could not register"),
         "{error}"
@@ -728,7 +767,13 @@ fn two_plugins_cannot_install_one_command_name() {
         TestPlugin::new("jobs").with_command("job", "run a command"),
         TestPlugin::new("shell").with_command("job", "wait for one"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` and `shell` plugins both install a command named `job`"
@@ -742,7 +787,13 @@ fn a_command_cannot_take_the_harness_own_name() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("servo", "be the harness"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` plugin installs a command named `servo`, which the harness answers to \
@@ -762,7 +813,13 @@ fn a_command_cannot_take_a_downstream_programs_own_name() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("servo-fixture", "be the test binary"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo-fixture").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo-fixture",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` plugin installs a command named `servo-fixture`, which the harness answers \
@@ -785,7 +842,13 @@ fn a_command_cannot_be_named_bash() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("bash", "run a shell"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert!(error.problem().contains("named `bash`"), "{error}");
     assert!(error.hint().contains("looked up by name"), "{error}");
 }
@@ -800,8 +863,13 @@ fn a_command_named_after_a_shell_keyword_warns() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("if", "branch on a condition"),
     ]);
-    let set =
-        PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").expect("a warning only");
+    let set = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .expect("a warning only");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
         set.warnings()[0].contains("shell keyword"),
@@ -821,8 +889,13 @@ fn a_command_named_after_a_shell_builtin_warns() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("printf", "print something"),
     ]);
-    let set =
-        PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").expect("a warning only");
+    let set = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .expect("a warning only");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
         set.warnings()[0].contains("shell builtin"),
@@ -842,7 +915,13 @@ fn a_command_name_path_cannot_hold_fails_the_load() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_command("Job_List", "run a command"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` plugin installs a command named `Job_List`, which is not a shape `PATH` \
@@ -856,7 +935,13 @@ fn a_status_id_follows_the_command_shape_and_fails_the_load() {
         TestPlugin::new("core"),
         TestPlugin::new("jobs").with_status("Wait_Now"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` plugin installs a status identified as `Wait_Now`, which is not a shape a \
@@ -876,7 +961,13 @@ fn one_plugin_cannot_install_the_same_status_twice() {
             .with_status("waiting")
             .with_status("waiting"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
+    let error = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap_err();
     assert_eq!(
         error.problem(),
         "the `jobs` plugin installs the `waiting` status twice"
@@ -898,7 +989,13 @@ fn two_plugins_may_each_report_a_status_with_the_same_id() {
             .with_priority(-5)
             .with_status("waiting"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
+    let set = drive(PluginSet::load(
+        &plugins,
+        &settings("{}"),
+        &["core"],
+        "servo",
+    ))
+    .unwrap();
     let statuses = set.contributions().statuses();
     assert_eq!(statuses.len(), 2);
     assert_eq!(statuses[0].plugin(), "jobs");
@@ -912,7 +1009,7 @@ fn a_command_over_the_summary_limit_warns_instead_of_failing() {
     let summary = "word ".repeat(SUMMARY_MAX_WORDS + 1);
     let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
     let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
         .expect("a warning is not a failure");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
@@ -926,7 +1023,7 @@ fn a_command_over_the_summary_limit_warns_instead_of_failing() {
 #[test]
 fn a_command_with_no_summary_warns() {
     let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", "  ")]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
         set.warnings()[0].contains("`job` command has no summary"),
@@ -940,7 +1037,7 @@ fn a_wrapped_summary_is_one_index_line() {
     let plugins = arced(vec![
         TestPlugin::new("jobs").with_command("job", "run\n  a  command\tin the background"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(set.index()[0].summary, "run a command in the background");
 }
 
@@ -949,7 +1046,7 @@ fn a_summary_at_the_limit_is_accepted() {
     let summary = "word ".repeat(SUMMARY_MAX_WORDS);
     let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
     let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert!(set.warnings().is_empty(), "{:?}", set.warnings());
 }
 
@@ -968,7 +1065,7 @@ fn the_index_orders_by_plugin_priority_then_name() {
             .with_priority(-10)
             .with_command("sessions", "list sessions"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     let index = set.index();
     let names: Vec<&str> = index.iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(
@@ -980,19 +1077,17 @@ fn the_index_orders_by_plugin_priority_then_name() {
 
 #[test]
 fn the_core_plugin_registers_the_base_prompt() {
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("core")]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert!(set.contributions().prompts().is_empty());
 
     let mut registry = Registry::new("core");
-    CorePlugin
-        .register(&mut registry, &PluginConfig::new(Map::new()))
-        .unwrap();
+    drive(CorePlugin.register(&mut registry, &PluginConfig::new(Map::new()))).unwrap();
     assert_eq!(
         registry.into_contributions().prompts()[0].item().id(),
         "base"
@@ -1002,12 +1097,12 @@ fn the_core_plugin_registers_the_base_prompt() {
 #[test]
 fn the_reserved_keys_do_not_reach_the_plugin() {
     let plugins = vec![Arc::new(StrictPlugin) as Arc<dyn Plugin>];
-    PluginSet::load(
+    drive(PluginSet::load(
         &plugins,
         &settings(r#"{"jobs": {"disabled": false, "hook_timeout_s": 5, "mine": 7}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("the keys core reserved are not the plugin's to parse");
 }
 
@@ -1020,12 +1115,12 @@ fn a_required_plugin_is_reported_off_before_anything_registers() {
         TestPlugin::new("bad").failing(),
         TestPlugin::new("core"),
     ]);
-    let error = PluginSet::load(
+    let error = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"core": {"disabled": true}}"#),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         error.problem().contains("`core` plugin cannot be disabled"),
@@ -1036,12 +1131,12 @@ fn a_required_plugin_is_reported_off_before_anything_registers() {
 #[test]
 fn a_plugin_with_no_settings_refuses_a_table() {
     let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
-    let error = PluginSet::load(
+    let error = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"core": {"disabeld": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         error.problem().contains("`core` plugin could not register"),
@@ -1053,14 +1148,14 @@ fn a_plugin_with_no_settings_refuses_a_table() {
             .contains("takes none, but was given `disabeld`"),
         "{error}"
     );
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
         .expect("no settings is the normal case");
 }
 
 #[test]
 fn a_secret_store_and_redactor_are_exposed_from_the_enabled_set() {
     let plugins = arced(vec![TestPlugin::new("core").with_store().with_redactor()]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
     assert_eq!(set.secret_store().expect("store").id(), "test-store");
     assert_eq!(set.redactor().expect("redactor").id(), "test-redactor");
 }
@@ -1068,7 +1163,7 @@ fn a_secret_store_and_redactor_are_exposed_from_the_enabled_set() {
 #[test]
 fn the_host_boundary_consumes_a_contributed_redactor_and_store() {
     let plugins = arced(vec![TestPlugin::new("core").with_store().with_redactor()]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
     let boundary = set.redaction();
     assert!(boundary.is_active());
     assert_eq!(
@@ -1080,7 +1175,7 @@ fn the_host_boundary_consumes_a_contributed_redactor_and_store() {
 #[test]
 fn a_boundary_with_no_contributed_redactor_is_inert() {
     let plugins = arced(vec![TestPlugin::new("core")]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
     let boundary = set.redaction();
     assert!(!boundary.is_active());
     assert_eq!(boundary.redact_text("anything at all"), "anything at all");
@@ -1373,7 +1468,7 @@ fn two_plugins_cannot_install_one_secret_store() {
         TestPlugin::new("core").with_store(),
         TestPlugin::new("jobs").with_store(),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error
             .problem()
@@ -1388,7 +1483,7 @@ fn two_plugins_cannot_install_one_redactor() {
         TestPlugin::new("core").with_redactor(),
         TestPlugin::new("jobs").with_redactor(),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error
             .problem()
@@ -1400,12 +1495,12 @@ fn two_plugins_cannot_install_one_redactor() {
 #[test]
 fn a_disabled_plugin_contributes_no_secret_store() {
     let plugins = arced(vec![TestPlugin::new("core").with_store()]);
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &plugins,
         &settings(r#"{"core": {"disabled": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("loads without core");
     assert!(set.secret_store().is_none());
 }
@@ -1461,12 +1556,13 @@ impl Watcher {
     }
 }
 
+#[async_trait]
 impl Plugin for Watcher {
     fn manifest(&self) -> Manifest {
         Manifest::new(self.id, "0.0.1", "a plugin that watches what it is given")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         *self.seen.settings.lock().unwrap() = Some(config.settings().clone());
         *self.seen.layers.lock().unwrap() = config
             .extension::<Vec<SettingsLayer>>()
@@ -1495,7 +1591,7 @@ fn a_plugin_registered_before_the_store_reaches_it_through_its_handle_afterwards
     let (mcp, seen) = watcher("mcp");
     let plugins = vec![mcp, test_plugin(TestPlugin::new("core").with_store())];
 
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
 
     assert_eq!(
         *seen.store_while_registering.lock().unwrap(),
@@ -1524,7 +1620,7 @@ fn a_build_without_a_secret_store_leaves_every_handle_empty() {
     let (second, second_seen) = watcher("other_mcp");
     let plugins = vec![first, second, test_plugin(TestPlugin::new("core"))];
 
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
 
     assert!(first_seen.kept().store().is_none());
     assert!(second_seen.kept().store().is_none());
@@ -1535,12 +1631,12 @@ fn a_disabled_secrets_plugin_gives_the_handle_no_store() {
     let (mcp, seen) = watcher("mcp");
     let plugins = vec![mcp, test_plugin(TestPlugin::new("core").with_store())];
 
-    PluginSet::load(
+    drive(PluginSet::load(
         &plugins,
         &settings(r#"{"core": {"disabled": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("loads without core");
 
     assert!(
@@ -1559,7 +1655,7 @@ fn every_registered_plugin_is_handed_the_same_handle() {
         second,
     ];
 
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
 
     // Registered after the store's plugin, so they could have seen it already:
     // the handle is still empty then, because it is filled after all of them.
@@ -1580,20 +1676,20 @@ fn every_registered_plugin_is_handed_the_same_handle() {
 #[test]
 fn each_load_gets_its_own_handle() {
     let (first, first_seen) = watcher("mcp");
-    PluginSet::load(
+    drive(PluginSet::load(
         &[first, test_plugin(TestPlugin::new("core").with_store())],
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .expect("the first load");
     let (second, second_seen) = watcher("mcp");
-    PluginSet::load(
+    drive(PluginSet::load(
         &[second, test_plugin(TestPlugin::new("core").with_store())],
         &settings(r#"{"core": {"disabled": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("the second load");
 
     assert!(
@@ -1616,7 +1712,7 @@ fn a_load_that_is_refused_never_fills_the_handle() {
         test_plugin(TestPlugin::new("jobs").with_store()),
     ];
 
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
 
     assert!(
         error.problem().contains("both install a secret store"),
@@ -1643,7 +1739,7 @@ fn a_plugin_sees_its_layers_and_never_the_hosts_layers_key() {
             }}"#,
     );
 
-    PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+    drive(PluginSet::load(&[mcp], &entries, &[], "servo")).expect("loads");
 
     assert_eq!(
         Value::Object(seen.settings()),
@@ -1674,18 +1770,18 @@ fn a_plugin_sees_its_layers_and_never_the_hosts_layers_key() {
 #[test]
 fn a_plugin_with_no_layers_key_or_no_block_gets_no_layers() {
     let (mcp, seen) = watcher("mcp");
-    PluginSet::load(
+    drive(PluginSet::load(
         &[mcp],
         &settings(r#"{"mcp": {"mode": "fast"}}"#),
         &[],
         "servo",
-    )
+    ))
     .expect("loads");
     assert!(seen.layers().is_empty());
     assert_eq!(Value::Object(seen.settings()), json!({"mode": "fast"}));
 
     let (bare, bare_seen) = watcher("mcp");
-    PluginSet::load(&[bare], &settings("{}"), &[], "servo").expect("loads");
+    drive(PluginSet::load(&[bare], &settings("{}"), &[], "servo")).expect("loads");
     assert!(bare_seen.layers().is_empty());
     assert!(bare_seen.settings().is_empty());
 }
@@ -1696,7 +1792,7 @@ fn layers_that_are_not_an_array_are_ignored() {
         let (mcp, seen) = watcher("mcp");
         let entries = settings(&format!(r#"{{"mcp": {{"mode": 1, "$layers": {layers}}}}}"#));
 
-        PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+        drive(PluginSet::load(&[mcp], &entries, &[], "servo")).expect("loads");
 
         assert!(seen.layers().is_empty(), "{layers}");
         assert_eq!(
@@ -1728,7 +1824,7 @@ fn a_malformed_layer_is_skipped_and_the_others_are_kept() {
             ]}}"#,
     );
 
-    PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+    drive(PluginSet::load(&[mcp], &entries, &[], "servo")).expect("loads");
 
     let kept: Vec<(ConfigScope, String)> = seen
         .layers()
@@ -1798,7 +1894,7 @@ fn a_plugin_is_handed_the_layers_of_the_files_that_were_really_read() {
     let setup = load_sandbox_config(&sources).expect("the config loads");
     let (mcp, seen) = watcher("mcp");
 
-    PluginSet::load(&[mcp], &setup.plugins, &[], "servo").expect("loads");
+    drive(PluginSet::load(&[mcp], &setup.plugins, &[], "servo")).expect("loads");
 
     assert_eq!(
         Value::Object(seen.settings()),
@@ -1832,7 +1928,7 @@ fn two_plugins_cannot_install_one_frontend_id() {
         TestPlugin::new("core").with_frontend("tui"),
         TestPlugin::new("jobs").with_frontend("tui"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("both install a `tui` frontend"),
         "{error}"
@@ -1842,7 +1938,7 @@ fn two_plugins_cannot_install_one_frontend_id() {
 #[test]
 fn a_frontend_id_has_to_be_one_the_config_can_name() {
     let plugins = arced(vec![TestPlugin::new("core").with_frontend("Tui")]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("not a shape the config can name"),
         "{error}"
@@ -1855,7 +1951,7 @@ fn a_slash_command_and_an_alias_are_one_namespace() {
         TestPlugin::new("core").with_slash("resume", &[]),
         TestPlugin::new("jobs").with_slash("continue", &["resume"]),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("`/resume` reaches a command"),
         "{error}"
@@ -1876,7 +1972,7 @@ fn a_yielding_command_that_is_not_in_the_way_is_installed() {
         TestPlugin::new("core").with_slash("help", &[]),
         TestPlugin::new("skills").with_yielding_slash("review"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(slash_names(&set), ["help", "review"]);
     assert!(set.warnings().is_empty(), "{:?}", set.warnings());
 }
@@ -1889,7 +1985,7 @@ fn a_yielding_command_gives_way_to_a_name_and_says_so() {
             .with_yielding_slash("help")
             .with_yielding_slash("review"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
         .expect("a yielded name is not a conflict");
     assert_eq!(slash_names(&set), ["help", "review"]);
     let said = set.warnings().join("\n");
@@ -1905,7 +2001,7 @@ fn a_yielding_command_gives_way_to_an_alias_too() {
         TestPlugin::new("core").with_slash("quit", &["q"]),
         TestPlugin::new("skills").with_yielding_slash("q"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(slash_names(&set), ["quit"]);
     assert!(set.warnings().join("\n").contains("`/q`"));
 }
@@ -1916,7 +2012,7 @@ fn a_yielding_command_does_not_win_when_it_registers_first() {
         TestPlugin::new("skills").with_yielding_slash("help"),
         TestPlugin::new("core").with_slash("help", &[]),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(
         slash_names(&set),
         ["help"],
@@ -1930,7 +2026,7 @@ fn two_commands_that_both_yield_are_still_a_conflict() {
         TestPlugin::new("skills").with_yielding_slash("review"),
         TestPlugin::new("other").with_yielding_slash("review"),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("`/review` reaches a command"),
         "{error}"
@@ -1943,7 +2039,7 @@ fn two_commands_that_do_not_yield_are_still_a_conflict() {
         TestPlugin::new("core").with_slash("help", &[]),
         TestPlugin::new("jobs").with_slash("help", &[]),
     ]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("`/help` reaches a command"),
         "{error}"
@@ -1955,7 +2051,7 @@ fn a_plugin_warning_is_reported_with_its_plugin_named() {
     let plugins = arced(vec![
         TestPlugin::new("skills").with_warning("skipped `/tmp/x`: no description"),
     ]);
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(
         set.warnings(),
         ["the `skills` plugin: skipped `/tmp/x`: no description"]
@@ -1966,12 +2062,13 @@ fn a_plugin_warning_is_reported_with_its_plugin_named() {
 /// what the host handed it.
 struct Spy(Arc<std::sync::Mutex<Vec<HostContext>>>);
 
+#[async_trait]
 impl Plugin for Spy {
     fn manifest(&self) -> Manifest {
         Manifest::new("spy", "0.0.1", "records its host context")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         self.0.lock().unwrap().push(config.host().clone());
         Ok(())
     }
@@ -1984,8 +2081,22 @@ fn a_plugin_registers_with_the_context_the_set_was_built_for() {
     let host = HostContext::new()
         .with_cwd("/work/sub")
         .with_project("/work", true);
-    PluginSet::load_in(&plugins, &settings("{}"), &[], "servo", &host).unwrap();
-    PluginSet::load_for_administration_in(&plugins, &settings("{}"), &[], "servo", &host).unwrap();
+    drive(PluginSet::load_in(
+        &plugins,
+        &settings("{}"),
+        &[],
+        "servo",
+        &host,
+    ))
+    .unwrap();
+    drive(PluginSet::load_for_administration_in(
+        &plugins,
+        &settings("{}"),
+        &[],
+        "servo",
+        &host,
+    ))
+    .unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
     for context in seen.iter() {
@@ -2025,7 +2136,7 @@ fn a_plugin_with_no_block_gets_empty_settings() {
 fn a_set_loaded_without_a_context_gives_plugins_an_empty_one() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Spy(Arc::clone(&seen)))];
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].cwd(), None);
@@ -2038,25 +2149,25 @@ fn a_set_loaded_without_a_context_gives_plugins_an_empty_one() {
 #[test]
 fn a_slash_command_can_carry_aliases_of_its_own() {
     let plugins = arced(vec![TestPlugin::new("core").with_slash("model", &["mode"])]);
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
         .expect("`/mode` collides with nothing");
 }
 
 #[test]
 fn a_name_is_held_to_the_length_a_slash_can_carry() {
     let short = arced(vec![TestPlugin::new("core").with_slash("model", &["m"])]);
-    PluginSet::load(&short, &settings("{}"), &[], "servo")
+    drive(PluginSet::load(&short, &settings("{}"), &[], "servo"))
         .expect("`/m` is a spelling `/model` carries");
 
     let long = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
     assert_eq!(long.chars().count(), 32);
     let fits = arced(vec![TestPlugin::new("core").with_slash(long, &[])]);
-    PluginSet::load(&fits, &settings("{}"), &[], "servo").expect("32 characters is a name");
+    drive(PluginSet::load(&fits, &settings("{}"), &[], "servo")).expect("32 characters is a name");
 
     let too_long = arced(vec![
         TestPlugin::new("core").with_slash("mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", &[]),
     ]);
-    let error = PluginSet::load(&too_long, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&too_long, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("cannot be typed as one"),
         "{error}"
@@ -2066,7 +2177,7 @@ fn a_name_is_held_to_the_length_a_slash_can_carry() {
 #[test]
 fn a_slash_command_name_has_to_be_typeable() {
     let plugins = arced(vec![TestPlugin::new("core").with_slash("Resume", &[])]);
-    let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+    let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
         error.problem().contains("cannot be typed as one"),
         "{error}"
@@ -2083,7 +2194,7 @@ fn the_core_plugin_is_the_loop_and_cannot_guess_at_a_surface() {
 
 #[test]
 fn provider_factories_are_validated_and_selected_by_api() {
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core")
                 .with_provider("chat_completions")
@@ -2092,14 +2203,14 @@ fn provider_factories_are_validated_and_selected_by_api() {
         &settings("{}"),
         &["core"],
         "servo",
-    )
+    ))
     .expect("loads");
     assert!(set.provider("chat_completions").is_some());
     assert!(set.provider("missing").is_none());
     assert!(set.executor("none").is_some());
     assert!(set.executor("missing").is_none());
 
-    let duplicate = PluginSet::load(
+    let duplicate = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_provider("chat_completions"),
             TestPlugin::new("jobs").with_provider("chat_completions"),
@@ -2107,7 +2218,7 @@ fn provider_factories_are_validated_and_selected_by_api() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         duplicate.problem().contains("`core` and `jobs`")
@@ -2115,16 +2226,16 @@ fn provider_factories_are_validated_and_selected_by_api() {
         "{duplicate}"
     );
 
-    let empty = PluginSet::load(
+    let empty = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("core").with_provider("")]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(empty.problem().contains("empty api"), "{empty}");
 
-    let duplicate_executor = PluginSet::load(
+    let duplicate_executor = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_executor("none"),
             TestPlugin::new("jobs").with_executor("none"),
@@ -2132,7 +2243,7 @@ fn provider_factories_are_validated_and_selected_by_api() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         duplicate_executor.problem().contains("`core` and `jobs`")
@@ -2145,7 +2256,7 @@ fn provider_factories_are_validated_and_selected_by_api() {
 
 #[test]
 fn configured_selections_are_checked_against_registered_ids() {
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core")
                 .with_provider("chat_completions")
@@ -2154,7 +2265,7 @@ fn configured_selections_are_checked_against_registered_ids() {
         &settings("{}"),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap();
     set.validate_selection([("local", "chat_completions")], "none")
         .expect("the selected ids are registered");
@@ -2178,12 +2289,12 @@ fn configured_selections_are_checked_against_registered_ids() {
         "{bad_executor}"
     );
 
-    let empty = PluginSet::load(
+    let empty = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("core")]),
         &settings("{}"),
         &["core"],
         "servo",
-    )
+    ))
     .unwrap();
     let none_api = empty
         .validate_selection([("x", "chat_completions")], "none")
@@ -2205,7 +2316,7 @@ fn configured_selections_are_checked_against_registered_ids() {
 /// a plugin that is off, or that says nothing, adds nothing.
 #[test]
 fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only() {
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("plain"),
             TestPlugin::new("slow").with_hook_timeout(120),
@@ -2214,7 +2325,7 @@ fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only(
         &settings(r#"{"off": {"disabled": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
 
     let defaults = set.default_hook_timeouts();
@@ -2227,16 +2338,16 @@ fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only(
 
 #[test]
 fn context_policies_compose_by_explicit_wrapping_not_priority() {
-    let identity_alone = PluginSet::load(
+    let identity_alone = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("core").with_policy("identity")]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(identity_alone.context_policy().id(), "identity");
 
-    let beats_identity = PluginSet::load(
+    let beats_identity = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_policy("identity"),
             TestPlugin::new("custom").with_policy("custom"),
@@ -2244,11 +2355,11 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(beats_identity.context_policy().id(), "custom");
 
-    let wrapped = PluginSet::load(
+    let wrapped = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_policy("identity"),
             TestPlugin::new("edits").with_policy("edits"),
@@ -2259,11 +2370,11 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(wrapped.context_policy().id(), "compact");
 
-    let builtin_wrap = PluginSet::load(
+    let builtin_wrap = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("compact").with_policy_wrapping(
             "compact",
             servo_agent_sdk::EDIT_CONTEXT_POLICY_ID,
@@ -2271,7 +2382,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(
         builtin_wrap.context_policy().id(),
@@ -2279,7 +2390,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         "the SDK edit policy is available as a base even without the context plugin"
     );
 
-    let disabled = PluginSet::load(
+    let disabled = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("core").with_policy("identity"),
             TestPlugin::new("compact")
@@ -2289,7 +2400,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings(r#"{"compact": {"disabled": true}}"#),
         &[],
         "servo",
-    )
+    ))
     .unwrap();
     assert_eq!(
         disabled.context_policy().id(),
@@ -2297,10 +2408,10 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         "a policy whose plugin is off is not a candidate"
     );
 
-    let empty = PluginSet::load(&[], &settings("{}"), &[], "servo").unwrap();
+    let empty = drive(PluginSet::load(&[], &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(empty.context_policy().id(), "identity");
 
-    let conflict = PluginSet::load(
+    let conflict = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy("first-policy"),
             TestPlugin::new("second").with_policy("second-policy"),
@@ -2308,7 +2419,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         conflict.problem().contains("unrelated context policies")
@@ -2316,21 +2427,21 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         "{conflict}"
     );
 
-    let unknown = PluginSet::load(
+    let unknown = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy_wrapping("outer", "missing"),
         ]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         unknown.problem().contains("unknown policy `missing`"),
         "{unknown}"
     );
 
-    let cycle = PluginSet::load(
+    let cycle = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy_wrapping("a", "b"),
             TestPlugin::new("second").with_policy_wrapping("b", "a"),
@@ -2338,25 +2449,25 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(cycle.problem().contains("wrapping cycle"), "{cycle}");
 
-    let self_wrap = PluginSet::load(
+    let self_wrap = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy_wrapping("a", "a"),
         ]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         self_wrap.problem().contains("wrapping itself"),
         "{self_wrap}"
     );
 
-    let duplicate = PluginSet::load(
+    let duplicate = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("first").with_policy("same"),
             TestPlugin::new("second").with_policy("same"),
@@ -2364,19 +2475,19 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         duplicate.problem().contains("`first` and `second`")
             && duplicate.problem().contains("context policy `same`"),
         "{duplicate}"
     );
-    let empty = PluginSet::load(
+    let empty = drive(PluginSet::load(
         &arced(vec![TestPlugin::new("core").with_policy("")]),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(empty.problem().contains("empty id"), "{empty}");
 }
@@ -2387,12 +2498,13 @@ struct ExternalPlugin {
     program: std::path::PathBuf,
 }
 
+#[async_trait]
 impl Plugin for ExternalPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new(self.id, "0.0.1", "hosts an external executable")
     }
 
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         for spec in &self.specs {
             registry.external_command(spec.clone(), self.program.clone());
         }
@@ -2432,7 +2544,7 @@ fn an_external_command_registers_with_its_allowlist() {
         vec![spec("probe-ext").with_env_allowlist(["HOME", "MY_VAR"])],
         program,
     );
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
     let external = set.external_commands();
     assert_eq!(external.len(), 1);
     assert_eq!(external[0].plugin(), "ext");
@@ -2442,12 +2554,13 @@ fn an_external_command_registers_with_its_allowlist() {
 
 struct HostedPlugin(Vec<&'static str>);
 
+#[async_trait]
 impl Plugin for HostedPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new("hosted", "0.0.1", "hosts a command in process")
     }
 
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         registry.command(Arc::new(Allowing(self.0.clone())));
         Ok(())
     }
@@ -2468,7 +2581,7 @@ impl Command for Allowing {
 
 fn hosted(allow: &[&'static str]) -> std::result::Result<PluginSet, PluginError> {
     let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(HostedPlugin(allow.to_vec()))];
-    PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
 }
 
 #[test]
@@ -2501,36 +2614,36 @@ fn a_hosted_command_with_an_invalid_allowlist_stops_startup() {
 fn external_command_names_and_programs_are_validated() {
     let dir = tempfile::tempdir().unwrap();
     let program = executable(dir.path());
-    let invalid_name = PluginSet::load(
+    let invalid_name = drive(PluginSet::load(
         &ext_plugins("ext", vec![spec("Bad Name")], program.clone()),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         invalid_name.problem().contains("not a valid command name"),
         "{invalid_name}"
     );
 
-    let reserved = PluginSet::load(
+    let reserved = drive(PluginSet::load(
         &ext_plugins("ext", vec![spec("bash")], program.clone()),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         reserved.problem().contains("harness answers to itself"),
         "{reserved}"
     );
 
-    let harness = PluginSet::load(
+    let harness = drive(PluginSet::load(
         &ext_plugins("ext", vec![spec("harness-test")], program.clone()),
         &settings("{}"),
         &[],
         "harness-test",
-    )
+    ))
     .unwrap_err();
     assert!(
         harness
@@ -2539,7 +2652,7 @@ fn external_command_names_and_programs_are_validated() {
         "{harness}"
     );
 
-    let duplicate = PluginSet::load(
+    let duplicate = drive(PluginSet::load(
         &[
             Arc::new(ExternalPlugin {
                 id: "one",
@@ -2555,14 +2668,14 @@ fn external_command_names_and_programs_are_validated() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         duplicate.problem().contains("`one` and `two`") && duplicate.problem().contains("dup-ext"),
         "{duplicate}"
     );
 
-    let collides = PluginSet::load(
+    let collides = drive(PluginSet::load(
         &[
             Arc::new(TestPlugin::new("normal").with_command("taken", "normal command"))
                 as Arc<dyn Plugin>,
@@ -2575,7 +2688,7 @@ fn external_command_names_and_programs_are_validated() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         collides.problem().contains("both register a command"),
@@ -2598,14 +2711,14 @@ fn external_command_program_and_environment_are_checked() {
             vec![spec("probe-ext").with_env_allowlist(allow.clone())],
             program.clone(),
         );
-        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+        let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
         assert!(
             error.problem().contains("invalid env allowlist"),
             "{allow:?}: {error}"
         );
     }
 
-    let relative = PluginSet::load(
+    let relative = drive(PluginSet::load(
         &ext_plugins(
             "ext",
             vec![spec("probe-ext")],
@@ -2614,19 +2727,19 @@ fn external_command_program_and_environment_are_checked() {
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         relative.problem().contains("relative program path"),
         "{relative}"
     );
 
-    let missing = PluginSet::load(
+    let missing = drive(PluginSet::load(
         &ext_plugins("ext", vec![spec("probe-ext")], dir.path().join("absent")),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         missing.problem().contains("not an executable file"),
@@ -2640,12 +2753,12 @@ fn external_command_program_and_environment_are_checked() {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let not_executable = PluginSet::load(
+    let not_executable = drive(PluginSet::load(
         &ext_plugins("ext", vec![spec("probe-ext")], plain),
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .unwrap_err();
     assert!(
         not_executable.problem().contains("not an executable file"),
@@ -2658,12 +2771,12 @@ fn administration_loads_a_set_whose_program_cannot_run() {
     let dir = tempfile::tempdir().unwrap();
     let absent = dir.path().join("absent");
     let load = |specs, program: std::path::PathBuf| {
-        PluginSet::load_for_administration(
+        drive(PluginSet::load_for_administration(
             &ext_plugins("ext", specs, program),
             &settings("{}"),
             &[],
             "servo",
-        )
+        ))
     };
     let set = load(vec![spec("probe-ext")], absent).expect("a missing program loads");
     assert_eq!(set.external_commands().len(), 1);
@@ -2877,13 +2990,13 @@ fn a_message_redaction_reaches_the_speaker_name() {
 }
 
 fn diagnose(plugins: Vec<TestPlugin>, config: &str, required: &[&str]) -> PluginDiagnosis {
-    diagnose_plugins(
+    drive(diagnose_plugins(
         &arced(plugins),
         &settings(config),
         required,
         "servo",
         &HostContext::default(),
-    )
+    ))
 }
 
 fn messages(errors: &[PluginError]) -> String {
@@ -3144,14 +3257,14 @@ fn a_context_policy_cannot_wrap_over_identity_or_wrap_nothing() {
         ("identity", "edits", "wrapping identity context policy"),
         ("compact", "", "wrapping an empty id"),
     ] {
-        let error = PluginSet::load(
+        let error = drive(PluginSet::load(
             &arced(vec![
                 TestPlugin::new("first").with_policy_wrapping(id, wraps),
             ]),
             &settings("{}"),
             &[],
             "servo",
-        )
+        ))
         .expect_err("refused");
         assert!(error.problem().contains(wanted), "{error}");
     }
@@ -3160,7 +3273,7 @@ fn a_context_policy_cannot_wrap_over_identity_or_wrap_nothing() {
 #[test]
 fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_session() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let set = PluginSet::load(
+    let set = drive(PluginSet::load(
         &arced(vec![
             TestPlugin::new("alpha")
                 .with_provider("served-api")
@@ -3169,7 +3282,7 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         &settings("{}"),
         &[],
         "servo",
-    )
+    ))
     .expect("loads");
     let runtime = |api: &str, sandbox: &str| {
         let user = dir.path().join("config.json");
@@ -3225,7 +3338,7 @@ fn an_external_command_is_listed_in_the_index_beside_hosted_ones_in_priority_ord
             .with_command("aaa", "say hello"),
     ]));
 
-    let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).expect("loads");
 
     let index = set.index();
     assert_eq!(
@@ -3236,4 +3349,65 @@ fn an_external_command_is_listed_in_the_index_beside_hosted_ones_in_priority_ord
         ["zz-external", "aaa"]
     );
     assert_eq!(index[0].summary, "external command");
+}
+
+/// Notes when it starts and finishes registering, giving up its thread in
+/// between the way a plugin reading from a slow source would.
+struct Slow {
+    id: &'static str,
+    yields: usize,
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Plugin for Slow {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(self.id, "0.0.1", "a plugin that takes its time")
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> Result<()> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("{} started", self.id));
+        for _ in 0..self.yields {
+            tokio::task::yield_now().await;
+        }
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("{} finished", self.id));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn each_plugin_finishes_registering_before_the_next_starts() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let slow = |id, yields| {
+        Arc::new(Slow {
+            id,
+            yields,
+            seen: Arc::clone(&seen),
+        }) as Arc<dyn Plugin>
+    };
+
+    PluginSet::load(
+        &[slow("first", 3), slow("second", 0)],
+        &settings("{}"),
+        &[],
+        "servo",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "first started",
+            "first finished",
+            "second started",
+            "second finished"
+        ]
+    );
 }

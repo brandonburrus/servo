@@ -10,7 +10,8 @@ fn config(value: Value) -> PluginConfig {
 
 fn registered(value: Value) -> Result<servo_agent_sdk::Contributions> {
     let mut registry = Registry::new(PLUGIN_ID);
-    ContextFiles.register(&mut registry, &config(value))?;
+    futures::FutureExt::now_or_never(ContextFiles.register(&mut registry, &config(value)))
+        .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 

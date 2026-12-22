@@ -32,6 +32,7 @@ use crate::{Error, Result};
 /// builds: at process startup and again on an explicit reload. Registration must
 /// therefore be repeatable and must not keep mutable process-global state. What a
 /// plugin contributes is frozen into that set (see [`Registry`]).
+#[async_trait::async_trait]
 pub trait Plugin: Send + Sync + 'static {
     /// Identity, version, and contribution priority.
     fn manifest(&self) -> Manifest;
@@ -41,7 +42,11 @@ pub trait Plugin: Send + Sync + 'static {
     /// Called in the order the build lists its plugins. An `Err` here stops startup
     /// and names the plugin, because a plugin that cannot register is a build
     /// problem, not something a session can work around.
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+    ///
+    /// Plugins register one at a time, each finishing before the next starts. The
+    /// host may drive this on a runtime that ends when the load does, so leave no
+    /// task or I/O handle behind that a session needs later.
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 
 /// Permission for one project-scoped plugin entry, bound to its exact definition.

@@ -1218,9 +1218,11 @@ fn the_plugin_registers_the_command_beside_the_servers_it_configures() {
     let mut registry = servo_agent_sdk::Registry::new("mcp");
     let plugin = crate::plugin::plugin_with(Arc::new(Fake::serving()));
 
-    plugin
-        .register(&mut registry, &servo_agent_sdk::PluginConfig::default())
-        .expect("an empty config registers");
+    futures::FutureExt::now_or_never(
+        plugin.register(&mut registry, &servo_agent_sdk::PluginConfig::default()),
+    )
+    .expect("registration waits on nothing")
+    .expect("an empty config registers");
 
     let contributions = registry.into_contributions();
     let names: Vec<&str> = contributions

@@ -179,7 +179,7 @@ pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, R
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
-pub use prompt::{InstructionSource, PromptContribution};
+pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]

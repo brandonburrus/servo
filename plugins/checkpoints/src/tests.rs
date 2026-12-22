@@ -7,7 +7,8 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
         panic!("settings are an object");
     };
     let mut registry = Registry::new(ID);
-    plugin().register(&mut registry, &PluginConfig::new(map))?;
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &PluginConfig::new(map)))
+        .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 

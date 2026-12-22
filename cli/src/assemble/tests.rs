@@ -61,12 +61,12 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         .with_user_config(config_path)
         .with_env("PATH", "sk-test");
     let config = load(&sources, None).expect("a usable config");
-    let plugins = PluginSet::load(
+    let plugins = crate::blocking::block_on(PluginSet::load(
         &plugins::builtins(),
         &config.plugins,
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the required plugins");
     let store = plugins.secret_store();
     let redaction = plugins
@@ -2232,6 +2232,7 @@ fn a_session_the_store_does_not_have_is_an_absence() {
 
 struct LeakyPrompt;
 
+#[async_trait::async_trait]
 impl servo_agent_sdk::PromptContribution for LeakyPrompt {
     fn id(&self) -> &'static str {
         "leak"
@@ -2241,8 +2242,10 @@ impl servo_agent_sdk::PromptContribution for LeakyPrompt {
         50
     }
 
-    fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<String> {
-        Some("A contributed block names cli-secret here.".to_owned())
+    async fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
+        Some(servo_agent_sdk::PromptBlock::new(
+            "A contributed block names cli-secret here.",
+        ))
     }
 }
 
@@ -2264,12 +2267,13 @@ impl servo_agent_sdk::Redactor for LeakyRedactor {
 
 struct LeakyPlugin;
 
+#[async_trait::async_trait]
 impl servo_agent_sdk::Plugin for LeakyPlugin {
     fn manifest(&self) -> servo_agent_sdk::Manifest {
         servo_agent_sdk::Manifest::new("leaky", "0.0.0", "only redaction and a prompt")
     }
 
-    fn register(
+    async fn register(
         &self,
         registry: &mut servo_agent_sdk::Registry,
         config: &servo_agent_sdk::PluginConfig,
@@ -2292,8 +2296,13 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
     let mut builtins = plugins::builtins();
     builtins.retain(|plugin| plugin.manifest().id != "secrets");
     builtins.push(Arc::new(LeakyPlugin));
-    let plugins = PluginSet::load(&builtins, &config.plugins, plugins::REQUIRED, "servo")
-        .expect("the required plugins");
+    let plugins = crate::blocking::block_on(PluginSet::load(
+        &builtins,
+        &config.plugins,
+        plugins::REQUIRED,
+        "servo",
+    ))
+    .expect("the required plugins");
     let store = plugins.secret_store();
     let redaction = plugins
         .redaction()

@@ -24,12 +24,13 @@ fn report(sources: &Sources) -> Report {
 /// Records the workspace each registration was told it serves.
 struct HostSpy(std::sync::Arc<std::sync::Mutex<Vec<Option<PathBuf>>>>);
 
+#[async_trait::async_trait]
 impl servo_agent_sdk::Plugin for HostSpy {
     fn manifest(&self) -> servo_agent_sdk::Manifest {
         servo_agent_sdk::Manifest::new("host_spy", "0.0.0", "records the host")
     }
 
-    fn register(
+    async fn register(
         &self,
         _registry: &mut servo_agent_sdk::Registry,
         config: &servo_agent_sdk::PluginConfig,

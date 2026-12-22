@@ -58,6 +58,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Budgeting;
 
+#[async_trait::async_trait]
 impl Plugin for Budgeting {
     fn manifest(&self) -> Manifest {
         // No `hook_timeout_s`: the first hook of a session reads its event log, but
@@ -72,7 +73,7 @@ impl Plugin for Budgeting {
         .with_narrow(NARROW_RULES)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let host = config.host();
         let shared = Arc::new(Config {

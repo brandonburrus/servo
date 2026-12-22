@@ -233,12 +233,12 @@ fn problems(verbs: &[Verb]) -> Vec<String> {
 fn every_command_has_its_conventional_aliases_and_a_help_line() {
     let mut problems = problems(VERBS);
 
-    let set = PluginSet::load(
+    let set = crate::blocking::block_on(PluginSet::load(
         &plugins::builtins(),
         &PluginSettings::default(),
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the build loads");
     let commands = plugins::commands(&set);
     assert!(

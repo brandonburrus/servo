@@ -32,6 +32,7 @@ struct Mcp {
     starter: Arc<dyn Starter>,
 }
 
+#[async_trait]
 impl Plugin for Mcp {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -41,7 +42,7 @@ impl Plugin for Mcp {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let resolved = config::resolve(config)?;
         let secrets = config.host().secrets();
         let connections = Arc::new(Connections::new(

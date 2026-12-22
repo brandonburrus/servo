@@ -1,4 +1,5 @@
 use super::*;
+use crate::PromptBlock;
 use crate::SlashCommand;
 use crate::protocol::PromptEnv;
 use crate::secrets::SecretsSlot;
@@ -12,6 +13,7 @@ struct Fixed {
     text: String,
 }
 
+#[async_trait::async_trait]
 impl PromptContribution for Fixed {
     fn id(&self) -> &'static str {
         self.id
@@ -21,8 +23,8 @@ impl PromptContribution for Fixed {
         self.order
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        Some(self.text.clone())
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(self.text.clone()))
     }
 }
 

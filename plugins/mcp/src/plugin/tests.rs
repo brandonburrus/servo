@@ -97,7 +97,8 @@ fn register_with(
         .clone()
         .with_host(config.host().clone().with_secrets(secrets));
     let mut registry = Registry::new("mcp");
-    plugin_with(fake.clone()).register(&mut registry, &config)?;
+    futures::FutureExt::now_or_never(plugin_with(fake.clone()).register(&mut registry, &config))
+        .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 
@@ -319,9 +320,11 @@ fn a_config_error_fails_registration_naming_the_file_and_the_key_and_adds_nothin
     let fake = Arc::new(Fake::serving());
     let mut registry = Registry::new("mcp");
 
-    let error = plugin_with(fake.clone())
-        .register(&mut registry, &config)
-        .expect_err("the config is invalid");
+    let error = futures::FutureExt::now_or_never(
+        plugin_with(fake.clone()).register(&mut registry, &config),
+    )
+    .expect("registration waits on nothing")
+    .expect_err("the config is invalid");
 
     let message = error.to_string();
     assert!(message.contains(PROJECT_FILE), "{message}");

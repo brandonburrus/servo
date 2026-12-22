@@ -315,12 +315,13 @@ fn session_named_reasoning(
             reasoning,
             reasoning_effort: None,
         },
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         std::sync::Arc::new(Echo),
         Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),

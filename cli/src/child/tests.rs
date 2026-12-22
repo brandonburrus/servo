@@ -102,7 +102,7 @@ impl servo_agent_sdk::Plugin for Hosts {
         Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(Delegate));
         registry.command(Arc::new(Hello));
@@ -139,8 +139,13 @@ impl Command for Hello {
 }
 
 fn hosting() -> PluginSet {
-    PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[], "servo")
-        .expect("registers")
+    crate::blocking::block_on(PluginSet::load(
+        &[Arc::new(Hosts)],
+        &PluginSettings::default(),
+        &[],
+        "servo",
+    ))
+    .expect("registers")
 }
 
 /// What a session whose config loads `plugins` would host.
@@ -222,24 +227,25 @@ fn a_childs_filter_can_only_narrow_what_its_parent_hosts() {
 #[derive(Debug)]
 struct External;
 
+#[async_trait]
 impl servo_agent_sdk::Plugin for External {
     fn manifest(&self) -> Manifest {
         Manifest::new("external", "0.0.0", "hosts one external command")
     }
 
-    fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> PluginResult<()> {
         registry.external_command(CommandSpec::new("ext", "external", "ext"), "/bin/sh".into());
         Ok(())
     }
 }
 
 fn with_external() -> PluginSet {
-    PluginSet::load(
+    crate::blocking::block_on(PluginSet::load(
         &[Arc::new(Hosts), Arc::new(External)],
         &PluginSettings::default(),
         &[],
         "servo",
-    )
+    ))
     .expect("registers")
 }
 

@@ -1,3 +1,5 @@
+use async_trait::async_trait;
+
 use super::*;
 
 struct Fixed {
@@ -6,6 +8,7 @@ struct Fixed {
     text: Option<String>,
 }
 
+#[async_trait]
 impl PromptContribution for Fixed {
     fn id(&self) -> &'static str {
         self.id
@@ -15,8 +18,8 @@ impl PromptContribution for Fixed {
         self.order
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        self.text.clone()
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        self.text.clone().map(PromptBlock::new)
     }
 }
 
@@ -36,18 +39,18 @@ fn a_contribution_is_usable_as_a_trait_object() {
     let _: [fn(Box<dyn PromptContribution>); 1] = [owned];
 }
 
-#[test]
-fn the_render_can_decline_to_contribute() {
+#[tokio::test]
+async fn the_render_can_decline_to_contribute() {
     let silent = Fixed {
         id: "silent",
         order: 0,
         text: None,
     };
-    assert_eq!(silent.render(&env()), None);
+    assert_eq!(silent.render(&env()).await, None);
 }
 
-#[test]
-fn the_order_is_readable_through_the_trait_object() {
+#[tokio::test]
+async fn the_order_is_readable_through_the_trait_object() {
     let mut contributions: Vec<Box<dyn PromptContribution>> = vec![
         Box::new(Fixed {
             id: "index",
@@ -72,8 +75,8 @@ fn the_order_is_readable_through_the_trait_object() {
         .collect();
     assert_eq!(order, vec![-10, 0, 100]);
     assert_eq!(
-        contributions[0].render(&env()),
-        Some("earlier".to_owned()),
+        contributions[0].render(&env()).await,
+        Some(PromptBlock::new("earlier")),
         "the sorted order is what the builder renders"
     );
 }
@@ -81,6 +84,7 @@ fn the_order_is_readable_through_the_trait_object() {
 #[test]
 fn a_contribution_can_be_named_at_run_time() {
     struct Remote(String);
+    #[async_trait]
     impl PromptContribution for Remote {
         fn id(&self) -> &str {
             &self.0
@@ -90,10 +94,60 @@ fn a_contribution_can_be_named_at_run_time() {
             0
         }
 
-        fn render(&self, _: &PromptEnv) -> Option<String> {
+        async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
             None
         }
     }
 
     assert_eq!(Remote(format!("remote-{}", 1)).id(), "remote-1");
+}
+
+fn rules() -> InstructionSource {
+    InstructionSource {
+        path: "/repo/AGENTS.md".to_owned(),
+        contribution: "context_files.root".to_owned(),
+        kind: "root".to_owned(),
+        bytes: 12,
+        truncated: false,
+    }
+}
+
+#[test]
+fn a_block_carries_the_instruction_files_it_loaded() {
+    let block = PromptBlock::new("Follow these.").with_instructions(vec![rules()]);
+
+    assert_eq!(block.text, "Follow these.");
+    assert_eq!(block.instructions, vec![rules()]);
+}
+
+#[test]
+fn a_block_crosses_a_process_boundary_as_data() {
+    let block = PromptBlock::new("Follow these.").with_instructions(vec![rules()]);
+
+    let wire = serde_json::to_value(&block).unwrap();
+
+    assert_eq!(wire["instructions"][0]["path"], "/repo/AGENTS.md");
+    assert_eq!(serde_json::from_value::<PromptBlock>(wire).unwrap(), block);
+}
+
+#[test]
+fn a_block_with_no_instruction_files_says_nothing_about_them() {
+    let wire = serde_json::to_value(PromptBlock::new("Be brief.")).unwrap();
+
+    assert_eq!(wire, serde_json::json!({ "text": "Be brief." }));
+    assert_eq!(
+        serde_json::from_value::<PromptBlock>(wire).unwrap(),
+        PromptBlock::new("Be brief.")
+    );
+}
+
+#[test]
+fn a_block_without_text_is_refused() {
+    let error = serde_json::from_value::<PromptBlock>(serde_json::json!({ "instructions": [] }))
+        .unwrap_err();
+
+    assert!(
+        error.to_string().contains("missing field `text`"),
+        "{error}"
+    );
 }

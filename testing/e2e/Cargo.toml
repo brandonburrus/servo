@@ -14,6 +14,7 @@ name = "servo-fixture"
 path = "src/bin/servo-fixture.rs"
 
 [dependencies]
+async-trait.workspace = true
 servo-agent.workspace = true
 servo-agent-core = { workspace = true, features = ["otlp"] }
 servo-agent-sdk.workspace = true

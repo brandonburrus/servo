@@ -134,8 +134,8 @@ impl Harness {
             .clone()
             .with_host(config.host().clone().with_secrets(secrets.clone()));
         let mut registry = Registry::new("mcp");
-        plugin()
-            .register(&mut registry, &config)
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
             .expect("the plugin registers");
         Self {
             contributions: registry.into_contributions(),
@@ -1114,6 +1114,7 @@ async fn registering_a_bad_entry_reports_the_file_and_the_key() {
 
     let error = plugin()
         .register(&mut registry, &config)
+        .await
         .expect_err("the entry has no command");
 
     let message = error.to_string();

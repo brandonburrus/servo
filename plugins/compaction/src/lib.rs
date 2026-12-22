@@ -26,6 +26,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Compaction;
 
+#[async_trait::async_trait]
 impl Plugin for Compaction {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -36,7 +37,7 @@ impl Plugin for Compaction {
         .with_hook_timeout_s(120)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.context_policy(Arc::new(CompactionPolicy));
         registry.slash_command(Arc::new(Compact));

@@ -28,6 +28,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Worktree;
 
+#[async_trait::async_trait]
 impl Plugin for Worktree {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -37,7 +38,7 @@ impl Plugin for Worktree {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         // The root only decides which worktrees `/worktree` offers to remove, so a
         // home it cannot resolve leaves it offering none rather than failing the

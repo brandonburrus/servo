@@ -53,6 +53,7 @@ pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dy
 #[derive(Clone, Copy, Debug, Default)]
 struct Skills;
 
+#[async_trait::async_trait]
 impl Plugin for Skills {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -62,7 +63,7 @@ impl Plugin for Skills {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let dirs = Dirs::resolve(config)?;
         let catalog = discover(&dirs);
         report(registry, &dirs, &catalog);

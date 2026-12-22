@@ -53,9 +53,11 @@ fn invocation(argv: &[&str], stdin: Option<&[u8]>) -> Invocation {
 
 fn contributions() -> Contributions {
     let mut registry = Registry::new("hello");
-    fixture_plugin()
-        .register(&mut registry, &PluginConfig::default())
-        .expect("registering the fixture does not fail");
+    futures::FutureExt::now_or_never(
+        fixture_plugin().register(&mut registry, &PluginConfig::default()),
+    )
+    .expect("registration waits on nothing")
+    .expect("registering the fixture does not fail");
     registry.into_contributions()
 }
 
@@ -334,8 +336,8 @@ async fn the_slash_command_shows_the_argument_it_was_given() {
     assert_eq!(surface.said(), [format!("{SLASH_MARKER}: now")]);
 }
 
-#[test]
-fn the_block_lands_between_the_base_prompt_and_the_index() {
+#[tokio::test]
+async fn the_block_lands_between_the_base_prompt_and_the_index() {
     let contributions = contributions();
     let block = contributions
         .prompts()
@@ -345,5 +347,8 @@ fn the_block_lands_between_the_base_prompt_and_the_index() {
     assert_eq!(block.item().id(), "rules");
     assert_eq!(block.item().order(), 50);
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
-    assert_eq!(block.item().render(&env).as_deref(), Some(RULES));
+    assert_eq!(
+        block.item().render(&env).await,
+        Some(servo_agent_sdk::PromptBlock::new(RULES))
+    );
 }

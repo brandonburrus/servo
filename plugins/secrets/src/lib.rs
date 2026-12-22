@@ -99,6 +99,7 @@ impl StatusContribution for KeychainStatus {
     }
 }
 
+#[async_trait::async_trait]
 impl Plugin for Secrets {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -108,7 +109,7 @@ impl Plugin for Secrets {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
 
         let backend = self.backend.clone();

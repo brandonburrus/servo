@@ -1,7 +1,8 @@
 //! The skills block of the system prompt: each skill by name and description, and
 //! nothing of its instructions.
 
-use servo_agent_sdk::{PromptContribution, PromptEnv};
+use async_trait::async_trait;
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
 
 use crate::catalog::Catalog;
 use crate::skill::one_line;
@@ -40,6 +41,7 @@ impl SkillsIndex {
     }
 }
 
+#[async_trait]
 impl PromptContribution for SkillsIndex {
     fn id(&self) -> &'static str {
         "index"
@@ -49,8 +51,8 @@ impl PromptContribution for SkillsIndex {
         ORDER
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        Some(self.text.clone())
+    async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
+        Some(PromptBlock::new(self.text.clone()))
     }
 }
 

@@ -36,6 +36,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug, Default)]
 struct Jobs;
 
+#[async_trait::async_trait]
 impl Plugin for Jobs {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -46,7 +47,7 @@ impl Plugin for Jobs {
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.command(Arc::new(JobCommand::new(settings.clone())));
         registry.slash_command(Arc::new(JobsSlash));

@@ -331,12 +331,13 @@ fn priced() -> PriceTable {
 /// A plugin that keeps the price table its set was built with.
 struct PriceSpy(Arc<std::sync::Mutex<Vec<PriceTable>>>);
 
+#[async_trait]
 impl servo_agent_sdk::Plugin for PriceSpy {
     fn manifest(&self) -> Manifest {
         Manifest::new("price_spy", "0.0.0", "records the prices the host gave it")
     }
 
-    fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
         self.0.lock().unwrap().push(
             config
                 .host()
@@ -695,12 +696,12 @@ fn configured(project: &[(&str, &str)]) -> (tempfile::TempDir, Prepared) {
 fn with_commands(mut prepared: Prepared) -> Prepared {
     let mut builtins = plugins::builtins();
     builtins.push(Arc::new(Hosts));
-    prepared.plugins = PluginSet::load(
+    prepared.plugins = crate::blocking::block_on(PluginSet::load(
         &builtins,
         &prepared.config.plugins,
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the test plugin registers");
     prepared
 }
@@ -708,12 +709,13 @@ fn with_commands(mut prepared: Prepared) -> Prepared {
 /// A provider plugin whose factory echoes its whole endpoint when it fails.
 struct LeakingProvider;
 
+#[async_trait]
 impl servo_agent_sdk::Plugin for LeakingProvider {
     fn manifest(&self) -> Manifest {
         Manifest::new("leaking", "0.0.0", "a factory that says too much")
     }
 
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> PluginResult<()> {
         registry.provider(Arc::new(LeakingFactory));
         Ok(())
     }
@@ -743,12 +745,12 @@ async fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
     let (_dir, mut prepared) = configured(&[]);
     let mut builtins = plugins::builtins();
     builtins.push(Arc::new(LeakingProvider));
-    prepared.plugins = PluginSet::load(
+    prepared.plugins = crate::blocking::block_on(PluginSet::load(
         &builtins,
         &prepared.config.plugins,
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the test plugin registers");
     prepared.config.endpoint.api = "leaking".to_owned();
     // Long enough for exact-value redaction, and resolved only when the provider
@@ -830,7 +832,7 @@ impl servo_agent_sdk::Plugin for Hosts {
         Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(Delegate));
         registry.command(Arc::new(Hello));
@@ -886,6 +888,7 @@ async fn the_inspected_prompt_is_redacted_like_a_session_prompt() {
 
 struct PromptLeaker;
 
+#[async_trait]
 impl servo_agent_sdk::Plugin for PromptLeaker {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -895,7 +898,7 @@ impl servo_agent_sdk::Plugin for PromptLeaker {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(LeakyPrompt));
         Ok(())
@@ -904,6 +907,7 @@ impl servo_agent_sdk::Plugin for PromptLeaker {
 
 struct LeakyPrompt;
 
+#[async_trait::async_trait]
 impl servo_agent_sdk::PromptContribution for LeakyPrompt {
     fn id(&self) -> &'static str {
         "leak"
@@ -913,8 +917,10 @@ impl servo_agent_sdk::PromptContribution for LeakyPrompt {
         200
     }
 
-    fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<String> {
-        Some("leaked sk-prompt-secret here".to_owned())
+    async fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
+        Some(servo_agent_sdk::PromptBlock::new(
+            "leaked sk-prompt-secret here",
+        ))
     }
 }
 

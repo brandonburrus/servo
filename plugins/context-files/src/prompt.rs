@@ -3,8 +3,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use servo_agent_sdk::protocol::PromptEnv;
-use servo_agent_sdk::{InstructionSource, PromptContribution};
+use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution};
 
 use crate::Config;
 use crate::files::{self, Excerpt};
@@ -19,6 +20,7 @@ const RULES_ORDER: i32 = 210;
 #[derive(Debug)]
 pub(crate) struct RootFiles(pub(crate) Arc<Config>);
 
+#[async_trait]
 impl PromptContribution for RootFiles {
     fn id(&self) -> &'static str {
         "files"
@@ -28,25 +30,7 @@ impl PromptContribution for RootFiles {
         FILES_ORDER
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        self.render_with(env, &mut |_| {})
-    }
-
-    fn render_reporting(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
-        self.render_with(env, report)
-    }
-}
-
-impl RootFiles {
-    fn render_with(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let root = Path::new(&env.workspace_root);
         let found = files::root_files(root, &self.0.files, self.0.limits);
         let nested = files::has_nested(root, &self.0.nested_names);
@@ -54,8 +38,9 @@ impl RootFiles {
             return None;
         }
         let mut out = String::from("# Repository context files\n");
+        let mut loaded = Vec::new();
         for (label, excerpt) in &found {
-            report(InstructionSource {
+            loaded.push(InstructionSource {
                 path: label.clone(),
                 contribution: "files".to_owned(),
                 kind: "context_file".to_owned(),
@@ -75,7 +60,7 @@ impl RootFiles {
                 }
             ));
         }
-        Some(out)
+        Some(PromptBlock::new(out).with_instructions(loaded))
     }
 }
 
@@ -83,6 +68,7 @@ impl RootFiles {
 #[derive(Debug)]
 pub(crate) struct Rules(pub(crate) Arc<Config>);
 
+#[async_trait]
 impl PromptContribution for Rules {
     fn id(&self) -> &'static str {
         "rules"
@@ -92,37 +78,20 @@ impl PromptContribution for Rules {
         RULES_ORDER
     }
 
-    fn render(&self, env: &PromptEnv) -> Option<String> {
-        self.render_with(env, &mut |_| {})
-    }
-
-    fn render_reporting(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
-        self.render_with(env, report)
-    }
-}
-
-impl Rules {
-    fn render_with(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(InstructionSource),
-    ) -> Option<String> {
+    async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let loaded = load_all(Path::new(&env.workspace_root), &self.0);
         let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
             return None;
         }
         let mut out = String::from("# Repository rules\n");
+        let mut inlined = Vec::new();
         for rule in rules
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
             let excerpt = files::cap_of(&rule.body, self.0.limits, rule.body_total);
-            report(InstructionSource {
+            inlined.push(InstructionSource {
                 path: rule.path.clone(),
                 contribution: "rules".to_owned(),
                 kind: "rule".to_owned(),
@@ -156,7 +125,7 @@ impl Rules {
                 "\nRules scoped to file patterns are attached to a command's output the first time it touches a matching path.\n",
             );
         }
-        Some(out)
+        Some(PromptBlock::new(out).with_instructions(inlined))
     }
 }
 

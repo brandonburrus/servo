@@ -125,12 +125,13 @@ fn session(cwd: &Path) -> Session {
 fn started(set: SessionSettings, cwd: &Path, sink: Arc<dyn crate::EventSink>) -> Session {
     Session::start(
         set,
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
         Emitter::new(sink),
@@ -169,7 +170,8 @@ async fn a_close_before_the_first_turn_leaves_the_commands_where_they_were() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(DiscardEvents)),
@@ -290,7 +292,8 @@ async fn the_first_sink_failure_is_readable_from_the_session() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(FailingSink)),
@@ -361,7 +364,8 @@ async fn a_model_switch_is_committed_and_used_from_the_next_turn() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -406,7 +410,8 @@ async fn a_switch_before_the_first_message_is_what_the_identity_records() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -462,12 +467,13 @@ fn session_with_settings(
 ) -> Session {
     Session::start(
         set,
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         provider,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -796,12 +802,13 @@ async fn resume_keeps_a_supported_effort_lets_the_flag_win_and_clears_an_unsuppo
     drop(first);
 
     let render = || {
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        )
+        ))
+        .expect("a prompt with nothing to wait for renders at once")
     };
     let mut resumed_set = settings(&cwd);
     resumed_set.reasoning = reasoning_profile(None, &["low", "high"]);
@@ -910,12 +917,13 @@ async fn resume_restores_each_provider_models_remembered_effort() {
     drop(first);
 
     let render = || {
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        )
+        ))
+        .expect("a prompt with nothing to wait for renders at once")
     };
     let mut resumed_set = settings(&cwd);
     resumed_set.provider = "alpha".to_owned();
@@ -1005,12 +1013,13 @@ fn resume_effort_session(
 ) -> (Session, Keeps) {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    let prompt = crate::prompt::render(
+    let prompt = futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    );
+    ))
+    .expect("a prompt with nothing to wait for renders at once");
     let session = Session::resume(
         set,
         prompt,
@@ -2147,7 +2156,8 @@ async fn the_next_turn_asks_the_model_the_session_switched_to() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::clone(&alpha) as Arc<dyn Provider>,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -2224,7 +2234,8 @@ async fn a_model_switch_seeds_redaction_with_the_new_providers_credentials() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::clone(&alpha) as Arc<dyn Provider>,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -2378,7 +2389,8 @@ async fn switching_to_the_model_in_use_commits_nothing() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -2668,7 +2680,8 @@ async fn a_model_that_does_not_resolve_leaves_the_session_alone() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -2717,7 +2730,8 @@ async fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(FailingSink)),
@@ -2757,7 +2771,8 @@ async fn a_switch_reaches_the_selector_a_child_inherits() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -2897,7 +2912,8 @@ async fn a_tool_output_spill_file_is_redacted() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         provider,
         shell,
         Emitter::new(Arc::new(keeps.clone())),
@@ -2956,7 +2972,8 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         provider,
         shell,
         Emitter::new(Arc::new(keeps.clone())),
@@ -3079,7 +3096,8 @@ async fn a_prompt_a_hook_rewrote_that_cannot_be_stored_is_an_error() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(DiscardEvents)),
@@ -3350,12 +3368,13 @@ impl Provider for FallsOver {
 fn session_with(cwd: &Path, keeps: &Keeps, provider: Arc<dyn Provider>) -> Session {
     Session::start(
         settings(cwd),
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         provider,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -3536,7 +3555,8 @@ async fn a_reply_the_sink_refused_after_recording_it_is_still_answered() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(CallsOut),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(dying(&keeps, on_reply, 0) as Arc<dyn crate::EventSink>),
@@ -3707,7 +3727,8 @@ async fn a_reused_call_id_the_sink_refused_is_answered_again() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(ReusesTheId::default()),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         // The first reply is recorded and taken; the second is recorded and
@@ -3746,7 +3767,8 @@ async fn a_turn_the_sink_refused_to_open_is_still_closed() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(Answers::default()),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(dying(&keeps, on_opening, 0) as Arc<dyn crate::EventSink>),
@@ -3790,7 +3812,8 @@ async fn a_turn_the_sink_refused_to_close_is_not_closed_twice() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(Answers::default()),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(dying(&keeps, on_closing, 0) as Arc<dyn crate::EventSink>),
@@ -3834,7 +3857,8 @@ async fn a_result_the_sink_refused_after_recording_it_is_not_answered_twice() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(CallsOnce::default()),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(dying(&keeps, on_result, 0) as Arc<dyn crate::EventSink>),
@@ -3904,7 +3928,8 @@ async fn an_abandoned_turn_stops_the_command_it_was_running() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::clone(&executor), shell_settings),
         Emitter::new(Arc::new(keeps.clone())),
@@ -4659,6 +4684,7 @@ fn points(seen: &[servo_agent_sdk::HookPayload]) -> Vec<servo_agent_sdk::HookPoi
 
 struct Instructions;
 
+#[async_trait::async_trait]
 impl servo_agent_sdk::PromptContribution for Instructions {
     fn id(&self) -> &'static str {
         "instructions"
@@ -4668,23 +4694,18 @@ impl servo_agent_sdk::PromptContribution for Instructions {
         10
     }
 
-    fn render(&self, _: &PromptEnv) -> Option<String> {
-        Some("# Rules\n".to_owned())
-    }
-
-    fn render_reporting(
-        &self,
-        env: &PromptEnv,
-        report: &mut dyn FnMut(servo_agent_sdk::InstructionSource),
-    ) -> Option<String> {
-        report(servo_agent_sdk::InstructionSource {
-            path: "AGENTS.md".to_owned(),
-            contribution: "instructions".to_owned(),
-            kind: "context_file".to_owned(),
-            bytes: 5_000,
-            truncated: true,
-        });
-        self.render(env)
+    async fn render(&self, _: &PromptEnv) -> Option<servo_agent_sdk::PromptBlock> {
+        Some(
+            servo_agent_sdk::PromptBlock::new("# Rules\n").with_instructions(vec![
+                servo_agent_sdk::InstructionSource {
+                    path: "AGENTS.md".to_owned(),
+                    contribution: "instructions".to_owned(),
+                    kind: "context_file".to_owned(),
+                    bytes: 5_000,
+                    truncated: true,
+                },
+            ]),
+        )
     }
 }
 
@@ -4693,12 +4714,14 @@ fn instructed_prompt() -> crate::prompt::Prompt {
     registry.prompt(Arc::new(Instructions));
     let mut contributions = servo_agent_sdk::Contributions::default();
     contributions.add(registry);
-    crate::prompt::render(
+    // Nothing here waits on a runtime, and this is built by synchronous helpers.
+    futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
         &contributions,
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 fn configured_session(
@@ -4893,12 +4916,13 @@ fn session_watched(
             hooks,
             ..settings(cwd)
         },
-        crate::prompt::render(
+        futures::FutureExt::now_or_never(crate::prompt::render(
             &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        ))
+        .expect("a prompt with nothing to wait for renders at once"),
         provider,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -7317,7 +7341,8 @@ async fn a_resumed_session_continues_the_conversation_the_log_recorded() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         provider.clone(),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -7752,7 +7777,8 @@ async fn a_resume_that_changed_the_model_says_so_in_the_log() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         Arc::new(UnusedProvider),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -8487,7 +8513,8 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
-        ),
+        )
+        .await,
         provider.clone(),
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
         Emitter::new(Arc::new(keeps.clone())),
@@ -8555,6 +8582,7 @@ async fn a_host_redacted_prompt_is_stored_and_hashed_with_the_request() {
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
     )
+    .await
     .with_text("base prompt session-secret");
     let provider = Plays::new([saying("done", FinishReason::STOP)]);
     let mut session = Session::start(
@@ -9954,12 +9982,13 @@ where
 }
 
 fn reload_prompt(text: &str) -> crate::prompt::Prompt {
-    crate::prompt::render(
+    futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
     .with_text(text)
 }
 
@@ -10219,12 +10248,13 @@ fn reloading_to(
         // prompt adds.
         let mut fresh = refresh(
             &cwd,
-            crate::prompt::render(
+            futures::FutureExt::now_or_never(crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,
-            ),
+            ))
+            .expect("a prompt with nothing to wait for renders at once"),
         );
         fresh.reasoning = reloaded.clone();
         fresh.provider = Arc::clone(&provider);
@@ -10918,6 +10948,7 @@ async fn a_prompt_over_the_warn_limit_publishes_its_warning() {
             &[],
             1,
         )
+        .await
         .with_text("a prompt well over one token"),
         Arc::new(UnusedProvider),
         Shell::new(

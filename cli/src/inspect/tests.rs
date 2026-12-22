@@ -9,12 +9,12 @@ use crate::plugins;
 
 /// The plugins a build with no optional ones has, which is what `inspect` runs.
 fn plugins() -> PluginSet {
-    PluginSet::load(
+    crate::blocking::block_on(PluginSet::load(
         &plugins::builtins(),
         &PluginSettings::default(),
         plugins::REQUIRED,
         "servo",
-    )
+    ))
     .expect("the built-in plugins load with no settings")
 }
 
@@ -22,7 +22,7 @@ fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
     let plugins = plugins();
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
     let commands = plugins.index();
-    let prompt = render(&env, plugins.contributions(), &commands, 2000);
+    let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
     (prompt, vec![bash_tool_schema()], commands)
 }
 
@@ -245,7 +245,7 @@ fn a_command_index_shows_up_as_its_own_contribution() {
     let plugins = plugins();
     let env = PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09");
     let entries = [IndexEntry::new("job", "Background jobs")];
-    let prompt = render(&env, plugins.contributions(), &entries, 2000);
+    let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &entries, 2000));
     let text = human(&prompt, &[]);
     assert!(text.contains("job"), "{text}");
     let report = report(&prompt, &[], &entries);
