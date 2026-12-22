@@ -1450,11 +1450,6 @@ body.has-no-chrome {
   color: var(--accent);
 }
 
-.sidebar-item.has-children > .sidebar-row > a {
-  color: var(--prose);
-  font-weight: 560;
-}
-
 .sidebar-item.is-active-trail > .sidebar-row > a {
   color: var(--prose);
   font-weight: 560;
@@ -1544,7 +1539,7 @@ body.has-no-chrome {
   padding-bottom: 5px;
   font-size: 0.8rem;
   font-weight: 450;
-  color: var(--prose);
+  color: var(--dim);
 }
 
 .sidebar-children .sidebar-page-icon {
