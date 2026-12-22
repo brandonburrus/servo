@@ -7388,9 +7388,8 @@ fn reply_height(blocks: &[Block], width: usize) -> usize {
     Rendered::default().lines(&blocks[..1], width, 0, ink(), level(), 8, None)[0].len()
 }
 
-/// Draw a frame `width` columns wide: the count the earlier-rows marker states,
-/// and the number of the first reply that starts under it.
-fn above_and_first_reply(app: &mut crate::app::App, width: u16) -> (usize, usize) {
+/// The rows of a frame `width` columns wide, drawn the way the loop draws it.
+fn screen_rows(app: &mut crate::app::App, width: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, 20)).expect("a buffer");
     let mut settled = Settled::default();
     terminal
@@ -7398,54 +7397,30 @@ fn above_and_first_reply(app: &mut crate::app::App, width: u16) -> (usize, usize
         .expect("the frame renders");
     app.settle(settled);
     let buffer = terminal.backend().buffer();
-    let screen: String = (0..buffer.area.height)
-        .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-        .map(|at| buffer[at].symbol())
-        .collect();
-    let number_after = |mark: &str| {
-        screen.split_once(mark).and_then(|(_, rest)| {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            digits.parse::<usize>().ok()
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
         })
-    };
-    (
-        number_after("⋯ ").expect("a marker"),
-        number_after("answer ").expect("a reply"),
-    )
+        .collect()
 }
 
-/// The marker is an exact count, so the first frame of a resumed session needs
-/// the height of every unit above the window, not only of the ones it shows.
+/// Counting the rows above the window means laying out all of them, so the
+/// marker says only that there is something to scroll back to.
 #[test]
-fn the_first_frame_counts_every_row_above_the_window() {
-    let blocks = wrapped_replies(200);
-    let each = reply_height(&blocks, 60);
-    let mut app = surface_of(blocks);
+fn rows_above_the_window_are_marked_without_a_count() {
+    let mut app = surface_of(wrapped_replies(200));
+    let rows = screen_rows(&mut app, 60);
+    assert_eq!(rows[1], "  ⋯", "{rows:#?}");
 
-    let (above, _) = above_and_first_reply(&mut app, 60);
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    let top = screen_rows(&mut app, 60);
+    assert!(!top.iter().any(|row| row == "  ⋯"), "{top:#?}");
+    assert!(top.iter().any(|row| row.contains("answer 000")), "{top:#?}");
 
-    // One blank row trails the last reply, and the marker takes a row itself.
-    assert_eq!(above, 200 * each + 2 - app.window);
-}
-
-/// A new width does not move a scrolled reader's row number, so which reply that
-/// lands on is decided by the height of every unit above it at the new width.
-#[test]
-fn a_width_change_keeps_a_scrolled_reader_on_the_same_row_number() {
-    let blocks = wrapped_replies(200);
-    let narrow = reply_height(&blocks, 40);
-    assert!(
-        narrow > reply_height(&blocks, 60),
-        "the width has to matter"
-    );
-    let mut app = surface_of(blocks);
-    above_and_first_reply(&mut app, 60);
-    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
-    let (before, _) = above_and_first_reply(&mut app, 60);
-
-    let (after, first) = above_and_first_reply(&mut app, 40);
-
-    assert_eq!(after, before);
-    // A reply's words start on its second row, under its gap.
-    assert_eq!(first, (before - 1).div_ceil(narrow));
+    let fits = screen_rows(&mut surface_of(wrapped_replies(1)), 60);
+    assert!(!fits.iter().any(|row| row.contains('⋯')), "{fits:#?}");
 }

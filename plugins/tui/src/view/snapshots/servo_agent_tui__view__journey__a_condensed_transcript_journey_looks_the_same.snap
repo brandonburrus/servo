@@ -2,9 +2,9 @@
 source: plugins/tui/src/view/journey.rs
 expression: "journey_frames(TranscriptVerbosity::Condensed)"
 ---
-== 1 resumed [72x20 top=109 bottom=109 follow=true opens=Some(23) unseen=0 styles=7a55c41694024c68]
+== 1 resumed [72x20 top=109 bottom=109 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
 /work/project                                          1.2k in · 300 out
-  ⋯ 109 earlier rows
+  ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
    │ a    │ 1                                                       │
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -23,9 +23,9 @@ expression: "journey_frames(TranscriptVerbosity::Condensed)"
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 2 idle [72x20 top=109 bottom=109 follow=true opens=Some(23) unseen=0 styles=7a55c41694024c68]
+== 2 idle [72x20 top=109 bottom=109 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
 /work/project                                          1.2k in · 300 out
-  ⋯ 109 earlier rows
+  ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
    │ a    │ 1                                                       │
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -44,9 +44,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 3 expand at the end [72x20 top=112 bottom=112 follow=true opens=Some(23) unseen=0 styles=7a55c41694024c68]
+== 3 expand at the end [72x20 top=112 bottom=112 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
 /work/project                                          1.2k in · 300 out
-  ⋯ 112 earlier rows
+  ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
    │ a    │ 1                                                       │
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -65,9 +65,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 4 collapse at the end [72x20 top=112 bottom=109 follow=true opens=Some(23) unseen=0 styles=a5bcae74f2a52e54]
+== 4 collapse at the end [72x20 top=112 bottom=109 follow=true opens=Some(23) unseen=0 styles=c1e576ed2fd3c710]
 /work/project                                          1.2k in · 300 out
-  ⋯ 112 earlier rows
+  ⋯
 
    │ quoted
 
@@ -86,9 +86,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 5 page up [72x20 top=97 bottom=109 follow=false opens=Some(23) unseen=0 styles=5648ce8d6b1b4669]
+== 5 page up [72x20 top=97 bottom=109 follow=false opens=Some(23) unseen=0 styles=dc62ce7d0152d355]
 /work/project                                          1.2k in · 300 out
-  ⋯ 97 earlier rows
+  ⋯
    • first item
    • second item
 
@@ -107,9 +107,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 6 page up again [72x20 top=85 bottom=109 follow=false opens=Some(23) unseen=0 styles=78dc472640c5af77]
+== 6 page up again [72x20 top=85 bottom=109 follow=false opens=Some(23) unseen=0 styles=0423daece1afb4ca]
 /work/project                                          1.2k in · 300 out
-  ⋯ 85 earlier rows
+  ⋯
 
    │ quoted
 
@@ -128,9 +128,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 7 expand while scrolled [72x20 top=85 bottom=112 follow=false opens=Some(23) unseen=0 styles=7e916a07f09d8f13]
+== 7 expand while scrolled [72x20 top=85 bottom=112 follow=false opens=Some(23) unseen=0 styles=b1e37afd413a5ef1]
 /work/project                                          1.2k in · 300 out
-  ⋯ 85 earlier rows
+  ⋯
 
    │ quoted
 
@@ -149,9 +149,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 8 page down in the expanded block [72x20 top=97 bottom=112 follow=false opens=Some(23) unseen=0 styles=922922a7d184a17a]
+== 8 page down in the expanded block [72x20 top=97 bottom=112 follow=false opens=Some(23) unseen=0 styles=7c4fd01c283c9db0]
 /work/project                                          1.2k in · 300 out
-  ⋯ 97 earlier rows
+  ⋯
    The suite passes after the fix, with a paragraph long enough to wrap
    at every width this test draws.
 
@@ -170,9 +170,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 9 collapse while scrolled [72x20 top=97 bottom=109 follow=false opens=Some(23) unseen=0 styles=5648ce8d6b1b4669]
+== 9 collapse while scrolled [72x20 top=97 bottom=109 follow=false opens=Some(23) unseen=0 styles=dc62ce7d0152d355]
 /work/project                                          1.2k in · 300 out
-  ⋯ 97 earlier rows
+  ⋯
    • first item
    • second item
 
@@ -191,9 +191,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 10 page up to older [72x20 top=85 bottom=109 follow=false opens=Some(23) unseen=0 styles=78dc472640c5af77]
+== 10 page up to older [72x20 top=85 bottom=109 follow=false opens=Some(23) unseen=0 styles=0423daece1afb4ca]
 /work/project                                          1.2k in · 300 out
-  ⋯ 85 earlier rows
+  ⋯
 
    │ quoted
 
@@ -212,9 +212,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 11 page up to older still [72x20 top=73 bottom=109 follow=false opens=Some(17) unseen=0 styles=ed68aa89b6f6322c]
+== 11 page up to older still [72x20 top=73 bottom=109 follow=false opens=Some(17) unseen=0 styles=406531816ac4af6e]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
    │     let answer = 42; // a comment long enough to wrap when narrow │
@@ -233,9 +233,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 12 expand an older block [72x20 top=73 bottom=110 follow=false opens=Some(17) unseen=0 styles=b7c5b022b15e0f72]
+== 12 expand an older block [72x20 top=73 bottom=110 follow=false opens=Some(17) unseen=0 styles=994470eab8fee7eb]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
@@ -254,9 +254,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 13 narrower while scrolled [48x20 top=73 bottom=118 follow=false opens=Some(17) unseen=0 styles=92f7792312055f53]
+== 13 narrower while scrolled [48x20 top=73 bottom=118 follow=false opens=Some(17) unseen=0 styles=fd2c95da3b633b4f]
 /work/project                  1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
    paragraph long enough to wrap at every width
    this test draws.
 
@@ -275,9 +275,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────╯
 
 a/model       Shift+Enter Newline  Ctrl+O Expand
-== 14 taller while scrolled [48x32 top=73 bottom=106 follow=false opens=Some(17) unseen=0 styles=a6a91fca969b74ba]
+== 14 taller while scrolled [48x32 top=73 bottom=106 follow=false opens=Some(17) unseen=0 styles=ef36db0fc3525318]
 /work/project                  1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
    paragraph long enough to wrap at every width
    this test draws.
 
@@ -308,9 +308,9 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────╯
 
 a/model       Shift+Enter Newline  Ctrl+O Expand
-== 15 back to the first size [72x20 top=73 bottom=110 follow=false opens=Some(17) unseen=0 styles=b7c5b022b15e0f72]
+== 15 back to the first size [72x20 top=73 bottom=110 follow=false opens=Some(17) unseen=0 styles=994470eab8fee7eb]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
@@ -329,9 +329,9 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 16 turn started behind a frozen view [72x20 top=73 bottom=112 follow=false opens=Some(17) unseen=1 styles=734962ba4882ea94]
+== 16 turn started behind a frozen view [72x20 top=73 bottom=112 follow=false opens=Some(17) unseen=1 styles=b16c673380235c24]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
@@ -350,9 +350,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 17 thought behind [72x20 top=73 bottom=115 follow=false opens=Some(17) unseen=3 styles=0b517940a08cccec]
+== 17 thought behind [72x20 top=73 bottom=115 follow=false opens=Some(17) unseen=3 styles=940a7b489d668af8]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
@@ -371,9 +371,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 18 reply behind [72x20 top=73 bottom=116 follow=false opens=Some(17) unseen=5 styles=f07dcdd65ba3d968]
+== 18 reply behind [72x20 top=73 bottom=116 follow=false opens=Some(17) unseen=5 styles=4228e01a01ff6939]
 /work/project                                          1.2k in · 300 out
-  ⋯ 73 earlier rows
+  ⋯
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
@@ -413,9 +413,9 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 20 page down from top [72x20 top=13 bottom=116 follow=false opens=Some(5) unseen=5 styles=ab3d7ebf7e9eb38e]
+== 20 page down from top [72x20 top=13 bottom=116 follow=false opens=Some(5) unseen=5 styles=c4f813713e11d116]
 /work/project                                          1.2k in · 300 out
-  ⋯ 13 earlier rows
+  ⋯
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
    │     let answer = 42; // a comment long enough to wrap when narrow │
@@ -434,9 +434,9 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 21 follow [72x20 top=116 bottom=116 follow=true opens=Some(28) unseen=0 styles=551c8868eda2857b]
+== 21 follow [72x20 top=116 bottom=116 follow=true opens=Some(28) unseen=0 styles=3fcd03790d1d7711]
 /work/project                                          1.2k in · 300 out
-  ⋯ 116 earlier rows
+  ⋯
  ! hooks failed at tool_before: a hook failed
 
  ! Error: sandbox refused a command: not allowed
@@ -455,9 +455,9 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 22 reply grows while following [72x20 top=118 bottom=118 follow=true opens=Some(28) unseen=0 styles=4c38db6b71976f4b]
+== 22 reply grows while following [72x20 top=118 bottom=118 follow=true opens=Some(28) unseen=0 styles=8679400f23267f21]
 /work/project                                          1.2k in · 300 out
-  ⋯ 118 earlier rows
+  ⋯
  ! Error: sandbox refused a command: not allowed
 
  ! an opening warning
@@ -476,9 +476,9 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
-== 23 resize while following [60x16 top=126 bottom=126 follow=true opens=Some(28) unseen=0 styles=91060aed15cbffbd]
+== 23 resize while following [60x16 top=126 bottom=126 follow=true opens=Some(28) unseen=0 styles=16f6a38174e25841]
 /work/project                              1.2k in · 300 out
-  ⋯ 126 earlier rows
+  ⋯
  ◆ a live question
 
  ◜ ╭──────────────────────────────────────────────── rust ─╮
@@ -493,9 +493,9 @@ a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────╯
 
 a/model  … two();          Ctrl+O Expand  Option+Enter Queue
-== 24 resize back [72x20 top=118 bottom=118 follow=true opens=Some(28) unseen=0 styles=4c38db6b71976f4b]
+== 24 resize back [72x20 top=118 bottom=118 follow=true opens=Some(28) unseen=0 styles=8679400f23267f21]
 /work/project                                          1.2k in · 300 out
-  ⋯ 118 earlier rows
+  ⋯
  ! Error: sandbox refused a command: not allowed
 
  ! an opening warning
@@ -514,9 +514,9 @@ a/model  … two();          Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
-== 25 reply settled [72x20 top=119 bottom=119 follow=true opens=Some(28) unseen=0 styles=7c94a05b135f12b4]
+== 25 reply settled [72x20 top=119 bottom=119 follow=true opens=Some(28) unseen=0 styles=b6ae3c6960407887]
 /work/project                                          1.2k in · 300 out
-  ⋯ 119 earlier rows
+  ⋯
 
  ! an opening warning
 
@@ -535,9 +535,9 @@ a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 26 call being written [72x20 top=122 bottom=122 follow=true opens=Some(28) unseen=0 styles=fd69c501d409e818]
+== 26 call being written [72x20 top=122 bottom=122 follow=true opens=Some(28) unseen=0 styles=d7f2f4f5c50e9ad6]
 /work/project                                          1.2k in · 300 out
-  ⋯ 122 earlier rows
+  ⋯
  ◆ a live question
 
  ◌ Thought for 900ms
@@ -556,9 +556,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … cargo  Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 27 call finished [72x20 top=123 bottom=123 follow=true opens=Some(29) unseen=0 styles=8748450000c0138c]
+== 27 call finished [72x20 top=123 bottom=123 follow=true opens=Some(29) unseen=0 styles=b813c79b03f969f7]
 /work/project                                          1.2k in · 300 out
-  ⋯ 123 earlier rows
+  ⋯
 
  ◌ Thought for 900ms
 
@@ -577,9 +577,9 @@ a/model  … cargo  Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 28 expand the live call [72x20 top=161 bottom=161 follow=true opens=Some(29) unseen=0 styles=445665d297cbabc5]
+== 28 expand the live call [72x20 top=161 bottom=161 follow=true opens=Some(29) unseen=0 styles=0a9be2176ca85b65]
 /work/project                                          1.2k in · 300 out
-  ⋯ 161 earlier rows
+  ⋯
      cargo test output line 30 with a tail long enough to wrap
      cargo test output line 31 with a tail long enough to wrap
      cargo test output line 32 with a tail long enough to wrap
@@ -598,9 +598,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 29 page up in it [72x20 top=149 bottom=161 follow=false opens=Some(29) unseen=0 styles=85b2968a5456ddbe]
+== 29 page up in it [72x20 top=149 bottom=161 follow=false opens=Some(29) unseen=0 styles=b3bccdf622efddba]
 /work/project                                          1.2k in · 300 out
-  ⋯ 149 earlier rows
+  ⋯
      cargo test output line 18 with a tail long enough to wrap
      cargo test output line 19 with a tail long enough to wrap
      cargo test output line 20 with a tail long enough to wrap
@@ -619,9 +619,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 30 page up in it again [72x20 top=137 bottom=161 follow=false opens=Some(29) unseen=0 styles=2d21ec6cba7b82d7]
+== 30 page up in it again [72x20 top=137 bottom=161 follow=false opens=Some(29) unseen=0 styles=a628015bec94976f]
 /work/project                                          1.2k in · 300 out
-  ⋯ 137 earlier rows
+  ⋯
      cargo test output line 6 with a tail long enough to wrap
      cargo test output line 7 with a tail long enough to wrap
      cargo test output line 8 with a tail long enough to wrap
@@ -640,9 +640,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 31 another call behind the frozen view [72x20 top=137 bottom=164 follow=false opens=Some(29) unseen=3 styles=b53c4e4f2cbba6fc]
+== 31 another call behind the frozen view [72x20 top=137 bottom=164 follow=false opens=Some(29) unseen=3 styles=e2dbbb9d3db6479a]
 /work/project                                          1.2k in · 300 out
-  ⋯ 137 earlier rows
+  ⋯
      cargo test output line 6 with a tail long enough to wrap
      cargo test output line 7 with a tail long enough to wrap
      cargo test output line 8 with a tail long enough to wrap
@@ -661,9 +661,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 32 follow again [72x20 top=164 bottom=164 follow=true opens=Some(29) unseen=0 styles=e3e0ac103ad7d912]
+== 32 follow again [72x20 top=164 bottom=164 follow=true opens=Some(29) unseen=0 styles=3b264bb01f9496c1]
 /work/project                                          1.2k in · 300 out
-  ⋯ 164 earlier rows
+  ⋯
      cargo test output line 33 with a tail long enough to wrap
      cargo test output line 34 with a tail long enough to wrap
      cargo test output line 35 with a tail long enough to wrap
@@ -682,9 +682,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 33 turn finished [72x20 top=164 bottom=163 follow=true opens=Some(30) unseen=0 styles=db7242af6d4fbb81]
+== 33 turn finished [72x20 top=164 bottom=163 follow=true opens=Some(30) unseen=0 styles=b3c07dd68f8a0660]
 /work/project                                          1.2k in · 300 out
-  ⋯ 164 earlier rows
+  ⋯
      cargo test output line 33 with a tail long enough to wrap
      cargo test output line 34 with a tail long enough to wrap
      cargo test output line 35 with a tail long enough to wrap
@@ -703,9 +703,9 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 34 expand after the turn [72x20 top=137 bottom=127 follow=true opens=Some(30) unseen=0 styles=ed85f5f180d4d4ec]
+== 34 expand after the turn [72x20 top=137 bottom=127 follow=true opens=Some(30) unseen=0 styles=5ad20a925bc7a705]
 /work/project                                          1.2k in · 300 out
-  ⋯ 137 earlier rows
+  ⋯
  ↳ cargo clippy
 
 
@@ -724,9 +724,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 35 descriptions only [72x20 top=134 bottom=124 follow=true opens=Some(30) unseen=0 styles=2ca0733216ba9a68]
+== 35 descriptions only [72x20 top=134 bottom=124 follow=true opens=Some(30) unseen=0 styles=459341a7ed152e47]
 /work/project                                          1.2k in · 300 out
-  ⋯ 134 earlier rows
+  ⋯
  $ running cargo clippy                                           ✓ 1.5s
 
 
@@ -745,9 +745,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 36 page up before switching verbosity [72x20 top=112 bottom=127 follow=false opens=Some(28) unseen=0 styles=06dd0e17d1a0c3ed]
+== 36 page up before switching verbosity [72x20 top=112 bottom=127 follow=false opens=Some(28) unseen=0 styles=31fcd4052c115240]
 /work/project                                          1.2k in · 300 out
-  ⋯ 112 earlier rows
+  ⋯
 
    │ quoted
 
@@ -766,9 +766,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 37 very narrow [30x12 top=112 bottom=160 follow=false opens=Some(23) unseen=0 styles=c08989837a578a5c]
+== 37 very narrow [30x12 top=112 bottom=160 follow=false opens=Some(23) unseen=0 styles=0a830f3f2b5d44ff]
 /work/project
-  ⋯ 112 earlier rows
+  ⋯
    enough to wrap at every
    width this test draws.
 
@@ -779,9 +779,9 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 ╰────────────────────────────╯
 
 a/model          Ctrl+O Expand
-== 38 very tall [72x40 top=107 bottom=107 follow=true opens=Some(30) unseen=0 styles=b12db9d62f608e3e]
+== 38 very tall [72x40 top=107 bottom=107 follow=true opens=Some(30) unseen=0 styles=cf1ca765bcf975bc]
 /work/project                                          1.2k in · 300 out
-  ⋯ 107 earlier rows
+  ⋯
    ╭──────┬─────────────────────────────────────────────────────────╮
    │ name │ value                                                   │
    ├──────┼─────────────────────────────────────────────────────────┤

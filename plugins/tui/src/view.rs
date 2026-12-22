@@ -1483,7 +1483,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(top) + 1);
     if marker {
         visible.push(Line::from(Span::styled(
-            format!("  ⋯ {top} earlier row{}", if top == 1 { "" } else { "s" }),
+            "  ⋯",
             view.palette.style(Role::Dim),
         )));
     }

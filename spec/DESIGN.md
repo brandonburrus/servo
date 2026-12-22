@@ -456,8 +456,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   there: `↓ 7 new rows · Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.
   The counter never inserts a row or moves the view; when the terminal is too
   narrow for the key hint it keeps `↓ 7 new rows`. Reaching the bottom or
-  pressing `Ctrl+End` clears it. The `⋯ N earlier rows` marker at the top of a
-  scrolled transcript remains separate.
+  pressing `Ctrl+End` clears it. The `⋯` marker at the top of a scrolled
+  transcript remains separate. It says there is something to scroll back to and
+  not how much: counting it would mean laying out every row above the window.
 - **A live block is clamped; an expanded one is not.** While a thought, a
   command or a command's output is still arriving, its block takes at most
   `max(8, floor(terminal height / 2))` rows, including the leading `…` omission
