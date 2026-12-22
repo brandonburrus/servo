@@ -575,14 +575,14 @@ fn a_directory_that_stopped_being_a_checkout_shows_no_branch() {
 fn event(payload: CommittedPayload) -> StreamItem {
     StreamItem::Event {
         event: Box::new(event_of(payload)),
-        queued_at: None,
+        queued_at_unix_us: None,
     }
 }
 
 fn transient(payload: TransientPayload) -> StreamItem {
     StreamItem::Event {
         event: Box::new(Event::transient(payload)),
-        queued_at: None,
+        queued_at_unix_us: None,
     }
 }
 

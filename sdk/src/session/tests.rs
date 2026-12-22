@@ -283,3 +283,70 @@ fn a_default_child_spec_round_trips() {
 
     assert_eq!(serde_json::from_str::<ChildSpec>(&text).unwrap(), spec);
 }
+
+fn streamed() -> Event {
+    Event::transient(crate::protocol::TransientPayload::ModelDelta {
+        req_id: crate::protocol::ReqId::from("req_1"),
+        reasoning: None,
+        text: Some("hi".to_owned()),
+        tool_call_delta: None,
+        opaque: None,
+    })
+}
+
+#[test]
+fn a_live_stream_item_crosses_as_data_with_the_time_it_was_queued() {
+    let item = StreamItem::Event {
+        event: Box::new(streamed()),
+        queued_at_unix_us: Some(1_700_000_000_000_001),
+    };
+
+    let wire = serde_json::to_value(&item).unwrap();
+
+    assert_eq!(wire["type"], "event");
+    assert_eq!(wire["event"], serde_json::to_value(streamed()).unwrap());
+    assert_eq!(wire["queued_at_unix_us"], 1_700_000_000_000_001_u64);
+    match serde_json::from_value::<StreamItem>(wire).unwrap() {
+        StreamItem::Event {
+            event,
+            queued_at_unix_us,
+        } => {
+            assert_eq!(*event, streamed());
+            assert_eq!(queued_at_unix_us, Some(1_700_000_000_000_001));
+        }
+        other @ StreamItem::Lagged { .. } => panic!("read back as {other:?}"),
+    }
+}
+
+#[test]
+fn a_replayed_stream_item_says_nothing_about_a_queue() {
+    let item = StreamItem::Event {
+        event: Box::new(streamed()),
+        queued_at_unix_us: None,
+    };
+
+    let wire = serde_json::to_value(&item).unwrap();
+
+    assert!(
+        !wire.as_object().unwrap().contains_key("queued_at_unix_us"),
+        "{wire}"
+    );
+    assert!(matches!(
+        serde_json::from_value::<StreamItem>(wire).unwrap(),
+        StreamItem::Event {
+            queued_at_unix_us: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_lagged_stream_item_is_tagged_and_an_unknown_tag_is_refused() {
+    let wire = serde_json::to_value(StreamItem::Lagged { dropped: 3 }).unwrap();
+    assert_eq!(wire, serde_json::json!({"type": "lagged", "dropped": 3}));
+
+    let error =
+        serde_json::from_value::<StreamItem>(serde_json::json!({"type": "paused"})).unwrap_err();
+
+    assert!(error.to_string().contains("paused"), "{error}");
+}

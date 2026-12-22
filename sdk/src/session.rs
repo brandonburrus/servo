@@ -15,7 +15,6 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
@@ -703,7 +702,8 @@ impl std::fmt::Debug for ReloadReport {
 }
 
 /// One item from a [`SessionHandle`]'s event stream.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StreamItem {
     /// A committed or transient event, in the order the session wrote it.
@@ -711,14 +711,17 @@ pub enum StreamItem {
         /// The event itself. Boxed because an event is mostly payload: a stream
         /// carries hundreds of them and they are read one at a time.
         event: Box<Event>,
-        /// When the session handed this to the stream, or `None` for one read
-        /// back out of the log.
+        /// When the session handed this to the stream, in microseconds since the
+        /// Unix epoch, or `None` for one read back out of the log.
         ///
         /// A surface measures arrival to render from this, so an event that
         /// waited in a queue is timed with the wait in it. An event replayed from
         /// the log never waited anywhere, and a surface that timed one as if it
         /// had would report a number about the replay rather than the session.
-        queued_at: Option<Instant>,
+        /// The wall clock can step backwards, so a reader treats a wait that
+        /// comes out negative as zero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queued_at_unix_us: Option<u64>,
     },
     /// The reader fell behind and this many transient events were dropped.
     ///

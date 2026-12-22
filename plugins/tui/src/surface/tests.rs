@@ -117,20 +117,31 @@ fn an_alternate_submit_moved_to_an_alt_key_submits_the_answer() {
     );
 }
 
+/// The queue stamp of an event handed over `ago` from now.
+fn queued(ago: Duration) -> u64 {
+    u64::try_from(
+        (SystemTime::now() - ago)
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_micros(),
+    )
+    .unwrap()
+}
+
 /// The delta clock starts when the session handed the event over, not when
 /// the loop got to it: an event that queued behind a command or a slow turn
 /// is timed with the wait in it, which is what the spec's target measures.
 #[test]
 fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
     let mut frames = Frames::new();
-    frames.delta(Some(Instant::now() - Duration::from_millis(40)));
-    let queued = frames
+    frames.delta(Some(queued(Duration::from_millis(40))));
+    let waited = frames
         .frame(Duration::from_micros(5))
         .delta
         .expect("the frame times the delta it drew");
     assert!(
-        queued >= Duration::from_millis(40),
-        "the wait in the queue is in it: {queued:?}"
+        waited >= Duration::from_millis(40),
+        "the wait in the queue is in it: {waited:?}"
     );
 
     // Nothing said when it was handed over — a replayed event — so the
@@ -149,22 +160,21 @@ fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
 #[test]
 fn a_frame_times_the_oldest_delta_it_draws() {
     let mut frames = Frames::new();
-    let now = Instant::now();
-    frames.delta(Some(now - Duration::from_millis(40)));
-    frames.delta(Some(now - Duration::from_millis(2)));
+    frames.delta(Some(queued(Duration::from_millis(40))));
+    frames.delta(Some(queued(Duration::from_millis(2))));
     // A replayed event with no moment of its own cannot make the wait smaller.
     frames.delta(None);
-    let queued = frames
+    let waited = frames
         .frame(Duration::from_micros(5))
         .delta
         .expect("the frame times the delta it drew");
     assert!(
-        queued >= Duration::from_millis(40),
-        "the oldest undrawn delta sets the wait: {queued:?}"
+        waited >= Duration::from_millis(40),
+        "the oldest undrawn delta sets the wait: {waited:?}"
     );
     assert!(
-        queued < Duration::from_millis(200),
-        "and not a later one or a fresh clock: {queued:?}"
+        waited < Duration::from_millis(200),
+        "and not a later one or a fresh clock: {waited:?}"
     );
 
     // The next frame starts its own wait from the delta after the last frame.
@@ -176,6 +186,38 @@ fn a_frame_times_the_oldest_delta_it_draws() {
     assert!(
         next < Duration::from_millis(40),
         "the earlier wait was already reported: {next:?}"
+    );
+}
+
+/// The stamp is wall-clock time, which can step backwards between the queue
+/// and the frame: a wait that comes out negative is no wait at all.
+#[test]
+fn a_delta_stamped_ahead_of_the_clock_waited_no_time() {
+    let mut frames = Frames::new();
+    frames.delta(Some(queued(Duration::ZERO) + 60_000_000));
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the delta it drew");
+    assert!(
+        waited < Duration::from_millis(40),
+        "timed from the fold: {waited:?}"
+    );
+}
+
+/// A batch of replayed items is timed from the moment it was folded.
+#[test]
+fn a_folded_batch_is_timed_from_the_fold() {
+    let mut frames = Frames::new();
+    frames.folded(Instant::now() - Duration::from_millis(40));
+    frames.delta(None);
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the batch it drew");
+    assert!(
+        waited >= Duration::from_millis(40),
+        "the fold, not the later event: {waited:?}"
     );
 }
 

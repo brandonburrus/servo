@@ -437,9 +437,13 @@ delivery it did not make.
 The handle for the session a command runs inside refuses `steer` with
 `Error::Reentrant`, like `send`. `subscribe(None)` is the live stream;
 `subscribe(Some(seq))` replays committed events after that sequence number
-first. `EventStream` yields `StreamItem::Event { event, queued_at }` or
-`StreamItem::Lagged { dropped }`. `ask` on a session's own turn returns
-`Error::Reentrant`.
+first. `EventStream` yields `StreamItem::Event { event, queued_at_unix_us }` or
+`StreamItem::Lagged { dropped }`. `queued_at_unix_us` is when the session queued
+the event, in microseconds since the Unix epoch, and `None` for a replayed one;
+read a wait that comes out negative as zero, since the wall clock can step
+backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
+omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
+returns `Error::Reentrant`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,

@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::stream;
@@ -554,6 +554,15 @@ impl HookSpan {
     }
 }
 
+/// Now on the wall clock, which is how a stream item says when it was queued: a
+/// reader in another process can compare it with its own.
+fn unix_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
 fn is_logging_warning(payload: &EventPayload) -> bool {
     matches!(
         payload,
@@ -629,7 +638,7 @@ pub struct Fanout {
 #[derive(Clone)]
 struct Live {
     at: u64,
-    queued: Instant,
+    queued_at_unix_us: u64,
     event: Arc<Event>,
 }
 
@@ -860,7 +869,7 @@ impl Fanout {
         };
         let replay = backlog.into_iter().map(|event| StreamItem::Event {
             event: Box::new(event),
-            queued_at: None,
+            queued_at_unix_us: None,
         });
         let watching = Watching {
             fanout: Arc::clone(self),
@@ -915,10 +924,10 @@ impl EventSink for Fanout {
                 event: Arc::clone(&shared),
             });
         }
-        let queued = Instant::now();
+        let queued_at_unix_us = unix_us();
         let _ = self.live.send(Live {
             at,
-            queued,
+            queued_at_unix_us,
             event: Arc::clone(&shared),
         });
         // The record is complete before the frontend is called: a sink that
@@ -1018,7 +1027,7 @@ impl Watching {
             }
             self.pending.push_back(StreamItem::Event {
                 event: Box::new(event),
-                queued_at: None,
+                queued_at_unix_us: None,
             });
         }
         if dropped > count {
@@ -1038,7 +1047,11 @@ impl Watching {
     fn close_out(mut self) -> Option<(StreamItem, Watching)> {
         loop {
             match self.live.try_recv() {
-                Ok(Live { at, queued, event }) => {
+                Ok(Live {
+                    at,
+                    queued_at_unix_us,
+                    event,
+                }) => {
                     self.seen = at;
                     if let Some(seq) = event.seq {
                         if self.watermark.is_some_and(|seen| seq <= seen) {
@@ -1048,7 +1061,7 @@ impl Watching {
                     }
                     self.pending.push_back(StreamItem::Event {
                         event: Box::new((*event).clone()),
-                        queued_at: Some(queued),
+                        queued_at_unix_us: Some(queued_at_unix_us),
                     });
                 }
                 // Ending the stream is not a reason to skip what the buffer
@@ -1064,7 +1077,7 @@ impl Watching {
             }
             self.pending.push_back(StreamItem::Event {
                 event: Box::new(event),
-                queued_at: None,
+                queued_at_unix_us: None,
             });
         }
         self.pending.pop_front().map(|item| (item, self))
@@ -1087,7 +1100,11 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
             received = watching.live.recv() => received,
         };
         match received {
-            Ok(Live { at, queued, event }) => {
+            Ok(Live {
+                at,
+                queued_at_unix_us,
+                event,
+            }) => {
                 watching.seen = at;
                 if let Some(seq) = event.seq {
                     if watching.watermark.is_some_and(|seen| seq <= seen) {
@@ -1097,7 +1114,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                 }
                 let item = StreamItem::Event {
                     event: Box::new((*event).clone()),
-                    queued_at: Some(queued),
+                    queued_at_unix_us: Some(queued_at_unix_us),
                 };
                 return Some((item, watching));
             }

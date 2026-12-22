@@ -30,7 +30,7 @@ fn committed(payload: CommittedPayload) -> Event {
 fn item(event: Event) -> servo_agent_sdk::StreamItem {
     servo_agent_sdk::StreamItem::Event {
         event: Box::new(event),
-        queued_at: None,
+        queued_at_unix_us: None,
     }
 }
 

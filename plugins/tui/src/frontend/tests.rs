@@ -664,7 +664,7 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
             "1970-01-01T00:00:00.000Z",
             payload,
         )),
-        queued_at: None,
+        queued_at_unix_us: None,
     };
     assert!(touches_reasoning(&event(
         CommittedPayload::ReasoningChanged {
@@ -702,7 +702,7 @@ fn closing(id: &str) -> StreamItem {
                 stopped_by: None,
             },
         )),
-        queued_at: None,
+        queued_at_unix_us: None,
     }
 }
 
@@ -823,7 +823,7 @@ fn started(id: &str) -> StreamItem {
             "1970-01-01T00:00:00.000Z",
             CommittedPayload::TurnStarted { turn_id: turn(id) },
         )),
-        queued_at: None,
+        queued_at_unix_us: None,
     }
 }
 
@@ -1680,7 +1680,7 @@ impl SessionDriver for Taking {
 
         let replayed = self.log.clone().into_iter().map(|event| StreamItem::Event {
             event: Box::new(event),
-            queued_at: None,
+            queued_at_unix_us: None,
         });
         Ok(Box::pin(
             futures::stream::iter(replayed).chain(futures::stream::pending()),

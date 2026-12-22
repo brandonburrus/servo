@@ -402,11 +402,13 @@ impl Shared {
     /// running a slash command waited there, and timing it from here would report
     /// that the surface drew it sooner than it could have.
     pub(crate) fn fold(&self, item: StreamItem) -> bool {
-        let queued_at = match &item {
-            StreamItem::Event { queued_at, .. } => *queued_at,
+        let queued_at_unix_us = match &item {
+            StreamItem::Event {
+                queued_at_unix_us, ..
+            } => *queued_at_unix_us,
             StreamItem::Lagged { .. } | _ => None,
         };
-        self.frames().delta(queued_at);
+        self.frames().delta(queued_at_unix_us);
         self.app().apply(item)
     }
 
@@ -423,7 +425,7 @@ impl Shared {
     /// A batch of replayed items was folded at `at`, so the frame that draws
     /// them is timed from the fold rather than from the loop reading them.
     pub(crate) fn folded_at(&self, at: Instant) {
-        self.frames().delta(Some(at));
+        self.frames().folded(at);
     }
 
     /// What the surface's timings are measured against.
@@ -1108,6 +1110,14 @@ pub(crate) struct Frames {
     delta_at: Option<Instant>,
 }
 
+/// Now on the wall clock, in microseconds since the Unix epoch.
+fn unix_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
 /// Whether this run asked for frame timings.
 ///
 /// A run that named no trace file has no subscriber listening, and a measurement
@@ -1134,12 +1144,22 @@ impl Frames {
     /// A session event is waiting for its frame, from when it was handed over.
     ///
     /// An event with no moment of its own — one replayed from the log — starts
-    /// the clock now, because there is no wait to include. The first undrawn
-    /// delta is the one the frame waits on: keeping the oldest keeps the metric
-    /// honest when a burst of deltas arrives before the next frame.
-    pub(crate) fn delta(&mut self, queued_at: Option<Instant>) {
-        self.delta_at
-            .get_or_insert_with(|| queued_at.unwrap_or_else(Instant::now));
+    /// the clock now, because there is no wait to include, and so does one
+    /// stamped ahead of the wall clock, which can step backwards. The first
+    /// undrawn delta is the one the frame waits on: keeping the oldest keeps the
+    /// metric honest when a burst of deltas arrives before the next frame.
+    pub(crate) fn delta(&mut self, queued_at_unix_us: Option<u64>) {
+        self.delta_at.get_or_insert_with(|| {
+            let waited = queued_at_unix_us.map_or(0, |queued| unix_us().saturating_sub(queued));
+            let now = Instant::now();
+            now.checked_sub(Duration::from_micros(waited))
+                .unwrap_or(now)
+        });
+    }
+
+    /// A batch of replayed events, folded at `at`, is waiting for its frame.
+    pub(crate) fn folded(&mut self, at: Instant) {
+        self.delta_at.get_or_insert(at);
     }
 
     /// One frame went up: how long it took, how long the run has been going, and
@@ -1175,10 +1195,7 @@ impl Frames {
             count: self.count,
             render,
             since_start: self.started.elapsed(),
-            at_unix_us: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as u64,
+            at_unix_us: unix_us(),
             input: since(self.input_at.take()),
             delta: since(self.delta_at.take()),
         }

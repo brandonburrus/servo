@@ -656,17 +656,25 @@ async fn a_live_event_carries_the_moment_it_was_handed_over() {
     let fanout = fanout(4);
     let emitter = emitter_over(&fanout);
     let mut events = fanout.subscribe(None);
-    let before = Instant::now();
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock past the epoch")
+            .as_micros()
+    };
+    let before = now();
     emitter.transient(transient_payload());
     let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
         .await
         .expect("the event is waiting")
         .expect("a stream with more to say");
     match item {
-        StreamItem::Event { queued_at, .. } => {
-            let queued = queued_at.expect("a live event says when it was handed over");
+        StreamItem::Event {
+            queued_at_unix_us, ..
+        } => {
+            let queued = queued_at_unix_us.expect("a live event says when it was handed over");
             assert!(
-                queued >= before && queued <= Instant::now(),
+                (before..=now()).contains(&u128::from(queued)),
                 "the moment is the one it was queued at"
             );
         }
@@ -688,9 +696,15 @@ async fn a_replayed_event_never_waited_in_a_queue() {
         .expect("the replay is already there")
         .expect("a stream with more to say");
     match item {
-        StreamItem::Event { event, queued_at } => {
+        StreamItem::Event {
+            event,
+            queued_at_unix_us,
+        } => {
             assert_eq!(event.seq, Some(1));
-            assert!(queued_at.is_none(), "a replay has no moment of its own");
+            assert!(
+                queued_at_unix_us.is_none(),
+                "a replay has no moment of its own"
+            );
         }
         StreamItem::Lagged { dropped } => panic!("nothing was dropped: {dropped}"),
         _ => panic!("unexpected stream item"),

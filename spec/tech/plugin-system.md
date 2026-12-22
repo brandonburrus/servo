@@ -837,10 +837,13 @@ pub struct ReloadReport {
     pub warnings: Vec<String>,             // one line each, for a person
 }
 
+#[non_exhaustive]  // serde, tag = "type", snake_case
 pub enum StreamItem {
     Event {
-        event: Event,
-        queued_at: Option<Instant>,        // when the session handed it over; None when replayed
+        event: Box<Event>,
+        // When the session queued it, in microseconds since the Unix epoch; omitted
+        // when replayed. A wait that comes out negative is read as zero.
+        queued_at_unix_us: Option<u64>,
     },
     Lagged { dropped: u64 },
 }

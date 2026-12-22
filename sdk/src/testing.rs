@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     AssistantBlock, BlobRef, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef,
@@ -30,6 +30,14 @@ use tokio::sync::{Notify, broadcast};
 
 /// Names the next [`FakeSession`], so two opened in one test are two sessions.
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Now, as a live stream item says when it was queued.
+fn now_unix_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
 
 /// Folds committed events into the snapshot [`FakeSession::snapshot`] returns.
 ///
@@ -299,7 +307,7 @@ impl FakeSession {
         // the log lock is held across it to keep the order.
         self.broadcast(StreamItem::Event {
             event: Box::new(event),
-            queued_at: Some(Instant::now()),
+            queued_at_unix_us: Some(now_unix_us()),
         });
     }
 
@@ -344,7 +352,7 @@ impl FakeSession {
         // is reading, and no replay can give back an event it never held.
         self.broadcast(StreamItem::Event {
             event: Box::new(event),
-            queued_at: Some(Instant::now()),
+            queued_at_unix_us: Some(now_unix_us()),
         });
     }
 
@@ -397,7 +405,7 @@ impl FakeSession {
     pub fn transient(&self, payload: TransientPayload) {
         self.broadcast(StreamItem::Event {
             event: Box::new(Event::transient(payload)),
-            queued_at: Some(Instant::now()),
+            queued_at_unix_us: Some(now_unix_us()),
         });
     }
 
@@ -464,7 +472,7 @@ impl FakeSession {
             .cloned()
             .map(|event| StreamItem::Event {
                 event: Box::new(event),
-                queued_at: None,
+                queued_at_unix_us: None,
             })
             .collect();
         (back, lost)
@@ -705,7 +713,7 @@ impl SessionDriver for FakeSession {
                     .cloned()
                     .map(|event| StreamItem::Event {
                         event: Box::new(event),
-                        queued_at: None,
+                        queued_at_unix_us: None,
                     })
                     .collect()
             } else {
