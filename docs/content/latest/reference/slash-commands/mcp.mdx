@@ -67,13 +67,25 @@ refused, and the message lists the names that are defined.
 
 These take the flags that [`servo mcp add`](/reference/commands/mcp/) and
 [`servo mcp rm`](/reference/commands/mcp/) take, and write the same
-configuration with the same validation and the same JSONC-preserving edit:
+configuration with the same validation and the same JSONC-preserving edit.
 
-```text
-/mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
-/mcp add linear --url https://mcp.linear.app/mcp
-/mcp rm linear
-```
+Add a stdio server that reads its token from a stored secret:
+
+<Prompt>
+  /mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
+</Prompt>
+
+Add a remote HTTP server:
+
+<Prompt>
+  /mcp add linear --url https://mcp.linear.app/mcp
+</Prompt>
+
+Remove a server:
+
+<Prompt>
+  /mcp rm linear
+</Prompt>
 
 The line is split the way a shell would split it: whitespace separates words,
 single quotes keep their contents literal, double quotes allow `\"` and `\\`,
