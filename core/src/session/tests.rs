@@ -9995,8 +9995,6 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
-        prompt_adornments: Vec::new(),
-        statuses: Vec::new(),
         approval: None,
         warnings: Vec::new(),
         on_commit: None,

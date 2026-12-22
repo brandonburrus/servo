@@ -17,9 +17,9 @@ use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
     Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
-    NetworkPolicy, PromptAdornment, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, StatusContribution,
-    ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
+    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
+    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
+    TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
@@ -242,10 +242,6 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<servo_agent_sdk::SlashCommandEntry>>,
-    /// Rebuilt prompt adornments for the active surface.
-    pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
-    /// Rebuilt live statuses for the active surface.
-    pub statuses: Vec<Arc<dyn StatusContribution>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,

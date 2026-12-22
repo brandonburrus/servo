@@ -974,8 +974,6 @@ impl SessionRefresher for CliRefresher {
             commands: wired.commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
-            prompt_adornments: crate::plugins::adornments(&prepared.plugins),
-            statuses: crate::plugins::statuses(&prepared.plugins),
             approval: Some(wired.approval),
             warnings: wired.warnings,
             on_commit: Some(on_commit),
