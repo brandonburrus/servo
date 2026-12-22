@@ -303,6 +303,9 @@ async fn await_callback(
                     }
                 }
                 if connections.len() >= MAX_CALLBACK_CONNECTIONS {
+                    // Read what the refusal is answering first: closing a socket
+                    // with an unread request resets it and can swallow the reply.
+                    let _ = tokio::time::timeout(REFUSE_TIMEOUT, read_head(&mut stream)).await;
                     let _ = tokio::time::timeout(
                         REFUSE_TIMEOUT,
                         reply(
