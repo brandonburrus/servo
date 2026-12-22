@@ -1,0 +1,43 @@
+# A model that declares `capabilities.system_role: "developer"` is sent its
+# instructions under the `developer` role and nothing under `system`; without the
+# declaration the role stays `system`. The role is recorded on the request, so
+# `session inspect request` re-encodes the same bytes even when the config that
+# chose it is gone. A role that is neither is refused before anything is sent.
+reply:
+  - assert:
+      body: '"role":"developer"'
+      body_not: '"role":"system"'
+    text: "read as a developer message"
+  - assert:
+      body: '"role":"system"'
+      body_not: '"role":"developer"'
+    text: "read as a system message"
+actions:
+  - run: ["run", "--json", "as a developer"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "capabilities": { "system_role": "developer" } } } }
+  # The config is replaced before the inspection: the record, not the config, says
+  # what was sent.
+  - run: ["session", "inspect", "request", "{session}", "4"]
+    write:
+      .servo/config.json: "{}"
+  - run: ["run", "--json", "as a system"]
+  - run: ["run", "--json", "never sent"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "capabilities": { "system_role": "assistant" } } } }
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["read as a developer message"]
+    - exit: 0
+      stdout_contains:
+        - "the replayed bytes match the record"
+        - '"role":"developer"'
+    - exit: 0
+      stdout_contains: ["read as a system message"]
+    - exit: 2
+      stderr_contains:
+        - "system_role"

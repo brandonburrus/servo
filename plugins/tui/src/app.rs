@@ -82,6 +82,7 @@ pub(crate) enum NoteKind {
 pub(crate) enum AttachmentKind {
     Image,
     Pdf,
+    Audio,
     /// A document of a kind the surface has no word for. The log can hold one
     /// that a later build wrote, and it is drawn as what it is rather than
     /// passed off as a PDF.
@@ -111,6 +112,10 @@ impl Attachment {
                     "application/pdf" => AttachmentKind::Pdf,
                     _ => AttachmentKind::Document,
                 },
+                name: Some(name.clone()),
+            }),
+            ContentPart::Audio { name, .. } => Some(Self {
+                kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
             }),
             _ => None,
@@ -156,6 +161,11 @@ pub(crate) enum Block {
         /// and one that has just begun can hold the same number, and only one of them
         /// is something to show as happening.
         thinking: bool,
+        /// The tokens the model spent thinking, when the endpoint reported them.
+        ///
+        /// Part of the reply's output count, never added to it. Absent when the
+        /// endpoint said nothing, which the line reads the same as zero.
+        reasoning_tokens: Option<u64>,
     },
     /// A command, its tail, and how it ended.
     Tool(Tool),
@@ -1989,10 +1999,12 @@ impl App {
                         text: said,
                         reasoning: thought,
                         thought: clock,
+                        reasoning_tokens,
                         ..
                     }) = self.blocks.get_mut(at)
                     {
                         *said = text;
+                        *reasoning_tokens = usage.reasoning_tokens;
                         *thought = reasoning.unwrap_or_default();
                         // The measured wait travels with the response, because it is
                         // the only copy a resumed session ever sees: the deltas that
@@ -2747,6 +2759,7 @@ impl App {
             running,
             thought,
             thinking,
+            reasoning_tokens,
             ..
         }) = self.blocks.get_mut(at)
         {
@@ -2757,6 +2770,7 @@ impl App {
             text.clear();
             reasoning.clear();
             *thought = None;
+            *reasoning_tokens = None;
             *thinking = false;
             *running = false;
             // A reply with no reasoning is not open to `Ctrl+O` any more.
@@ -2786,6 +2800,7 @@ impl App {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         self.reply = Some(at);
         at
@@ -6488,6 +6503,31 @@ mod tests {
         );
     }
 
+    /// A recording is a file a turn carried like an image or a PDF: it is drawn
+    /// by its kind and name, not dropped from the turn.
+    #[test]
+    fn an_audio_file_is_a_file_the_turn_carried() {
+        let mut app = app();
+        app.apply(user_message_of(
+            vec![
+                ContentPart::Audio {
+                    media_type: "audio/wav".to_owned(),
+                    blob: BlobRef::new("sha256:aud"),
+                    name: "memo.wav".to_owned(),
+                },
+                words("transcribe"),
+            ],
+            false,
+        ));
+        assert_eq!(
+            turns(&app),
+            [(
+                "transcribe",
+                [attachment(AttachmentKind::Audio, Some("memo.wav"))].as_slice()
+            )]
+        );
+    }
+
     /// The steering dock matches on the words alone, so a steered message that
     /// carried files leaves it exactly as one without them does.
     #[test]
@@ -6585,6 +6625,9 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new(""),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         }
     }
 
@@ -8747,6 +8790,7 @@ last line\n",
                 running: false,
                 thought: Some(Duration::from_secs(1)),
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(tool("ls")),
         ];
@@ -8794,6 +8838,7 @@ last line\n",
                 running: false,
                 thought: Some(Duration::from_secs(1)),
                 thinking: false,
+                reasoning_tokens: None,
             }))
             .collect();
         let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
@@ -8888,6 +8933,9 @@ last line\n",
             thought_ms,
             raw_blob: BlobRef::new(""),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         })
     }
 
@@ -9308,6 +9356,194 @@ last line\n",
         ));
         assert!(matches!(app.blocks[1], Block::Failure { .. }));
         assert_eq!(app.reply, None);
+    }
+
+    /// An app whose title row has room for the counts at its right end.
+    fn titled_app() -> App {
+        let mut app = app();
+        app.cwd = "~/src".to_owned();
+        app
+    }
+
+    /// A response whose usage carries `reasoning_tokens`, the way the provider
+    /// records one: part of the output count, never added to it.
+    fn thought_event(reasoning_tokens: Option<u64>) -> StreamItem {
+        let mut item = reply_event(Some("weighing it"), "the answer", Some(1_500));
+        if let StreamItem::Event { event, .. } = &mut item
+            && let EventPayload::ModelResponse { usage, .. } = &mut event.payload
+        {
+            *usage = Usage {
+                input_tokens: 820,
+                output_tokens: 1_200,
+                reasoning_tokens,
+                ..Usage::default()
+            };
+        }
+        item
+    }
+
+    /// The whole frame the surface draws for an app, as text.
+    fn frame_of(app: &App) -> String {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &crate::view::View::from(app));
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The thought line names what the thought cost when the endpoint said, and
+    /// the title row carries the same count beside the output it is part of.
+    #[test]
+    fn a_thought_that_reports_its_tokens_says_how_many() {
+        let mut app = titled_app();
+        app.apply(thought_event(Some(420)));
+        let frame = frame_of(&app);
+        assert!(frame.contains("Thought for 1.5s, 420 tokens"), "{frame}");
+        assert!(
+            frame.contains("820 in · 1.2k out · 420 reasoning"),
+            "{frame}"
+        );
+    }
+
+    /// A count of one is a token, and a long count abbreviates the way the
+    /// readout's own counts do.
+    #[test]
+    fn the_token_count_agrees_with_its_number() {
+        let mut one = titled_app();
+        one.apply(thought_event(Some(1)));
+        let frame = frame_of(&one);
+        assert!(frame.contains("Thought for 1.5s, 1 token\n"), "{frame}");
+        assert!(frame.contains("out · 1 reasoning"), "{frame}");
+
+        let mut many = titled_app();
+        many.apply(thought_event(Some(1_234)));
+        let frame = frame_of(&many);
+        assert!(frame.contains("Thought for 1.5s, 1.2k tokens"), "{frame}");
+        assert!(frame.contains("out · 1.2k reasoning"), "{frame}");
+    }
+
+    /// An endpoint that reports nothing, and one that reports zero, leave both
+    /// lines as they were: a zero is not a thought that cost something.
+    #[test]
+    fn a_thought_with_no_token_count_leaves_both_lines_as_they_were() {
+        for reported in [None, Some(0)] {
+            let mut app = titled_app();
+            app.apply(thought_event(reported));
+            let frame = frame_of(&app);
+            assert!(
+                frame.contains("Thought for 1.5s\n"),
+                "{reported:?}: {frame}"
+            );
+            assert!(!frame.contains("token"), "{reported:?}: {frame}");
+            assert!(!frame.contains("reasoning"), "{reported:?}: {frame}");
+            assert!(frame.contains("820 in · 1.2k out"), "{reported:?}: {frame}");
+        }
+    }
+
+    /// A resumed session is drawn from the log, and the log carries the same
+    /// response the live surface saw, so the two cannot read differently.
+    #[test]
+    fn a_resumed_session_draws_the_same_thought_line_as_the_live_one() {
+        let mut live = titled_app();
+        live.apply(thought_event(Some(420)));
+
+        let mut resumed = titled_app();
+        resumed.replay([thought_event(Some(420))], &[]);
+
+        let drawn = frame_of(&resumed);
+        assert!(drawn.contains("Thought for 1.5s, 420 tokens"), "{drawn}");
+        assert_eq!(drawn, frame_of(&live));
+    }
+
+    /// The condensed summary is a list of parts, and a count of tokens is not a
+    /// part: `Thought for 1.5s, 420 tokens and ran 1 command` would read as three.
+    #[test]
+    fn a_folded_group_summary_does_not_carry_the_tokens() {
+        let mut app = condensed();
+        app.cwd = "~/src".to_owned();
+        let mut thought = reply_event(Some("think"), "", Some(1_500));
+        if let StreamItem::Event { event, .. } = &mut thought
+            && let EventPayload::ModelResponse { usage, .. } = &mut event.payload
+        {
+            usage.reasoning_tokens = Some(420);
+        }
+        app.apply(thought);
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        app.apply(turn_finished("t1"));
+        let frame = frame_of(&app);
+        assert!(
+            frame.contains("Thought for 1.5s and ran 1 command"),
+            "{frame}"
+        );
+        assert!(!frame.contains("420 tokens"), "{frame}");
+        assert!(
+            frame.contains("420 reasoning"),
+            "the readout still carries them: {frame}"
+        );
+    }
+
+    /// While a question hides the timers, a settled thought loses its duration and
+    /// keeps its token count, which is not a clock.
+    #[test]
+    fn a_hidden_timer_keeps_the_token_count_on_the_thought_line() {
+        let mut app = titled_app();
+        app.apply(thought_event(Some(420)));
+        app.apply(owner_question("q1", "Name?"));
+        let frame = frame_of(&app);
+        assert!(frame.contains("Thought, 420 tokens"), "{frame}");
+        assert!(!frame.contains("Thought for"), "{frame}");
+    }
+
+    /// A retry redoes the thought, so the count the attempt before it reported
+    /// goes with the clock that measured it.
+    #[test]
+    fn a_retry_takes_back_the_tokens_the_thought_spent() {
+        let mut app = app();
+        app.blocks = vec![
+            Block::Reply {
+                text: "partial".to_owned(),
+                reasoning: "weighing it".to_owned(),
+                running: true,
+                thought: Some(Duration::from_millis(1_500)),
+                thinking: false,
+                reasoning_tokens: Some(420),
+            },
+            Block::Note {
+                kind: NoteKind::Warning,
+                text: "a block after the reply keeps it from being removed".to_owned(),
+            },
+        ];
+        app.reply = Some(0);
+        app.apply(event(EventPayload::ModelRetry {
+            req_id: ReqId::from("r1".to_owned()),
+            attempt: 2,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1,
+        }));
+        assert!(matches!(
+            &app.blocks[0],
+            Block::Reply {
+                thought: None,
+                reasoning_tokens: None,
+                ..
+            }
+        ));
     }
 
     /// An app whose keys are the defaults with `file` laid over them.

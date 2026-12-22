@@ -48,7 +48,8 @@ fields control the request:
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error. A canonical reasoning effort overrides `extra_body.reasoning_effort` and request params; when no effort is set, any configured `reasoning_effort` is removed from the body.
 - `capabilities.reasoning.efforts` declares the reasoning levels the endpoint accepts, and `models.<id>` sets a per-model `default_reasoning_effort` or overrides the declared levels. These keys are user-only.
 - `caching.mode` is `prefix` (the default), `markers`, or `none`, on the provider or on one model. Most providers cache a request's longest shared prefix on their own, which is `prefix`. A provider that caches only where it is told to, such as Claude behind a gateway, wants `markers`. See [prompt caching](/reference/configuration/config-json/#prompt-caching). `caching.read_per_mtok` and `caching.write_per_mtok` beside it are what cache reads and writes cost; see [Pricing](#pricing).
-- `capabilities.parts` declares which of `text`, `image`, and `pdf` the endpoint's models take, so Servo can refuse a file a model cannot read instead of sending it. See [Images and PDFs](#images-and-pdfs).
+- `capabilities.parts` declares which of `text`, `image`, `pdf`, and `audio` the endpoint's models take, so Servo can refuse a file a model cannot read instead of sending it. See [Images, PDFs, and audio](#images-pdfs-and-audio).
+- `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params`, with the model's `request` object, say how this endpoint's flavor of Chat Completions differs. See [Endpoint differences](#endpoint-differences).
 
 You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
 OS keychain instead of putting them in config or an environment variable. Store
@@ -121,22 +122,55 @@ the cost column of [`servo usage`](/reference/commands/usage/). A model with no 
 price, one you have not priced and the catalog does not list, has no cost, and those
 two say so rather than guess.
 
-## Images and PDFs
+## Images, PDFs, and audio
 
-A task can carry images (PNG, JPEG, GIF, WebP) and PDFs, which
+A task can carry images (PNG, JPEG, GIF, WebP), PDFs, and audio recordings (WAV, MP3), which
 [`servo run --attach`](/reference/commands/run/#attach-files) sends along with
 the task. The `chat_completions` encoder sends an image as an `image_url` part
-and a PDF as a `file` part, both as base64 data URLs, ahead of the task text.
+and a PDF as a `file` part, both as base64 data URLs, and a recording as an
+`input_audio` part with its format and base64 bytes, ahead of the task text.
 Whether the model behind your endpoint can read them is up to the model, and
 Servo only knows what you tell it: declare `capabilities.parts` on the provider,
 or on one model, to list the kinds it takes.
 
 - Declared and the kind is missing: a new attachment of that kind is refused before anything is stored.
-- Not declared: the file is sent. If the endpoint refuses the request, the session records one warning that names the setting to declare.
+- Not declared: the file is sent, except that audio is refused for a model the [models.dev](https://models.dev) catalog lists without audio input, and the refusal names the catalog. Declaring `capabilities.parts` with `audio` overrides the catalog. For anything else, if the endpoint refuses the request, the session records one warning that names the setting to declare.
 - A session moved to a model that does not take a kind it already holds sends a note in the file's place and says so once per turn. The file stays in the log, so moving back sends it again.
 
 Servo redacts secrets from the text it sends, and does not read inside a file:
-anything in an image or a PDF is sent as it is.
+anything in an image, a PDF, or a recording is sent as it is.
+
+## Endpoint differences
+
+Chat Completions is a loose standard: each endpoint takes its own subset, and
+Servo cannot ask one what it supports. Instead you declare a difference in
+`capabilities` and Servo sends the same bytes it always did for everything else.
+For each setting, your declaration wins; failing that, Servo reads the
+[models.dev](https://models.dev) catalog entry for the model where the catalog
+publishes a fact; failing that, it sends the default. It never probes an endpoint
+and never learns a capability from an error, so what nothing speaks to is sent.
+
+- `capabilities.system_role` is `"system"` (the default) or `"developer"`, the role of the first message. Newer OpenAI models want `"developer"`.
+- `capabilities.reasoning.echo` chooses how the reasoning a model produced goes back with later requests: `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, or `"none"`. Servo reads a reply's reasoning from either spelling and keeps an endpoint's `reasoning_details` exactly as sent, so it can send them back unchanged. With nothing declared and nothing in the catalog, only reasoning that arrived as `reasoning_content` is sent back; reasoning that arrived as `reasoning` is shown and recorded but not sent, so declare an echo if your endpoint wants it.
+- `models.<id>.request` sets `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, and `seed` for one model, and `capabilities.request_params` lists which of them the model accepts. A knob the declaration or the catalog says the model lacks fails at startup, naming the key, instead of on the first request.
+
+A request that asks for more than one answer (`n` above 1), log probabilities, spoken
+output, or search annotations is refused, because Servo reads one text answer and
+would pay for the rest and throw it away. The
+[config.json reference](/reference/configuration/config-json/#dialect-and-request-knobs)
+lists every key and value.
+
+When the endpoint answers in a way Servo can name, the session says so. A reply
+that ends in a refusal is shown as its text, with a `refusal` warning. An ending
+Servo does not know, such as a content filter, still completes the turn with a
+`content_filter` or `finish_reason` warning. A reply from a model other than the
+one you asked for raises `served_model` once per model (a dated build such as
+`-2025-08-07` or `-001`, and an `@` or `:` tag, count as the same model, while
+`-mini` or any other suffix does not), and a change of the
+endpoint's reported `system_fingerprint` raises `prompt_cache`, because the backend
+holding your cached prefix changed. That warning is given once for each new
+fingerprint in a session, and a model switch or a reload starts the comparison over.
+See the [warning codes](/reference/servo-events/).
 
 ## Failures and retries
 
@@ -144,6 +178,16 @@ A request can fail because of network trouble, an HTTP error, or a stream that
 stops early. Servo records each failed attempt with its error kind, status, and
 message. Retries add `model.retry` events with the attempt number and delay, so
 every attempt stays in the record.
+
+Servo waits as long as the endpoint asks: it reads `retry-after-ms` first, then
+`Retry-After` in seconds, then `Retry-After` as a date, and a wait over a minute is
+cut to a minute. Two failures are named by what the endpoint says in its error
+body. A 429 that says the quota is spent (`insufficient_quota`) is not retried,
+since waiting does not bring credit back, and is logged with the error kind
+`quota`. A request the model's window refuses (`context_length_exceeded`) is logged
+as `context_length`. `context usage` says the endpoint refused the last request as
+too long until the next reply clears it, and the next tool result's meter line says
+so in place of a percentage.
 
 If the model still fails, the turn ends with an error. The session remains valid
 and can be inspected or resumed. The failed turn and every retry stay in its

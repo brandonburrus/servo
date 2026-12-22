@@ -360,7 +360,7 @@ fn slow_reply() -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 5_000,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -406,7 +406,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut first = Surface::start_in(&stored, &home, &["run", "--json", "hi"], &mock);
     assert_eq!(
@@ -461,7 +461,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -521,7 +521,7 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     // The parent's call ignores SIGINT, and the shim inherits that, so only the
     // session can stop the child in time. The child runs in the parent's directory,
@@ -641,7 +641,7 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let mock = Mock::start(vec![
         bash("delegate keep writing", "Ask a child session"),
@@ -1006,7 +1006,7 @@ fn running(command: &str) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -1019,7 +1019,7 @@ fn saying(text: &str) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -1289,7 +1289,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -1374,7 +1374,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
-            usage: None,
+            ..Reply::default()
         },
         Reply {
             assert: Assert::default(),
@@ -1383,7 +1383,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
-            usage: None,
+            ..Reply::default()
         },
     ]);
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -1434,7 +1434,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -1518,7 +1518,7 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for("share a name");
@@ -1774,6 +1774,7 @@ fn hook_handlers_follow_the_surface_through_reload_and_quit() {
         retry_after_s: None,
         delay_ms: 0,
         usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -1977,7 +1978,7 @@ fn a_switched_surface_still_completes() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -2253,7 +2254,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
-            usage: None,
+            ..Reply::default()
         },
         Reply {
             assert: Assert::default(),
@@ -2262,7 +2263,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
-            usage: None,
+            ..Reply::default()
         },
         Reply {
             assert: Assert::default(),
@@ -2271,7 +2272,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
-            usage: None,
+            ..Reply::default()
         },
     ]);
 
@@ -2321,7 +2322,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let mock = Mock::start(vec![at_high("first reply"), at_high("second reply")]);
 
@@ -2388,7 +2389,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let mock = Mock::start(vec![
         at("high", "first reply"),
@@ -2460,7 +2461,7 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let delegate = common::scenario::ToolCall {
         name: "bash".to_owned(),
@@ -2517,7 +2518,7 @@ fn asserting(text: &str, assert: Assert) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -2909,7 +2910,7 @@ fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     two_providers(home, &mock);
     let (needy, plain) = (home.join("needy"), home.join("plain"));
@@ -3082,7 +3083,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let withheld = Some("old=withheld new=withheld");
     let mock = Mock::start(vec![
@@ -3157,7 +3158,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let says = |text: &str, result: &str| Reply {
         assert: Assert {
@@ -3169,7 +3170,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     };
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![
@@ -3317,6 +3318,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         retry_after_s: None,
         delay_ms: 0,
         usage: None,
+        ..Reply::default()
     }]);
 
     // Opened and left without a prompt: the repository is trusted, nothing else.
@@ -4243,6 +4245,53 @@ fn a_resumed_session_shows_the_files_its_turn_carried() {
     surface.wait_for("PDF · spec.pdf");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A request the model's window refused is named by the next tool result of the
+/// same live session, in the place of a percentage the refused request never
+/// reported. The flag lives in the session, not the log, and a headless run has
+/// one turn, so only a surface that takes a second line reaches it.
+#[test]
+fn a_refused_for_length_turn_is_named_by_the_next_tool_result() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        Reply {
+            status: Some(400),
+            error_body: Some(serde_json::json!({"error": {
+                "type": "invalid_request_error",
+                "code": "context_length_exceeded",
+                "message": "the request is longer than the window",
+            }})),
+            ..Reply::default()
+        },
+        running("echo hello"),
+        asserting(
+            "made room",
+            Assert {
+                last_tool_result: Some(
+                    "the endpoint refused the last request as too long for the model".to_owned(),
+                ),
+                ..Assert::default()
+            },
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("a task that does not fit\r");
+    surface.wait_for("the request is longer than the window");
+    surface.wait_for(SETTLED);
+    // One request: a request the window refused is not retried.
+    assert_eq!(mock.received(), 1);
+
+    turn(&mut surface, "try again", "made room");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(mock.received(), 3);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let log = session_log(scratch.path());
+    assert!(log.contains(r#""error_kind":"context_length""#), "{log}");
 }
 
 /// Wait until the mock has been asked `count` times: a request in flight is not

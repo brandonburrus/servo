@@ -294,6 +294,7 @@ mod tests {
                 output_tokens: 0,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
         };
         hook_at(&contributions, HookPoint::ModelResponse)
@@ -308,6 +309,7 @@ mod tests {
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         };
 
         let outcome = hook_at(&contributions, HookPoint::ModelRequest)
@@ -350,6 +352,7 @@ mod tests {
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         };
         hook_at(contributions, HookPoint::ModelRequest)
             .call(

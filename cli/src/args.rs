@@ -620,7 +620,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
                         "`--attach` takes a file",
-                        "pass the path of an image or a PDF, such as `--attach shot.png`",
+                        "pass the path of an image, a PDF, or a WAV or MP3 audio file, such as `--attach shot.png`",
                     )
                 })?;
                 args.attach.push(PathBuf::from(value));
@@ -1932,7 +1932,8 @@ Arguments:
 Options:
   --json                Write every event to stdout as JSON lines
   --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
-                        image, or a PDF. Repeat it for more than one
+                        image, a PDF, or a WAV or MP3 audio recording. Repeat
+                        it for more than one
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
@@ -3416,6 +3417,18 @@ mod tests {
             fail.to_string().contains("`--attach` takes a file"),
             "{fail}"
         );
+    }
+
+    #[test]
+    fn the_attach_hint_and_help_name_every_kind_of_file_it_takes() {
+        let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+        let help = help(HelpTopic::Run, Access::Human);
+        let hint = fail.hint;
+
+        for text in [&hint, &help] {
+            assert!(text.contains("audio"), "{text}");
+            assert!(text.contains("WAV") && text.contains("MP3"), "{text}");
+        }
     }
 
     #[test]

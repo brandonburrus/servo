@@ -1841,6 +1841,7 @@ mod tests {
             body_len: 12,
             reasoning_effort: None,
             cache_markers: false,
+            dialect: Default::default(),
         }
     }
 
@@ -1862,10 +1863,14 @@ mod tests {
                 output_tokens: 5,
                 cached_tokens: Some(3),
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
             latency_ms: 40,
             raw_blob: blob(),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
+            reasoning_field: None,
         }
     }
 
@@ -2624,10 +2629,14 @@ mod tests {
                     output_tokens: 5,
                     cached_tokens: None,
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
                 latency_ms: 40,
                 raw_blob: blob(),
                 interrupted: true,
+                reasoning_details: None,
+                served: None,
+                reasoning_field: None,
             });
             trace.observe(&EventPayload::TurnFinished {
                 turn_id: TurnId::from("turn-1"),

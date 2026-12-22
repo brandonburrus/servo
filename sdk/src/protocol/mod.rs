@@ -44,8 +44,9 @@ pub use event::{
 };
 pub use hook::HookPoint;
 pub use message::{
-    ContentPart, FinishReason, Media, Message, ModelDelta, ModelReply, ModelRequest,
-    ReasoningEffort, ToolCall, Usage, WireRequest,
+    ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply, ModelRequest,
+    ReasoningEcho, ReasoningEffort, ReasoningField, ServedBy, SystemRole, ToolCall, Usage,
+    WireRequest,
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};

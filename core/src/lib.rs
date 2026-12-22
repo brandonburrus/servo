@@ -33,6 +33,7 @@ mod logging;
 mod plugins;
 mod prompt;
 mod provider;
+mod reasoning_details;
 mod recover;
 mod redact;
 mod replay;
@@ -62,11 +63,12 @@ pub use config::{
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
     ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
     LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelCatalog, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, ProjectConfigPolicy, ProjectTrustGate, PromptSetup,
-    ProviderCapabilities, ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT,
-    ReasoningCapabilities, ReasoningProfile, ResolvedModel, RoleDiagnosis, RuntimeSelection,
-    SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, TrustConfig,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles, OtlpConfig,
+    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
+    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
     TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
     edit_plugin_setting, in_repository, list_themes, load, load_prompt_config,
     load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,

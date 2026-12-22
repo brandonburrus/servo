@@ -70,6 +70,19 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
                 .to_owned()
         }
         ("http_status", _) => return None,
+        ("quota", _) => {
+            let source = match &context.key {
+                KeyHint::Env(variable) => format!("`{key}api_key_env` (`${variable}`)"),
+                KeyHint::Secret { name, .. } => format!("`{key}api_key_secret` (`{name}`)"),
+            };
+            format!(
+                "the account is out of quota or credit, so servo did not retry: add credit or raise the limit with the provider, or point {source} at another key"
+            )
+        }
+        ("context_length", _) => {
+            "the request is longer than the model's context window: summarize older messages with `/compact` in the terminal UI, or pick a model with a larger window with `-m` or the `model` config key"
+                .to_owned()
+        }
         ("connect" | "timeout", _) => format!(
             "check the host in `{}base_url` (`{}`) and that the network reaches it",
             key, context.base_url
@@ -85,6 +98,8 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
 
 #[cfg(test)]
 mod tests {
+    use servo_agent_sdk::ErrorKind;
+
     use super::*;
 
     fn context() -> Context {
@@ -168,6 +183,38 @@ mod tests {
             let hint = hint(kind, None);
             assert!(hint.contains("chat_completions"), "{hint}");
             assert!(hint.contains("providers.gw.base_url"), "{hint}");
+        }
+    }
+
+    /// A spent quota is filed under its own kind, so it needs its own line:
+    /// waiting does not bring credit back.
+    #[test]
+    fn a_spent_quota_names_the_key_whose_account_ran_out() {
+        let said = hint(ErrorKind::QUOTA, Some(429));
+        assert!(said.contains("quota"), "{said}");
+        assert!(said.contains("providers.gw.api_key_env"), "{said}");
+        assert!(said.contains("$GW_API_KEY"), "{said}");
+        assert!(!said.contains("already retried"), "{said}");
+
+        let mut context = context();
+        context.key = KeyHint::Secret {
+            name: "team/gw".to_owned(),
+            default: false,
+        };
+        let said = model_error(ErrorKind::QUOTA, Some(429), &context).expect("a hint");
+        assert!(said.contains("providers.gw.api_key_secret"), "{said}");
+        assert!(said.contains("team/gw"), "{said}");
+    }
+
+    /// A request past the window is not fixed by checking the body, so the line
+    /// says what makes room.
+    #[test]
+    fn an_over_long_request_says_how_to_make_room() {
+        for status in [Some(400), Some(413), None] {
+            let said = hint(ErrorKind::CONTEXT_LENGTH, status);
+            assert!(said.contains("context window"), "{said}");
+            assert!(said.contains("/compact"), "{said}");
+            assert!(said.contains("-m"), "{said}");
         }
     }
 

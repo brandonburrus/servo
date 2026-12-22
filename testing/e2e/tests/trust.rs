@@ -78,7 +78,7 @@ fn trust_grant_lets_the_next_run_proceed_and_the_store_is_private() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
 
     let trust = |args: &[&str]| -> std::process::Output {
@@ -161,7 +161,7 @@ fn a_corrupt_trust_store_only_fails_when_a_project_config_is_gated() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
     let out = harness::command(&project, &mock.base_url())
         .env("HOME", &home)

@@ -3632,7 +3632,7 @@ mod tests {
                 .iter()
                 .rev()
                 .find_map(|message| match message {
-                    Message::User { content } if wanted(message) => Some(
+                    Message::User { content, .. } if wanted(message) => Some(
                         content
                             .iter()
                             .filter_map(|part| match part {

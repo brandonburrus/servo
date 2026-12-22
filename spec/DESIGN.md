@@ -625,6 +625,14 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   counting would bill the answer to the thought. From there the heading settles
   to `Thought for 1.5s`, the window it measured, with the clock stopped where it
   was, so the two forms never read as one state (`S396`, `S430`).
+  **A settled thought says what it cost when the endpoint said.** The heading
+  adds the tokens the model spent thinking after the window: `Thought for 1.5s,
+  420 tokens`, `1 token` at one, and the counts the title row uses above a
+  thousand (`1.2k tokens`) (`S417`). A reply that reported none, or zero, keeps
+  `Thought for 1.5s`: a zero is not a cost, and the line never invents one. The
+  live `Thinking…` form never carries it, because a thought that has not stopped
+  cannot yet say what it will have spent. The count travels on the reply's
+  response, as the window does, so a resumed session draws the same line.
   **A turn may think more than once.** The model thinks, answers, and thinks
   again over the answer it just gave; each stretch of reasoning is its own
   window, so the second stretch reopens the live form and restarts its clock
@@ -866,6 +874,8 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   timer is hidden — the turn's readout clock, live thoughts, running commands, the
   folded-group `Thought for`, and settled tool summaries — and they return when
   the box closes; the cached frame is invalidated when that visibility changes.
+  A settled thought line reads `Thought` meanwhile and keeps its reasoning token
+  count, which is not a clock.
 - **It never looks like approval.** An approval or startup box takes precedence
   and hides the question without discarding its draft, chosen rows, or context,
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
@@ -1117,8 +1127,11 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
   thinking is not the first component. The thought component's total is the sum
-  of recorded thought windows at or above the thought floor, commands counts
-  settled successes that did not load a skill, ask a question, or start a
+  of recorded thought windows at or above the thought floor, and the row never
+  carries the reasoning token count, because `Thought for 1.5s, 420 tokens and
+  ran 2 commands` would read as three parts where the row names two: the count
+  stays on a thought line the group does not fold and on the title row. Commands
+  counts settled successes that did not load a skill, ask a question, or start a
   background job, background jobs counts successful `job start` invocations
   attached to those successes, questions counts the `question.requested` events
   attached to those successes, and skills counts the ones loaded, by slash
@@ -1148,7 +1161,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   the glyph: two cells is the gap between two groups, and a path and the branch
   it is on are one answer to one question. The rest of the row's colour belongs
   to the token counts on its right, and to the retry or stop state when there is
-  one.
+  one. The counts read `820 in · 1.2k out`, and when the endpoint reported the
+  tokens the model spent thinking, `· 420 reasoning` follows the output count:
+  they are part of the output, so the line names them beside it and never adds
+  them to it. A reply that reported none, or zero, draws the two counts alone.
 - **The readout is a sticky row directly above the field.** What the surface is
   doing sits in its own fixed row above the completion list and field, at
   `ACCENT` for the spinner and `DIM` for the word: `Thinking`, `Working`,

@@ -381,6 +381,12 @@ impl HookChain {
         self.state.set_context_window(tokens);
     }
 
+    /// Tell every plugin's context whether the endpoint's last answer refused a
+    /// request for being longer than the model's window.
+    pub fn set_rejected_for_length(&self, rejected: bool) {
+        self.state.set_rejected_for_length(rejected);
+    }
+
     /// Tell every plugin's context where the session's own directory is, so each
     /// can name the directory it keeps state in.
     pub fn set_session_dir(&self, dir: Option<PathBuf>) {

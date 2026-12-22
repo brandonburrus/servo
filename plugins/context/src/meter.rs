@@ -1,7 +1,9 @@
 //! The meter: a one-line reading of how full the context is, appended to a tool
 //! result when the context first reaches each 10% step from 50% up, so the model
 //! hears about a filling window without being told on every call. From 90% the
-//! reading is a warning that names the command to reach for.
+//! reading is a warning that names the command to reach for. The first result
+//! after a request the endpoint refused for being too long says so in place of
+//! the percentage, whatever the window's fullness.
 
 use async_trait::async_trait;
 use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
@@ -21,6 +23,15 @@ struct Reading {
     /// The highest step the model has been told about since the context last
     /// fell below it.
     announced: Option<u64>,
+    /// Set by the reply that followed a request the endpoint refused for being
+    /// too long, until a result has said so.
+    ///
+    /// A refusal is a failure with no reply, so no reply hook sees it, and the
+    /// reply after it clears the flag the session publishes. The session hands
+    /// that reply's hooks the flag one last time, and this is where it is kept
+    /// until a tool result can carry it. The model that is told is the one whose
+    /// context was too long, one result later than the failure.
+    refused: bool,
 }
 
 /// The step a percentage sits in: 50 for 50 to 59, 60 for 60 to 69, and so on.
@@ -41,6 +52,12 @@ fn line(percent: u64) -> String {
     }
 }
 
+/// The line for a reply that followed a refusal for length. It names the cause
+/// and the command, the way the warning does, and no percentage: the refused
+/// request reported none.
+const REFUSED_LINE: &str = "[the endpoint refused the last request as too long for the model, \
+     use the `context` command to drop or summarize old messages; try `context --help`]";
+
 /// Remembers how full each reply left the window.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RecordUsage;
@@ -53,6 +70,11 @@ impl Hook for RecordUsage {
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         if let HookEvent::ModelResponse { reply } = event {
+            // Before the window is looked at: a refusal for length is most likely
+            // where the window was never stated.
+            if ctx.rejected_for_length() {
+                ctx.with_state(|reading: &mut Reading| reading.refused = true);
+            }
             // A provider that reports no usage says zero, which is not a context
             // of zero tokens: keep what the last honest reply said instead.
             let used = reply.usage.input_tokens;
@@ -61,7 +83,12 @@ impl Hook for RecordUsage {
             // with it, and so is what the model was told about it, so a window that
             // comes back is announced afresh.
             let Some(window) = ctx.context_window().filter(|window| *window > 0) else {
-                ctx.with_state(|reading: &mut Reading| *reading = Reading::default());
+                ctx.with_state(|reading: &mut Reading| {
+                    *reading = Reading {
+                        refused: reading.refused,
+                        ..Reading::default()
+                    };
+                });
                 return Ok(HookOutcome::Continue);
             };
             if used > 0 {
@@ -106,14 +133,20 @@ impl Hook for MeterLine {
         if output.binary {
             return Ok(HookOutcome::Continue);
         }
-        let Some(percent) = ctx.with_state(|reading: &mut Reading| {
+        // The first result after a refusal says so whatever the percentage is, and
+        // in the percentage's place: one line, and the step it would have used
+        // stays unannounced, so the window's fullness is still news afterwards.
+        let Some(line) = ctx.with_state(|reading: &mut Reading| {
+            if std::mem::take(&mut reading.refused) {
+                return Some(REFUSED_LINE.to_owned());
+            }
             let percent = reading.percent?;
             let step = step_of(percent)?;
             if reading.announced.is_some_and(|announced| announced >= step) {
                 return None;
             }
             reading.announced = Some(step);
-            Some(percent)
+            Some(line(percent))
         }) else {
             return Ok(HookOutcome::Continue);
         };
@@ -121,7 +154,7 @@ impl Hook for MeterLine {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&line(percent));
+        text.push_str(&line);
         output.set_text(text);
         Ok(HookOutcome::Continue)
     }
@@ -168,6 +201,7 @@ mod tests {
                 output_tokens: 1,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
         };
         let outcome = RecordUsage
@@ -378,6 +412,94 @@ mod tests {
         );
         reply(&ctx, 7).await;
         assert_eq!(metered(&ctx, output("")).await.text, "[context 70%]");
+    }
+
+    fn refusal_line() -> &'static str {
+        "[the endpoint refused the last request as too long for the model, use the `context` \
+         command to drop or summarize old messages; try `context --help`]"
+    }
+
+    /// A reply that follows a refusal for length, as the session shows it to the
+    /// hooks: the flag is still set while the reply is read, and cleared after.
+    async fn recovered(state: &SessionState, ctx: &SessionCtx, input_tokens: u64) {
+        state.set_rejected_for_length(true);
+        reply(ctx, input_tokens).await;
+        state.set_rejected_for_length(false);
+    }
+
+    /// The refusal produced no reply, so the next reply is the first thing the
+    /// meter can attach it to, and it speaks whatever percentage that reply left.
+    #[tokio::test]
+    async fn the_first_result_after_a_refusal_for_length_names_it_below_every_step() {
+        let state = session();
+        let ctx = ctx(&state);
+        recovered(&state, &ctx, 800).await;
+
+        let after = metered(&ctx, output("hi")).await;
+
+        assert_eq!(after.text, format!("hi\n{}", refusal_line()));
+        assert_eq!(after.output_lines, 2, "the counts follow the text");
+        assert_eq!(
+            metered(&ctx, output("again")).await.text,
+            "again",
+            "it is said once"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_length_is_named_even_when_the_window_is_not_set() {
+        let state = SessionState::new();
+        let ctx = ctx(&state);
+        recovered(&state, &ctx, 800).await;
+
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            format!("hi\n{}", refusal_line())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_follows_no_refusal_is_not_told_of_one() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 800).await;
+
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
+    }
+
+    /// The refusal line is one line, and it does not use up a step: the percentage
+    /// the window is at is still news at the next result.
+    #[tokio::test]
+    async fn the_refusal_line_does_not_use_up_the_percentage_step() {
+        let state = session();
+        let ctx = ctx(&state);
+        recovered(&state, &ctx, 7600).await;
+
+        assert_eq!(
+            metered(&ctx, output("a")).await.text,
+            format!("a\n{}", refusal_line())
+        );
+        assert_eq!(
+            metered(&ctx, output("b")).await.text,
+            format!("b\n{}", warning(95))
+        );
+    }
+
+    /// Bytes that are not text cannot take a line, so the refusal waits for a
+    /// result that can.
+    #[tokio::test]
+    async fn a_binary_result_leaves_the_refusal_for_the_next_result() {
+        let state = session();
+        let ctx = ctx(&state);
+        recovered(&state, &ctx, 800).await;
+        let mut bytes = output("");
+        bytes.binary = true;
+        assert_eq!(metered(&ctx, bytes).await.text, "");
+
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            format!("hi\n{}", refusal_line())
+        );
     }
 
     #[tokio::test]

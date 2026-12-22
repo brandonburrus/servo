@@ -79,6 +79,7 @@ mod tests {
             output_tokens,
             cached_tokens: None,
             cache_write_tokens: None,
+            reasoning_tokens: None,
         }
     }
 
@@ -107,6 +108,7 @@ mod tests {
             output_tokens: output,
             cached_tokens: cached,
             cache_write_tokens: written,
+            reasoning_tokens: None,
         }
     }
 

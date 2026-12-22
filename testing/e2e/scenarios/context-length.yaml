@@ -1,0 +1,41 @@
+# A request the model's window refuses ends the turn and is filed under its own
+# kind, `context_length`, in the log: first a turn that fits, then a resume whose
+# request does not. It is one request, not a retry loop, and the endpoint's own
+# message is what the user reads.
+#
+# What the failure tells the model afterwards (`ContextInfo.rejected_for_length`,
+# which `context usage` and the meter report) lives in the session, not the log,
+# and a headless run has one turn, so it is not reachable here. It is proven with
+# a live session by `a_refused_for_length_turn_is_named_by_the_next_tool_result`
+# in `../tests/tui.rs`.
+reply:
+  - text: "the first turn fits"
+  - status: 400
+    error_body:
+      error:
+        type: invalid_request_error
+        code: context_length_exceeded
+        param: messages
+        message: "This model's maximum context length is 8192 tokens, but the request has 9000."
+actions:
+  - run: ["run", "--json", "something that fits"]
+  - run: ["run", "-r", "--json", "something that does not"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["the first turn fits"]
+    - exit: 1
+      stdout_contains:
+        - 'error_kind":"context_length'
+      stderr_contains:
+        - "maximum context length is 8192 tokens"
+      stderr_absent:
+        - "retry 1"
+  events:
+    - type: turn.finished
+      reason: completed
+    - type: session.resumed
+    - type: model.error
+    - type: turn.finished
+      reason: error

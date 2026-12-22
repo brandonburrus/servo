@@ -498,8 +498,10 @@ model's configured default applies.
 named the child runs on that role's model from its own config, and
 `model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is
 `2`. `Spawned` returns the child's handle and its reply, and `end`: `ReplyEnd::Complete`,
-`Truncated` (the reply stopped at the output token limit), or `Interrupted`. The text is
-returned either way and the caller decides what a cut-off reply is worth.
+`Truncated` (the reply stopped at the output token limit), `Refused` (the model declined,
+or the endpoint's content filter ended the reply), or `Interrupted`. The text is
+returned either way and the caller decides what it is worth: pass it on to a person or
+a parent agent whatever the ending, and treat only `Complete` as an answer to the task.
 `ChildSpec::without_tools()` offers the child no tool at all and refuses a call it
 makes anyway, for a child that reads text it must not act on. A model role on another
 provider keeps that provider's own endpoint and key. If the future `spawn` returned is

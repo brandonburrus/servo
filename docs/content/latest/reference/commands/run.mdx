@@ -25,6 +25,7 @@ printf 'summarize this repo' | servo run -
 servo run --worktree=fix-login "fix the failing login test"
 servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
+servo run --attach standup.mp3 "list the action items"
 ```
 
 ## Options
@@ -35,7 +36,7 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
-| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, or a PDF. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
@@ -48,11 +49,18 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 `--attach <path>` puts a file in front of the model along with the task. Servo
 reads the file's first bytes to decide what it is, so the name does not matter:
 a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
-refused. Each file can be at most 32 MiB, and your endpoint may enforce a lower
-limit of its own.
+refused. Audio is read the same way: a WAV starts with `RIFF` and `WAVE`, and an
+MP3 with an ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
+its own.
+
+The `chat_completions` encoder sends a recording as an `input_audio` part with its
+format (`wav` or `mp3`) and the bytes in base64. Whether the model can listen is up
+to the model; a model whose `capabilities.parts` leaves out `audio` is refused the
+file before anything is sent, and one with nothing declared is sent it.
 
 A file is checked before the run starts. A path that is missing, is not a regular
-file, cannot be read, is empty, is too large, or is not one of the five kinds ends
+file, cannot be read, is empty, is too large, or is not one of the seven kinds ends
 the run with exit code `2`, a line saying why, and no session. So does a kind that
 your config declares the model does not take; see
 [`capabilities.parts`](/reference/configuration/config-json/#attachments).
@@ -60,7 +68,7 @@ your config declares the model does not take; see
 The session keeps a copy of each file, so `--resume` sends it again with every
 later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
 removes secrets from the text of a message, not from a file: a key shown in a
-screenshot, or written in a PDF, is sent as it is.
+screenshot, written in a PDF, or said in a recording is sent as it is.
 
 ## Refused commands
 

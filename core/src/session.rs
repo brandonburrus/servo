@@ -23,8 +23,8 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
+    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -680,13 +680,35 @@ pub struct Session {
     /// The input tokens the last reply reported for its request. Not read back
     /// from the log on a resume: it is unknown until the first reply lands.
     last_input_tokens: Option<u64>,
+    /// Whether the endpoint's last answer refused a request for being longer
+    /// than the model's window. Set when that failure ends a turn, replaced by
+    /// the next answer from the endpoint, and, like `last_input_tokens`, not read
+    /// back from the log on a resume. See [`Session::set_rejected_for_length`].
+    rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
+    /// Whether every request asks for no `response_format`. See
+    /// [`Session::omit_response_format`].
+    response_format_omitted: bool,
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// Whether that reply was a refusal or one the endpoint's content filter
+    /// ended, which a parent must not take for an answer to its task.
+    last_reply_refused: bool,
+    /// The served models this session has already named in a `served_model`
+    /// warning, so a gateway that always answers with the same alias says so once.
+    /// In memory only: a resume names an alias again.
+    served_models_noted: BTreeSet<String>,
+    /// The last non-empty `system_fingerprint` an endpoint reported, which the
+    /// next reply's is compared with. Forgotten by a model switch and a reload,
+    /// and not read back from the log on a resume.
+    last_fingerprint: Option<String>,
+    /// The fingerprints a change to has already been reported, so a gateway that
+    /// alternates between backends is not reported on every reply.
+    fingerprints_noted: BTreeSet<String>,
     /// The user messages that were steered into a turn rather than opening one,
     /// which the log says and the transcript does not.
     steered: BTreeSet<MsgId>,
@@ -794,9 +816,15 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
+            response_format_omitted: false,
             last_reply_truncated: false,
+            last_reply_refused: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -1018,9 +1046,15 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
+            response_format_omitted: false,
             last_reply_truncated: false,
+            last_reply_refused: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
+            fingerprints_noted: BTreeSet::new(),
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -1240,6 +1274,8 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            // Another model answers from another backend.
+            self.last_fingerprint = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
@@ -1342,6 +1378,17 @@ impl Session {
         self.publish_aside();
     }
 
+    /// Ask for no `response_format` from here on.
+    ///
+    /// For a summarizer child: its answer is prose that replaces history, and the
+    /// format the person configured for the model's own answers would force it
+    /// into that shape. Every request carries a `null` rather than no key,
+    /// because the encoder would otherwise merge in one the endpoint's
+    /// `extra_body` sets.
+    pub(crate) fn omit_response_format(&mut self) {
+        self.response_format_omitted = true;
+    }
+
     /// The cell a copy of this session is built from, for the handle that holds
     /// no way into the session itself.
     pub(crate) fn aside_seed(&self) -> AsideSeed {
@@ -1390,6 +1437,13 @@ impl Session {
         self.last_reply_truncated
     }
 
+    /// Whether the last turn's final reply was a refusal or was ended by the
+    /// endpoint's content filter.
+    #[must_use]
+    pub fn last_reply_refused(&self) -> bool {
+        self.last_reply_refused
+    }
+
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
@@ -1423,8 +1477,23 @@ impl Session {
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
                 prompt_cache: self.settings.reasoning.caching != CacheMode::None,
+                rejected_for_length: self.rejected_for_length,
             });
         }
+    }
+
+    /// Record whether the endpoint's last answer refused the request for its
+    /// length, for the two readers that need it.
+    ///
+    /// `context usage` reads it from the published [`ContextInfo`]. A meter that
+    /// must name the failure on the next reply cannot, because that reply clears
+    /// it, so the `model.response` hooks read the same fact from their context
+    /// and clear happens after they have run. An over-limit failure produces no
+    /// reply, so no hook point sees it directly and none is added for it.
+    fn set_rejected_for_length(&mut self, rejected: bool) {
+        self.rejected_for_length = rejected;
+        self.hooks.set_rejected_for_length(rejected);
+        self.sync_context();
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
@@ -1919,6 +1988,8 @@ impl Session {
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
+        // The reload can have changed the model or the endpoint behind it.
+        self.last_fingerprint = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
@@ -2020,9 +2091,9 @@ impl Session {
     /// Take one user message with files attached to it.
     ///
     /// Each file is checked and stored before anything is recorded, so a file
-    /// that cannot be taken (empty, too large, not an image or a PDF, or a kind
-    /// the model is declared not to accept) refuses the whole message and leaves
-    /// the log as it was.
+    /// that cannot be taken (empty, too large, not an image, a PDF, or a WAV or
+    /// MP3 recording, or a kind the model is declared not to accept) refuses the
+    /// whole message and leaves the log as it was.
     pub async fn send_with(
         &mut self,
         input: &str,
@@ -2594,7 +2665,13 @@ impl Session {
             self.steered.insert(msg_id.clone());
         }
         self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::User { content }));
+        self.transcript.push((
+            msg_id,
+            Message::User {
+                content,
+                name: None,
+            },
+        ));
         text
     }
 
@@ -2680,7 +2757,7 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2709,7 +2786,7 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2787,6 +2864,7 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
+        self.last_reply_refused = false;
         self.degrade_noted.store(false, Ordering::Relaxed);
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
@@ -2880,6 +2958,9 @@ impl Session {
             });
         };
         let mut preparation = Some(preparation);
+        // True until the turn's first request is built, which is the one that may
+        // force a tool call.
+        let mut opening = true;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2896,7 +2977,13 @@ impl Session {
                 return Ok(self.finish_stopped(&turn_id, &verdict).await);
             }
 
-            let reply = match self.round(&turn_id, cancel, preparation.take()).await {
+            let round = self.round(
+                &turn_id,
+                cancel,
+                preparation.take(),
+                std::mem::take(&mut opening),
+            );
+            let reply = match round.await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
                     // A cancelled round that produced nothing is not a reply: the
@@ -2938,6 +3025,15 @@ impl Session {
                         self.record_response(text_only, true, &turn_id, cancel)
                             .await?;
                     }
+                    // Only an answer from the endpoint replaces what the last one
+                    // said: a failure before the request left, or on the wire, is
+                    // not the endpoint saying the request fits. Only the structured
+                    // code counts; the message's words are never read for it.
+                    if redacted.is_context_length() {
+                        self.set_rejected_for_length(true);
+                    } else if redacted.status().is_some() {
+                        self.set_rejected_for_length(false);
+                    }
                     self.turn_finished(&turn_id, TurnReason::Error, None).await;
                     return Err(redacted);
                 }
@@ -2950,6 +3046,7 @@ impl Session {
             };
 
             let finish = finish_of(&reply);
+            let served = reply.served.clone();
             // Decided before the reply is committed, because committing it is what
             // makes it the turn's last: from the moment the inbox is shut an input
             // queues instead, and until then one already accepted is read before
@@ -2970,11 +3067,22 @@ impl Session {
                 });
             }
 
+            // Before the branch on calls: a refused, filtered, or oddly ended reply is
+            // worth a line whether or not it asked for work, and so is a swapped
+            // backend.
+            self.note_ending(&finish);
+            if let Some(served) = &served {
+                self.note_served_model(served);
+                self.note_fingerprint(served);
+            }
+
             if calls.is_empty() {
                 // Set from every reply with no calls, not only a cut one: a reply
                 // that hit the limit can be followed by another in the same turn when
                 // steered input arrived, and the answer is the last one.
                 self.last_reply_truncated = finish.is_length();
+                self.last_reply_refused =
+                    finish.is_refusal() || finish.as_str() == CONTENT_FILTER_FINISH;
                 if finish.is_length() {
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
@@ -3012,6 +3120,129 @@ impl Session {
         }
     }
 
+    /// Says so when a reply ended in a way the loop does nothing else about.
+    ///
+    /// A refusal arrives as ordinary text with a `refusal` ending, a content
+    /// filter or an ending servo has never heard of as a reply that merely
+    /// stopped, and without a line in the log all three read as a model that chose
+    /// to stop. `stop`, `length` (which has its own warning where the turn
+    /// ends), `tool_calls`, and the `error` a broken stream is recorded with are
+    /// the endings the loop understands. The reply and its calls are untouched:
+    /// this only reports.
+    fn note_ending(&self, finish: &FinishReason) {
+        let (code, message) = match finish.as_str() {
+            FinishReason::STOP
+            | FinishReason::LENGTH
+            | FinishReason::TOOL_CALLS
+            | FinishReason::ERROR => return,
+            FinishReason::REFUSAL => ("refusal", "the model declined the request".to_owned()),
+            CONTENT_FILTER_FINISH => (
+                "content_filter",
+                "the endpoint's content filter ended the reply".to_owned(),
+            ),
+            other => (
+                "finish_reason",
+                format!("the reply ended with `{other}`, which servo does not know"),
+            ),
+        };
+        self.emitter.commit(EventPayload::Warning {
+            code: code.to_owned(),
+            message: self.redaction.redact_text(&message),
+        });
+    }
+
+    /// Names a model the endpoint served that is not the one this request sent.
+    ///
+    /// A gateway can route a request to another model and an alias answers with a
+    /// dated snapshot, and the first is a change the person did not ask for.
+    /// [`names_the_same_model`] tells them apart. Each other value is named once
+    /// per session so a gateway that always answers with its own alias does not
+    /// repeat itself on every reply.
+    fn note_served_model(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(model) = served.model.as_deref().filter(|model| !model.is_empty()) else {
+            return;
+        };
+        let requested = self.settings.model.as_str();
+        if names_the_same_model(requested, model)
+            || !self.served_models_noted.insert(model.to_owned())
+        {
+            return;
+        }
+        self.emitter.commit(EventPayload::Warning {
+            code: "served_model".to_owned(),
+            message: self.redaction.redact_text(&format!(
+                "the endpoint served `{model}` for the requested `{requested}`"
+            )),
+        });
+    }
+
+    /// Reports a change of backend, which is what ends a cached prefix.
+    ///
+    /// A `system_fingerprint` that differs from the last one seen means the reply
+    /// came from another configuration of the endpoint, and a prompt cache is
+    /// kept per backend. A model with no cache has nothing to lose, so it stays
+    /// quiet. The newest fingerprint is remembered either way, and a reply that
+    /// reports none leaves the remembered one alone: it says nothing about the
+    /// backend. A change to a given fingerprint is reported once in a session.
+    fn note_fingerprint(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(fingerprint) = served
+            .system_fingerprint
+            .as_deref()
+            .filter(|fingerprint| !fingerprint.is_empty())
+        else {
+            return;
+        };
+        let previous = self.last_fingerprint.replace(fingerprint.to_owned());
+        if let Some(previous) = previous
+            && previous != fingerprint
+            && self.settings.reasoning.caching != CacheMode::None
+            && self.fingerprints_noted.insert(fingerprint.to_owned())
+        {
+            self.emitter.commit(EventPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message: self.redaction.redact_text(&format!(
+                    "the endpoint's backend changed (`{previous}` to `{fingerprint}`), so the \
+                     cached prefix may not be reused"
+                )),
+            });
+        }
+    }
+
+    /// The provider knobs a round sends: the session's own, filled in with the
+    /// model's configured request knobs.
+    ///
+    /// A key the session already set stands, so a knob never replaces `stream` or a
+    /// value a caller chose. The knobs sit in `params`, which the encoder already
+    /// lets win over the endpoint's `extra_body`, and `model.request` records them,
+    /// so a replay needs no config.
+    ///
+    /// Two knobs depend on what the session does with tools. A request that offers
+    /// none leaves out the tool knobs, which an endpoint rejects without tools, and
+    /// a session that refuses every call, such as a side question's copy, leaves out
+    /// a forced `tool_choice`, which it could never satisfy with an answer.
+    ///
+    /// A forced `tool_choice` also goes only on the request that opens a turn
+    /// (`opening`): forced on every round, no reply could be the turn's last.
+    fn request_params(&self, opening: bool) -> serde_json::Map<String, serde_json::Value> {
+        let mut params = self.settings.reasoning.request.clone();
+        if self.tools_disabled {
+            params.remove("tool_choice");
+            params.remove("parallel_tool_calls");
+        } else if (self.tools_refused || !opening)
+            && params
+                .get("tool_choice")
+                .and_then(serde_json::Value::as_str)
+                == Some("required")
+        {
+            params.remove("tool_choice");
+        }
+        params.extend(self.settings.params.clone());
+        if self.response_format_omitted {
+            params.insert("response_format".to_owned(), serde_json::Value::Null);
+        }
+        params
+    }
+
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(
@@ -3019,6 +3250,7 @@ impl Session {
         turn_id: &TurnId,
         cancel: &CancellationToken,
         preparation: Option<Result<()>>,
+        opening: bool,
     ) -> Round {
         if let Some(Err(error)) = preparation {
             let redacted = self.redaction.redact_error(error);
@@ -3042,10 +3274,11 @@ impl Session {
             } else {
                 ToolDefinition::bash()
             },
-            params: self.settings.params.clone(),
+            params: self.request_params(opening),
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
             media: servo_agent_sdk::Media::default(),
+            dialect: self.settings.reasoning.dialect,
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -3066,6 +3299,16 @@ impl Session {
             if verdict.is_stop() {
                 return Round::Stopped(verdict);
             }
+        }
+        // The tool knobs were filled in before the hooks ran. An endpoint rejects
+        // them on a request with no tool, so when a hook left none, those still
+        // as the profile set them come off. One a hook wrote itself differs and
+        // stays. `strict_tools` needs nothing: it only rewrites the tools sent.
+        if request.tools.is_empty() {
+            request.params.retain(|key, value| {
+                !matches!(key.as_str(), "tool_choice" | "parallel_tool_calls")
+                    || self.settings.reasoning.request.get(key) != Some(value)
+            });
         }
         if let Some(pass) = self.redaction.pass() {
             pass.request(&mut request);
@@ -3088,8 +3331,8 @@ impl Session {
                 code: ATTACHMENTS_WARNING.to_owned(),
                 message: format!(
                     "{} attachments already in this conversation were left out of the request: \
-                     provider `{}` model `{}` is declared not to accept them. They stay in the \
-                     log and are sent again to a model that takes them",
+                     provider `{}` model `{}` {}. They stay in the log and are sent again to a \
+                     model that takes them",
                     left_out
                         .iter()
                         .map(|part| part.as_str())
@@ -3097,6 +3340,12 @@ impl Session {
                         .join(" and "),
                     self.settings.provider,
                     self.settings.model,
+                    if self.settings.reasoning.parts_from_catalog {
+                        "is listed without audio input in the models.dev catalog, and declaring \
+                         capabilities.parts with audio overrides it"
+                    } else {
+                        "is declared not to accept them"
+                    },
                 ),
             });
         }
@@ -3184,6 +3433,7 @@ impl Session {
                     system_prompt_sha256,
                     body_sha256,
                     body_len: wire.body.len() as u64,
+                    dialect: request.dialect,
                 });
                 // A request the log could not take must not reach the network:
                 // this runs on every attempt, so a retry cannot slip past it.
@@ -3321,8 +3571,11 @@ impl Session {
                 });
                 // An endpoint that refuses a request carrying a file, for a model
                 // nobody said refuses files, is most likely telling us the model
-                // cannot read it. Said once, where the person can act on it.
-                if self.settings.reasoning.parts.is_none()
+                // cannot read it. Said once, where the person can act on it. A list
+                // the catalog narrowed counts as nobody saying: it only rules out
+                // audio, which never reaches the request.
+                if (self.settings.reasoning.parts.is_none()
+                    || self.settings.reasoning.parts_from_catalog)
                     && matches!(redacted.status(), Some(400 | 415 | 422))
                     && request.messages.iter().any(carries_attachment)
                 {
@@ -3330,7 +3583,7 @@ impl Session {
                         code: ATTACHMENTS_WARNING.to_owned(),
                         message: format!(
                             "the endpoint refused a request that carried an attachment; if \
-                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
                              servo refuses them before sending",
                             self.settings.model
                         ),
@@ -3372,6 +3625,19 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut reply.text);
             pass.text(&mut reply.reasoning);
+            pass.details(&mut reply.reasoning_details);
+            // Who served it and why it ended are the endpoint's own strings too.
+            if let Some(served) = &mut reply.served {
+                pass.optional(&mut served.model);
+                pass.optional(&mut served.system_fingerprint);
+                pass.optional(&mut served.service_tier);
+            }
+            if let Some(finish) = &mut reply.finish {
+                let mut ending = finish.as_str().to_owned();
+                if pass.text(&mut ending) {
+                    *finish = FinishReason::new(ending);
+                }
+            }
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
@@ -3399,6 +3665,11 @@ impl Session {
                 .run(HookEvent::ModelResponse { reply: &seen }, Some(cancel))
                 .await;
         }
+        // After the hooks, so the one that reports the failure this reply
+        // recovers from still reads it.
+        if self.rejected_for_length {
+            self.set_rejected_for_length(false);
+        }
         let msg_id = MsgId::from(self.mint("msg"));
         self.logged.push(msg_id.clone());
         // Set before the commit and cleared once the transcript holds the reply:
@@ -3411,6 +3682,8 @@ impl Session {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
             reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            reasoning_details: reply.reasoning_details.clone(),
+            served: reply.served,
             text: reply.text.clone(),
             tool_calls: calls.clone(),
             finish_reason: finish,
@@ -3419,6 +3692,7 @@ impl Session {
             thought_ms: reply.thought_ms,
             raw_blob: blob,
             interrupted,
+            reasoning_field: reply.reasoning_field,
         });
         // A reply that reports no usage (zero, or an interrupted one) says nothing
         // about the context's size, so the last reading stands.
@@ -3431,6 +3705,9 @@ impl Session {
                 content: reply.text,
                 tool_calls: calls.clone(),
                 reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
+                reasoning_details: reply.reasoning_details,
+                name: None,
+                reasoning_field: reply.reasoning_field,
             },
         ));
         self.announcing = None;
@@ -3482,9 +3759,11 @@ impl Session {
         let parsed = crate::response::ParsedReply {
             text: reply.text.clone(),
             reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            reasoning_details: reply.reasoning_details.clone(),
             tool_calls: reply.calls(),
             finish_reason: Some(finish.clone()),
             usage: reply.usage,
+            reasoning_field: reply.reasoning_field,
         };
         let bytes = parsed.to_bytes();
         match &self.settings.blobs {
@@ -4290,18 +4569,22 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
 
+/// The ending an endpoint's content filter gives a reply it cut.
+const CONTENT_FILTER_FINISH: &str = "content_filter";
+
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     match part {
         ContentPart::Image { blob, .. } => Some((Part::Image, blob)),
         ContentPart::Document { blob, .. } => Some((Part::Pdf, blob)),
+        ContentPart::Audio { blob, .. } => Some((Part::Audio, blob)),
         _ => None,
     }
 }
 
 /// Whether a message from the person holds an attachment.
 fn carries_attachment(message: &Message) -> bool {
-    matches!(message, Message::User { content } if content.iter().any(|part| attachment_of(part).is_some()))
+    matches!(message, Message::User { content, .. } if content.iter().any(|part| attachment_of(part).is_some()))
 }
 
 /// What the model is told in place of an attachment it is declared not to take.
@@ -4309,6 +4592,7 @@ fn omitted_note(part: &ContentPart, model: &str) -> String {
     let (label, plural, name) = match part {
         ContentPart::Document { name, .. } => ("PDF", "PDFs", Some(name.as_str())),
         ContentPart::Image { name, .. } => ("image", "images", name.as_deref()),
+        ContentPart::Audio { name, .. } => ("audio", "audio files", Some(name.as_str())),
         _ => ("attachment", "attachments", None),
     };
     match name {
@@ -4322,6 +4606,31 @@ fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
         .expect("the request slot is only locked here")
         .clone()
         .unwrap_or_else(|| ReqId::from("req_unknown"))
+}
+
+/// Whether an endpoint's name for the model that answered is the model that was
+/// asked for: the same id, or one that extends the other with a tag (`@` or `:`)
+/// or with `-` and a build number. A gateway may answer with the dated snapshot of
+/// an alias, or with the short name for a qualified request.
+///
+/// After a `-` the first segment has to be three digits or more (`-2025-08-07`,
+/// `-0613`, `-001`), because `-` also separates the models of a family:
+/// `gpt-5-mini` is not `gpt-5`, and `claude-3-5` is not `claude-3`.
+fn names_the_same_model(requested: &str, served: &str) -> bool {
+    let extends = |long: &str, short: &str| {
+        let Some(rest) = long.strip_prefix(short) else {
+            return false;
+        };
+        if rest.starts_with(['@', ':']) {
+            return true;
+        }
+        rest.strip_prefix('-')
+            .and_then(|build| build.split(['-', '@', ':']).next())
+            .is_some_and(|number| {
+                number.len() >= 3 && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    };
+    requested == served || extends(served, requested) || extends(requested, served)
 }
 
 /// A round that reached `model.response` always has a finish reason; the fallback
@@ -4413,9 +4722,16 @@ impl StreamedReply {
     ) -> Vec<EventPayload> {
         let mut events = Vec::new();
         match delta {
-            ModelDelta::Reasoning { text } => {
+            ModelDelta::Reasoning { text, .. } => {
                 if let Some(text) = self.reasoning.push(text, pass)
-                    && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+                    && let Some(event) = delta_event(
+                        req_id,
+                        &ModelDelta::Reasoning {
+                            text,
+                            details: None,
+                            field: None,
+                        },
+                    )
                 {
                     events.push(event);
                 }
@@ -4439,7 +4755,7 @@ impl StreamedReply {
                     events.push(event);
                 }
             }
-            ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_) | ModelDelta::Finish { .. } => {}
         }
         events
     }
@@ -4464,7 +4780,14 @@ impl StreamedReply {
     fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<EventPayload> {
         let mut events = Vec::new();
         if let Some(text) = self.reasoning.finish(pass)
-            && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+            && let Some(event) = delta_event(
+                req_id,
+                &ModelDelta::Reasoning {
+                    text,
+                    details: None,
+                    field: None,
+                },
+            )
         {
             events.push(event);
         }
@@ -4575,7 +4898,14 @@ fn redacted_tool_call_events(
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     let (reasoning, text, tool_call_delta) = match delta {
-        ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
+        // A delta that carries only structured entries has no thought to draw,
+        // and an empty one is a blank row on a surface. The entries are recorded
+        // with the reply, not shown.
+        ModelDelta::Reasoning { text, .. } if text.is_empty() => return None,
+        ModelDelta::Reasoning { text, .. } => (Some(text.clone()), None, None),
+        // Who served the reply is a fact for the committed record, not something
+        // a surface draws as it streams.
+        ModelDelta::Served(_) => return None,
         ModelDelta::Text { text } => (None, Some(text.clone()), None),
         ModelDelta::ToolCall {
             index,
@@ -4646,6 +4976,14 @@ struct Reply {
     req_id: ReqId,
     /// What the model thought before it said anything, in the order it arrived.
     reasoning: String,
+    /// The field that thought arrived in, when all of it came from somewhere
+    /// other than `reasoning_content`.
+    reasoning_field: Option<ReasoningField>,
+    /// The structured entries that came with the reasoning, in arrival order.
+    reasoning_details: Option<Vec<serde_json::Value>>,
+    /// Who the endpoint said served the reply. Event-only: it never reaches the
+    /// transcript or the parsed-reply blob.
+    served: Option<servo_agent_sdk::ServedBy>,
     text: String,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
@@ -4662,6 +5000,9 @@ impl Default for Reply {
         Self {
             req_id: ReqId::from("req_unknown"),
             reasoning: String::new(),
+            reasoning_field: None,
+            reasoning_details: None,
+            served: None,
             text: String::new(),
             calls: BTreeMap::new(),
             finish: None,
@@ -4682,7 +5023,29 @@ struct PartialCall {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning { text } => self.reasoning.push_str(&text),
+            ModelDelta::Reasoning {
+                text,
+                details,
+                field,
+            } => {
+                // Marked only when every fragment carried the mark: one fragment
+                // of `reasoning_content` makes the whole thought that.
+                if !text.is_empty() {
+                    self.reasoning_field = if self.reasoning.is_empty() {
+                        field
+                    } else {
+                        self.reasoning_field.and(field)
+                    };
+                }
+                self.reasoning.push_str(&text);
+                if let Some(details) = details {
+                    crate::reasoning_details::append(
+                        self.reasoning_details.get_or_insert_with(Vec::new),
+                        details,
+                    );
+                }
+            }
+            ModelDelta::Served(served) => self.served = Some(served),
             ModelDelta::Text { text } => self.text.push_str(&text),
             ModelDelta::ToolCall {
                 index,
@@ -6059,6 +6422,438 @@ mod tests {
         }
     }
 
+    /// A profile that speaks the developer role and sends a seed and a response
+    /// format, as the config resolves one for such a model.
+    fn developer_profile() -> crate::config::ReasoningProfile {
+        let mut profile = crate::config::ReasoningProfile::default();
+        profile.dialect.system_role = servo_agent_sdk::SystemRole::Developer;
+        profile.dialect.reasoning_echo = servo_agent_sdk::ReasoningEcho::ReasoningDetails;
+        profile.dialect.strict_tools = true;
+        profile.request = serde_json::json!({
+            "seed": 7,
+            "response_format": {"type": "json_object"}
+        })
+        .as_object()
+        .cloned()
+        .expect("an object");
+        profile
+    }
+
+    fn recorded_requests(keeps: &Keeps) -> Vec<servo_agent_sdk::EventPayload> {
+        committed_of(keeps, on_request)
+    }
+
+    /// The dialect and the knobs a model's profile resolves ride the request, and
+    /// the record keeps both, so a replay builds the same bytes without the config.
+    #[tokio::test]
+    async fn a_round_sends_the_profiles_dialect_and_knobs_and_the_record_keeps_them() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert_eq!(asked.dialect, developer_profile().dialect);
+        assert_eq!(asked.params["seed"], 7);
+        assert_eq!(asked.params["response_format"]["type"], "json_object");
+        let [
+            servo_agent_sdk::EventPayload::ModelRequest {
+                dialect, params, ..
+            },
+        ] = &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        assert_eq!(*dialect, developer_profile().dialect);
+        assert_eq!(params["seed"], 7);
+    }
+
+    /// The record keeps the `null`, so a replay leaves the format out as the
+    /// live request did. It stands over a value the session set for itself.
+    #[tokio::test]
+    async fn a_session_that_omits_the_response_format_records_a_null_for_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"response_format": {"type": "text"}})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session.omit_response_format();
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let null = Some(&serde_json::Value::Null);
+        assert_eq!(provider.asked()[0].params.get("response_format"), null);
+        let [servo_agent_sdk::EventPayload::ModelRequest { params, .. }] =
+            &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        assert_eq!(params.get("response_format"), null);
+    }
+
+    /// A profile with both tool knobs set, `choice` being the `tool_choice`.
+    fn tool_knob_profile(choice: &str) -> crate::config::ReasoningProfile {
+        let mut profile = developer_profile();
+        profile
+            .request
+            .insert("tool_choice".to_owned(), choice.into());
+        profile
+            .request
+            .insert("parallel_tool_calls".to_owned(), false.into());
+        profile
+    }
+
+    /// The params one round of a session with `profile` sends, after `tune`.
+    async fn params_sent_by(
+        profile: crate::config::ReasoningProfile,
+        tune: fn(&mut Session),
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.reasoning = profile;
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        tune(&mut session);
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        provider.asked()[0].params.clone()
+    }
+
+    #[tokio::test]
+    async fn a_session_that_offers_no_tool_sends_no_tool_knob_and_keeps_the_others() {
+        let sent = params_sent_by(tool_knob_profile("auto"), |_| {}).await;
+        assert_eq!(sent["tool_choice"], "auto", "with tools, both go");
+        assert_eq!(sent["parallel_tool_calls"], false);
+
+        let sent = params_sent_by(tool_knob_profile("auto"), Session::disable_tools).await;
+        assert!(!sent.contains_key("tool_choice"), "{sent:?}");
+        assert!(!sent.contains_key("parallel_tool_calls"), "{sent:?}");
+        assert_eq!(sent["seed"], 7, "a knob that needs no tool stays");
+        assert_eq!(
+            sent["response_format"]["type"], "json_object",
+            "a person's own session without tools keeps the format it asked for"
+        );
+    }
+
+    /// The params one round sends when a `model.request` hook empties the tool
+    /// list and then does `also`, with what the record kept of them.
+    async fn params_after_a_hook_cleared_the_tools(
+        choice: &str,
+        also: fn(&mut serde_json::Map<String, serde_json::Value>),
+    ) -> (
+        serde_json::Map<String, serde_json::Value>,
+        serde_json::Map<String, serde_json::Value>,
+    ) {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.reasoning = tool_knob_profile(choice);
+        set.hooks = vec![pointed(
+            "disarm",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.tools.clear();
+                also(&mut request.params);
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let [servo_agent_sdk::EventPayload::ModelRequest { params, .. }] =
+            &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        (provider.asked()[0].params.clone(), params.clone())
+    }
+
+    /// The profile's knobs are decided before the hooks run, so a hook that
+    /// leaves no tool takes them off too: an endpoint rejects them alone.
+    #[tokio::test]
+    async fn a_hook_that_clears_the_tools_takes_the_tool_knobs_with_them() {
+        for choice in ["auto", "required"] {
+            let (sent, recorded) = params_after_a_hook_cleared_the_tools(choice, |_| {}).await;
+            for params in [&sent, &recorded] {
+                assert!(!params.contains_key("tool_choice"), "{params:?}");
+                assert!(!params.contains_key("parallel_tool_calls"), "{params:?}");
+                assert_eq!(params["seed"], 7, "a knob that needs no tool stays");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_knob_the_clearing_hook_set_itself_stays() {
+        let (sent, recorded) = params_after_a_hook_cleared_the_tools("auto", |params| {
+            params.insert("tool_choice".to_owned(), "none".into());
+        })
+        .await;
+        for params in [&sent, &recorded] {
+            assert_eq!(params["tool_choice"], "none", "{params:?}");
+            assert!(!params.contains_key("parallel_tool_calls"), "{params:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_refuses_every_call_never_forces_one() {
+        let sent = params_sent_by(tool_knob_profile("required"), |_| {}).await;
+        assert_eq!(sent["tool_choice"], "required", "a session that runs calls");
+
+        let sent = params_sent_by(tool_knob_profile("required"), Session::refuse_tools).await;
+        assert!(!sent.contains_key("tool_choice"), "{sent:?}");
+        assert_eq!(sent["parallel_tool_calls"], false);
+
+        let sent = params_sent_by(tool_knob_profile("none"), Session::refuse_tools).await;
+        assert_eq!(sent["tool_choice"], "none", "only a forced call is dropped");
+    }
+
+    /// A call forced on every round would never let a turn end: only the request
+    /// that opens the turn forces one, a retry of it included, and the record of
+    /// each request says what it carried.
+    #[tokio::test]
+    async fn a_forced_call_is_asked_only_by_the_request_that_opens_a_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![Err(super::Error::Connect("no route".to_owned()))],
+            running("true"),
+            saying("done", FinishReason::STOP),
+            saying("again", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.reasoning = tool_knob_profile("required");
+        set.retry = crate::retry::RetryPolicy::immediate();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn ends");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn ends");
+
+        let sent: Vec<Option<String>> = provider
+            .asked()
+            .iter()
+            .map(|request| {
+                request
+                    .params
+                    .get("tool_choice")
+                    .map(|choice| choice.as_str().expect("a string").to_owned())
+            })
+            .collect();
+        let forced = Some("required".to_owned());
+        assert_eq!(
+            sent,
+            [forced.clone(), forced.clone(), None, forced],
+            "the opening request, its retry, the round after the call, the next turn"
+        );
+        assert_eq!(
+            provider.asked()[2].params["parallel_tool_calls"],
+            false,
+            "only the forced call is left out of a later round"
+        );
+        let recorded: Vec<bool> = recorded_requests(&keeps)
+            .iter()
+            .map(|payload| {
+                matches!(payload, servo_agent_sdk::EventPayload::ModelRequest { params, .. }
+                    if params.contains_key("tool_choice"))
+            })
+            .collect();
+        assert_eq!(recorded, [true, true, false, true]);
+    }
+
+    /// `auto` and `none` do not keep a turn from ending, so every round sends them.
+    #[tokio::test]
+    async fn a_choice_that_forces_nothing_is_sent_on_every_round_of_a_turn() {
+        for choice in ["auto", "none"] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([running("true"), saying("done", FinishReason::STOP)]);
+            let mut set = settings(&cwd);
+            set.reasoning = tool_knob_profile(choice);
+            let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+            session
+                .send("go", &CancellationToken::new())
+                .await
+                .expect("the turn ends");
+
+            let asked = provider.asked();
+            assert_eq!(asked[0].params["tool_choice"], choice);
+            assert_eq!(asked[1].params["tool_choice"], choice);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_with_no_capabilities_sends_the_default_dialect_and_no_extra_params() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"stream": true})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert!(asked.dialect.is_default());
+        assert_eq!(
+            serde_json::Value::Object(asked.params.clone()),
+            serde_json::json!({"stream": true})
+        );
+    }
+
+    /// A key the session already set is the session's: a knob fills a gap and never
+    /// replaces `stream` or anything else a caller chose.
+    #[tokio::test]
+    async fn a_knob_never_replaces_a_param_the_session_already_set() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"seed": 1, "stream": true})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let params = &provider.asked()[0].params;
+        assert_eq!(params["seed"], 1, "the session's own value stands");
+        assert_eq!(params["stream"], true);
+        assert_eq!(
+            params["response_format"]["type"], "json_object",
+            "the gap is filled"
+        );
+    }
+
+    /// Both resolvers hand a session a whole profile, so a switch and a reload each
+    /// replace the dialect and the knobs together with the rest of it.
+    #[derive(Debug)]
+    struct DialectModels(Arc<Plays>);
+
+    impl super::Providers for DialectModels {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> super::Result<(
+            Arc<dyn Provider>,
+            super::ModelChoice,
+            crate::config::ReasoningProfile,
+        )> {
+            let (provider, model) = spec.split_once('/').expect("provider/model");
+            let profile = match spec {
+                "dev/model" => developer_profile(),
+                _ => crate::config::ReasoningProfile::default(),
+            };
+            let served: Arc<dyn Provider> = self.0.clone();
+            Ok((
+                served,
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                profile,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_switch_takes_the_new_models_dialect_and_knobs_and_drops_the_old_ones() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(DialectModels(provider.clone())));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .set_model("dev/model")
+            .await
+            .expect("the switch resolves");
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session
+            .set_model("plain/model")
+            .await
+            .expect("the switch resolves");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked[0].dialect, developer_profile().dialect);
+        assert_eq!(asked[0].params["seed"], 7);
+        assert!(asked[1].dialect.is_default(), "the old dialect is gone");
+        assert!(
+            !asked[1].params.contains_key("seed"),
+            "and so are its knobs"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_takes_the_reloaded_models_dialect_and_knobs() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = reloading_to(cwd.path(), &keeps, developer_profile(), provider.clone());
+
+        session.reload().await.expect("the reload succeeds");
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert_eq!(asked.dialect, developer_profile().dialect);
+        assert_eq!(asked.params["seed"], 7);
+    }
+
     /// What is recorded is what was sent: a `model.request` hook that turns the
     /// markers off leaves a record without them, or a replay would add them back.
     #[tokio::test]
@@ -7306,6 +8101,9 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call()],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             },
         ));
         session.transcript.push((
@@ -7321,6 +8119,9 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call()],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             },
         ));
 
@@ -8050,6 +8851,9 @@ mod tests {
                 content: String::new(),
                 tool_calls: calls,
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
+                reasoning_field: None,
             },
         ));
 
@@ -8824,6 +9628,8 @@ mod tests {
         let keeps = Keeps::default();
         let mut first = vec![Ok(ModelDelta::Reasoning {
             text: "look first".to_owned(),
+            details: None,
+            field: None,
         })];
         first.extend(running("printf 'ran'"));
         let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
@@ -8871,6 +9677,442 @@ mod tests {
         );
     }
 
+    /// The structured thought and who served the reply ride on the reply: the
+    /// fragments arrive in order and are kept verbatim, the transcript's message
+    /// carries the entries so the next request can echo them, and the served
+    /// model is a fact of the log only.
+    #[tokio::test]
+    async fn a_reply_records_its_structured_thought_and_who_served_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let first = serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0});
+        let second = serde_json::json!({"type": "reasoning.text", "text": "b", "index": 1});
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "a".to_owned(),
+                details: Some(vec![first.clone()]),
+                field: None,
+            }),
+            Ok(ModelDelta::Reasoning {
+                text: "b".to_owned(),
+                details: Some(vec![second.clone()]),
+                field: None,
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                model: Some("gpt-5-2025-08-07".to_owned()),
+                system_fingerprint: Some("fp_1".to_owned()),
+                service_tier: None,
+            })),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            reasoning,
+            reasoning_details,
+            served,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(reasoning.as_deref(), Some("ab"));
+        assert_eq!(
+            reasoning_details.as_deref(),
+            Some(&[first.clone(), second.clone()][..])
+        );
+        let served = served.as_ref().expect("the endpoint said who served it");
+        assert_eq!(served.model.as_deref(), Some("gpt-5-2025-08-07"));
+        assert_eq!(served.system_fingerprint.as_deref(), Some("fp_1"));
+        let kept = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning_details().map(<[_]>::to_vec));
+        assert_eq!(kept, Some(vec![first, second]));
+    }
+
+    /// An endpoint that sends neither leaves the record exactly as it was.
+    #[tokio::test]
+    async fn a_reply_that_names_neither_records_neither() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "plain".to_owned(),
+                details: None,
+                field: None,
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, on_reply);
+        let json = serde_json::to_value(&replies[0]).unwrap();
+        assert!(json.get("served").is_none(), "{json}");
+        assert!(json.get("reasoning_details").is_none(), "{json}");
+        assert!(
+            session
+                .transcript
+                .iter()
+                .all(|(_, message)| message.reasoning_details().is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn structured_thought_is_redacted_before_the_log_and_the_transcript_keep_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "plain".to_owned(),
+                details: Some(vec![serde_json::json!({
+                    "type": "reasoning.text",
+                    "index": 0,
+                    "text": "session-secret thought",
+                })]),
+                field: None,
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(test_redaction());
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+        assert!(all_events.contains("[redacted] thought"), "{all_events}");
+        let kept = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning_details().map(<[_]>::to_vec))
+            .expect("the entries are kept");
+        assert_eq!(kept[0]["index"], 0);
+        assert_eq!(kept[0]["text"], "[redacted] thought");
+    }
+
+    /// An exhausted quota ends the turn at once and is logged as what it is,
+    /// instead of spending the retries and reporting a rate limit.
+    #[tokio::test]
+    async fn an_exhausted_quota_is_not_retried_and_is_logged_as_quota() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 429,
+            message: "You exceeded your current quota".to_owned(),
+            retry_after_ms: None,
+            api_error: Some(Box::new({
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some("insufficient_quota".to_owned());
+                api_error
+            })),
+        })]]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the account has no quota left");
+        assert!(!error.is_retryable(), "{error:?}");
+
+        assert_eq!(provider.asked().len(), 1, "no second attempt was made");
+        let retries = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelRetry { .. })
+        });
+        assert!(retries.is_empty(), "{retries:?}");
+        let errors = committed_of(&keeps, on_error);
+        let [servo_agent_sdk::EventPayload::ModelError { error_kind, .. }] = &errors[..] else {
+            panic!("one model error: {errors:?}");
+        };
+        assert_eq!(error_kind.as_str(), servo_agent_sdk::ErrorKind::QUOTA);
+    }
+
+    /// A status failure whose error envelope carries `code`.
+    fn refusal(status: u16, message: &str, code: Option<&str>) -> super::Result<ModelDelta> {
+        Err(super::Error::Status {
+            status,
+            message: message.to_owned(),
+            retry_after_ms: None,
+            api_error: code.map(|code| {
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some(code.to_owned());
+                Box::new(api_error)
+            }),
+        })
+    }
+
+    /// Writes down what a `model.response` hook can read of the over-limit flag.
+    struct LengthProbe(Arc<Mutex<Vec<bool>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for LengthProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ModelResponse
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.rejected_for_length());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// An over-limit rejection is a structured signal: the failure that ends the
+    /// turn marks the context it publishes, the reply that recovers from it is
+    /// still told so by the `model.response` hooks, and the flag is gone after.
+    #[tokio::test]
+    async fn an_over_limit_rejection_marks_the_published_context_until_the_next_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([
+            vec![refusal(
+                400,
+                "too many tokens",
+                Some("context_length_exceeded"),
+            )],
+            saying("fits now", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(LengthProbe(Arc::clone(&seen))),
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        assert!(!shared.get().rejected_for_length);
+
+        let error = session
+            .send("a very long ask", &CancellationToken::new())
+            .await
+            .expect_err("the endpoint refused the length");
+        assert!(error.is_context_length(), "{error:?}");
+        assert!(shared.get().rejected_for_length, "the failure is published");
+        let errors = committed_of(&keeps, on_error);
+        let [servo_agent_sdk::EventPayload::ModelError { error_kind, .. }] = &errors[..] else {
+            panic!("one model error: {errors:?}");
+        };
+        assert_eq!(
+            error_kind.as_str(),
+            servo_agent_sdk::ErrorKind::CONTEXT_LENGTH
+        );
+        assert_eq!(
+            provider.asked().len(),
+            1,
+            "a permanent refusal is not retried"
+        );
+
+        session
+            .send("something shorter", &CancellationToken::new())
+            .await
+            .expect("the next reply lands");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [true],
+            "the reply's own hooks still see the failure it recovers from"
+        );
+        assert!(!shared.get().rejected_for_length, "the reply cleared it");
+    }
+
+    /// Only the structured code says the request was too long. A status or a
+    /// phrase that sounds like it does not, and neither does another refusal.
+    #[tokio::test]
+    async fn only_the_structured_code_marks_the_context_as_rejected_for_length() {
+        for (status, message, code) in [
+            (400, "maximum context length is 8192 tokens", None),
+            (400, "bad request", Some("invalid_value")),
+            (
+                429,
+                "You exceeded your current quota",
+                Some("insufficient_quota"),
+            ),
+            (422, "context_length_exceeded", None),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([vec![refusal(status, message, code)]]);
+            let mut session = session_with(&cwd, &keeps, provider);
+            let shared = crate::child::SharedContext::default();
+            session.share_context(&shared);
+
+            session
+                .send("ask", &CancellationToken::new())
+                .await
+                .expect_err("the endpoint refused");
+
+            assert!(
+                !shared.get().rejected_for_length,
+                "{status} {message} {code:?}"
+            );
+        }
+    }
+
+    /// The flag says what the endpoint's last answer was. A later refusal for
+    /// another reason replaces it rather than leaving a stale cause on screen.
+    #[tokio::test]
+    async fn a_later_failure_for_another_reason_clears_the_flag() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![refusal(400, "too long", Some("context_length_exceeded"))],
+            vec![refusal(401, "bad key", None)],
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+
+        session
+            .send("one", &CancellationToken::new())
+            .await
+            .expect_err("too long");
+        assert!(shared.get().rejected_for_length);
+        session
+            .send("two", &CancellationToken::new())
+            .await
+            .expect_err("a bad key");
+        assert!(!shared.get().rejected_for_length);
+    }
+
+    /// A refresh of what the session publishes, such as a model switch, is not a
+    /// reply: it leaves the flag as the last answer set it.
+    #[tokio::test]
+    async fn republishing_the_context_keeps_the_flag_until_a_reply_clears_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![refusal(
+            400,
+            "too long",
+            Some("context_length_exceeded"),
+        )]]);
+        let mut set = settings(&cwd);
+        set.reasoning.context_window = Some(100);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        session
+            .send("one", &CancellationToken::new())
+            .await
+            .expect_err("too long");
+
+        session.sync_context();
+
+        assert!(shared.get().rejected_for_length);
+    }
+
+    #[test]
+    fn a_reply_keeps_the_last_served_and_every_fragment_of_details_in_order() {
+        let mut reply = super::Reply::default();
+        reply.apply(ModelDelta::Reasoning {
+            text: "a".to_owned(),
+            details: Some(vec![serde_json::json!({"n": 1})]),
+            field: None,
+        });
+        reply.apply(ModelDelta::Reasoning {
+            text: "b".to_owned(),
+            details: None,
+            field: None,
+        });
+        reply.apply(ModelDelta::Reasoning {
+            text: "c".to_owned(),
+            details: Some(vec![
+                serde_json::json!({"n": 2}),
+                serde_json::json!({"n": 3}),
+            ]),
+            field: None,
+        });
+        assert_eq!(reply.reasoning, "abc");
+        assert_eq!(
+            reply.reasoning_details,
+            Some(vec![
+                serde_json::json!({"n": 1}),
+                serde_json::json!({"n": 2}),
+                serde_json::json!({"n": 3}),
+            ])
+        );
+
+        assert_eq!(reply.served, None);
+        reply.apply(ModelDelta::Served(servo_agent_sdk::ServedBy {
+            model: Some("first".to_owned()),
+            ..Default::default()
+        }));
+        reply.apply(ModelDelta::Served(servo_agent_sdk::ServedBy {
+            model: Some("second".to_owned()),
+            ..Default::default()
+        }));
+        assert_eq!(
+            reply.served.and_then(|served| served.model).as_deref(),
+            Some("second")
+        );
+    }
+
+    /// Streamed fragments of one thought are one entry in the record, exactly the
+    /// entry a whole reply would have carried, so what is echoed back is the same
+    /// either way.
+    #[test]
+    fn a_reply_merges_streamed_details_of_one_thought_into_the_whole_entry() {
+        let text = |text: &str, signature: serde_json::Value| serde_json::json!({"type": "reasoning.text", "text": text, "signature": signature, "index": 0});
+        let mut reply = super::Reply::default();
+        for (fragment, signature) in [("one ", serde_json::Value::Null), ("two", "sig".into())] {
+            reply.apply(ModelDelta::Reasoning {
+                text: String::new(),
+                details: Some(vec![text(fragment, signature)]),
+                field: None,
+            });
+        }
+        assert_eq!(reply.reasoning, "");
+        assert_eq!(
+            reply.reasoning_details,
+            Some(vec![text("one two", "sig".into())])
+        );
+    }
+
+    /// A delta that carries only structured entries has no thought to show, so it
+    /// draws nothing: an empty thought is a blank row on a surface.
+    #[test]
+    fn a_delta_with_details_and_no_text_draws_no_thought() {
+        let req_id = servo_agent_sdk::ReqId::from("req_1");
+        let only_details = ModelDelta::Reasoning {
+            text: String::new(),
+            details: Some(vec![
+                serde_json::json!({"type": "reasoning.encrypted", "data": "d"}),
+            ]),
+            field: None,
+        };
+        assert_eq!(super::delta_event(&req_id, &only_details), None);
+        let spoken = ModelDelta::Reasoning {
+            text: "hm".to_owned(),
+            details: None,
+            field: None,
+        };
+        assert!(matches!(
+            super::delta_event(&req_id, &spoken),
+            Some(servo_agent_sdk::EventPayload::ModelDelta { reasoning: Some(text), .. }) if text == "hm"
+        ));
+    }
+
     /// A thought is timed across its own window: from the first thing the model
     /// thought to the first thing it said afterwards. The silence before the first
     /// token is the model reading the request, and counting it named the wrong
@@ -8887,12 +10129,16 @@ mod tests {
                 std::time::Duration::from_millis(220),
                 Ok(ModelDelta::Reasoning {
                     text: "look first".to_owned(),
+                    details: None,
+                    field: None,
                 }),
             ),
             (
                 std::time::Duration::from_millis(60),
                 Ok(ModelDelta::Reasoning {
                     text: " then look again".to_owned(),
+                    details: None,
+                    field: None,
                 }),
             ),
             (
@@ -9586,6 +10832,508 @@ mod tests {
         assert!(message.contains("output token limit"), "{message}");
     }
 
+    /// The warnings a session committed, as `(code, message)` in order.
+    fn warnings_in(keeps: &Keeps) -> Vec<(String, String)> {
+        committed_of(keeps, on_warning)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::Warning { code, message } => (code, message),
+                other => panic!("a warning was expected: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The messages of the warnings with one code.
+    fn messages_of(warnings: &[(String, String)], code: &str) -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|(seen, _)| seen == code)
+            .map(|(_, message)| message.clone())
+            .collect()
+    }
+
+    /// A reply the endpoint says was served by `model` on the backend
+    /// `fingerprint`, either of which a gateway may leave out.
+    fn served_reply(
+        model: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Vec<super::Result<ModelDelta>> {
+        vec![
+            Ok(ModelDelta::Text {
+                text: "an answer".to_owned(),
+            }),
+            Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                model: model.map(str::to_owned),
+                system_fingerprint: fingerprint.map(str::to_owned),
+                service_tier: None,
+            })),
+            finishing(FinishReason::STOP),
+        ]
+    }
+
+    /// One turn per reply, on a session that asks `requested` for its model and
+    /// caches the way `caching` says; what it warned, in order.
+    async fn warnings_across(
+        requested: &str,
+        caching: crate::config::CacheMode,
+        replies: Vec<Vec<super::Result<ModelDelta>>>,
+    ) -> Vec<(String, String)> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.model = requested.to_owned();
+        set.reasoning.caching = caching;
+        let turns = replies.len();
+        let mut session = session_with_settings(&cwd, &keeps, set, Plays::new(replies));
+        for _ in 0..turns {
+            session
+                .send("again", &CancellationToken::new())
+                .await
+                .expect("a served reply is a reply");
+        }
+        warnings_in(&keeps)
+    }
+
+    /// A refusal is the model's answer, so the turn completes with the words it
+    /// gave, and the log says the request was declined rather than answered.
+    #[tokio::test]
+    async fn a_refusal_warns_and_the_turn_completes_with_the_refusal_text() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("I cannot help with that", FinishReason::REFUSAL)]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("do the thing", &CancellationToken::new())
+            .await
+            .expect("a refusal is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let warnings = warnings_in(&keeps);
+        assert_eq!(
+            warnings,
+            [(
+                "refusal".to_owned(),
+                "the model declined the request".to_owned()
+            )],
+            "the refusal text is the reply, so the warning does not repeat it"
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_agent_sdk::EventPayload::ModelResponse { text, .. }
+                    if text == "I cannot help with that"
+            ),
+            "{replies:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_content_filter_ending_warns_that_the_endpoint_filtered_the_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("half an ans", "content_filter")]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("ask", &CancellationToken::new())
+            .await
+            .expect("a filtered reply is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            warnings_in(&keeps),
+            [(
+                "content_filter".to_owned(),
+                "the endpoint's content filter ended the reply".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ending_servo_does_not_know_is_named_verbatim_in_a_warning() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("an answer", "insufficient_system_resource")]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("ask", &CancellationToken::new())
+            .await
+            .expect("an unknown ending is not a failure");
+
+        assert_eq!(
+            warnings_in(&keeps),
+            [(
+                "finish_reason".to_owned(),
+                "the reply ended with `insufficient_system_resource`, which servo does not know"
+                    .to_owned()
+            )]
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_agent_sdk::EventPayload::ModelResponse { text, .. } if text == "an answer"
+            ),
+            "the text is still recorded: {replies:?}"
+        );
+    }
+
+    /// The warning is about the ending, not about whether the reply asked for
+    /// work: a call in a reply that ended oddly runs exactly as it would have.
+    #[tokio::test]
+    async fn a_call_in_a_reply_with_an_unknown_ending_still_runs() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut odd = running("printf 'ran'");
+        odd.pop();
+        odd.push(finishing("content_filter"));
+        let provider = Plays::new([odd, saying("done", FinishReason::STOP)]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let turn = session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the call ran and the model was asked again"
+        );
+        assert_eq!(committed_of(&keeps, on_result).len(), 1, "the call ran");
+        let warnings = warnings_in(&keeps);
+        let codes: Vec<_> = warnings.iter().map(|(code, _)| code.as_str()).collect();
+        assert_eq!(codes, ["content_filter"]);
+    }
+
+    /// `stop`, `length`, `tool_calls` and the `error` a broken stream is recorded
+    /// with are endings servo knows: only `length` has a warning of its own.
+    #[tokio::test]
+    async fn the_endings_servo_knows_add_no_ending_warning() {
+        for (reason, expected) in [
+            (FinishReason::STOP, Vec::new()),
+            (FinishReason::TOOL_CALLS, Vec::new()),
+            (FinishReason::ERROR, Vec::new()),
+            (FinishReason::LENGTH, vec!["truncated"]),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("an answer", reason)]);
+            let mut session = session_with(&cwd, &keeps, provider);
+            session
+                .send("ask", &CancellationToken::new())
+                .await
+                .expect("a known ending is not a failure");
+
+            let warnings = warnings_in(&keeps);
+            let codes: Vec<_> = warnings.iter().map(|(code, _)| code.as_str()).collect();
+            assert_eq!(codes, expected, "ending `{reason}`");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_served_model_that_matches_the_request_says_nothing() {
+        use crate::config::CacheMode::Prefix;
+        for (requested, served) in [
+            ("gpt-5", "gpt-5"),
+            // A dated snapshot answering to its alias, in each way builds are
+            // numbered.
+            ("gpt-5", "gpt-5-2025-08-07"),
+            ("gpt-4", "gpt-4-0613"),
+            ("gemini-2.0-flash", "gemini-2.0-flash-001"),
+            ("claude-sonnet-4", "claude-sonnet-4-20250514"),
+            ("gpt-4", "gpt-4-1106-preview"),
+            // A tagged extension.
+            ("llama3", "llama3:8b"),
+            ("claude-sonnet", "claude-sonnet@20250929"),
+            // A gateway that returns the short name for a qualified request.
+            ("gpt-5-2025-08-07", "gpt-5"),
+            ("llama3:8b", "llama3"),
+        ] {
+            let warnings =
+                warnings_across(requested, Prefix, vec![served_reply(Some(served), None)]).await;
+            assert!(
+                messages_of(&warnings, "served_model").is_empty(),
+                "requested `{requested}` served `{served}`: {warnings:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_served_model_is_named_once_per_distinct_value() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(Some("some-router-alias"), None),
+                served_reply(Some("some-router-alias"), None),
+                served_reply(Some("another-alias"), None),
+                served_reply(Some("some-router-alias"), None),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "served_model"),
+            [
+                "the endpoint served `some-router-alias` for the requested `gpt-5`",
+                "the endpoint served `another-alias` for the requested `gpt-5`",
+            ]
+        );
+    }
+
+    /// A `-` also separates one model of a family from another, so only a build
+    /// number after it, three digits or more, keeps the name the same model.
+    #[tokio::test]
+    async fn another_model_of_the_family_is_named_whichever_name_is_longer() {
+        use crate::config::CacheMode::Prefix;
+        for (requested, served) in [
+            ("gpt-5", "gpt-5-mini"),
+            ("gpt-5-mini", "gpt-5"),
+            ("gpt-4o", "gpt-4o-mini-2024-07-18"),
+            ("claude-3", "claude-3-5-sonnet"),
+            ("gpt-4", "gpt-4-32k"),
+            ("model", "model-12"),
+            ("model", "model-"),
+            ("model", "model-123b"),
+        ] {
+            let warnings =
+                warnings_across(requested, Prefix, vec![served_reply(Some(served), None)]).await;
+            assert_eq!(
+                messages_of(&warnings, "served_model").len(),
+                1,
+                "requested `{requested}` served `{served}`: {warnings:?}"
+            );
+        }
+    }
+
+    /// A prefix with no separator after it is another model, not an extension of
+    /// the requested one.
+    #[tokio::test]
+    async fn a_served_model_that_merely_starts_with_the_requested_id_is_named() {
+        use crate::config::CacheMode::Prefix;
+        let warnings =
+            warnings_across("gpt-5", Prefix, vec![served_reply(Some("gpt-50"), None)]).await;
+        assert_eq!(
+            messages_of(&warnings, "served_model").len(),
+            1,
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_names_no_served_model_says_nothing() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                saying("no record at all", FinishReason::STOP),
+            ],
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn the_first_fingerprint_and_a_repeated_one_say_nothing() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, Some("fp_a")),
+            ],
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn a_changed_fingerprint_warns_once_that_the_cached_prefix_may_be_lost() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, Some("fp_b")),
+                served_reply(None, Some("fp_b")),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+                 not be reused"
+            ]
+        );
+    }
+
+    /// A model with no prompt cache has no prefix to lose, so a swapped backend is
+    /// not worth a line; the new fingerprint is still the one remembered, so a
+    /// later mode that does cache compares against the backend last seen.
+    #[tokio::test]
+    async fn a_changed_fingerprint_is_silent_when_the_model_has_no_cache_but_is_still_remembered() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning.caching = crate::config::CacheMode::None;
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_b")),
+        ]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        for _ in 0..2 {
+            session
+                .send("again", &CancellationToken::new())
+                .await
+                .expect("a served reply is a reply");
+        }
+
+        assert!(warnings_in(&keeps).is_empty());
+        assert_eq!(session.last_fingerprint.as_deref(), Some("fp_b"));
+    }
+
+    /// A reply that carries no fingerprint says nothing about the backend, so it
+    /// does not make the next one look like a first sighting.
+    #[tokio::test]
+    async fn a_reply_without_a_fingerprint_does_not_reset_the_remembered_one() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, None),
+                saying("bare", FinishReason::STOP),
+                served_reply(None, Some("fp_b")),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+                 not be reused"
+            ]
+        );
+    }
+
+    /// A gateway that balances between backends changes the fingerprint on every
+    /// reply, so each new value is reported once in a session.
+    #[tokio::test]
+    async fn alternating_backends_warn_once_for_each_new_fingerprint() {
+        use crate::config::CacheMode::Prefix;
+        let replies = ["fp_a", "fp_b", "fp_a", "fp_b", "fp_a", "fp_c"]
+            .into_iter()
+            .map(|fingerprint| served_reply(None, Some(fingerprint)))
+            .collect();
+
+        let warnings = warnings_across("gpt-5", Prefix, replies).await;
+
+        let changed = |from: &str, to: &str| {
+            format!(
+                "the endpoint's backend changed (`{from}` to `{to}`), so the cached prefix may \
+                 not be reused"
+            )
+        };
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                changed("fp_a", "fp_b"),
+                changed("fp_b", "fp_a"),
+                changed("fp_a", "fp_c"),
+            ]
+        );
+    }
+
+    /// Another model answers from another backend, so its first fingerprint is a
+    /// first sighting and not a change.
+    #[tokio::test]
+    async fn a_model_switch_forgets_the_last_fingerprint() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_z")),
+            served_reply(None, Some("fp_y")),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(DialectModels(provider.clone())));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session
+            .set_model("plain/model")
+            .await
+            .expect("the switch resolves");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let after_switch = warnings_in(&keeps);
+        session
+            .send("third", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert!(
+            messages_of(&after_switch, "prompt_cache").is_empty(),
+            "{after_switch:?}"
+        );
+        assert_eq!(
+            messages_of(&warnings_in(&keeps), "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_z` to `fp_y`), so the cached prefix may \
+                 not be reused"
+            ],
+            "a change on the new model is still reported"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_forgets_the_last_fingerprint() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_b")),
+        ]);
+        let mut session = reloading_to(
+            cwd.path(),
+            &keeps,
+            reasoning_profile(Some("high"), &["low", "high"]),
+            provider.clone(),
+        );
+        session.provider = provider;
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session.reload().await.expect("the reload succeeds");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let warnings = warnings_in(&keeps);
+        assert!(
+            messages_of(&warnings, "prompt_cache").is_empty(),
+            "{warnings:?}"
+        );
+    }
+
     /// A stream that breaks off is retried, and a reply that never says why it
     /// stopped is a broken stream: after the attempts are spent the turn fails and
     /// what did arrive is still recorded.
@@ -9731,6 +11479,7 @@ mod tests {
                 status: 503,
                 message: "the endpoint is busy".to_owned(),
                 retry_after_ms: None,
+                api_error: None,
             })],
             saying("done", FinishReason::STOP),
         ]);
@@ -9866,7 +11615,7 @@ mod tests {
         assert!(
             messages.iter().any(|message| matches!(
                 message,
-                Message::User { content }
+                Message::User { content, .. }
                     if content.iter().any(|part| matches!(
                         part,
                         servo_agent_sdk::ContentPart::Text { text } if text == "do it"
@@ -10076,6 +11825,9 @@ mod tests {
                 thought_ms: None,
                 raw_blob: BlobRef::new("sha256:raw"),
                 interrupted: false,
+                reasoning_details: None,
+                served: None,
+                reasoning_field: None,
             },
             EventPayload::ToolStarted {
                 call_id: CallId::from("call_a"),
@@ -10259,6 +12011,7 @@ mod tests {
                     output_tokens: 4,
                     cached_tokens: read,
                     cache_write_tokens: written,
+                    reasoning_tokens: None,
                 };
             }
             deltas
@@ -10453,6 +12206,7 @@ mod tests {
                 system_prompt_sha256: crate::hash::sha256_hex(b"p"),
                 body_sha256: crate::hash::sha256_hex(b"b"),
                 body_len: 1,
+                dialect: Default::default(),
             },
         };
         let prompt = crate::hash::sha256_hex(b"p");
@@ -10765,6 +12519,137 @@ mod tests {
         assert!(!transcript.contains("session-secret"), "{transcript}");
     }
 
+    /// Who served a reply and why it ended are the endpoint's strings as much as
+    /// the text is, so they cross the same boundary: in the record, in the parsed
+    /// reply blob, which has to agree with it, and in the warnings made from them.
+    #[tokio::test]
+    async fn the_served_names_and_the_ending_are_redacted_like_the_rest_of_a_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut config = settings(&cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        let reply = |fingerprint: &str| {
+            vec![
+                Ok(ModelDelta::Text {
+                    text: "ok".to_owned(),
+                }),
+                Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                    model: Some("session-secret-model".to_owned()),
+                    system_fingerprint: Some(fingerprint.to_owned()),
+                    service_tier: Some("session-secret-tier".to_owned()),
+                })),
+                finishing("session-secret-ending"),
+            ]
+        };
+        let provider = Plays::new([reply("fp_a"), reply("session-secret-fp")]);
+        let mut session = session_with_settings(&cwd, &keeps, config, provider);
+        session.set_redaction(test_redaction());
+
+        for input in ["first", "second"] {
+            session
+                .send(input, &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+        }
+
+        let logged = committed(&keeps)
+            .iter()
+            .map(|event| serde_json::to_string(event).expect("an event serializes"))
+            .collect::<String>();
+        assert!(!logged.contains("session-secret"), "{logged}");
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            served: Some(served),
+            finish_reason,
+            raw_blob,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply that says who served it: {replies:?}");
+        };
+        assert_eq!(served.model.as_deref(), Some("[redacted]-model"));
+        assert_eq!(served.service_tier.as_deref(), Some("[redacted]-tier"));
+        assert_eq!(finish_reason.as_str(), "[redacted]-ending");
+        let parsed: crate::response::ParsedReply =
+            serde_json::from_slice(&captures.bytes(raw_blob)).expect("a parsed reply");
+        assert_eq!(parsed.finish_reason.as_ref(), Some(finish_reason));
+        let warnings = warnings_in(&keeps);
+        for code in ["served_model", "finish_reason", "prompt_cache"] {
+            assert!(
+                messages_of(&warnings, code)
+                    .iter()
+                    .any(|message| message.contains("[redacted]")),
+                "{code}: {warnings:?}"
+            );
+        }
+    }
+
+    /// A thought that arrived as `reasoning` is marked in the record, the
+    /// transcript, and the parsed blob, so neither this session nor a resumed one
+    /// sends it back unasked. One fragment of `reasoning_content` makes the reply
+    /// a `reasoning_content` reply.
+    #[tokio::test]
+    async fn a_reply_is_marked_only_when_all_its_thought_arrived_as_reasoning() {
+        use servo_agent_sdk::ReasoningField::Reasoning;
+        for (fragments, marked) in [
+            (vec![("a", Some(Reasoning)), ("b", Some(Reasoning))], true),
+            (vec![("a", None), ("b", None)], false),
+            (vec![("a", Some(Reasoning)), ("b", None)], false),
+            (vec![("a", None), ("b", Some(Reasoning))], false),
+            // A fragment with no text, only structured entries, says nothing
+            // about where the text came from.
+            (vec![("", None), ("b", Some(Reasoning))], true),
+            (vec![("a", Some(Reasoning)), ("", None)], true),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let captures = Arc::new(Captures::default());
+            let mut config = settings(&cwd);
+            config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+            let mut reply: Vec<super::Result<ModelDelta>> = fragments
+                .iter()
+                .map(|(text, field)| {
+                    Ok(ModelDelta::Reasoning {
+                        text: (*text).to_owned(),
+                        details: None,
+                        field: *field,
+                    })
+                })
+                .collect();
+            reply.extend(saying("done", FinishReason::STOP));
+            let mut session = session_with_settings(&cwd, &keeps, config, Plays::new([reply]));
+
+            session
+                .send("think", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+
+            let expected = marked.then_some(Reasoning);
+            let replies = committed_of(&keeps, on_reply);
+            let servo_agent_sdk::EventPayload::ModelResponse {
+                reasoning_field,
+                raw_blob,
+                ..
+            } = &replies[0]
+            else {
+                panic!("a reply: {replies:?}");
+            };
+            assert_eq!(*reasoning_field, expected, "{fragments:?}");
+            let parsed: crate::response::ParsedReply =
+                serde_json::from_slice(&captures.bytes(raw_blob)).expect("a parsed reply");
+            assert_eq!(parsed.reasoning_field, expected, "{fragments:?}");
+            assert!(
+                matches!(
+                    session.messages().last(),
+                    Some(Message::Assistant { reasoning_field, .. }) if *reasoning_field == expected
+                ),
+                "{fragments:?}: {:?}",
+                session.messages()
+            );
+        }
+    }
+
     /// The reply is persisted in its parsed blob and announced before the
     /// `model.response` hook sees it, and a final reply never reaches a request
     /// hook: the host redacts the reply before writing either record, so the
@@ -10780,6 +12665,8 @@ mod tests {
             vec![
                 Ok(ModelDelta::Reasoning {
                     text: "session-secret thought".to_owned(),
+                    details: None,
+                    field: None,
                 }),
                 Ok(ModelDelta::Text {
                     text: "session-secret answer".to_owned(),
@@ -11161,6 +13048,8 @@ mod tests {
         let provider = Plays::new([vec![
             Ok(ModelDelta::Reasoning {
                 text: "thinking session-".to_owned(),
+                details: None,
+                field: None,
             }),
             Ok(ModelDelta::Text {
                 text: "answer".to_owned(),
@@ -11260,6 +13149,7 @@ mod tests {
             status: 400,
             message: "rejected session-secret".to_owned(),
             retry_after_ms: Some(250),
+            api_error: None,
         })]]);
         let mut session = session_with(&cwd, &keeps, provider);
         session.set_redaction(test_redaction());
@@ -11273,6 +13163,7 @@ mod tests {
                 status,
                 message,
                 retry_after_ms,
+                ..
             } => {
                 assert_eq!(*status, 400);
                 assert_eq!(*retry_after_ms, Some(250));
@@ -11297,10 +13188,31 @@ mod tests {
         assert_eq!(message, "HTTP 400: rejected [redacted]");
     }
 
+    #[test]
+    fn an_audio_part_is_an_attachment_of_its_own_kind() {
+        let audio = servo_agent_sdk::ContentPart::Audio {
+            media_type: "audio/wav".to_owned(),
+            blob: servo_agent_sdk::BlobRef::new("sha256:aud"),
+            name: "memo.wav".to_owned(),
+        };
+        let (kind, blob) = super::attachment_of(&audio).expect("audio is an attachment");
+        assert_eq!(kind, crate::config::Part::Audio);
+        assert_eq!(blob.as_str(), "sha256:aud");
+        assert_eq!(
+            super::omitted_note(&audio, "gpt-5"),
+            "[audio memo.wav omitted: model gpt-5 does not accept audio files]"
+        );
+        let text = servo_agent_sdk::ContentPart::Text {
+            text: "hi".to_owned(),
+        };
+        assert!(super::attachment_of(&text).is_none());
+    }
+
     // --- files attached to a message ---
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
     const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+    const WAV: &[u8] = b"RIFF\x24\0\0\0WAVEfmt ";
 
     fn blob_of(bytes: &[u8]) -> servo_agent_sdk::BlobRef {
         servo_agent_sdk::BlobRef::new(format!("sha256:{}", crate::hash::sha256_hex(bytes)))
@@ -11416,7 +13328,8 @@ mod tests {
         assert_eq!(
             asked[0].messages[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -11450,6 +13363,92 @@ mod tests {
             ]]
         );
         assert_eq!(provider.asked()[0].media.get(&blob_of(PDF)), Some(PDF));
+    }
+
+    #[tokio::test]
+    async fn a_wav_is_recorded_as_audio_and_its_bytes_ride_the_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("heard it", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![
+                servo_agent_sdk::ContentPart::Audio {
+                    media_type: "audio/wav".to_owned(),
+                    blob: blob_of(WAV),
+                    name: "memo.wav".to_owned(),
+                },
+                text_part("transcribe"),
+            ]]
+        );
+        assert_eq!(provider.asked()[0].media.get(&blob_of(WAV)), Some(WAV));
+    }
+
+    /// A model declared to take text only gets the refusal and hint images and
+    /// PDFs get; one that declares audio takes the file.
+    #[tokio::test]
+    async fn audio_is_refused_for_a_model_that_does_not_declare_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Text]),
+        );
+
+        let error = session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the model does not take audio");
+
+        assert!(
+            matches!(
+                &error,
+                super::Error::Invalid(message)
+                    if message.contains("declared not to accept audio")
+                        && message.contains("capabilities.parts")
+            ),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+        assert!(provider.asked().is_empty());
+
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &Keeps::default(),
+            &captures,
+            provider,
+            Some(&[super::Part::Audio]),
+        );
+        session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("audio is declared");
     }
 
     /// A message is refused whole: no file of it is kept, nothing is recorded, and
@@ -11640,7 +13639,8 @@ mod tests {
         assert_eq!(
             asked[1].messages[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -11662,6 +13662,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -11699,6 +13700,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -11730,6 +13732,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -11781,7 +13784,8 @@ mod tests {
             assert_eq!(
                 request.messages[0],
                 Message::User {
-                    content: vec![text_part(note), text_part("what is this?")]
+                    content: vec![text_part(note), text_part("what is this?")],
+                    name: None
                 },
                 "the note stands where the picture was"
             );
@@ -11794,7 +13798,8 @@ mod tests {
         assert_eq!(
             session.messages()[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
         let warnings = attachment_warnings(&keeps);
@@ -11818,7 +13823,8 @@ mod tests {
         assert_eq!(
             stored[0],
             Message::User {
-                content: vec![text_part(note), text_part("what is this?")]
+                content: vec![text_part(note), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -11849,6 +13855,7 @@ mod tests {
                     },
                     text_part("read it"),
                 ],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -11864,7 +13871,8 @@ mod tests {
                 content: vec![
                     text_part("[PDF spec.pdf omitted: model test does not accept PDFs]"),
                     text_part("read it")
-                ]
+                ],
+                name: None
             }
         );
         assert_eq!(attachment_warnings(&keeps).len(), 1);
@@ -11882,6 +13890,7 @@ mod tests {
             status: 400,
             message: "image input is not supported".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
 
@@ -11904,6 +13913,98 @@ mod tests {
         assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
     }
 
+    /// An audio file already in a conversation whose model the catalog lists
+    /// without audio is left out with a warning that blames the catalog rather
+    /// than a declaration.
+    #[tokio::test]
+    async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image, super::Part::Pdf]),
+        );
+        session.settings.reasoning.parts_from_catalog = true;
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![
+                    servo_agent_sdk::ContentPart::Audio {
+                        media_type: "audio/wav".to_owned(),
+                        blob: blob_of(WAV),
+                        name: "memo.wav".to_owned(),
+                    },
+                    text_part("transcribe"),
+                ],
+                name: None,
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("audio"), "{}", warnings[0]);
+        assert!(warnings[0].contains("catalog"), "{}", warnings[0]);
+        assert!(
+            !warnings[0].contains("declared not to accept"),
+            "{}",
+            warnings[0]
+        );
+    }
+
+    /// The catalog only rules audio out, so it decided nothing about the image or
+    /// the PDF an endpoint just refused: the person is still told where to say what
+    /// the model takes. A failure that is not about the body says nothing.
+    #[tokio::test]
+    async fn an_endpoint_refusal_for_a_catalog_narrowed_model_asks_for_a_declaration() {
+        for (status, warned) in [(400, 1), (415, 1), (422, 1), (401, 0)] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let captures = Arc::new(Captures::default());
+            let provider = Plays::new([vec![Err(super::Error::Status {
+                status,
+                message: "bad request".to_owned(),
+                retry_after_ms: None,
+                api_error: None,
+            })]]);
+            let mut session = attaching(
+                &cwd,
+                &keeps,
+                &captures,
+                provider,
+                Some(&[super::Part::Image, super::Part::Pdf]),
+            );
+            session.settings.reasoning.parts_from_catalog = true;
+
+            session
+                .send_with(
+                    "look",
+                    vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                    &CancellationToken::new(),
+                )
+                .await
+                .expect_err("the endpoint refused");
+
+            let warnings = attachment_warnings(&keeps);
+            assert_eq!(warnings.len(), warned, "{status}: {warnings:?}");
+            assert!(
+                warnings.iter().all(|w| w.contains("capabilities.parts")),
+                "{status}: {warnings:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_refusal_says_nothing_about_files_when_none_was_sent_or_the_config_declared_them() {
         let cwd = std::env::temp_dir();
@@ -11912,6 +14013,7 @@ mod tests {
                 status: 400,
                 message: "bad request".to_owned(),
                 retry_after_ms: None,
+                api_error: None,
             })]])
         };
 
@@ -11951,6 +14053,7 @@ mod tests {
             status: 401,
             message: "bad key".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
         session
@@ -13379,7 +15482,9 @@ mod tests {
         let [
             Message::User { .. },
             Message::Assistant { content, .. },
-            Message::User { content: steered },
+            Message::User {
+                content: steered, ..
+            },
         ] = &asked[1].messages[..]
         else {
             panic!("the second request: {:?}", asked[1].messages);
@@ -13845,6 +15950,7 @@ mod tests {
                     output_tokens: 1,
                     cached_tokens: None,
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
             }),
         ]

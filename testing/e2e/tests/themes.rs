@@ -115,6 +115,7 @@ fn the_old_light_spelling_and_an_empty_value_both_still_run() {
             retry_after_s: None,
             delay_ms: 0,
             usage: None,
+            ..common::scenario::Reply::default()
         }]);
         let output = servo(
             scratch.path(),

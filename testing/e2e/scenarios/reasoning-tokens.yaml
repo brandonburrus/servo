@@ -1,0 +1,52 @@
+# The reasoning tokens an endpoint reports (`completion_tokens_details.
+# reasoning_tokens`) reach the log as `reasoning_tokens`, a part of the output
+# count and never added to it, and a reply that reports none leaves the field out
+# rather than saying zero. It is read from the same nested object whether the
+# reply is streamed (the default) or whole (`--no-stream`).
+#
+# `servo session inspect response` carries the count too, in its `--json` report
+# and in the human `usage:` line, and prints it as unreported rather than zero for
+# a reply that gave none.
+reply:
+  - text: "thought it through"
+    usage:
+      prompt_tokens: 50
+      completion_tokens: 30
+      completion_tokens_details: { reasoning_tokens: 22 }
+  - text: "no reasoning reported"
+    usage:
+      prompt_tokens: 60
+      completion_tokens: 5
+  - text: "thought it through, whole"
+    usage:
+      prompt_tokens: 70
+      completion_tokens: 12
+      completion_tokens_details: { reasoning_tokens: 9, accepted_prediction_tokens: 0 }
+actions:
+  - run: ["run", "--json", "think hard"]
+  - run: ["run", "-r", "--json", "answer fast"]
+  - run: ["run", "-r", "--json", "--no-stream", "think hard again"]
+  - run: ["session", "inspect", "response", "{session}", "5", "--json"]
+  - run: ["session", "inspect", "response", "{session}", "5"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"input_tokens":50,"output_tokens":30,"reasoning_tokens":22'
+    - exit: 0
+      stdout_contains:
+        - "no reasoning reported"
+        - '"input_tokens":60,"output_tokens":5}'
+      stdout_absent:
+        - 'reasoning_tokens":0'
+    - exit: 0
+      stdout_contains:
+        - "thought it through, whole"
+        - '"input_tokens":70,"output_tokens":12,"reasoning_tokens":9'
+    - exit: 0
+      stdout_contains:
+        - '"reasoning_tokens": 22'
+    - exit: 0
+      stdout_contains:
+        - "output 30  reasoning 22  cached -  cache written -"

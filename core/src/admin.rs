@@ -1246,6 +1246,7 @@ mod tests {
                     reasoning_effort: None,
                     cache_markers: false,
                     media: servo_agent_sdk::Media::default(),
+                    dialect: Default::default(),
                 })
                 .is_ok()
         );

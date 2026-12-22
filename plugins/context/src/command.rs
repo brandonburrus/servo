@@ -198,6 +198,10 @@ fn confirmation(edit: &ContextEdit, held: &ContextInfo) -> String {
     done
 }
 
+/// What `usage` says when the endpoint's last answer was a refusal for length.
+const REFUSED_FOR_LENGTH: &str = "refused: the endpoint took the last request as too long for the \
+     model; make room with `context drop` or `context summarize`\n";
+
 /// How full the context is, and every message an edit can name.
 fn usage(held: &ContextInfo) -> String {
     let mut report = match (held.last_input_tokens, held.limit) {
@@ -218,6 +222,12 @@ fn usage(held: &ContextInfo) -> String {
              window is not set\n"
             .to_owned(),
     };
+    // The percentage above is the last request that was taken. The one the
+    // endpoint refused reported nothing, so this line is the only place that says
+    // why a window that reads as not full is in fact too small for what is held.
+    if held.rejected_for_length {
+        report.push_str(REFUSED_FOR_LENGTH);
+    }
     if held.entries.is_empty() {
         report.push_str("messages: none\n");
         return report;
@@ -453,6 +463,7 @@ mod tests {
             limit: Some(8000),
             edits: Vec::new(),
             prompt_cache: false,
+            rejected_for_length: false,
         }
     }
 
@@ -638,6 +649,53 @@ mod tests {
             "the long id list is cut: {}",
             ran.out
         );
+    }
+
+    /// The meter has nothing to show for a request the endpoint refused, because
+    /// no reply reported a count. The flag is how the report says why the window
+    /// is full anyway.
+    #[tokio::test]
+    async fn usage_names_a_refusal_for_length_and_the_command_that_makes_room() {
+        let mut refused = info();
+        refused.rejected_for_length = true;
+
+        let ran = run(&["usage"], Some(Holds::new(refused))).await;
+
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        let line = ran
+            .out
+            .lines()
+            .find(|line| line.contains("refused"))
+            .unwrap_or_else(|| panic!("a line naming the refusal: {}", ran.out));
+        assert!(line.contains("too long for the model"), "{line}");
+        assert!(line.contains("`context drop`"), "{line}");
+        assert!(line.contains("`context summarize`"), "{line}");
+        assert!(
+            ran.out.contains("messages:") && ran.out.contains("msg_2"),
+            "the rest of the report is unchanged: {}",
+            ran.out
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_says_nothing_of_a_refusal_when_the_last_request_was_taken() {
+        let ran = run(&["usage"], Some(Holds::new(info()))).await;
+        assert!(!ran.out.contains("refused"), "{}", ran.out);
+    }
+
+    /// With nothing in the context there is nothing to drop, but the endpoint's
+    /// answer is still the fact the report leads with.
+    #[tokio::test]
+    async fn usage_names_a_refusal_even_when_no_message_is_listed() {
+        let refused = ContextInfo {
+            rejected_for_length: true,
+            ..ContextInfo::default()
+        };
+
+        let ran = run(&["usage"], Some(Holds::new(refused))).await;
+
+        assert!(ran.out.contains("refused"), "{}", ran.out);
+        assert!(ran.out.contains("messages: none"), "{}", ran.out);
     }
 
     #[tokio::test]

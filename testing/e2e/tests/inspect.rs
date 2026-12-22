@@ -36,7 +36,7 @@ fn slow_reply() -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 20_000,
-        usage: None,
+        ..Reply::default()
     }
 }
 
@@ -310,7 +310,7 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
 
     let run = harness::command(scratch.path(), &mock.base_url())
@@ -424,7 +424,7 @@ fn a_marked_request_replays_with_its_markers_and_the_log_never_stores_them() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
-        usage: None,
+        ..Reply::default()
     }]);
 
     let run = harness::command(scratch.path(), &mock.base_url())
