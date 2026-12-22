@@ -1892,6 +1892,18 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(started));
     }
 
+    /// Tell whoever asked to hear it how the next turn's start went.
+    fn report_turn_start(&self, outcome: Result<()>) {
+        let started = self
+            .turn_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(started) = started {
+            started(outcome);
+        }
+    }
+
     /// Take one user message as the turn `turn_id` names.
     ///
     /// The id is the caller's because a surface reports the turn to a person
@@ -1917,7 +1929,11 @@ impl Session {
     ) -> Result<Turn> {
         // Before the turn is open or `session.created` is written: a refusal here
         // must leave nothing behind but a blob no record cites.
-        let attachments = self.prepare_attachments(attachments)?;
+        let attachments = self
+            .prepare_attachments(attachments)
+            // A driver answers its sender once the turn's start is recorded, and
+            // a refused message records none.
+            .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
         self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
             .await
     }
@@ -2312,17 +2328,10 @@ impl Session {
         self.emitter.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
-        let started = self
-            .turn_started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(started) = started {
-            started(match self.emitter.failure() {
-                Some(error) => Err(store_error(error)),
-                None => Ok(()),
-            });
-        }
+        self.report_turn_start(match self.emitter.failure() {
+            Some(error) => Err(store_error(error)),
+            None => Ok(()),
+        });
     }
 
     /// Commit a turn's ending, whatever the reason it ended for.

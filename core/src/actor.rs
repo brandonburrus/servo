@@ -94,6 +94,7 @@ enum Call {
 #[derive(Clone)]
 pub struct Closer {
     calls: mpsc::WeakUnboundedSender<Call>,
+    idle: Arc<Idle>,
 }
 
 impl fmt::Debug for Closer {
@@ -120,6 +121,28 @@ impl Closer {
         answer
             .await
             .map_err(|_| Error::Other("the session is no longer running".to_owned()))?
+    }
+
+    /// Run a settled job's wake as a developer turn, as the session does on its
+    /// own, for an owner that has taken over the background wake listener to
+    /// decide when. Nothing runs once the session has ended.
+    pub fn wake(&self, event: &BackgroundWakeEvent) {
+        deliver_wake(&self.calls, &self.idle, event);
+    }
+
+    /// The first write the session's log refused, as of the last turn that ended
+    /// or the close.
+    #[must_use]
+    pub fn log_failure(&self) -> Option<SinkError> {
+        self.idle.state().lost.clone()
+    }
+
+    /// Whether `error`, from [`close`](Self::close), says nothing but what
+    /// [`log_failure`](Self::log_failure) already does.
+    #[must_use]
+    pub fn is_log_failure(&self, error: &Error) -> bool {
+        self.log_failure()
+            .is_some_and(|failure| *error == unlogged(failure))
     }
 }
 
@@ -217,6 +240,7 @@ pub(crate) fn launch(
     ));
     let closer = Closer {
         calls: calls.downgrade(),
+        idle: Arc::clone(&idle),
     };
     let driver_handle = Arc::new(Driven {
         approvals,
@@ -719,6 +743,9 @@ struct IdleState {
     last: Option<TurnOutcome>,
     /// The session has ended and will run no more turn.
     ended: bool,
+    /// The first write the log refused, kept where an owner can still read it
+    /// once the session it happened to is gone.
+    lost: Option<SinkError>,
 }
 
 #[derive(Default)]
@@ -747,6 +774,12 @@ impl Idle {
 
     fn ended(&self) -> bool {
         self.state().ended
+    }
+
+    fn note_failure(&self, failure: Option<SinkError>) {
+        if failure.is_some() {
+            self.state().lost = failure;
+        }
     }
 
     /// Nothing more will run, so a waiter is told rather than given the turn
@@ -1253,6 +1286,8 @@ async fn run(
     }
     let said = answer_since(&session.messages(), before);
     let finished = TurnOutcome::new(turn, reason, said.clone().unwrap_or_default());
+    // Before the count is released: an owner woken by it reads this next.
+    idle.note_failure(session.log_failure());
     idle.finish(Some(match stopped_by {
         Some(stopped_by) => finished.with_stopped_by(stopped_by),
         None => finished,
@@ -1721,6 +1756,7 @@ async fn end(
         idle.finish(None);
     }
     let ended = teardown(&mut session, closing.reason, children, shutdown_children).await;
+    idle.note_failure(session.log_failure());
     // The session is over, so what a frontend still holds of it -- its read
     // history, and the writer behind the log -- must not outlive it: a retained
     // handle that kept the log's lock would stop the session being resumed.

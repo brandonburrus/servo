@@ -49,7 +49,6 @@ expect:
     - exit: 0
       stdout_contains:
         - '"id":"core"'
-        - '"id":"headless"'
     - exit: 0
       stdout_contains:
         - "(alias: list)"

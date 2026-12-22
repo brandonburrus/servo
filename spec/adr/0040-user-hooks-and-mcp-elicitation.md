@@ -111,7 +111,7 @@ invalid recognized values are handler errors.
 ### Runtime contract
 
 Startup and resume announce `headless` when `ApprovalReport::asks` is false
-(including `servo run`, a headless frontend, and children), one
+(including `servo run` and children), one
 `instructions_loaded` per source, then `session_start`. A turn fires
 `user_message` before the message commits, `turn_start` internally, the work,
 and `turn_end` after the terminal commit; an interruption fires `interrupt`

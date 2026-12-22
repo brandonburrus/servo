@@ -1,36 +1,38 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
+//!
+//! The session is opened, placed and closed by the session manager, the one path
+//! every surface opens through. What is a command line's alone is here: its
+//! flags, its stream, its lines, and its exit code.
 
+use std::future::Future;
 use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use servo_agent_core::{
     Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
 };
-use servo_agent_core::{ConfigOverride, TuiConfig};
-use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, wake_prompt};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, TuiConfig};
+use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
 use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_SUFFIX};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::StoppedBy;
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{BackgroundProcesses, CommandLevel};
-use servo_agent_sdk::{EndReason, Error};
-use servo_agent_sdk::{Message, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
+use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble::{self, Opening};
-
-use crate::logging::LoggingCell;
-use crate::sessions;
+use crate::assemble;
+use crate::manager::{Assembled, Manager, Move, Unopened};
+use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
-use crate::telemetry::TelemetryCell;
-
-use crate::version::VERSION as SERVO_VERSION;
-use crate::worktree::{Placement, Worktrees};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -75,166 +77,92 @@ pub(crate) async fn run(
     // wait. A task that is empty or cannot be read fails the run, so reading it
     // after the command is settled is also what leaves that command settled when
     // the task itself ends the run.
-    let Opening {
-        store,
-        cwd,
-        locked,
-        left_behind,
-        rewrite,
-        unsettled,
-        recovery,
-        skipped,
-        descendants,
-    } = assemble::opening_without_blocking(resume, None)
+    let mut opening = assemble::opening_without_blocking(resume, None)
         .await
         .map_err(crate::assemble::OpenError::into_fail)?;
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
-    for line in &skipped {
-        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
-    }
     // What the reconciliation could not settle is a command that may still be
-    // writing to this workspace. It is said here rather than inside the pass so a
-    // frontend that draws its own screen can put it where it belongs.
-    for line in &recovery {
-        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+    // writing to this workspace.
+    for line in opening.skipped.drain(..).chain(opening.recovery.drain(..)) {
+        warn(&line);
     }
-    let resuming = locked.is_some();
+    let resuming = opening.locked.is_some();
     let task = read_task(task)?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
 
-    // The index is read and the log repaired here, on the same lock the
-    // reconciliation above held. This is where an unreadable log or a directory
-    // that cannot be identified fails the resume, and it now fails it after the
-    // command a killed servo left running has been settled. The index the log
-    // rebuilds is what decides the endpoint below: where the log recorded a model
-    // change that the index write dropped, a resume must not prepare the endpoint
-    // the log says was left behind.
-    let (stored, torn) = match locked {
-        Some(locked) => {
-            let (open, warning) =
-                assemble::scan(locked).map_err(crate::assemble::OpenError::into_fail)?;
-            (Some(open), warning)
-        }
-        None => (None, None),
-    };
-
-    // A torn final record is dropped rather than guessed at, but the run says so:
-    // a session that quietly lost its last command is worse than a noisy one.
-    if let Some(warning) = torn {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+    // What the session says waits in the relay until there is a writer, which
+    // its own config styles.
+    let relay = Arc::new(RelaySink::default());
+    let mut open = OpenOptions::headless()
+        .with_params(params)
+        .with_attachments(attachments.clone())
+        .with_forward(relay.clone());
+    if let Some(effort) = effort {
+        open = open.with_effort(effort);
     }
-
-    let spec = assemble::spec(model.as_deref(), stored.as_ref());
-    let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
-    let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref(), &overrides)?;
-    // A resumed session keeps its workspace. A fresh one is placed only now,
-    // after its task was read, so a run that ends on an empty task leaves no
-    // checkout behind. git runs on the blocking pool, off the runtime's thread.
-    let prepared = if resuming {
-        prepared
+    if let Some(policy) = approve {
+        open = open.with_approval(policy);
+    }
+    let manager = Manager::with_startup(
+        None,
+        ProjectConfigPolicy::RequireTrust,
+        None,
+        None,
+        overrides,
+    );
+    let opened = if resuming {
+        // A resumed session keeps its workspace, and its model unless `-m` asks
+        // for another.
+        manager.resume_in(opening, model, open, Some(warn)).await
     } else {
-        let spec = spec.clone();
-        let (prepared, lines) = tokio::task::spawn_blocking(move || {
-            placed(prepared, &worktree, access, |path| {
-                assemble::prepare(spec.as_deref(), Some(path), &overrides)
-            })
-        })
-        .await
-        .map_err(|error| {
-            Fail::new(
-                format!("the run's worktree could not be settled: {error}"),
-                "this is a servo bug; run it again with `--no-worktree`",
-            )
-        })??;
-        if !quiet {
-            for line in &lines {
-                eprintln!("{}", style::stderr(line));
-            }
+        let mut opts = CreateOpts::none().with_open(open);
+        opts.worktree = worktree_choice(worktree, access);
+        opts.model = model;
+        manager.create_in(Some(opening), opts).await
+    }
+    .map_err(Unopened::into_fail)?;
+    let (opened, relay) = settled_place(&manager, opened, relay).await?;
+    if !quiet {
+        for line in &opened.notes {
+            eprintln!("{}", style::stderr(line));
         }
-        prepared
-    };
-    let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
-    check_declared_parts(
-        &prepared.config.reasoning_profile(&prepared.config.model),
-        &prepared.config.model.provider,
-        &prepared.config.model.id,
-        &attachments,
-    )?;
-    for warning in prepared.plugins.warnings() {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
-
-    let open = match stored {
-        Some(open) => open,
-        None => store
-            .create(NewSession {
-                cwd: workspace.clone(),
-                model: prepared.config.model.id.clone(),
-                provider: prepared.config.model.provider.clone(),
-                api: prepared.config.endpoint.api.clone(),
-                servo_version: SERVO_VERSION.to_owned(),
-            })
-            .map_err(sessions::fail)?,
-    };
-    // Every session reaches this point with its log already read: a resume scanned
-    // it above, and `create` hands one back as if it had been.
-    let open = Arc::new(open);
-
-    let commands = command_level(commands, &prepared.config.tui);
-
-    let sink = Arc::new(StreamSink::new(
-        if json {
-            Mode::Jsonl
-        } else {
-            Mode::Human { quiet, commands }
-        },
-        !no_stream,
-        prepared.hint_context(),
-        &prepared.config.tui.theme,
-    ));
-    let built = assemble::build(assemble::Request {
-        store,
-        open,
-        prepared,
-        workspace,
-        resuming,
-        left_behind,
-        rewrite,
-        unsettled,
-        descendants,
-        params,
-        effort,
-        asks: false,
-        owner_questions: false,
-        approve,
-        forward: sink.clone(),
-        telemetry: TelemetryCell::new(),
-        logging: LoggingCell::new(),
-        policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-    })
-    .await?;
-    for warning in &built.warnings {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+    for warning in &opened.warnings {
+        warn(warning);
     }
-    for warning in &built.shadowed {
+    for warning in &opened.shadowed {
         eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
     }
-    let mut session = built.session;
-    let started_children = built.children;
-    let refresh = built.refresh;
+    let session = opened.session;
+
+    let (hint, tui) = manager
+        .style(&session)
+        .expect("the manager just opened this session");
+    let mode = if json {
+        Mode::Jsonl
+    } else {
+        Mode::Human {
+            quiet,
+            commands: command_level(commands, &tui),
+        }
+    };
+    let sink = Arc::new(StreamSink::new(mode, !no_stream, hint, &tui.theme));
+    relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // developer turn too. The listener is installed before the first turn so a job
-    // that settles while it runs is already heard. The guard clears it on every
-    // exit from this function, including a panic while a turn or teardown runs.
+    // developer turn too. The run takes the listener over from the session, so a
+    // wake is heard only between the turns the run is printing, and none after a
+    // turn that ends the run. It is installed before the first turn so a job that
+    // settles while it runs is already heard. The guard clears it on every exit
+    // from this function, including a panic.
     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
-    let background = session.background();
+    let background = manager.background(&session);
     let _wake_listener = background
         .as_ref()
         .map(|background| WakeListenerGuard(Arc::clone(background)));
@@ -244,132 +172,212 @@ pub(crate) async fn run(
         })));
     }
 
-    // The session is over either way, so `session.end` hooks run on both paths: a
-    // plugin that wrote a file at `session.start` cleans it up here, and only the
-    // reason tells it why. `run` drives one task to completion: its first turn may
-    // arm jobs, and settled jobs may wake it for developer turns before it ends.
-    let mut next_input = Some(task);
-    let mut next_attachments = Some(attachments);
-    let mut outcome = (0, EndReason::Completed, false);
-    loop {
-        let (input, turn_attachments, wake) = match next_input.take() {
-            Some(input) => (input, next_attachments.take().unwrap_or_default(), None),
-            None => match next_wake(
-                &mut wake_rx,
-                background.as_ref().is_some_and(|b| b.has_pending_wake()),
-                &cancel,
-            )
-            .await
-            {
-                Wake::Event(event) => {
-                    let trigger = event.trigger();
-                    (wake_prompt(&event), Vec::new(), Some(trigger))
-                }
-                Wake::Cancelled => {
-                    outcome = (3, EndReason::Interrupted, false);
-                    break;
-                }
-                Wake::Closed => break,
-            },
-        };
-        // Where this turn starts, so its answer is the one printed: a turn a hook
-        // stopped before the input was committed adds nothing, and the newest
-        // assistant message is then the previous turn's.
-        let before = session.messages().len();
-        let result = match wake {
-            Some(trigger) => session.send_developer(&input, Some(trigger), &cancel).await,
-            None => session.send_with(&input, turn_attachments, &cancel).await,
-        };
-        match result {
-            Ok(turn) => {
-                if !json {
-                    print_answer(&session, before, &sink);
-                }
-                for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
-                    eprintln!("{line}");
-                }
-                let reason = end_reason(turn.reason);
-                outcome = (
-                    exit_code(turn.reason, turn.stopped_by.as_ref()),
-                    reason,
-                    false,
-                );
-                // Only a turn that finished of its own accord leaves the session
-                // waiting for another wake. A stop, an interrupt and a failure all
-                // leave the loop with the outcome that turn earned.
-                if turn.reason != TurnReason::Completed || cancel.is_cancelled() {
-                    break;
-                }
-            }
-            Err(error) => {
-                if sink.streamed() {
-                    sink.break_line();
-                }
-                let failure = session.log_failure();
-                for line in failure_lines(sink.told(), failure.as_ref(), &error) {
-                    eprintln!("{line}");
-                }
-                // `failure_lines` names the log whenever it has a failure to name.
-                outcome = (1, EndReason::Error, failure.is_some());
-                break;
-            }
-        }
-    }
+    let conversation = Conversation {
+        manager: &manager,
+        session: &session,
+        sink: &sink,
+        cancel: &cancel,
+        json,
+    };
+    let finished = conversation
+        .hold(
+            Input::new(task).with_attachments(attachments),
+            &mut wake_rx,
+            || background.as_ref().is_some_and(|b| b.has_pending_wake()),
+        )
+        .await;
     if let Some(background) = &background {
         background.set_wake_listener(None);
     }
-    let (code, reason, named) = outcome;
-    // Children first: a child is the parent's to clean up, and a driver that the
-    // process exited before was a `session.end` hook that never ran. A child whose
-    // own teardown could not be recorded is the run's record being short too.
-    let child_failure = started_children.shutdown().await;
-    // Ending the session stops the commands it hosts before it lets go of the
-    // writer, so a command still running gets to record its `finished`; one that
-    // would not stop is this run's record being short too.
-    let stopping = session.end(reason).await.err().or(child_failure);
+    // The session is over either way, so `session.end` hooks run on both paths: a
+    // plugin that wrote a file at `session.start` cleans it up here, and only the
+    // reason tells it why. Closing shuts the children down first and then stops
+    // the commands the session hosts before it lets go of the writer; one that
+    // would not stop is this run's record being short too. `end` writes as well,
+    // so a sink that took everything until now can still fail here, and the exit
+    // code is the last place a run can say its record is short.
+    let (stopping, log_failure) = manager.end(&session, finished.reason).await;
     // After the answer and the teardown, so the fetch never holds up a turn.
-    assemble::settle_refresh(refresh).await;
-    // `end` writes too — a hook that fails while tearing down appends
-    // `plugin.error` — so a sink that took everything until now can fail here,
-    // after the lines above were already decided. The exit code is the last
-    // place a run can still say its record is short.
-    let parent_failure = session.log_failure();
-    // Only the parent's own failure can have been named above: a child's teardown
-    // runs after the branch that reports the turn.
+    manager.settle_refreshes().await;
     Ok(report_teardown_failure(
-        parent_failure.as_ref(),
+        log_failure.as_ref(),
         stopping.as_ref(),
-        named && parent_failure.is_some(),
-        code,
+        finished.named && log_failure.is_some(),
+        finished.code,
     ))
 }
 
-/// The session a fresh run works in, and what to tell the person about where.
-///
-/// The source directory's config decides, from the flag or `worktree.auto`;
-/// when a worktree is made, `prepare_in` prepares the session again there, so its
-/// project config is the worktree's. A worktree whose own config `prepare_in`
-/// then refuses (an untrusted project, a model this run cannot resolve there) is
-/// discarded rather than left on disk for the next run to find and leave a
-/// second one beside: nothing about the worktree survives a step after it
-/// failing, since `git worktree add` is the one step this can cleanly retry.
-fn placed(
-    prepared: app::Prepared,
-    choice: &WorktreeChoice,
-    access: Access,
-    prepare_in: impl FnOnce(&str) -> Result<app::Prepared, Fail>,
-) -> Result<(app::Prepared, Vec<String>), Fail> {
-    let worktrees = Worktrees::of(&prepared)?;
-    match worktrees.for_run(choice, access, &prepared.cwd)? {
-        Placement::Kept(note) => Ok((prepared, note.into_iter().collect())),
-        Placement::Made(made) => {
-            let workspace = made.workspace()?.to_owned();
-            match prepare_in(&workspace) {
-                Ok(next) => Ok((next, made.lines())),
-                Err(error) => {
-                    worktrees.discard(&prepared.cwd, &made.created);
-                    Err(error)
-                }
+/// A line the run has to say about itself, apart from what the session says.
+fn warn(line: &str) {
+    eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+}
+
+/// Where a fresh run asks to work, given its flags and who started it: a checkout
+/// is host-side work the sandbox refuses, so a run a bash tool started ignores
+/// `worktree.auto`, as it is refused the flag.
+fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
+    match choice {
+        WorktreeChoice::Auto if access == Access::AgentBash => WorktreeChoice::Off,
+        choice => choice,
+    }
+}
+
+/// Move a fresh session to where it belongs before its first prompt, folding what
+/// the move had to say into what the opening said.
+async fn settled_place(
+    manager: &Manager,
+    mut opened: Assembled,
+    relay: Arc<RelaySink>,
+) -> Result<(Assembled, Arc<RelaySink>), Fail> {
+    let next = Arc::new(RelaySink::default());
+    match manager.place(&opened.session, Some(next.clone())).await {
+        Ok(Move::Kept { note }) => {
+            opened.notes.extend(note);
+            Ok((opened, relay))
+        }
+        Ok(Move::Moved {
+            opened: moved,
+            note,
+        }) => {
+            // The session it replaces never sent a prompt, so closing it runs
+            // none of its session hooks.
+            unclosed(manager.end(&opened.session, EndReason::Completed).await);
+            next.inherit_faults(&relay);
+            let mut moved = *moved;
+            moved.notes.extend(note.lines().map(str::to_owned));
+            moved.warnings.splice(0..0, opened.warnings);
+            moved.shadowed.splice(0..0, opened.shadowed);
+            Ok((moved, next))
+        }
+        Err(unopened) => {
+            unclosed(manager.end(&opened.session, EndReason::Error).await);
+            Err(unopened.into_fail())
+        }
+    }
+}
+
+/// Say what closing a session that ran no turn could not do.
+fn unclosed((stopping, log_failure): (Option<Error>, Option<SinkError>)) {
+    report_teardown_failure(log_failure.as_ref(), stopping.as_ref(), false, 0);
+}
+
+/// What a run's turns came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Finished {
+    code: u8,
+    reason: EndReason,
+    /// The log's failure was already said.
+    named: bool,
+}
+
+/// The session a run holds its turns with, and what it says them through.
+struct Conversation<'a> {
+    manager: &'a Manager,
+    session: &'a Arc<dyn SessionHandle>,
+    sink: &'a StreamSink,
+    cancel: &'a CancellationToken,
+    json: bool,
+}
+
+/// How often an interrupt is asked again while a turn has not ended.
+const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
+
+impl Conversation<'_> {
+    /// Hold the task's turn, then a developer turn for each settled job `wakes`
+    /// brings, until a turn does not finish of its own accord or no job is
+    /// `waiting` to wake the run.
+    async fn hold(
+        &self,
+        task: Input,
+        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        waiting: impl Fn() -> bool,
+    ) -> Finished {
+        let mut next = Some(task);
+        let mut finished = Finished {
+            code: 0,
+            reason: EndReason::Completed,
+            named: false,
+        };
+        loop {
+            let sent = match next.take() {
+                Some(input) => self.interrupting(self.session.send(input)).await.map(drop),
+                None => match next_wake(wakes, waiting(), self.cancel).await {
+                    Wake::Event(event) => {
+                        self.manager.wake(self.session, &event);
+                        Ok(())
+                    }
+                    Wake::Cancelled => {
+                        return Finished {
+                            code: 3,
+                            reason: EndReason::Interrupted,
+                            named: false,
+                        };
+                    }
+                    Wake::Closed => return finished,
+                },
+            };
+            let waited = self.interrupting(self.session.wait_idle()).await;
+            let turn = match (sent, waited) {
+                (Ok(()), Ok(turn)) if turn.reason != TurnReason::Error => turn,
+                (sent, waited) => return self.failed(sent.and(waited.map(drop)).err()),
+            };
+            if !self.json {
+                print_answer(&turn.text, self.sink);
+            }
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+                eprintln!("{line}");
+            }
+            finished = Finished {
+                code: exit_code(turn.reason, turn.stopped_by.as_ref()),
+                reason: end_reason(turn.reason),
+                named: false,
+            };
+            // Only a turn that finished of its own accord leaves the session
+            // waiting for another wake. A stop and an interrupt end the run with
+            // the outcome that turn earned.
+            if turn.reason != TurnReason::Completed || self.cancel.is_cancelled() {
+                return finished;
+            }
+        }
+    }
+
+    /// Say why a turn failed, and end the run on it. `refused` is what the send
+    /// or the wait answered; a turn that ran says why in the session's record.
+    fn failed(&self, refused: Option<Error>) -> Finished {
+        if self.sink.streamed() {
+            self.sink.break_line();
+        }
+        let error = refused
+            .map(|error| error.to_string())
+            .or_else(|| self.sink.failure())
+            .unwrap_or_else(|| "the turn failed".to_owned());
+        let failure = self.manager.log_failure(self.session);
+        for line in failure_lines(self.sink.told(), failure.as_ref(), &error) {
+            eprintln!("{line}");
+        }
+        // `failure_lines` names the log whenever it has a failure to name.
+        Finished {
+            code: 1,
+            reason: EndReason::Error,
+            named: failure.is_some(),
+        }
+    }
+
+    /// Await `work` on the session, passing it the interrupt if one comes. The
+    /// interrupt is asked again while `work` goes on: one that lands before the
+    /// turn has started finds nothing to stop.
+    async fn interrupting<T>(&self, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        // `work` is polled first, so a send is queued ahead of the interrupt.
+        tokio::select! {
+            biased;
+            done = &mut work => return done,
+            () = self.cancel.cancelled() => {}
+        }
+        loop {
+            let _ = self.session.interrupt().await;
+            if let Ok(done) = tokio::time::timeout(INTERRUPT_AGAIN, &mut work).await {
+                return done;
             }
         }
     }
@@ -621,7 +629,11 @@ fn pid(reaped: &Reaped) -> Option<u32> {
 /// A log failure outranks the model's, and is said even when the frontend already
 /// rendered the model error: a reply that was not recorded is the thing the
 /// person can still act on, and silence about it makes the session look saved.
-fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> Vec<String> {
+fn failure_lines(
+    told: bool,
+    log_failure: Option<&SinkError>,
+    error: &impl std::fmt::Display,
+) -> Vec<String> {
     if let Some(failure) = log_failure {
         return log_failure_lines(failure);
     }
@@ -757,52 +769,16 @@ fn read_task(task: Task) -> Result<String, Fail> {
 /// text is on the stream, and the only thing the turn's end still owes it is the
 /// end of its line. `--no-stream` is the run that never drew any of it, and that
 /// one gets the whole answer here, once.
-fn print_answer(session: &Session, before: usize, sink: &StreamSink) {
+fn print_answer(answer: &str, sink: &StreamSink) {
     if sink.streamed() {
         sink.break_line();
         return;
     }
-    if let Some(answer) =
-        answer_since(&session.messages(), before).filter(|answer| !answer.is_empty())
-    {
+    if !answer.is_empty() {
         // Through the writer, not around it: progress still queued is drawn by
         // the thread that owns the stream, and the answer belongs after it.
-        sink.answer(answer);
+        sink.answer(answer.to_owned());
     }
-}
-
-/// The answer the turn that started at `before` produced, if it produced one.
-///
-/// `turn_answer` reads a turn out of a transcript by looking for its user
-/// message, which a hook that stops a turn at `TurnStart` never commits: the
-/// scan then covers the previous turn and prints its answer as this one's. The
-/// transcript's own position is the only account of what this turn added.
-fn answer_since(messages: &[Message], before: usize) -> Option<String> {
-    turn_answer(messages.get(before..).unwrap_or_default())
-}
-
-/// The newest assistant text in the turn the transcript ends in.
-///
-/// The scan starts after the last user or developer message, not at the start
-/// of the transcript: a resume restores the answers of every earlier turn, so
-/// searching the whole thing would print the previous turn's answer when this
-/// turn's request was cancelled before it replied. A developer wake opens a turn
-/// of its own too. A turn can have several assistant messages — one per tool
-/// round — and the newest is the one the model settled on. A turn with no user
-/// or developer message at all is scanned whole, which is only what `start`
-/// produces before the task is sent.
-fn turn_answer(messages: &[Message]) -> Option<String> {
-    let turn = messages
-        .iter()
-        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))
-        .map_or(0, |last_asked| last_asked + 1);
-    messages[turn..]
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            Message::Assistant { .. } => Some(message.text()),
-            _ => None,
-        })
 }
 
 /// How a log the sink would not take is put to the person running it.
@@ -851,12 +827,10 @@ fn report_teardown_failure(
 
 /// The exit code a turn that ended `reason` earns.
 ///
-/// `servo run` and the headless frontend both answer through this, so a script
-/// reads the same code from whichever surface a build has. A stop by the
-/// budgeting plugin is its own outcome, `4`: it is the one stop a person fixes by
+/// A stop by the budgeting plugin is its own outcome, `4`: it is the one stop a person fixes by
 /// editing a limit and resuming, so a script has to tell it from a clean finish.
 /// Any other plugin's stop ended the turn on purpose and exits `0`.
-pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
+fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     if budget_stop(reason, stopped_by).is_some() {
         return 4;
     }
@@ -874,7 +848,7 @@ pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
 /// drop a failed run's. The reason already says it is about the budget, so it is
 /// the line itself rather than something prefixed to it.
-pub(crate) fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
     let Some(stop) = budget_stop(reason, stopped_by) else {
         return Vec::new();
     };
@@ -948,10 +922,30 @@ fn end_reason(reason: TurnReason) -> EndReason {
     }
 }
 
+/// What a termination signal means to a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtrlC {
+    /// Ask the turn to stop, so it can finish as interrupted and be closed that
+    /// way rather than left open mid-turn.
+    Interrupt,
+    /// The ask was not enough: leave without waiting for the turn to unwind.
+    Exit,
+}
+
+/// The first signal is an ask, the second is a decision.
+fn on_ctrl_c(seen: &mut bool) -> CtrlC {
+    if *seen {
+        CtrlC::Exit
+    } else {
+        *seen = true;
+        CtrlC::Interrupt
+    }
+}
+
 /// Turn the first termination signal into a cancel and the second into a hard
 /// exit.
 ///
-/// The loop unwinds on the token, which is what gives the tool's process group
+/// The turn unwinds on the token, which is what gives the tool's process group
 /// its chance to be signalled; a person pressing Ctrl-C twice, or a supervisor
 /// asking twice, does not want to wait for that.
 fn watch_interrupt(cancel: CancellationToken) {
@@ -961,11 +955,10 @@ fn watch_interrupt(cancel: CancellationToken) {
     tokio::spawn(async move {
         let mut seen = false;
         while signals.recv().await.is_some() {
-            if seen {
-                std::process::exit(3);
+            match on_ctrl_c(&mut seen) {
+                CtrlC::Interrupt => cancel.cancel(),
+                CtrlC::Exit => std::process::exit(3),
             }
-            seen = true;
-            cancel.cancel();
         }
     });
 }

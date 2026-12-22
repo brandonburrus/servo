@@ -19,7 +19,7 @@ use servo_agent_core::{
     Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession,
     PermissionsConfig, ProviderConfig, REASONING_CAPABILITIES_HINT, ResumeFindings, Session,
     SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
-    turn_left_open,
+    TuiConfig, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
@@ -31,6 +31,7 @@ use servo_agent_sdk::{
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy};
+use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::sessions;
@@ -312,6 +313,7 @@ pub(crate) fn settle_descendants(nodes: Vec<DescendantOpen>) {
 }
 
 /// Why the store would not open a session.
+#[derive(Debug)]
 pub(crate) enum OpenError {
     /// Another process holds it, and only that one may write its log.
     Locked(Fail),
@@ -507,19 +509,12 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
     }
 }
 
-/// The config, the plugins and the shell a session is about to run in.
-pub(crate) fn prepare(
-    spec: Option<&str>,
-    cwd: Option<&str>,
-    overrides: &[ConfigOverride],
-) -> Result<app::Prepared, Fail> {
-    // A run and a surface are both the top of the tree: nothing spawned above
-    // them to inherit a model from. The stored directory is the workspace's, so
-    // the project layers are the session's and not wherever this was typed.
-    prepare_with_policy(spec, cwd, ProjectConfigPolicy::RequireTrust, overrides)
-}
-
-/// [`prepare`], deciding what to do with an untrusted project's gated config.
+/// The config, the plugins and the shell a session is about to run in, with
+/// `policy` deciding what to do with an untrusted project's gated config.
+///
+/// The top of the tree: nothing spawned above it to inherit a model from. `cwd`
+/// is the session's workspace, so the project layers are the session's and not
+/// wherever the command was typed.
 pub(crate) fn prepare_with_policy(
     spec: Option<&str>,
     cwd: Option<&str>,
@@ -586,6 +581,8 @@ pub(crate) struct Request {
 /// to take away is read from here and not from the file.
 pub(crate) struct Installed {
     config: Config,
+    /// The endpoint, as a hint about a failed request names it.
+    pub(crate) hint: hint::Context,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
     pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
@@ -597,12 +594,18 @@ impl Installed {
     pub(crate) fn of(prepared: &app::Prepared) -> Self {
         Self {
             config: prepared.config.clone(),
+            hint: prepared.hint_context(),
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
         }
+    }
+
+    /// The terminal settings the session was built with.
+    pub(crate) fn tui(&self) -> &TuiConfig {
+        &self.config.tui
     }
 
     /// The provider api serving `model`, which is the one the session asks now.

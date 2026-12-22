@@ -256,6 +256,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        refreshes: Mutex::new(Vec::new()),
     };
     let panicked = std::thread::scope(|scope| {
         scope
@@ -294,6 +295,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        refreshes: Mutex::new(Vec::new()),
     };
     let settled = Settled {
         store,
@@ -304,6 +306,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         warnings: vec!["a plugin had something to say".to_owned()],
         deferred: None,
         open: OpenOptions::default(),
+        notes: Vec::new(),
     };
 
     let opened = sessions
@@ -379,6 +382,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             warnings: vec![owed.to_owned()],
             deferred: None,
             open: OpenOptions::default(),
+            notes: Vec::new(),
         };
         opened.push(
             sessions
@@ -593,8 +597,11 @@ fn prepared_in(config: &Path, cwd: &Path) -> app::Prepared {
 fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (prepared, deferred) = arranged(
-        prepared_in(&dir, &dir),
+    let auto = crate::assemble::tests::CONFIG.replacen('{', r#"{"worktree": {"auto": true},"#, 1);
+    let mut automatic = crate::assemble::tests::prepared_with(&dir, &auto);
+    automatic.cwd = dir.clone();
+    let (prepared, deferred, notes) = arranged(
+        automatic,
         WorktreeChoice::Auto,
         &OpenOptions::default(),
         |_| panic!("nothing is prepared again"),
@@ -602,8 +609,9 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     .expect("arranged");
     assert_eq!(prepared.cwd, dir);
     assert_eq!(deferred.expect("deferred").source, dir);
+    assert_eq!(notes, Vec::<String>::new());
 
-    let (prepared, deferred) = arranged(
+    let (prepared, deferred, notes) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Off,
         &OpenOptions::default(),
@@ -612,6 +620,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     .expect("arranged");
     assert_eq!(prepared.cwd, dir);
     assert!(deferred.is_none());
+    assert_eq!(notes, Vec::<String>::new());
 }
 
 /// `New` makes the worktree now and the session is prepared in it, with
@@ -625,7 +634,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     let config = dir.join("config");
     std::fs::create_dir_all(&config).expect("config dir");
 
-    let (prepared, deferred) = arranged(
+    let (prepared, deferred, notes) = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
         &OpenOptions::default(),
@@ -634,6 +643,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     .expect("arranged");
     assert_eq!(prepared.cwd, config.join("home/worktrees/proj/fix"));
     assert!(deferred.is_none());
+    assert!(notes.join("\n").contains("servo/fix"), "{notes:?}");
 }
 
 /// A worktree that cannot be made is the create's failure, with git's reason.
@@ -729,6 +739,7 @@ fn manager() -> Manager {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        refreshes: Mutex::new(Vec::new()),
     }
 }
 
@@ -760,11 +771,13 @@ async fn open_with(
         warnings: Vec::new(),
         deferred,
         open: OpenOptions::default(),
+        notes: Vec::new(),
     };
     sessions
         .build(settled, prepared, open, workspace, false)
         .await
         .expect("a session")
+        .into()
 }
 
 /// The record `Manager::create` keeps for a session created with
@@ -1166,6 +1179,7 @@ async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
         )
         .await
         .expect_err("no levels declared");
+    let error = Error::from(error);
     assert!(
         error.to_string().contains("declares no reasoning levels"),
         "{error}"
@@ -1189,9 +1203,12 @@ async fn a_resumed_session_is_opened_as_its_options_say() {
 
     let prepared_dir = dir.clone();
     let opened = manager()
-        .resume_opened(opening_in(store, &dir, Some(locked)), open, move |_| {
-            Ok(prepared_with(&prepared_dir, LEVELS))
-        })
+        .resume_opened(
+            opening_in(store, &dir, Some(locked)),
+            open,
+            None,
+            move |_| Ok(prepared_with(&prepared_dir, LEVELS)),
+        )
         .await
         .expect("a resumed session");
 
@@ -1250,6 +1267,7 @@ async fn an_attachment_the_model_does_not_take_is_refused_before_a_session_is_st
             )
             .await
             .expect_err("refused");
+        let error = Error::from(error);
         assert!(
             matches!(&error, Error::Invalid(message) if message.contains(expected)),
             "{error:?}"
@@ -1306,6 +1324,7 @@ async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
         .await
         .expect_err("the worktree's model takes no PDF");
 
+    let error = Error::from(error);
     assert!(error.to_string().contains("pdf input"), "{error}");
     assert!(!config.join("home/worktrees/proj/fix").exists());
     assert_eq!(stored_sessions(&dir.join("store")), 0);
@@ -1325,12 +1344,16 @@ async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
 
     let prepared_dir = dir.clone();
     let error = manager()
-        .resume_opened(opening_in(store, &dir, Some(locked)), pdf(), move |_| {
-            Ok(prepared_with(&prepared_dir, &without_pdf()))
-        })
+        .resume_opened(
+            opening_in(store, &dir, Some(locked)),
+            pdf(),
+            None,
+            move |_| Ok(prepared_with(&prepared_dir, &without_pdf())),
+        )
         .await
         .expect_err("refused");
 
+    let error = Error::from(error);
     assert!(
         matches!(&error, Error::Invalid(message) if message.contains("pdf input")),
         "{error:?}"
@@ -1378,11 +1401,12 @@ async fn a_session_that_may_move_remembers_how_it_was_opened() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
     let asked = every_option(Arc::default());
+    let auto = LEVELS.replacen('{', r#"{"worktree": {"auto": true},"#, 1);
     let sessions = manager();
     let opened = sessions
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
-            prepared_with(&dir, LEVELS),
+            prepared_with(&dir, &auto),
             WorktreeChoice::Auto,
             asked.clone(),
             |_| panic!("nothing is prepared again"),
@@ -1458,5 +1482,176 @@ fn each_manager_reads_config_under_its_own_overrides() {
     assert_eq!(
         description.presentation(temp.path()).commands,
         servo_agent_sdk::CommandLevel::Description
+    );
+}
+
+/// A session opened in a directory of its own, on a model nobody is asked.
+async fn opened_session(sessions: &Manager, dir: &Path) -> Arc<dyn SessionHandle> {
+    sessions
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), dir, None),
+            crate::assemble::tests::prepared(dir),
+            WorktreeChoice::Off,
+            OpenOptions::headless(),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session")
+        .session
+}
+
+/// A hint is a line of its own on a command line, so it is not folded into the
+/// problem before the command line has had it.
+#[tokio::test]
+async fn a_refused_session_keeps_its_hint_apart_for_the_command_line() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let unopened = manager()
+        .create_prepared(
+            opening_in(SessionStore::new(dir.join("store")), &dir, None),
+            crate::assemble::tests::prepared_with(&dir, &without_pdf()),
+            WorktreeChoice::Off,
+            pdf(),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect_err("refused");
+
+    let fail = unopened.into_fail();
+    assert_eq!(
+        fail.to_string(),
+        "provider `openai` model `gpt-5` is declared not to accept pdf input"
+    );
+    assert!(
+        fail.message()
+            .contains(servo_agent_core::PARTS_CAPABILITIES_HINT),
+        "{fail:?}"
+    );
+}
+
+/// A run with no one to move before has nothing to fire a hook about.
+#[test]
+fn auto_with_the_setting_off_defers_nothing() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+
+    let (_, deferred, _) = arranged(
+        prepared_in(&dir, &dir),
+        WorktreeChoice::Auto,
+        &OpenOptions::default(),
+        |_| panic!("nothing is prepared again"),
+    )
+    .expect("arranged");
+
+    assert!(deferred.is_none(), "{deferred:?}");
+}
+
+#[tokio::test]
+async fn an_owner_reads_what_its_session_is_drawn_with_and_holds_its_background() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let sessions = manager();
+    let session = opened_session(&sessions, &dir).await;
+    let foreign: Arc<dyn SessionHandle> = Arc::new(Named(session.id()));
+
+    let (_, tui) = sessions.style(&session).expect("built here");
+    assert_eq!(tui.bash_verbosity, TuiConfig::default().bash_verbosity);
+    assert!(sessions.background(&session).is_some());
+    assert!(sessions.log_failure(&session).is_none());
+
+    assert!(
+        sessions.style(&foreign).is_none(),
+        "the same name is not the same session"
+    );
+    assert!(sessions.background(&foreign).is_none());
+}
+
+#[tokio::test]
+async fn an_owner_ends_its_session_once_and_hears_how() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let sessions = manager();
+    let session = opened_session(&sessions, &dir).await;
+
+    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed).await;
+    assert_eq!(stopping, None);
+    assert!(unwritten.is_none(), "{unwritten:?}");
+
+    let (stopping, _) = sessions.end(&session, EndReason::Completed).await;
+    let stopping = stopping.expect("nothing left to close");
+    assert!(
+        stopping.to_string().contains("not one this manager opened"),
+        "{stopping}"
+    );
+}
+
+#[tokio::test]
+async fn an_owner_waits_for_the_catalog_fetches_its_sessions_started() {
+    let sessions = manager();
+    let fetched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = fetched.clone();
+    sessions.keep_refresh(tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+    }));
+
+    sessions.settle_refreshes().await;
+
+    assert!(fetched.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+/// A torn record is said when it is read, to whoever has somewhere to say it,
+/// and not said a second time with the rest.
+#[tokio::test]
+async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
+    use std::io::Write as _;
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn say(line: &str) {
+        SAID.lock().expect("the lines").push(line.to_owned());
+    }
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    let (store, id) =
+        crate::assemble::tests::stored_with(&dir, crate::assemble::tests::LEVELS, None).await;
+    let log = dir
+        .join("store/sessions")
+        .join(id.to_string())
+        .join("events.jsonl");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .expect("the log")
+        .write_all(b"{\"seq\":")
+        .expect("a torn record");
+    let locked = store.lock_only(&id).expect("the lock");
+    let prepared_dir = dir.clone();
+
+    let opened = manager()
+        .resume_opened(
+            opening_in(store, &dir, Some(locked)),
+            OpenOptions::headless(),
+            Some(say),
+            move |_| {
+                Ok(crate::assemble::tests::prepared_with(
+                    &prepared_dir,
+                    crate::assemble::tests::LEVELS,
+                ))
+            },
+        )
+        .await
+        .expect("a resumed session");
+
+    let said = SAID.lock().expect("the lines").clone();
+    assert!(
+        said.len() == 1 && said[0].contains("were dropped"),
+        "{said:?}"
+    );
+    assert!(
+        !opened
+            .warnings
+            .iter()
+            .any(|line| line.contains("were dropped")),
+        "{:?}",
+        opened.warnings
     );
 }

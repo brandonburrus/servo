@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput};
+use servo_agent_sdk::{Manifest, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput};
 
 fn ids() -> Vec<&'static str> {
     builtins()
@@ -79,8 +79,6 @@ fn the_static_list_leads_with_core() {
 #[test]
 fn the_build_selects_the_surfaces_it_links() {
     let set = loaded(&PluginSettings::default());
-    let headless = surface("headless", &set).expect("the headless frontend is what this build has");
-    assert_eq!(headless.frontend.id(), "headless");
     let tui = surface("tui", &set).expect("this build links the terminal surface");
     assert_eq!(tui.frontend.id(), "tui");
 }
@@ -158,12 +156,6 @@ fn a_plugin_lists_its_own_contributions() {
     assert_eq!(core.state(), "on (required)");
     assert_eq!(core.prompts, [("base".to_owned(), 0)]);
     assert_eq!(core.commands, ["ask-user"]);
-
-    let headless = row(&rows, "headless");
-    assert!(
-        headless.commands.is_empty() && headless.hooks.is_empty() && headless.prompts.is_empty(),
-        "a plugin that registers nothing still gets a row"
-    );
 }
 
 #[test]
@@ -196,20 +188,13 @@ fn the_table_says_which_column_is_empty() {
         ]
     );
     assert!(text.ends_with('\n'), "one row per line: {text}");
-    let headless = text
+    let compaction = text
         .lines()
-        .find(|line| line.starts_with("headless"))
-        .expect("headless is listed");
+        .find(|line| line.starts_with("compaction"))
+        .expect("compaction is listed");
     assert_eq!(
-        headless.split_whitespace().take(6).collect::<Vec<_>>(),
-        [
-            "headless",
-            env!("CARGO_PKG_VERSION"),
-            "on",
-            "(required)",
-            "-",
-            "-"
-        ],
+        compaction.split_whitespace().take(5).collect::<Vec<_>>(),
+        ["compaction", env!("CARGO_PKG_VERSION"), "on", "-", "-"],
         "a column with nothing in it reads as `-`"
     );
 }

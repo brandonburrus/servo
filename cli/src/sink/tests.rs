@@ -1226,3 +1226,48 @@ fn a_failure_said_when_it_happened_is_not_repeated_at_the_end() {
     sink.write(failed()).expect("a viewer never fails a turn");
     assert!(sink.told(), "the run would say the failure twice");
 }
+
+fn turn_failed(message: &str) -> Event {
+    Event::committed(
+        12,
+        "2026-01-01T00:00:00Z",
+        CommittedPayload::Warning {
+            code: "turn.failed".to_owned(),
+            message: message.to_owned(),
+        },
+    )
+}
+
+/// The run says why a turn failed on the lines it ends with, so the session's own
+/// record of it is not drawn as a second account.
+#[test]
+fn a_failed_turns_warning_is_left_for_the_run_to_say() {
+    let mut out = writer(Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Command,
+    });
+    out.event(&turn_failed("the disk is full"));
+    assert_eq!(
+        (String::from_utf8_lossy(&out.out), said(&out)),
+        ("".into(), String::new())
+    );
+}
+
+#[test]
+fn a_log_keeps_a_failed_turns_warning() {
+    let mut out = writer(Mode::Jsonl);
+    out.event(&turn_failed("the disk is full"));
+    let line = String::from_utf8(out.out).expect("JSON");
+    assert!(line.contains("turn.failed"), "{line}");
+}
+
+#[test]
+fn the_sink_names_why_the_last_turn_failed_and_nothing_for_another_warning() {
+    let sink = StreamSink::new(Mode::Jsonl, true, context(), &Theme::default());
+    assert_eq!(sink.failure(), None);
+    sink.write(warned()).expect("a viewer takes it");
+    assert_eq!(sink.failure(), None);
+    sink.write(turn_failed("the disk is full"))
+        .expect("a viewer takes it");
+    assert_eq!(sink.failure().as_deref(), Some("the disk is full"));
+}

@@ -84,7 +84,7 @@ same shared `OwnerRequests` registry; unknown, stale, already-resolved, and
 wrong-surface requests are refused. The registry shares plumbing with approvals
 but keeps separate maps, IDs, and outcomes. The visible command catalog is
 filtered by the explicit owner-surface capability: TUI sessions have an owner;
-headless (`servo run` and the headless frontend) and child sessions do not, so
+headless (`servo run`) and child sessions do not, so
 `ask-user` is absent from their prompt index, shims, dispatcher, and child
 grants, and no question host exists there. A direct call without an owner emits
 no event and refuses.

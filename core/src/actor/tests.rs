@@ -529,6 +529,7 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let closer = Closer {
         calls: calls.downgrade(),
+        idle: Arc::default(),
     };
     drop(calls);
     assert!(
@@ -1268,6 +1269,7 @@ mod through_a_driver {
     struct Kept {
         events: Mutex<Vec<Event>>,
         falls_over: AtomicBool,
+        refuses: AtomicBool,
     }
 
     impl Kept {
@@ -1287,6 +1289,9 @@ mod through_a_driver {
                 .push(event);
             if self.falls_over.swap(false, Ordering::SeqCst) {
                 panic!("the sink fell over");
+            }
+            if self.refuses.load(Ordering::SeqCst) {
+                return Err(io::Error::other("the disk is full"));
             }
             Ok(())
         }
@@ -1630,6 +1635,96 @@ mod through_a_driver {
             driven.closer.close(EndReason::Completed).await.is_ok(),
             "closing the session it never asked to end still works"
         );
+    }
+
+    /// A refused message starts no turn, so nothing is ever recorded to answer
+    /// the send with: it is answered with the refusal instead of left waiting.
+    #[tokio::test]
+    async fn a_send_the_session_refuses_is_answered_rather_than_left_waiting() {
+        let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+        // This session has no blob store, so it cannot take any file.
+        let input = servo_agent_sdk::Input::new("look").with_attachments(vec![
+            servo_agent_sdk::Attachment::new("a.png", b"\x89PNG\r\n\x1a\n".to_vec()),
+        ]);
+
+        let sent = tokio::time::timeout(Duration::from_secs(5), driven.session.send(input))
+            .await
+            .expect("the send is answered");
+
+        let error = sent.expect_err("the file is refused");
+        assert!(error.to_string().contains("blob store"), "{error}");
+        driven
+            .session
+            .send(Input::new("again"))
+            .await
+            .expect("the session takes the next message");
+    }
+
+    fn settled_job() -> BackgroundWakeEvent {
+        BackgroundWakeEvent {
+            jobs: vec![(
+                "build".to_owned(),
+                background_status(BackgroundState::Running),
+            )],
+        }
+    }
+
+    /// An owner that decides when a settled job is heard hands it over itself,
+    /// and the turn is the developer turn the session would have run.
+    #[tokio::test]
+    async fn a_wake_handed_to_the_closer_runs_as_a_developer_turn() {
+        let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+
+        driven.closer.wake(&settled_job());
+        let outcome = driven.session.wait_idle().await.expect("the woken turn");
+
+        assert_eq!(outcome.reason, TurnReason::Completed);
+        assert!(
+            driven
+                .keeps
+                .events()
+                .iter()
+                .any(|event| matches!(&event.payload, EventPayload::DeveloperMessage { .. })),
+            "the wake is a developer message"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closer_reports_the_write_the_log_refused() {
+        let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+        driven.keeps.refuses.store(true, Ordering::SeqCst);
+
+        let _ = driven.session.send(Input::new("hello")).await;
+        let _ = driven.session.wait_idle().await;
+        let during = driven.closer.log_failure().expect("named while open");
+        let closed = driven
+            .closer
+            .close(EndReason::Error)
+            .await
+            .expect_err("a short log is reported");
+
+        assert!(during.to_string().contains("the disk is full"), "{during}");
+        assert!(driven.closer.is_log_failure(&closed), "{closed}");
+        assert!(
+            driven.closer.log_failure().is_some(),
+            "named after the close"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closer_of_a_whole_log_names_no_failure() {
+        let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+
+        driven
+            .session
+            .send(Input::new("hello"))
+            .await
+            .expect("sent");
+        driven.session.wait_idle().await.expect("the turn");
+
+        assert!(driven.closer.log_failure().is_none());
+        let other = servo_agent_sdk::Error::Other("a child".to_owned());
+        assert!(!driven.closer.is_log_failure(&other));
     }
 
     /// Holds a turn before its start is recorded.

@@ -24,14 +24,12 @@ expect:
         - "EXTERNAL"
         - "DESCRIPTION"
         - "core"
-        - "headless"
         - "hello"
         - "hello, delegate"
         - "on (required)"
     - exit: 0
       stdout_contains:
         - '"id":"core"'
-        - '"id":"headless"'
         - '"id":"hello"'
         - '"enabled":true'
         - '"required":true'

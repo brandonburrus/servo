@@ -16,9 +16,9 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Map;
 use servo_agent_core::{ConfigOverride, CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
-    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
-    RegisteredStatus, Registry, Result, SlashCommandEntry, StatusContribution,
+    Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable, PromptAdornment,
+    PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
+    Registry, Result, SlashCommandEntry, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -31,7 +31,7 @@ use servo_agent_core::PluginSettings;
 /// Configuring `<id>.disabled` for one of these is an error rather than a
 /// silent no-op: a person who set it meant to turn something off, and the build
 /// cannot do that.
-pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
+pub(crate) const REQUIRED: &[&str] = &["core"];
 
 /// The name the binary was started under, for reserving a command name it answers to.
 static PROGRAM: OnceLock<String> = OnceLock::new();
@@ -83,7 +83,6 @@ fn secrets_plugin() -> Arc<dyn Plugin> {
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     let mut plugins: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(CorePlugin),
-        Arc::new(Headless),
         secrets_plugin(),
         servo_agent_plugin_context::plugin(),
         servo_agent_plugin_compaction::plugin(),
@@ -118,8 +117,8 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
 /// The terminal frontend, when this build has the `tui` feature.
 ///
 /// The default build has it. A build configured without it still starts: what it
-/// loses is the surface, not the session, and the headless surface is still there
-/// to run a turn.
+/// loses is the surface, not the session, and `servo run` is still there to run a
+/// turn.
 #[cfg(feature = "tui")]
 fn tui() -> Vec<Arc<dyn Plugin>> {
     vec![servo_agent_tui::plugin()]
@@ -128,29 +127,6 @@ fn tui() -> Vec<Arc<dyn Plugin>> {
 #[cfg(not(feature = "tui"))]
 fn tui() -> Vec<Arc<dyn Plugin>> {
     Vec::new()
-}
-
-/// The non-interactive surface: one turn, the answer, and out.
-///
-/// A plugin for the same reason the TUI is one: the surfaces a build can start are
-/// contributions, and a build that links no terminal frontend still has this one.
-#[derive(Clone, Copy, Debug, Default)]
-struct Headless;
-
-impl Plugin for Headless {
-    fn manifest(&self) -> Manifest {
-        Manifest::new(
-            "headless",
-            env!("CARGO_PKG_VERSION"),
-            "The non-interactive surface: runs a session and prints the answer",
-        )
-    }
-
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
-        config.expect_no_settings()?;
-        registry.frontend(Arc::new(crate::headless::Headless));
-        Ok(())
-    }
 }
 
 /// A surface this build can start, and the slash commands it can offer.

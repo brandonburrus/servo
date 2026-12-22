@@ -90,7 +90,7 @@ false when the plugin is off or any hook is off. Commands that depend on all of
 a plugin's hooks, such as `/undo` with checkpoints, ask `hooks_active` and refuse
 when it is false.
 
-Headless frontends now report faults. The CLI and TUI print a warning naming the
+Headless runs now report faults. The CLI and TUI print a warning naming the
 plugin, the hook point, and the fault message:
 `plugin <name> failed at <point>: <message>`. Under `-q` or `--json` the warning
 stays on stderr (JSON keeps stdout clean).

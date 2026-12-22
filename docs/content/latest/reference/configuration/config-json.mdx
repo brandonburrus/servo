@@ -580,7 +580,7 @@ parses its own settings.
 }
 ```
 
-The `core` and `headless` plugins are required and cannot be disabled. Setting
+The `core` plugin is required and cannot be disabled. Setting
 `secrets.disabled: true` removes keychain storage and lookup, `servo secret`
 operations, and redaction; providers that need a keychain key then fail at
 startup naming the plugin. A plugin id not compiled into the build is refused

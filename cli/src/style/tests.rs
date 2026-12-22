@@ -4,12 +4,6 @@ use super::*;
 fn rendered_lines_drop_controls_and_bidi_before_styling() {
     let error = render("Error: ", RED, &"bad \u{202e}\u{1b}[31mred", true);
     assert_eq!(error, format!("{RED}Error: bad red{RESET}"));
-    let naming = render_naming(
-        "Resume with: ",
-        &"servo \u{202e}\u{1b}]0;owned\u{7}run",
-        true,
-    );
-    assert_eq!(naming, format!("Resume with: {CYAN}servo run{RESET}"));
     assert_eq!(
         inline("bad `\u{202e}x` \u{1b}[31mred", None, false),
         "bad x red"
@@ -23,38 +17,6 @@ fn a_line_is_the_label_and_the_text() {
         "Error: no model"
     );
     assert_eq!(render("Hint: ", DIM, &"pass -m", false), "Hint: pass -m");
-}
-
-/// The command takes the accent and the words around it do not, so the line
-/// reads as a sentence with something in it to type. Stripped of the escapes
-/// it is the plain sentence, and the id is inside the same span as the
-/// command rather than dimmer than it.
-#[test]
-fn a_line_that_names_a_command_marks_the_command_only() {
-    let plain = render_naming("Resume with: ", &"servo session resume 01H", false);
-    assert_eq!(plain, "Resume with: servo session resume 01H");
-    let styled = render_naming("Resume with: ", &"servo session resume 01H", true);
-    assert_eq!(
-        styled,
-        "Resume with: \x1b[36mservo session resume 01H\x1b[0m"
-    );
-    let stripped: String = styled
-        .chars()
-        .scan(false, |escaped, c| match (c, *escaped) {
-            ('\x1b', _) => {
-                *escaped = true;
-                Some(None)
-            }
-            (_, true) if c == 'm' => {
-                *escaped = false;
-                Some(None)
-            }
-            (_, true) => Some(None),
-            (c, false) => Some(Some(c)),
-        })
-        .flatten()
-        .collect();
-    assert_eq!(stripped, plain);
 }
 
 #[test]

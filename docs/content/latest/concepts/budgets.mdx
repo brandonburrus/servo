@@ -385,7 +385,7 @@ against one that is working around it. These are the places it does not hold:
   `the hook faulted: <message>` instead of running unbounded. The `ModelResponse`
   observer hook fails open, so a fault there disables only that hook and can leave
   `tokens` and `cost` undercounted while `turns` and `requests` stay enforced.
-  `servo run` and the headless frontend say so on stderr, `-q` or not, and the
+  `servo run` says so on stderr, `-q` or not, and the
   terminal interface shows a warning in the transcript. A fail-closed stop ends a
   headless run with exit `4`, like a reached cap; the terminal interface shows
   the stop and stays open:

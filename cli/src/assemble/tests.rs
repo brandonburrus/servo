@@ -36,7 +36,7 @@ fn id() -> SessionId {
 /// environment unsafe, so the test names one every shell already has and
 /// gives the `Sources` a value of its own. The test is that the endpoint is
 /// set up at all, not what the key holds.
-const CONFIG: &str = r#"{
+pub(crate) const CONFIG: &str = r#"{
         "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {
@@ -2055,8 +2055,8 @@ fn a_session_the_store_does_not_have_is_an_absence() {
     ];
     for error in errors {
         let refused: Error = missing(error).into();
-        // The spelling `refused` in the headless frontend compares against, so
-        // a resume of an empty workspace is not reported as some failure.
+        // The one spelling a frontend tells an empty workspace apart by, so it
+        // is not reported as some failure.
         assert_eq!(refused.to_string(), format!("Invalid: {NO_SESSION}"));
     }
 }

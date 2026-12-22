@@ -392,7 +392,7 @@ fn the_builds_plugins_are_recorded_in_order() {
     let ids: Vec<&str> = refs.iter().map(|plugin| plugin.id.as_str()).collect();
     // The shipped plugins load in this order; any extra plugins a binary
     // installs come after them, so the prefix here is stable.
-    assert_eq!(&ids[..2], ["core", "headless"]);
+    assert_eq!(&ids[..2], ["core", "secrets"]);
 }
 
 /// `Prepared` carries the environment the endpoint keys were read from, and it
@@ -500,14 +500,14 @@ fn a_required_plugin_cannot_be_disabled_in_the_config() {
                         "api_key_env": "K"
                     }
                 },
-                "headless": {"disabled": true}
+                "core": {"disabled": true}
             }"#,
     )]);
     let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
-        .expect_err("the headless surface cannot be turned off");
+        .expect_err("a session cannot start without it");
     assert!(
         fail.to_string()
-            .contains("`headless` plugin cannot be disabled"),
+            .contains("`core` plugin cannot be disabled"),
         "{fail}"
     );
 }

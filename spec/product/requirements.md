@@ -44,7 +44,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - A plugin adds a command without any change to the core.
-  - Any optional plugin, including the TUI, can be disabled in configuration and then contributes nothing. Configuring the required `core` or `headless` plugin off is an error.
+  - Any optional plugin, including the TUI, can be disabled in configuration and then contributes nothing. Configuring the required `core` plugin off is an error.
   - Two plugins registering the same command name stop startup with an error naming both.
   - Only each command's name and short description appear in the prompt; its help text does not.
   - `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.

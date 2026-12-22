@@ -50,8 +50,7 @@ a fault there turns off only that hook for the rest of the session, so
 `tokens`/`cost` totals can stop being recorded while `turns` and `requests` remain
 enforced. `servo run` prints
 `warning: plugin budgeting failed at <point>: <message>` on stderr, and the
-terminal interface warns in the transcript; the headless frontend prints the same
-warning. A fail-closed stop ends a headless run with exit `4`; the terminal
+terminal interface warns in the transcript. A fail-closed stop ends a headless run with exit `4`; the terminal
 interface shows the stop and stays open.
 
 ## Settings
@@ -231,9 +230,9 @@ lists what the budget does not cover.
 
 ## Exit code
 
-`servo run`, and the headless frontend, exit `4` when a turn ended `stopped` and
+`servo run` exits `4` when a turn ended `stopped` and
 `stopped_by.plugin` is `budgeting`. The code is keyed on the plugin id, not on the
-reason's text, and another plugin's stop exits `0`. Both print the reason and a
+reason's text, and another plugin's stop exits `0`. It prints the reason and a
 hint on stderr first. For a reached limit the hint says to raise or remove it
 under `budgeting.limits` and resume with `servo run -r`; for an unreadable log it
 says to check that the session log is readable or remove the limits; for an

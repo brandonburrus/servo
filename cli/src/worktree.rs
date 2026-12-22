@@ -17,10 +17,10 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_worktree::git;
 use servo_agent_plugin_worktree::{ID, Settings};
-use servo_agent_sdk::{PluginConfig, SessionId, WorktreeChoice, WorktreeRemoved};
+use servo_agent_sdk::{PluginConfig, SessionId, WorktreeRemoved};
 
 use crate::app;
-use crate::args::{Access, Fail};
+use crate::args::Fail;
 
 /// How `git::add` says a repository has nothing to branch from yet.
 const NO_COMMIT: &str = "has no commit to branch from";
@@ -251,24 +251,6 @@ impl Worktrees {
             branch,
             kept_because,
         })
-    }
-
-    /// Where a fresh `servo run` works, given its flags and who started it.
-    pub(crate) fn for_run(
-        &self,
-        choice: &WorktreeChoice,
-        access: Access,
-        source: &Path,
-    ) -> Result<Placement, Fail> {
-        match choice {
-            WorktreeChoice::Off => Ok(Placement::Kept(None)),
-            WorktreeChoice::New(name) => self.create(source, name.as_deref()).map(Placement::Made),
-            // A checkout is host-side work the sandbox refuses, so a run a bash
-            // tool started ignores the setting, as it is refused the flag.
-            WorktreeChoice::Auto if access == Access::AgentBash => Ok(Placement::Kept(None)),
-            WorktreeChoice::Auto => self.place(source),
-            _ => Ok(Placement::Kept(None)),
-        }
     }
 
     /// Where a session `worktree.auto` applies to works: a new worktree, unless

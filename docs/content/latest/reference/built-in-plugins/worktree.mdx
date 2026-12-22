@@ -70,7 +70,9 @@ unused session (which recorded nothing), sends the prompt there, and shows a not
 saying where the session now works. A command you run with `!` before the first
 prompt does the same, so it runs in the worktree and the model reads what it
 printed. `servo run` creates the worktree before it sends the task, and says so
-on stderr.
+on stderr. A `worktree_create` [hook](/reference/built-in-plugins/hooks/) is
+asked about an automatic worktree, in `servo run` as in the terminal interface,
+and can block it. With `worktree.auto` off it is not asked.
 
 The session stays where it is, with one note saying why, when its directory:
 

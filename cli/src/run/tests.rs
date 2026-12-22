@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_plugin_budgeting::PLUGIN_ID;
@@ -8,13 +9,24 @@ use servo_agent_sdk::{CommandLevel, Error, Reaped, StoppedBy};
 use crate::args::Task;
 use crate::assemble::store_prompt;
 
-use super::{
-    Pending, StoreError, Wake, answer_since, check_declared_parts, command_level, encode_pending,
-    end_reason, exit_code, failure_lines, merge_verdict, next_wake, pending_outcomes, placed,
-    read_attachment, read_attachments, read_task, reconcile, report_teardown_failure, same_pid,
-    split_pending, stop_lines, torn_log_warning, turn_answer,
+use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::{
+    BackgroundWakeEvent, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
-use servo_agent_sdk::{CallId, ContentPart, Message, TurnReason};
+use tokio_util::sync::CancellationToken;
+
+use crate::manager::Manager;
+use crate::relay::RelaySink;
+use crate::sink::{Mode, StreamSink};
+
+use super::{
+    Conversation, CtrlC, Finished, Pending, StoreError, Wake, check_declared_parts, command_level,
+    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake, on_ctrl_c,
+    pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    report_teardown_failure, same_pid, settled_place, split_pending, stop_lines, torn_log_warning,
+    worktree_choice,
+};
+use servo_agent_sdk::TurnReason;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
@@ -172,64 +184,6 @@ fn a_latched_log_failure_is_reported_distinctly_from_a_model_error() {
 #[test]
 fn a_whole_log_says_nothing() {
     assert_eq!(torn_log_warning(0), None);
-}
-
-/// Resuming restores earlier turns, so a request cancelled before it replied
-/// leaves the previous answer in the transcript. Printing it would report the
-/// old turn as this task's output.
-#[test]
-fn a_turn_with_no_reply_prints_nothing_of_the_previous_one() {
-    let transcript = [
-        Message::user("the earlier question"),
-        Message::assistant("the earlier answer"),
-        Message::user("the question that was cancelled"),
-    ];
-    assert_eq!(turn_answer(&transcript), None);
-}
-
-/// A turn can reply between tool rounds; the last assistant message is the one
-/// the model settled on.
-#[test]
-fn the_newest_answer_of_the_current_turn_is_the_one_printed() {
-    let transcript = [
-        Message::user("the earlier question"),
-        Message::assistant("the earlier answer"),
-        Message::user("the current question"),
-        Message::assistant("a reply before a tool"),
-        Message::assistant("the final reply"),
-    ];
-    assert_eq!(
-        turn_answer(&transcript).as_deref(),
-        Some("the final reply"),
-        "the newest answer within the turn, not the previous turn's"
-    );
-}
-
-/// A turn a hook stopped before the input was committed added nothing, and the
-/// transcript's newest answer is still the previous turn's.
-#[test]
-fn a_turn_that_added_no_messages_prints_nothing() {
-    let transcript = [
-        Message::user("the earlier question"),
-        Message::assistant("the earlier answer"),
-    ];
-    assert_eq!(answer_since(&transcript, transcript.len()), None);
-}
-
-/// The answer is read from what this turn added, not from the whole
-/// transcript.
-#[test]
-fn only_the_answer_this_turn_added_is_printed() {
-    let transcript = [
-        Message::user("the earlier question"),
-        Message::assistant("the earlier answer"),
-        Message::user("the current question"),
-        Message::assistant("the current answer"),
-    ];
-    assert_eq!(
-        answer_since(&transcript, 2).as_deref(),
-        Some("the current answer")
-    );
 }
 
 /// `session.end` can be the first write the sink refuses, which makes the exit
@@ -836,34 +790,6 @@ fn two_verdicts_that_name_no_process_are_one_fact() {
     assert!(!same_pid(&Reaped::Stopped { pid: 1 }, &Reaped::Gone));
 }
 
-/// A tool result left after the reply is not the model's answer: only an
-/// assistant message is, whatever else the turn put in the transcript.
-#[test]
-fn a_tool_result_left_after_the_reply_is_not_the_answer() {
-    let transcript = [
-        Message::user("the question"),
-        Message::assistant("the answer"),
-        Message::Tool {
-            tool_call_id: CallId::from("call_1"),
-            content: vec![ContentPart::Text {
-                text: "the output".to_owned(),
-            }],
-            is_error: false,
-        },
-    ];
-    assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));
-}
-
-#[test]
-fn a_developer_wake_closes_the_answer_window_like_a_user_message() {
-    let transcript = [
-        Message::user("the question"),
-        Message::assistant("the answer"),
-        Message::developer("a background job settled"),
-    ];
-    assert_eq!(turn_answer(&transcript), None);
-}
-
 /// A record another executor wrote shares the process executor's format, so
 /// it is reaped here too; this group is already gone, so it settles as `Gone`.
 /// The verdict is stored before the session is read, because the file it came
@@ -1015,76 +941,6 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
     );
 }
 
-/// A source prepared from a test config, working in `repo`.
-fn source_in(config: &std::path::Path, repo: &std::path::Path) -> crate::app::Prepared {
-    let mut prepared = crate::assemble::tests::prepared(config);
-    prepared.cwd = repo.to_path_buf();
-    prepared
-}
-
-/// `--worktree=NAME` makes the worktree from the directory the run started in
-/// and prepares the session there, so the run's workspace is the worktree.
-#[test]
-fn a_run_that_asks_for_a_worktree_is_prepared_in_it() {
-    let temp = tempfile::tempdir().expect("temp");
-    let base = fs::canonicalize(temp.path()).expect("canonical");
-    let repo = base.join("proj");
-    crate::worktree::testing::repository(&repo, false);
-    let config = base.join("config");
-    fs::create_dir_all(&config).expect("config dir");
-
-    let (prepared, lines) = placed(
-        source_in(&config, &repo),
-        &servo_agent_sdk::WorktreeChoice::New(Some("fix".to_owned())),
-        crate::args::Access::Human,
-        |path| Ok(source_in(&config, std::path::Path::new(path))),
-    )
-    .expect("placed");
-    let worktree = config.join("home/worktrees/proj/fix");
-    assert_eq!(prepared.cwd, worktree);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("servo/fix"), "{lines:?}");
-}
-
-/// `--no-worktree` is the run as it always was: the session prepared where it
-/// started, nothing made, nothing said.
-#[test]
-fn a_run_that_stays_put_keeps_its_session_and_says_nothing() {
-    let temp = tempfile::tempdir().expect("temp");
-    let base = fs::canonicalize(temp.path()).expect("canonical");
-    let repo = base.join("proj");
-    crate::worktree::testing::repository(&repo, false);
-
-    let (prepared, lines) = placed(
-        source_in(&base, &repo),
-        &servo_agent_sdk::WorktreeChoice::Off,
-        crate::args::Access::Human,
-        |_| panic!("nothing is prepared again"),
-    )
-    .expect("placed");
-    assert_eq!(prepared.cwd, repo);
-    assert!(lines.is_empty(), "{lines:?}");
-}
-
-/// A worktree that cannot be made fails the run as a usage error, before a
-/// session is prepared anywhere.
-#[test]
-fn a_run_whose_worktree_is_refused_fails_before_preparing() {
-    let temp = tempfile::tempdir().expect("temp");
-    let plain = fs::canonicalize(temp.path()).expect("canonical");
-
-    let failure = placed(
-        source_in(&plain, &plain),
-        &servo_agent_sdk::WorktreeChoice::New(None),
-        crate::args::Access::Human,
-        |_| panic!("nothing is prepared again"),
-    )
-    .expect_err("not a checkout");
-    assert!(
-        failure.to_string().contains("is not in a git checkout"),
-        "{failure}"
-    );
-}
 #[tokio::test]
 async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
     let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1154,5 +1010,358 @@ fn a_background_failure_does_not_mark_the_foreground_unsettled() {
     assert!(
         recovery.iter().any(|line| line.contains("background")),
         "{recovery:?}"
+    );
+}
+
+/// A chat-completions endpoint that answers each request with the next of
+/// `replies`, hanging up after it, and counts what it was asked. A reply of
+/// `None` is never answered.
+fn model(replies: Vec<Option<(u16, String)>>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}/v1", listener.local_addr().expect("an address"));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let record = asked.clone();
+    std::thread::spawn(move || {
+        let mut unanswered = Vec::new();
+        for reply in replies {
+            let (stream, _) = listener.accept().expect("a request");
+            let mut reader = std::io::BufReader::new(stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("a header");
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().expect("a length");
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).expect("the body");
+            record
+                .lock()
+                .expect("the requests")
+                .push(String::from_utf8(body).expect("JSON"));
+            let Some((status, body)) = reply else {
+                unanswered.push(reader);
+                continue;
+            };
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("a reply");
+        }
+        // Kept open for as long as the test runs.
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    });
+    (url, asked)
+}
+
+/// A whole streamed reply saying `text`.
+fn says(text: &str) -> Option<(u16, String)> {
+    let delta = serde_json::json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+    let finish =
+        serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+    Some((
+        200,
+        format!("data: {delta}\n\ndata: {finish}\n\ndata: [DONE]\n\n"),
+    ))
+}
+
+/// A reply the client does not retry.
+fn refuses() -> Option<(u16, String)> {
+    Some((400, String::new()))
+}
+
+/// A run's session on the model at `url`, opened the way `run` opens one.
+struct Held {
+    manager: Manager,
+    session: Arc<dyn SessionHandle>,
+    sink: StreamSink,
+    cancel: CancellationToken,
+    _dir: tempfile::TempDir,
+}
+
+impl Held {
+    async fn on(url: &str) -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        let base = fs::canonicalize(dir.path()).expect("canonical");
+        let config = serde_json::json!({
+            // A title is a request of its own, which the endpoint is not told of.
+            "session": {"auto_title": false},
+            "model": {"default": "local/test"},
+            "providers": {
+                "local": {"base_url": url, "api_key_env": "PATH", "api": "chat_completions"}
+            }
+        })
+        .to_string();
+        let manager = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+        let relay = Arc::new(RelaySink::default());
+        let opening = crate::assemble::Opening {
+            store: SessionStore::new(base.join("store")),
+            cwd: base.to_string_lossy().into_owned(),
+            locked: None,
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            recovery: Vec::new(),
+            skipped: Vec::new(),
+            descendants: Vec::new(),
+        };
+        let session = manager
+            .create_prepared(
+                opening,
+                crate::assemble::tests::prepared_with(&base, &config),
+                WorktreeChoice::Off,
+                OpenOptions::headless().with_forward(relay),
+                |_| panic!("nothing is prepared again"),
+            )
+            .await
+            .expect("a session")
+            .session;
+        Self {
+            manager,
+            session,
+            sink: StreamSink::new(
+                Mode::Jsonl,
+                true,
+                crate::hint::Context {
+                    provider: "local".to_owned(),
+                    api: "chat_completions".to_owned(),
+                    base_url: url.to_owned(),
+                    key: crate::hint::KeyHint::Env("PATH".to_owned()),
+                },
+                &Theme::default(),
+            ),
+            cancel: CancellationToken::new(),
+            _dir: dir,
+        }
+    }
+
+    fn conversation(&self) -> Conversation<'_> {
+        Conversation {
+            manager: &self.manager,
+            session: &self.session,
+            sink: &self.sink,
+            cancel: &self.cancel,
+            json: true,
+        }
+    }
+
+    /// Hold the task's turn and then one for each of `wakes`.
+    async fn hold(&self, wakes: usize, waiting: bool) -> Finished {
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        for _ in 0..wakes {
+            send.send(BackgroundWakeEvent { jobs: Vec::new() })
+                .expect("open");
+        }
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            self.conversation()
+                .hold(Input::new("do it"), &mut receive, || waiting),
+        )
+        .await
+        .expect("the conversation ends")
+    }
+}
+
+fn finished(code: u8, reason: EndReason) -> Finished {
+    Finished {
+        code,
+        reason,
+        named: false,
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_is_answered_ends_the_run_clean() {
+    let (url, asked) = model(vec![says("done")]);
+    let held = Held::on(&url).await;
+
+    assert_eq!(held.hold(0, false).await, finished(0, EndReason::Completed));
+    assert_eq!(asked.lock().expect("the requests").len(), 1);
+}
+
+#[tokio::test]
+async fn a_settled_job_is_heard_in_a_developer_turn_of_its_own() {
+    let (url, asked) = model(vec![says("armed"), says("seen")]);
+    let held = Held::on(&url).await;
+
+    assert_eq!(held.hold(1, false).await, finished(0, EndReason::Completed));
+
+    let asked = asked.lock().expect("the requests");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[1].contains("developer"), "{}", asked[1]);
+}
+
+#[tokio::test]
+async fn a_failed_turn_exits_one_and_hears_no_wake() {
+    let (url, asked) = model(vec![refuses(), says("never")]);
+    let held = Held::on(&url).await;
+
+    assert_eq!(held.hold(1, true).await, finished(1, EndReason::Error));
+    assert_eq!(asked.lock().expect("the requests").len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_interrupted_before_its_turn_is_answered_exits_three() {
+    let (url, _) = model(vec![None]);
+    let held = Held::on(&url).await;
+    held.cancel.cancel();
+
+    assert_eq!(
+        held.hold(0, false).await,
+        finished(3, EndReason::Interrupted)
+    );
+}
+
+#[tokio::test]
+async fn an_interrupt_while_waiting_for_a_job_exits_three() {
+    let (url, _) = model(vec![says("armed")]);
+    let held = Held::on(&url).await;
+    let cancel = held.cancel.clone();
+    let session = held.session.clone();
+    tokio::spawn(async move {
+        session.wait_idle().await.ok();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        cancel.cancel();
+    });
+
+    assert_eq!(
+        held.hold(0, true).await,
+        finished(3, EndReason::Interrupted)
+    );
+}
+
+#[test]
+fn the_first_ctrl_c_interrupts_and_the_second_leaves() {
+    let mut seen = false;
+    assert_eq!(on_ctrl_c(&mut seen), CtrlC::Interrupt);
+    assert_eq!(on_ctrl_c(&mut seen), CtrlC::Exit);
+}
+
+#[test]
+fn a_run_a_bash_tool_started_does_not_follow_the_worktree_setting() {
+    use crate::args::Access;
+    assert_eq!(
+        worktree_choice(WorktreeChoice::Auto, Access::AgentBash),
+        WorktreeChoice::Off
+    );
+    assert_eq!(
+        worktree_choice(WorktreeChoice::Auto, Access::Human),
+        WorktreeChoice::Auto
+    );
+    let named = WorktreeChoice::New(Some("fix".to_owned()));
+    assert_eq!(worktree_choice(named.clone(), Access::Human), named);
+    assert_eq!(
+        worktree_choice(WorktreeChoice::Off, Access::Human),
+        WorktreeChoice::Off
+    );
+}
+
+/// A run's session that may move before its first prompt: in `dir`, with
+/// `worktree.auto` on and `hooks` configured.
+async fn movable(
+    manager: &Manager,
+    dir: &std::path::Path,
+    hooks: serde_json::Value,
+) -> crate::manager::Assembled {
+    let config = serde_json::json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {"base_url": "https://api.example.test/v1", "api_key_env": "PATH"}
+        },
+        "worktree": {"auto": true},
+        "hooks": hooks
+    })
+    .to_string();
+    let opening = crate::assemble::Opening {
+        store: SessionStore::new(dir.join("store")),
+        cwd: dir.to_string_lossy().into_owned(),
+        locked: None,
+        left_behind: Vec::new(),
+        rewrite: true,
+        unsettled: false,
+        recovery: Vec::new(),
+        skipped: Vec::new(),
+        descendants: Vec::new(),
+    };
+    manager
+        .create_prepared(
+            opening,
+            crate::assemble::tests::prepared_with(dir, &config),
+            WorktreeChoice::Auto,
+            OpenOptions::headless(),
+            |_| panic!("nothing is prepared again"),
+        )
+        .await
+        .expect("a session")
+}
+
+#[tokio::test]
+async fn a_session_with_nowhere_to_move_stays_and_says_why() {
+    let dir = tempfile::tempdir().expect("temp");
+    let base = fs::canonicalize(dir.path()).expect("canonical");
+    let manager = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+    let opened = movable(&manager, &base, serde_json::json!({})).await;
+    let id = opened.session.id();
+
+    let (stayed, _) = settled_place(&manager, opened, Arc::default())
+        .await
+        .expect("kept");
+
+    assert_eq!(stayed.session.id(), id);
+    assert!(
+        stayed.notes.join(" ").contains("is not in a git checkout"),
+        "{:?}",
+        stayed.notes
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_could_not_be_placed_is_closed_and_fails_the_run() {
+    let dir = tempfile::tempdir().expect("temp");
+    let base = fs::canonicalize(dir.path()).expect("canonical");
+    let repo = base.join("proj");
+    crate::worktree::testing::repository(&repo, false);
+    let manager = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+    let hooks = serde_json::json!({"handlers": [{
+        "event": "worktree_create",
+        "type": "command",
+        "command": "/bin/sh",
+        "args": ["-c", "echo 'no auto tree' >&2; exit 2"],
+        "timeout_s": 5
+    }]});
+    let opened = movable(&manager, &repo, hooks).await;
+    let session = opened.session.clone();
+
+    let fail = settled_place(&manager, opened, Arc::default())
+        .await
+        .err()
+        .expect("blocked");
+
+    assert!(fail.to_string().contains("no auto tree"), "{fail}");
+    assert!(
+        manager.style(&session).is_none(),
+        "the session is no longer held"
+    );
+}
+
+/// A send the session refuses, or a wait it cannot answer, is the run's failure
+/// and not a failure to start one.
+#[tokio::test]
+async fn a_turn_the_session_would_not_take_fails_the_run() {
+    let (url, _) = model(Vec::new());
+    let held = Held::on(&url).await;
+    let refused = Error::Invalid("this session takes no files".to_owned());
+
+    assert_eq!(
+        held.conversation().failed(Some(refused)),
+        finished(1, EndReason::Error)
     );
 }

@@ -71,7 +71,6 @@ export const pageIcons: Record<string, IconName> = {
   'reference/servo-events': 'square-asterisk',
   'reference/built-in-plugins': 'package',
   'reference/built-in-plugins/core': 'cog',
-  'reference/built-in-plugins/headless': 'terminal',
   'reference/built-in-plugins/context-files': 'files',
   'reference/built-in-plugins/context': 'gallery-vertical-end',
   'reference/built-in-plugins/hooks': 'square-arrow-right-exit',

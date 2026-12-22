@@ -12,9 +12,9 @@
 
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
-use std::sync::Arc;
 use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use servo_agent_core::EventSink;
@@ -85,6 +85,8 @@ fn wants_colour(stream: impl IsTerminal) -> bool {
 pub(crate) struct StreamSink {
     /// Set once a problem has been shown, so the caller does not repeat it.
     told: AtomicBool,
+    /// Why the last turn that failed did, for the caller to say.
+    failure: Mutex<Option<String>>,
     /// Set once a piece of the answer has gone to the answer stream, so the turn
     /// ending does not print the whole of it a second time.
     streamed: AtomicBool,
@@ -121,6 +123,7 @@ impl StreamSink {
             .expect("the event writer thread");
         Self {
             told: AtomicBool::new(false),
+            failure: Mutex::new(None),
             streamed: AtomicBool::new(false),
             mode,
             stream,
@@ -166,6 +169,14 @@ impl StreamSink {
     /// once the turn is over, and the writer may still be behind.
     pub(crate) fn told(&self) -> bool {
         self.told.load(Ordering::Relaxed)
+    }
+
+    /// Why the last turn that failed did, as the session recorded it.
+    pub(crate) fn failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -222,6 +233,9 @@ impl EventSink for StreamSink {
         if matches!(&event.payload, EventPayload::ModelError { .. }) {
             self.told.store(true, Ordering::Relaxed);
         }
+        if let Some(message) = turn_failure(&event) {
+            *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+        }
         if commits(&event) || self.is_streamed_text(&event) {
             // Part of the turn's own record: the frontend gets it however far
             // behind it is, and the turn does not wait for room to be made.
@@ -267,6 +281,14 @@ impl StreamSink {
             return true;
         }
         streamed && matches!(self.mode, Mode::Jsonl)
+    }
+}
+
+/// Why a turn failed, when `event` is the session's record that one did.
+fn turn_failure(event: &Event) -> Option<&str> {
+    match &event.payload {
+        EventPayload::Warning { code, message } if code == "turn.failed" => Some(message),
+        _ => None,
     }
 }
 
@@ -367,6 +389,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     self.human(event);
                 }
             }
+            // The run ends a failed turn with its own lines, so the session's
+            // record of why is not drawn as a second account of it.
+            Mode::Human { .. } if turn_failure(event).is_some() => {}
             Mode::Human { .. } => self.human(event),
         }
     }

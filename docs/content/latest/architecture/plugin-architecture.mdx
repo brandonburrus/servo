@@ -96,7 +96,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
+load order: `core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or
@@ -120,7 +120,7 @@ contributions are never registered per turn.
     A named block in the system prompt with an ordering weight.
   </Block>
   <Block title="Frontend" icon="layers">
-    A way to start and drive a session, such as the TUI or headless run.
+    A way to start and drive a session, such as the TUI.
   </Block>
   <Block title="Slash command" icon="message-square-code" wide>
     A command a person types at a frontend, such as `/model`. Slash command
@@ -175,8 +175,8 @@ stored session names the build that produced it. After a successful `/reload`,
 `session.reloaded` records the new prompt blob, enabled plugins, provider API, and
 executor.
 
-The `core` and `headless` plugins are required; disabling one fails startup
-because the build could not start a session or run headlessly without it. The
+The `core` plugin is required; disabling it fails startup because the build
+could not start a session without it. The
 `tui` plugin is on by default and user config can turn it off with
 `tui.disabled`. The `sandbox` plugin supplies the default executor on macOS, and
 disabling it while `sandbox.mode` is `macos` fails startup. A plugin id may not collide with a core config root except the documented shared roots `tui` and `sandbox`, and an id

@@ -41,29 +41,6 @@ pub(crate) fn stderr(text: impl Display) -> String {
     inline(&text.to_string(), None, color_on())
 }
 
-/// The line that names where the session went: `Resume with:` and the command to
-/// type, the command in the accent.
-pub(crate) fn resume(id: impl Display) -> String {
-    naming("Resume with: ", format_args!("servo session resume {id}"))
-}
-
-/// A line that ends by naming a command to type: the prose stays plain and the
-/// command takes the accent, so the one thing a reader has to copy is not the
-/// least marked thing on the line.
-pub(crate) fn naming(words: &str, command: impl Display) -> String {
-    render_naming(words, &command, color_on())
-}
-
-fn render_naming(words: &str, command: &dyn Display, color_on: bool) -> String {
-    let words = servo_agent_sdk::display_safe(words);
-    let command_text = command.to_string();
-    let command = servo_agent_sdk::display_safe(&command_text);
-    match color_on {
-        true => format!("{words}{CYAN}{command}{RESET}"),
-        false => format!("{words}{command}"),
-    }
-}
-
 fn line(label: &str, color: &str, text: &dyn Display) -> String {
     render(label, color, text, color_on())
 }

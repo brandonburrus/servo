@@ -443,64 +443,33 @@ fn made(placement: Placement) -> Made {
     }
 }
 
-/// `--worktree=NAME` makes that worktree; with no flag, `worktree.auto`
-/// decides for a person's run.
+/// A named worktree is made under its name whatever the setting says, and with
+/// the setting on a session is placed in one of its own.
 #[test]
-fn a_run_gets_the_worktree_its_flag_or_the_setting_asks_for() {
+fn a_session_gets_the_worktree_it_names_or_the_setting_asks_for() {
     let fixture = Fixture::new(false);
-    let named = made(
-        fixture
-            .worktrees(false)
-            .for_run(
-                &WorktreeChoice::New(Some("fix".to_owned())),
-                Access::Human,
-                &fixture.repo,
-            )
-            .expect("placed"),
-    );
+    let named = fixture
+        .worktrees(false)
+        .create(&fixture.repo, Some("fix"))
+        .expect("made");
     assert_eq!(named.created.path, fixture.root().join("proj/fix"));
 
     let automatic = made(
         fixture
             .worktrees(true)
-            .for_run(&WorktreeChoice::Auto, Access::Human, &fixture.repo)
+            .place(&fixture.repo)
             .expect("placed"),
     );
     assert_ne!(automatic.created.path, named.created.path);
 }
 
-/// `--no-worktree` runs in place whatever the setting says, and so does a run
-/// a bash tool started: the checkout would be made outside its sandbox.
+/// A refusal of a named worktree is a failure, not a quiet session in place.
 #[test]
-fn a_run_stays_in_place_with_no_worktree_or_from_a_bash_tool() {
-    let fixture = Fixture::new(false);
-    let worktrees = fixture.worktrees(true);
-    assert_eq!(
-        kept(
-            worktrees
-                .for_run(&WorktreeChoice::Off, Access::Human, &fixture.repo)
-                .expect("placed")
-        ),
-        None
-    );
-    assert_eq!(
-        kept(
-            worktrees
-                .for_run(&WorktreeChoice::Auto, Access::AgentBash, &fixture.repo)
-                .expect("placed")
-        ),
-        None
-    );
-    assert!(!fixture.root().exists(), "nothing was created");
-}
-
-/// A refusal of the flag is the run's failure, not a quiet run in place.
-#[test]
-fn a_run_whose_worktree_is_refused_fails() {
+fn a_named_worktree_that_is_refused_fails() {
     let fixture = Fixture::new(true);
     let fail = fixture
         .worktrees(false)
-        .for_run(&WorktreeChoice::New(None), Access::Human, &fixture.repo)
+        .create(&fixture.repo, None)
         .expect_err("no commit");
     assert!(fail.to_string().contains(NO_COMMIT), "{fail}");
 }

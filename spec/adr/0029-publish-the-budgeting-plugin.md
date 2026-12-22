@@ -200,8 +200,7 @@ where there is one.
 5. The TUI exits 0 after a budget stop, on purpose, because the person watched the
    stop note and an interactive session is not a script that needs the code.
 6. A hook fault turns the plugin off for the rest of the session (said on stderr by
-   `servo run` and as a note in the TUI, but not by the headless frontend, whose
-   fold of the log does not keep `plugin.error`), and `predictive_stopping` can only
+   `servo run` and as a note in the TUI), and `predictive_stopping` can only
    see a request's input, never its reply, so one reply can overshoot a cap.
 7. A fork's copied prefix is not counted against the fork, so forking a session at
    its cap starts a fresh budget: the cap is per session, not per lineage.
