@@ -1371,8 +1371,8 @@ impl RedactionPass {
     /// Redact the strings inside structured reasoning entries in place.
     ///
     /// The entries are the endpoint's own JSON and are echoed back to it, so
-    /// only string values change: keys, order, numbers, and the shape of every
-    /// entry stay as they arrived.
+    /// only strings that matched change, object keys included: numbers and the
+    /// shape of every entry stay as they arrived.
     pub(crate) fn details(&self, details: &mut Option<Vec<serde_json::Value>>) -> bool {
         details
             .iter_mut()
@@ -1387,9 +1387,21 @@ impl RedactionPass {
             Value::Array(items) => items
                 .iter_mut()
                 .fold(false, |changed, item| self.json_strings(item) | changed),
-            Value::Object(fields) => fields
-                .values_mut()
-                .fold(false, |changed, field| self.json_strings(field) | changed),
+            Value::Object(fields) => {
+                let mut changed = false;
+                // Rebuilt, because a key cannot be rewritten in place.
+                for (mut key, mut field) in std::mem::take(fields) {
+                    changed |= self.text(&mut key);
+                    changed |= self.json_strings(&mut field);
+                    // Two secrets redact to one placeholder, and neither entry
+                    // may replace the other.
+                    while fields.contains_key(&key) {
+                        key.push('_');
+                    }
+                    fields.insert(key, field);
+                }
+                changed
+            }
             Value::Null | Value::Bool(_) | Value::Number(_) => false,
         }
     }
@@ -4733,6 +4745,37 @@ mod tests {
             reasoning_field: None,
         };
         assert!(!pass.message(&mut clean));
+    }
+
+    /// An endpoint writes the entries, so it chooses the keys as much as the
+    /// values: a secret sent back as a key is the same secret.
+    #[test]
+    fn redacting_reasoning_details_reaches_the_object_keys_and_loses_no_entry() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        boundary.add_seeds(["stored-secret"]);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let mut details = Some(vec![serde_json::json!({
+            "type": "reasoning.text",
+            "nested": [{"pattern-secret": 1, "stored-secret": 2, "kept": true}],
+        })]);
+
+        assert!(pass.details(&mut details), "a key alone counts as a change");
+
+        let written = serde_json::to_string(&details).unwrap();
+        assert!(!written.contains("pattern-secret"), "{written}");
+        assert!(!written.contains("stored-secret"), "{written}");
+        let entry = &details.as_ref().unwrap()[0];
+        assert_eq!(entry["type"], "reasoning.text");
+        let nested = entry["nested"][0].as_object().unwrap();
+        assert_eq!(nested.len(), 3, "two keys redacted alike both stay: {written}");
+        assert_eq!(nested["kept"], true);
+        let mut values: Vec<u64> = nested.values().filter_map(serde_json::Value::as_u64).collect();
+        values.sort_unstable();
+        assert_eq!(values, [1, 2]);
+
+        let mut clean = Some(vec![serde_json::json!({"a": {"b": "c"}})]);
+        assert!(!pass.details(&mut clean));
+        assert_eq!(clean, Some(vec![serde_json::json!({"a": {"b": "c"}})]));
     }
 }
 
