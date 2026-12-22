@@ -252,7 +252,8 @@ An absent key sends nothing, and a knob here wins over the same key in `extra_bo
 
 A request that offers no tool, such as one from a child session started without
 tools, leaves out `tool_choice` and `parallel_tool_calls`, which an endpoint
-refuses without tools. A [side question](/reference/built-in-plugins/btw/) leaves
+refuses without tools. So does a request a plugin's `model.request` hook removed
+every tool from, except for a value the hook set itself. A [side question](/reference/built-in-plugins/btw/) leaves
 out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no

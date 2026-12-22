@@ -3300,6 +3300,16 @@ impl Session {
                 return Round::Stopped(verdict);
             }
         }
+        // The tool knobs were filled in before the hooks ran. An endpoint rejects
+        // them on a request with no tool, so when a hook left none, those still
+        // as the profile set them come off. One a hook wrote itself differs and
+        // stays. `strict_tools` needs nothing: it only rewrites the tools sent.
+        if request.tools.is_empty() {
+            request.params.retain(|key, value| {
+                !matches!(key.as_str(), "tool_choice" | "parallel_tool_calls")
+                    || self.settings.reasoning.request.get(key) != Some(value)
+            });
+        }
         if let Some(pass) = self.redaction.pass() {
             pass.request(&mut request);
         }
@@ -6541,6 +6551,71 @@ mod tests {
             sent["response_format"]["type"], "json_object",
             "a person's own session without tools keeps the format it asked for"
         );
+    }
+
+    /// The params one round sends when a `model.request` hook empties the tool
+    /// list and then does `also`, with what the record kept of them.
+    async fn params_after_a_hook_cleared_the_tools(
+        choice: &str,
+        also: fn(&mut serde_json::Map<String, serde_json::Value>),
+    ) -> (
+        serde_json::Map<String, serde_json::Value>,
+        serde_json::Map<String, serde_json::Value>,
+    ) {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.reasoning = tool_knob_profile(choice);
+        set.hooks = vec![pointed(
+            "disarm",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.tools.clear();
+                also(&mut request.params);
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let [servo_agent_sdk::EventPayload::ModelRequest { params, .. }] =
+            &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        (provider.asked()[0].params.clone(), params.clone())
+    }
+
+    /// The profile's knobs are decided before the hooks run, so a hook that
+    /// leaves no tool takes them off too: an endpoint rejects them alone.
+    #[tokio::test]
+    async fn a_hook_that_clears_the_tools_takes_the_tool_knobs_with_them() {
+        for choice in ["auto", "required"] {
+            let (sent, recorded) = params_after_a_hook_cleared_the_tools(choice, |_| {}).await;
+            for params in [&sent, &recorded] {
+                assert!(!params.contains_key("tool_choice"), "{params:?}");
+                assert!(!params.contains_key("parallel_tool_calls"), "{params:?}");
+                assert_eq!(params["seed"], 7, "a knob that needs no tool stays");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_knob_the_clearing_hook_set_itself_stays() {
+        let (sent, recorded) = params_after_a_hook_cleared_the_tools("auto", |params| {
+            params.insert("tool_choice".to_owned(), "none".into());
+        })
+        .await;
+        for params in [&sent, &recorded] {
+            assert_eq!(params["tool_choice"], "none", "{params:?}");
+            assert!(!params.contains_key("parallel_tool_calls"), "{params:?}");
+        }
     }
 
     #[tokio::test]
