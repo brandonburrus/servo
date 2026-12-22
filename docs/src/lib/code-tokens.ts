@@ -1,3 +1,5 @@
+import { splitShortcutKeys } from './kbd.ts';
+
 export type TokenKind = 'plain' | 'command' | 'file' | 'shortcut';
 
 export interface Token {
@@ -63,33 +65,10 @@ const SCAN_RE = new RegExp(SCAN_PATTERN.replace(/\s+/g, ''), 'g');
 
 const MODIFIERS = 'Ctrl|Control|Alt|Option|Shift|Super|Cmd|Command|Meta';
 const COMBO_KEYS =
-  'Enter|Esc|Escape|Space|Tab|PageUp|PageDown|Backspace|Delete|Insert|Home|End|Up|Down|Left|Right|F\\d{1,2}|[A-Za-z0-9]';
+  'Enter|Esc|Escape|Space|Tab|PageUp|PageDown|Backspace|Delete|Insert|Home|End|Up|Down|Left|Right|F(?:[1-9]|1[0-9]|2[0-4])|[A-Za-z0-9]';
 const COMBO_RE = new RegExp(
-  String.raw`(?<![A-Za-z0-9_])(?:${MODIFIERS})(?:[-+](?:${MODIFIERS}))*[-+](?:${COMBO_KEYS})(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])[a-z]\+[a-z](?![A-Za-z0-9_])`,
-  'gi',
-);
-
-const CANONICAL_KEYS = new Set([
-  'Enter', 'Esc', 'Escape', 'Space', 'Tab', 'PageUp', 'PageDown', 'Backspace',
-  'Delete', 'Insert', 'Home', 'End', 'Up', 'Down', 'Left', 'Right',
-]);
-const CANONICAL_KEYS_ANYWHERE_RE = new RegExp(
-  String.raw`(?<![A-Za-z0-9_])(?:${[...CANONICAL_KEYS].join('|')})(?![A-Za-z0-9_])`,
+  String.raw`(?<![A-Za-z0-9_])(?:${MODIFIERS})(?:\+(?:${MODIFIERS}))*\+(?:${COMBO_KEYS})(?![A-Za-z0-9_])`,
   'g',
-);
-const EXACT_WORD_KEYS = new Set([
-  ...CANONICAL_KEYS, 'Ctrl', 'Control', 'Alt', 'Option', 'Shift',
-]);
-const STANDALONE_KEYS = new Set([
-  ...Array.from(CANONICAL_KEYS, (key) => key.toLowerCase()),
-  'ctrl', 'control', 'alt', 'shift', 'option', 'super', 'cmd', 'meta',
-  'j', 'k', 'q', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12',
-]);
-const HINT_START_KEYS =
-  'enter|esc|escape|space|tab|pageup|pagedown|backspace|delete|insert|home|end|up|down|left|right';
-const HINT_START_RE = new RegExp(
-  String.raw`^(?:${HINT_START_KEYS})(?=\s)`,
-  'i',
 );
 
 const NON_FILE_PLACEHOLDER_PATHS = /^<(?:provider|model)>\/<[^>]+>$/;
@@ -210,44 +189,19 @@ function findCodeRanges(text: string): RangeMatch[] {
   return matches;
 }
 
-function addShortcutRange(matches: RangeMatch[], occupied: RangeMatch[], start: number, end: number) {
-  const range = { start, end, kind: 'shortcut' as const };
-  if (occupied.some((other) => start < other.end && end > other.start)) return;
+function addShortcutRange(matches: RangeMatch[], start: number, end: number) {
   if (matches.some((other) => start < other.end && end > other.start)) return;
-  matches.push(range);
+  matches.push({ start, end, kind: 'shortcut' });
 }
 
-function findShortcutRanges(text: string, options: { allowStandalone: boolean; allowExactStandalone: boolean }): RangeMatch[] {
+function findShortcutRanges(text: string): RangeMatch[] {
   const matches: RangeMatch[] = [];
   COMBO_RE.lastIndex = 0;
   let combo: RegExpExecArray | null;
   while ((combo = COMBO_RE.exec(text))) {
-    addShortcutRange(matches, [], combo.index, combo.index + combo[0].length);
+    if (!splitShortcutKeys(combo[0])) continue;
+    addShortcutRange(matches, combo.index, combo.index + combo[0].length);
   }
-
-  if (!options.allowStandalone) return matches;
-
-  const trimmed = text.trim();
-  if (
-    options.allowExactStandalone &&
-    STANDALONE_KEYS.has(trimmed.toLowerCase()) &&
-    (trimmed === trimmed.toLowerCase() || EXACT_WORD_KEYS.has(trimmed))
-  ) {
-    const start = text.indexOf(trimmed);
-    addShortcutRange(matches, [], start, start + trimmed.length);
-  }
-
-  const hintStart = text.match(HINT_START_RE);
-  if (hintStart && !matches.some((range) => range.start === 0)) {
-    addShortcutRange(matches, [], 0, hintStart[0].length);
-  }
-
-  CANONICAL_KEYS_ANYWHERE_RE.lastIndex = 0;
-  let key: RegExpExecArray | null;
-  while ((key = CANONICAL_KEYS_ANYWHERE_RE.exec(text))) {
-    addShortcutRange(matches, [], key.index, key.index + key[0].length);
-  }
-
   return matches;
 }
 
@@ -265,10 +219,10 @@ function mergeRanges(text: string, ranges: RangeMatch[]): Token[] {
   return tokens;
 }
 
-function mergeTokenRanges(text: string, codeRanges: RangeMatch[], shortcutOptions: { allowStandalone: boolean }): Token[] {
+function mergePromptRanges(text: string, codeRanges: RangeMatch[]): Token[] {
   const ranges: RangeMatch[] = [...codeRanges];
 
-  // Search for shortcuts only in gaps between commands and file mentions.
+  // Search for shortcut chords only in gaps between commands and file mentions.
   const sortedCode = [...codeRanges].sort((a, b) => a.start - b.start || a.end - b.end);
   let cursor = 0;
   const gaps: Array<{ start: number; end: number }> = [];
@@ -280,9 +234,7 @@ function mergeTokenRanges(text: string, codeRanges: RangeMatch[], shortcutOption
 
   for (const gap of gaps) {
     const gapText = text.slice(gap.start, gap.end);
-    const isWholeText = gap.start === 0 && gap.end === text.length;
-    const gapOptions = { allowStandalone: shortcutOptions.allowStandalone, allowExactStandalone: isWholeText };
-    const shortcuts = findShortcutRanges(gapText, gapOptions).map((range) => ({
+    const shortcuts = findShortcutRanges(gapText).map((range) => ({
       start: gap.start + range.start,
       end: gap.start + range.end,
       kind: 'shortcut' as const,
@@ -294,20 +246,18 @@ function mergeTokenRanges(text: string, codeRanges: RangeMatch[], shortcutOption
 }
 
 /**
- * Splits an inline code token into plain text and classified command, file,
- * and shortcut segments.
+ * Splits inline code into plain text and classified command and file
+ * segments. Shortcuts are converted to KBD elements by the markdown pipeline.
  */
 export function tokenizeInlineCode(text: string): Token[] {
-  const codeRanges = findCodeRanges(text);
-  return mergeTokenRanges(text, codeRanges, { allowStandalone: true });
+  return mergeRanges(text, findCodeRanges(text));
 }
 
 /**
- * Splits plain prompt text into classified segments. Shortcut combos are
- * colored, but standalone key words are left alone so ordinary prose such as
- * "Enter a model name" does not turn green.
+ * Splits plain prompt text into classified segments. Shortcut chords become
+ * keycaps, while standalone key words stay plain so "Enter a model name" reads
+ * as prose rather than a shortcut.
  */
 export function tokenizePromptText(text: string): Token[] {
-  const codeRanges = findCodeRanges(text);
-  return mergeTokenRanges(text, codeRanges, { allowStandalone: false });
+  return mergePromptRanges(text, findCodeRanges(text));
 }

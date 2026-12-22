@@ -1,0 +1,49 @@
+---
+import { splitShortcutKeys } from '../lib/kbd.ts';
+
+interface Props {
+  /** A shortcut string such as `"Ctrl+C"`, or an array of keys. */
+  keys?: string | string[];
+  class?: string;
+}
+
+const { keys, class: className } = Astro.props;
+
+function decodeHtml(text: string): string {
+  return text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const source = keys === undefined
+  ? decodeHtml((await Astro.slots.render('default')).replace(/<[^>]*>/g, '')).trim()
+  : Array.isArray(keys)
+    ? keys.join('+')
+    : keys.trim();
+
+const keyList = source ? splitShortcutKeys(source) ?? [source] : [];
+const chordHtml = keyList
+  .map((key, index) =>
+    `${index > 0 ? '<span class="kbd-plus">+</span>' : ''}<kbd class="kbd-key">${escapeHtml(key)}</kbd>`,
+  )
+  .join('');
+---
+
+{keyList.length === 1 && (
+  <kbd class:list={['kbd-key', className]}>{keyList[0]}</kbd>
+)}
+{keyList.length > 1 && (
+  <span class:list={['kbd-chord', className]} set:html={chordHtml}></span>
+)}

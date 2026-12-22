@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import Slugger from 'github-slugger';
 import { tokenizeInlineCode } from './code-tokens.ts';
+import { splitShortcutKeys } from './kbd.ts';
 
 type Node = {
   type: string;
@@ -59,30 +60,6 @@ export function remarkVersionLinks() {
   };
 }
 
-function tokenSpanChildren(text: string): Node[] {
-  const children: Node[] = [];
-  let buffer = '';
-  for (const part of text.split(/(\+)/)) {
-    if (!part) continue;
-    if (part === '+') {
-      if (buffer) {
-        children.push({ type: 'text', value: buffer });
-        buffer = '';
-      }
-      children.push({
-        type: 'element',
-        tagName: 'span',
-        properties: { class: 'code-token-plus' },
-        children: [{ type: 'text', value: '+' }],
-      });
-    } else {
-      buffer += part;
-    }
-  }
-  if (buffer) children.push({ type: 'text', value: buffer });
-  return children;
-}
-
 function tokenizeCodeNode(node: Node): Node[] {
   const children = node.children ?? [];
   if (children.length === 0 || !children.every((child) => child.type === 'text')) return children;
@@ -95,9 +72,49 @@ function tokenizeCodeNode(node: Node): Node[] {
       type: 'element',
       tagName: 'span',
       properties: { class: `code-token code-token--${token.kind}` },
-      children: token.kind === 'shortcut' ? tokenSpanChildren(token.text) : [{ type: 'text', value: token.text }],
+      children: [{ type: 'text', value: token.text }],
     };
   });
+}
+
+function shortcutNode(node: Node): Node | null {
+  const children = node.children ?? [];
+  if (children.length === 0 || !children.every((child) => child.type === 'text')) return null;
+  const keys = splitShortcutKeys(textContent(node));
+  if (!keys) return null;
+
+  if (keys.length === 1) {
+    return {
+      type: 'element',
+      tagName: 'kbd',
+      properties: { class: 'kbd-key' },
+      children: [{ type: 'text', value: keys[0] }],
+    };
+  }
+
+  const chordChildren: Node[] = [];
+  keys.forEach((key, index) => {
+    if (index > 0) {
+      chordChildren.push({
+        type: 'element',
+        tagName: 'span',
+        properties: { class: 'kbd-plus' },
+        children: [{ type: 'text', value: '+' }],
+      });
+    }
+    chordChildren.push({
+      type: 'element',
+      tagName: 'kbd',
+      properties: { class: 'kbd-key' },
+      children: [{ type: 'text', value: key }],
+    });
+  });
+  return {
+    type: 'element',
+    tagName: 'span',
+    properties: { class: 'kbd-chord' },
+    children: chordChildren,
+  };
 }
 
 function enhanceInlineCode(node: Node, insidePre = false): void {
@@ -105,6 +122,8 @@ function enhanceInlineCode(node: Node, insidePre = false): void {
   const inPre = insidePre || (node.type === 'element' && node.tagName === 'pre');
   node.children = node.children.map((child) => {
     if (!inPre && child.type === 'element' && child.tagName === 'code') {
+      const kbd = shortcutNode(child);
+      if (kbd) return kbd;
       child.children = tokenizeCodeNode(child);
       return child;
     }

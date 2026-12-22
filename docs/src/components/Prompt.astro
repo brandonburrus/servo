@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { tokenizePromptText } from '../lib/code-tokens.ts';
+import { splitShortcutKeys } from '../lib/kbd.ts';
 
 interface Props {
   /** Accessible name for the prompt example. */
@@ -40,16 +41,24 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function renderKbd(keys: string[]): string {
+  if (keys.length === 1) {
+    return `<kbd class="kbd-key">${escapeHtml(keys[0])}</kbd>`;
+  }
+  return `<span class="kbd-chord">${keys
+    .map((key, index) =>
+      `${index > 0 ? '<span class="kbd-plus">+</span>' : ''}<kbd class="kbd-key">${escapeHtml(key)}</kbd>`,
+    )
+    .join('')}</span>`;
+}
+
 function renderToken(text: string, kind: 'plain' | 'command' | 'file' | 'shortcut'): string {
   if (kind === 'plain') return escapeHtml(text);
-  const inner = kind === 'shortcut' && text.includes('+')
-    ? text
-        .split(/(\+)/)
-        .filter(Boolean)
-        .map((part) => (part === '+' ? '<span class="code-token-plus">+</span>' : escapeHtml(part)))
-        .join('')
-    : escapeHtml(text);
-  return `<span class="code-token code-token--${kind}">${inner}</span>`;
+  if (kind === 'shortcut') {
+    const keys = splitShortcutKeys(text);
+    return keys ? renderKbd(keys) : escapeHtml(text);
+  }
+  return `<span class="code-token code-token--${kind}">${escapeHtml(text)}</span>`;
 }
 
 function enhancePromptText(text: string): string {
