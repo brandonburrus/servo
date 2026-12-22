@@ -1786,9 +1786,9 @@ mod tests {
                     _ => None,
                 })
                 .unwrap_or_default();
-            // Echoed back, so a test can see whether a child was sent the knob.
-            if req.params.contains_key("response_format") {
-                asked.push_str(" +response_format");
+            // Echoed back, so a test can see what a child was sent for the knob.
+            if let Some(format) = req.params.get("response_format") {
+                asked.push_str(&format!(" +response_format={format}"));
             }
             Ok(servo_agent_sdk::WireRequest {
                 body: asked.into_bytes(),
@@ -2107,8 +2107,9 @@ mod tests {
     }
 
     /// A summarizer answers in prose, and the model's `response_format` would
-    /// force the summary into the shape the person's own answers take. Any other
-    /// child is sent what its model is configured with.
+    /// force the summary into the shape the person's own answers take. It sends a
+    /// `null`, which also beats a format the endpoint's `extra_body` adds. Any
+    /// other child is sent what its model is configured with.
     #[tokio::test]
     async fn a_summarizer_child_is_not_sent_the_models_response_format() {
         let dir = tempdir("child-summarizer-format");
@@ -2137,10 +2138,10 @@ mod tests {
             )
             .await
             .expect("spawned");
-        assert_eq!(summarizer.reply, "echo: say it");
+        assert_eq!(summarizer.reply, "echo: say it +response_format=null");
         assert_eq!(
             summarizer.session.ask("again").await.expect("it answers"),
-            "echo: again",
+            "echo: again +response_format=null",
             "a follow-up turn is not sent it either"
         );
 
@@ -2148,7 +2149,10 @@ mod tests {
             .spawn(servo_agent_sdk::ChildSpec::new("say it"))
             .await
             .expect("spawned");
-        assert_eq!(other.reply, "echo: say it +response_format");
+        assert_eq!(
+            other.reply,
+            r#"echo: say it +response_format={"type":"json_object"}"#
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

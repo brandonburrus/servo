@@ -689,6 +689,9 @@ pub struct Session {
     tools_disabled: bool,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
+    /// Whether every request asks for no `response_format`. See
+    /// [`Session::omit_response_format`].
+    response_format_omitted: bool,
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
@@ -816,6 +819,7 @@ impl Session {
             rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
+            response_format_omitted: false,
             last_reply_truncated: false,
             last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
@@ -1045,6 +1049,7 @@ impl Session {
             rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
+            response_format_omitted: false,
             last_reply_truncated: false,
             last_reply_refused: false,
             served_models_noted: BTreeSet::new(),
@@ -1373,13 +1378,15 @@ impl Session {
         self.publish_aside();
     }
 
-    /// Send no `response_format` from here on.
+    /// Ask for no `response_format` from here on.
     ///
     /// For a summarizer child: its answer is prose that replaces history, and the
     /// format the person configured for the model's own answers would force it
-    /// into that shape.
+    /// into that shape. Every request carries a `null` rather than no key,
+    /// because the encoder would otherwise merge in one the endpoint's
+    /// `extra_body` sets.
     pub(crate) fn omit_response_format(&mut self) {
-        self.settings.reasoning.request.remove("response_format");
+        self.response_format_omitted = true;
     }
 
     /// The cell a copy of this session is built from, for the handle that holds
@@ -3230,6 +3237,9 @@ impl Session {
             params.remove("tool_choice");
         }
         params.extend(self.settings.params.clone());
+        if self.response_format_omitted {
+            params.insert("response_format".to_owned(), serde_json::Value::Null);
+        }
         params
     }
 
@@ -6453,6 +6463,37 @@ mod tests {
         };
         assert_eq!(*dialect, developer_profile().dialect);
         assert_eq!(params["seed"], 7);
+    }
+
+    /// The record keeps the `null`, so a replay leaves the format out as the
+    /// live request did. It stands over a value the session set for itself.
+    #[tokio::test]
+    async fn a_session_that_omits_the_response_format_records_a_null_for_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"response_format": {"type": "text"}})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session.omit_response_format();
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let null = Some(&serde_json::Value::Null);
+        assert_eq!(provider.asked()[0].params.get("response_format"), null);
+        let [servo_agent_sdk::EventPayload::ModelRequest { params, .. }] =
+            &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        assert_eq!(params.get("response_format"), null);
     }
 
     /// A profile with both tool knobs set, `choice` being the `tool_choice`.

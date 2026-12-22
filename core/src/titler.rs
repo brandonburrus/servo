@@ -59,7 +59,12 @@ async fn generate_within(
             cut(prompt)
         ))],
         tools: Vec::new(),
-        params: serde_json::Map::new(),
+        // A title is prose, whatever format the endpoint's `extra_body` asks
+        // for on every request.
+        params: serde_json::Map::from_iter([(
+            "response_format".to_owned(),
+            serde_json::Value::Null,
+        )]),
         reasoning_effort: None,
         // A title is one small request with its own prompt, so there is no prefix
         // to keep warm.
@@ -412,6 +417,19 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, "the summarizer did not answer in time");
+    }
+
+    /// A title is prose, so a `response_format` the summarizer's endpoint adds
+    /// to every request is turned off with a `null`.
+    #[tokio::test]
+    async fn the_title_request_asks_for_no_response_format() {
+        let provider = Scripted::saying("A title");
+        generate(&host(&provider), "hello").await.expect("a title");
+        let asked = provider.asked();
+        assert_eq!(
+            asked[0].params.get("response_format"),
+            Some(&serde_json::Value::Null)
+        );
     }
 
     #[tokio::test]

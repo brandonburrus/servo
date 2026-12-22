@@ -401,6 +401,11 @@ pub(crate) fn encode_body(
     for (key, value) in &req.params {
         body.insert(key.clone(), value.clone());
     }
+    // A `null` asks for no format at all: it is how a summarizer turns off one
+    // the endpoint's `extra_body` adds to every request.
+    if body.get("response_format").is_some_and(Value::is_null) {
+        body.remove("response_format");
+    }
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     // The canonical effort wins over `extra_body` and `params` for this key, and
     // an absent one leaves no stale value from either behind.
@@ -4558,6 +4563,26 @@ mod tests {
                 let body = body(&with_param("tool_choice", value.clone()));
                 assert_eq!(body["tool_choice"], value);
             }
+        }
+
+        /// A summarizer asks for prose with a `null` of its own, which has to
+        /// beat a format the endpoint adds to every request.
+        #[test]
+        fn a_null_response_format_is_left_out_of_the_body() {
+            let format = json!({"type": "json_object"});
+            let extra = Map::from_iter([("response_format".to_owned(), format.clone())]);
+            let null = with_param("response_format", Value::Null);
+            let sent = |extra: &Map<String, Value>, request: &ModelRequest| {
+                let wire = subject(extra.clone()).encode(request).expect("encodes");
+                wire.body
+            };
+            let parsed =
+                |body: Vec<u8>| serde_json::from_slice::<Value>(&body).expect("the body is json");
+
+            assert!(parsed(sent(&extra, &null)).get("response_format").is_none());
+            assert_eq!(parsed(sent(&extra, &request()))["response_format"], format);
+            // An endpoint that names no format is sent the bytes it always was.
+            assert_eq!(sent(&Map::new(), &null), sent(&Map::new(), &request()));
         }
 
         #[test]
