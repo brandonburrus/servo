@@ -649,3 +649,124 @@ async fn external_command_reports_an_output_flush_failure() {
         "{error}"
     );
 }
+
+fn command(program: PathBuf, guard_dir: Option<PathBuf>) -> ExternalCommand {
+    ExternalCommand::new(
+        spec(&[]),
+        program,
+        Arc::new(LocalExecutor::new()),
+        guard_dir,
+    )
+}
+
+async fn refused(command: &ExternalCommand) -> String {
+    let io = CommandIo::new(Capture::default(), Capture::default());
+    command
+        .invoke(invocation(&[], &[], None), io)
+        .await
+        .expect_err("the call is refused")
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_program_that_is_a_directory_or_cannot_be_run_is_refused_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = refused(&command(dir.path().to_path_buf(), None)).await;
+    assert!(
+        error.contains("`probe`") && error.contains("is not a file"),
+        "{error}"
+    );
+
+    let orphan = dir.path().join("orphan.sh");
+    std::fs::write(&orphan, "#!/nonexistent/interpreter\n").unwrap();
+    std::fs::set_permissions(&orphan, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let error = refused(&command(orphan, None)).await;
+    assert!(error.contains("could not start"), "{error}");
+}
+
+#[tokio::test]
+async fn a_program_that_cannot_be_recorded_for_cleanup_is_not_left_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), "sleep 5");
+    let guards = dir.path().join("guards");
+    std::fs::write(&guards, "a file where the guard directory should be").unwrap();
+
+    let error = refused(&command(program, Some(guards))).await;
+
+    assert!(error.contains("could not be recorded"), "{error}");
+}
+
+#[tokio::test]
+async fn output_that_cannot_be_delivered_fails_the_call() {
+    struct Closed;
+    impl tokio::io::AsyncWrite for Closed {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Err(io::Error::from(io::ErrorKind::BrokenPipe)))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), "echo hello");
+
+    let error = command(program, None)
+        .invoke(
+            invocation(&[], &[], None),
+            CommandIo::new(Closed, Capture::default()),
+        )
+        .await
+        .expect_err("the output has nowhere to go")
+        .to_string();
+
+    assert!(
+        error.contains("`probe` output could not be written"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_running_program_stops_it_and_keeps_what_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let program = script(
+        dir.path(),
+        &format!(
+            "echo before; : > {}; sleep 30; echo after",
+            marker.display()
+        ),
+    );
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let out = Capture::default();
+    let io = CommandIo::new(out.clone(), Capture::default());
+    let call = invocation(&[], &[], None).with_cancel(cancel.clone());
+    let command = command(program, None);
+    let running = command.invoke(call, io);
+    let canceller = async {
+        while !marker.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    };
+
+    let (code, ()) = tokio::join!(running, canceller);
+
+    assert_eq!(code.expect("a cancelled call reports failure"), 1);
+    assert_eq!(out.text(), "before\n");
+}
+
+#[test]
+fn an_external_command_is_debugged_by_name_program_and_executor() {
+    let debug = format!("{:?}", command(PathBuf::from("/opt/probe"), None));
+    assert!(
+        debug.contains("probe") && debug.contains("/opt/probe") && debug.contains("executor"),
+        "{debug}"
+    );
+}

@@ -4787,3 +4787,125 @@ mod coverage {
         }
     }
 }
+
+/// Version 4 is frozen: a log written under it is re-encoded by it on replay,
+/// so what it says for each content kind must not drift.
+mod replayed_version_four {
+    use super::*;
+    use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+
+    fn at_four(req: &ModelRequest) -> std::result::Result<Value, String> {
+        match encode_body_at(4, "test-model", &Map::new(), req) {
+            Ok(wire) => Ok(serde_json::from_slice(&wire.body).expect("json")),
+            Err(EncodeError::Encode(error)) => Err(error.to_string()),
+            Err(EncodeError::UnsupportedVersion(version)) => {
+                panic!("version {version} is supported")
+            }
+        }
+    }
+
+    fn saying(message: Message, dialect: Dialect) -> Value {
+        let mut req = request();
+        req.messages = vec![message];
+        req.dialect = dialect;
+        at_four(&req).expect("encodes")["messages"][1].clone()
+    }
+
+    fn thought() -> Message {
+        Message::Assistant {
+            blocks: vec![
+                servo_agent_sdk::AssistantBlock::reasoning("hmm", None),
+                servo_agent_sdk::AssistantBlock::text("three"),
+            ],
+            name: Some("reviewer".to_owned()),
+            reasoning_details: Some(vec![json!({"type": "reasoning.text"})]),
+            reasoning_field: None,
+        }
+    }
+
+    #[test]
+    fn each_reasoning_echo_shape_is_replayed_under_its_own_key() {
+        for (echo, key, value) in [
+            (
+                ReasoningEcho::ReasoningContent,
+                "reasoning_content",
+                json!("hmm"),
+            ),
+            (ReasoningEcho::Reasoning, "reasoning", json!("hmm")),
+            (
+                ReasoningEcho::ReasoningDetails,
+                "reasoning_details",
+                json!([{"type": "reasoning.text"}]),
+            ),
+        ] {
+            let wire = saying(thought(), Dialect::default().with_reasoning_echo(echo));
+            assert_eq!(wire[key], value, "{echo:?}: {wire}");
+            assert_eq!(wire["content"], "three");
+            assert_eq!(wire["name"], "reviewer");
+        }
+        let silent = saying(
+            thought(),
+            Dialect::default().with_reasoning_echo(ReasoningEcho::None),
+        );
+        for key in ["reasoning_content", "reasoning", "reasoning_details"] {
+            assert!(silent.get(key).is_none(), "{silent}");
+        }
+    }
+
+    #[test]
+    fn a_developer_message_keeps_its_role_and_a_null_response_format_is_dropped() {
+        let mut req = request();
+        req.messages = vec![Message::Developer {
+            content: "be terse".to_owned(),
+        }];
+        req.dialect = Dialect::default().with_system_role(SystemRole::Developer);
+        req.params.insert("response_format".to_owned(), Value::Null);
+        req.params.insert("stream".to_owned(), json!(false));
+
+        let body = at_four(&req).expect("encodes");
+
+        assert_eq!(body["messages"][0]["role"], "developer");
+        assert_eq!(body["messages"][1]["role"], "developer");
+        assert!(body.get("response_format").is_none(), "{body}");
+        assert!(body.get("stream_options").is_none(), "{body}");
+        assert!(body.get("reasoning_effort").is_none(), "{body}");
+    }
+
+    #[test]
+    fn attachments_go_over_by_kind_and_unsendable_ones_are_refused() {
+        let audio = |media_type: &str| ContentPart::Audio {
+            media_type: media_type.to_owned(),
+            blob: BlobRef::new("sha256:a"),
+            name: "memo".to_owned(),
+        };
+        let document = |media_type: &str| ContentPart::Document {
+            media_type: media_type.to_owned(),
+            blob: BlobRef::new("sha256:a"),
+            name: "doc".to_owned(),
+        };
+        let encode = |part: ContentPart| {
+            at_four(&attached_request(vec![part], &[("sha256:a", b"bytes")]))
+                .map(|body| body["messages"][1]["content"][0].clone())
+        };
+
+        assert_eq!(
+            encode(audio("audio/mp3")).expect("mp3")["input_audio"]["format"],
+            "mp3"
+        );
+        assert_eq!(
+            encode(audio("audio/x-wav")).expect("wav")["input_audio"]["format"],
+            "wav"
+        );
+        assert_eq!(
+            encode(document("application/pdf")).expect("pdf")["file"]["filename"],
+            "doc"
+        );
+        let refused = encode(audio("audio/ogg")).expect_err("ogg");
+        assert!(refused.contains("`audio/ogg`"), "{refused}");
+        let refused = encode(document("text/html")).expect_err("html");
+        assert!(refused.contains("text/html documents"), "{refused}");
+        let missing = at_four(&attached_request(vec![audio("audio/wav")], &[]))
+            .expect_err("no bytes supplied");
+        assert!(missing.contains("sha256:a"), "{missing}");
+    }
+}

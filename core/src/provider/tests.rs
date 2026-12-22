@@ -685,3 +685,119 @@ async fn a_failed_preparation_is_retried_after_the_key_becomes_available() {
             .contains(&"sk-later".to_owned())
     );
 }
+
+const LOCAL_ENV: [(&str, &str); 3] = [
+    ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
+    ("SERVO_API_KEY_ENV", KEY_VAR),
+    (KEY_VAR, "from-the-snapshot"),
+];
+
+#[test]
+fn an_api_no_enabled_plugin_implements_is_refused_naming_those_that_are() {
+    let providers =
+        providers(&LOCAL_ENV)
+            .with_factories([Arc::new(Refusing(|| Error::Invalid("unused".to_owned())))
+                as Arc<dyn ProviderFactory>]);
+
+    assert_eq!(
+        providers.factories().keys().collect::<Vec<_>>(),
+        ["refusing"]
+    );
+    for error in [
+        providers.lazy_primary().err(),
+        providers.lazy_summarizer().err(),
+    ] {
+        let said = error.expect("no factory for the api").to_string();
+        assert!(
+            said.contains("`chat_completions`") && said.contains("registered: refusing"),
+            "{said}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_lazy_provider_encodes_only_after_it_has_been_prepared() {
+    let provider = providers(&LOCAL_ENV).lazy_primary().expect("a factory");
+    let request = servo_agent_sdk::ModelRequest::new(
+        "system".to_owned(),
+        Vec::new(),
+        servo_agent_sdk::ToolDefinition::bash(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
+
+    let early = provider.encode(&request).expect_err("not prepared");
+    assert!(early.to_string().contains("must be prepared"), "{early}");
+
+    provider
+        .prepare()
+        .await
+        .expect("the environment holds the key");
+    provider.encode(&request).expect("prepared");
+}
+
+struct Panicking;
+
+impl ProviderFactory for Panicking {
+    fn api(&self) -> &str {
+        crate::config::DEFAULT_API
+    }
+
+    fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+        panic!("a factory bug")
+    }
+}
+
+#[tokio::test]
+async fn a_factory_that_panics_fails_the_preparation_instead_of_the_session() {
+    let provider = providers(&LOCAL_ENV)
+        .with_factories([Arc::new(Panicking) as Arc<dyn ProviderFactory>])
+        .lazy_primary()
+        .expect("a factory");
+
+    let error = provider.prepare().await.expect_err("the factory panicked");
+
+    assert!(error.to_string().contains("did not finish"), "{error}");
+}
+
+#[test]
+fn a_supplied_redaction_boundary_learns_the_keys_of_the_configuration() {
+    struct Replacing;
+    impl servo_agent_sdk::Redactor for Replacing {
+        fn id(&self) -> &'static str {
+            "replacing"
+        }
+
+        fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+            let mut out = text.to_owned();
+            let mut count = 0;
+            for value in known {
+                count += out.matches(value.as_str()).count();
+                out = out.replace(value.as_str(), "<key>");
+            }
+            servo_agent_sdk::Redaction { text: out, count }
+        }
+    }
+    let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Replacing)), None);
+    assert_eq!(
+        boundary.redact_text("from-the-snapshot"),
+        "from-the-snapshot"
+    );
+
+    let _providers = providers(&LOCAL_ENV).with_redaction(boundary.clone());
+
+    assert_eq!(boundary.redact_text("key=from-the-snapshot"), "key=<key>");
+    assert!(boundary.withheld().contains(&KEY_VAR.to_owned()));
+}
+
+#[test]
+fn a_selector_that_does_not_resolve_has_no_redaction_values() {
+    use crate::session::Providers as _;
+
+    let providers = providers(&LOCAL_ENV);
+
+    assert!(providers.redaction_values("nonsense").is_empty());
+    assert!(!providers.redaction_values("local/other").is_empty());
+}
