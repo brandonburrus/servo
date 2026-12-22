@@ -19,7 +19,7 @@ The default build includes these plugins:
 | [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface and its slash commands |
 | [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): the `skill` command, a slash command per skill, and the skill list in the prompt |
 | [`mcp`](/reference/built-in-plugins/mcp/) | On | One `mcp-<server>` command per configured server, and `/mcp` |
-| [`context_files`](/reference/built-in-plugins/context-files/) | On | [Project instructions](/docs/customize/instructions/) and rule files |
+| [`context_files`](/reference/built-in-plugins/context-files/) | On | [Context Files](/docs/customize/instructions/) and rule files |
 | [`context`](/reference/built-in-plugins/context/) | On | The `context` command, context edits, and the tool-result meter |
 | [`hooks`](/reference/built-in-plugins/hooks/) | On | User-configured [hooks](/docs/customize/hooks/) at session events |
 | [`worktree`](/reference/built-in-plugins/worktree/) | On | `/worktree`, `/branch`, and git worktrees for sessions |
@@ -83,7 +83,7 @@ Some plugins change more than one command when disabled:
 - `sandbox`: on macOS the default `sandbox.mode` is `macos`, which the `sandbox`
   plugin provides. Disabling it while keeping that mode makes startup fail
   because no sandbox is available for `macos`.
-- `context_files`: removes repository instructions from the prompt.
+- `context_files`: removes repository context files from the prompt.
 - `jobs`: removes the `job` command, `/jobs`, and the plugin's hooks and
   metadata. Background jobs still run and are still picked up on resume.
 - `hooks`: removes your configured handlers while built-in plugin hooks stay

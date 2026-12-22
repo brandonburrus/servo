@@ -206,12 +206,12 @@ and how to trust the project, and never opens the files.
 Your own skills do not need that step, and a skill cannot reach outside its own
 directory. One whose `SKILL.md` links to a file elsewhere is skipped.
 
-## Skills and instruction files
+## Skills and context files
 
-A skill is for a task you do sometimes. A repository instruction file, such as
+A skill is for a task you do sometimes. A repository context file, such as
 an `AGENTS.md`, is for what is true of the project every time. If the model
 should know it before being asked to do anything, put it in
-[project instructions](/docs/customize/instructions/). If it matters only when a
+[context files](/docs/customize/instructions/). If it matters only when a
 particular job comes up, make it a skill and spend nothing the rest of the time.
 
 ## What to expect
@@ -233,11 +233,11 @@ particular job comes up, make it a skill and spend nothing the rest of the time.
   task matches.
 - Run a skill yourself by typing its name as a slash command.
 - Put project skills in the repository and trust the project before they load.
-- Use skills for occasional jobs and project instructions for always-true
+- Use skills for occasional jobs and context files for always-true
   repository facts.
 
 ## Next
 
-- [Project Instructions](/docs/customize/instructions/)
+- [Context Files](/docs/customize/instructions/)
 - [Skills plugin reference](/reference/built-in-plugins/skills/)
 - [`servo skill`](/reference/commands/skill/)

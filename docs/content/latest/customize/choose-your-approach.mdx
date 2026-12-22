@@ -12,7 +12,7 @@ solves the problem.
 
 | If you want... | Use | Where it lives |
 |---|---|---|
-| The model to know your project's conventions every time | [Project Instructions](/docs/customize/instructions/) | `AGENTS.md` and rule files in the repository |
+| The model to know your project's conventions every time | [Context Files](/docs/customize/instructions/) | `AGENTS.md` and rule files in the repository |
 | A repeatable task the model can do on request | [Skills](/docs/customize/skills/) | A skill directory with `SKILL.md` |
 | The model to call an external service's tools | [Connecting MCP Servers](/docs/customize/mcp/) | `mcp.servers` or `servo mcp add` |
 | To watch, log, or block actions at a point in a session | [Hooks](/docs/customize/hooks/) | `hooks.handlers` in config |
@@ -22,7 +22,7 @@ solves the problem.
 
 ## Rules of thumb
 
-- Project Instructions are for what is always true of the repository. Skills are
+- Context files are for what is always true of the repository. Skills are
   for a job you do sometimes. A rule that matters only during code review
   belongs in a review skill.
 - A skill changes what the model is told to do. A hook checks a decision after
@@ -32,7 +32,7 @@ solves the problem.
 - Secrets hold values you might type into config otherwise. Provider keys, MCP
   tokens, and header values all read from the same store, so storing one also
   lets Servo redact it from model-visible text.
-- Project instructions load from the repository whether or not you trust it,
+- Context files load from the repository whether or not you trust it,
   because they are files the model could read anyway. Project skills, MCP
   servers, hooks, and plugin settings wait for a
   [trust grant](/docs/customize/configuration-and-trust/#trust-a-project).
@@ -54,6 +54,6 @@ Each step takes effect on its own. Nothing here requires the next step.
 
 ## Next
 
-- [Project Instructions](/docs/customize/instructions/)
+- [Context Files](/docs/customize/instructions/)
 - [Skills](/docs/customize/skills/)
 - [Configuration and Trust](/docs/customize/configuration-and-trust/)

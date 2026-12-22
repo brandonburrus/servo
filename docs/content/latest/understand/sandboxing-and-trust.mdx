@@ -96,7 +96,7 @@ Each of those can run with your rights, outside the sandbox, so read a project's
 `.servo.json` before granting trust. Trusting a project never unlocks the
 user-only keys above, and it never turns off the sandbox.
 
-Project instructions such as `AGENTS.md` are the exception. They load without a
+Context files such as `AGENTS.md` are the exception. They load without a
 trust decision because they are text the model could already read with `cat`.
 Trust gates configuration and code that runs, not content.
 
@@ -136,7 +136,7 @@ platforms other than macOS.
 - A project can narrow the sandbox and tighten budgets but cannot weaken them or
   set security-owned keys.
 - Project skills, MCP servers, hooks, and plugin settings wait for a trust
-  grant; project instructions load without one.
+  grant; context files load without one.
 - MCP servers, hosted plugin commands, and approved reruns run outside the
   sandbox.
 
