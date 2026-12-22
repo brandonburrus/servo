@@ -1521,3 +1521,15 @@ fn duplicate_properties_edit_and_remove_the_effective_last_property() {
     let after = edited(before, "jobs", true);
     assert_eq!(parse_text(&after), json!({"jobs": {"disabled": true}}));
 }
+
+include!("../../../../testing/project-walk/cases.rs");
+
+#[test]
+fn the_project_file_walk_matches_the_cases_shared_with_the_sandbox() {
+    for case in WALK_CASES {
+        let tree = tempfile::tempdir().expect("temp dir");
+        let (cwd, applies) = lay_out(tree.path(), case);
+
+        assert_eq!(project_files(&cwd), applies, "{}", case.name);
+    }
+}

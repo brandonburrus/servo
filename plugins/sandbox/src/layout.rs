@@ -160,7 +160,8 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
 /// The project file in each directory Servo reads one from for a session in
 /// `workspace`: every directory from the nearest repository root down to
 /// `workspace`, or `workspace` alone outside a repository. This is the rule of
-/// core's `project_files`, which a plugin cannot depend on.
+/// core's `project_files`, which a plugin cannot depend on; the tests of both are
+/// held to the cases in `testing/project-walk/cases.rs`.
 ///
 /// A project file can name processes Servo starts outside the sandbox, and a
 /// project is trusted by its root rather than by what its files say. The files
@@ -401,3 +402,6 @@ pub(crate) fn resolved_servo_home(context: &ExecutorContext) -> Option<PathBuf> 
         .clone()
         .or_else(|| context.home.as_ref().map(|home| home.join(".servo")))
 }
+
+#[cfg(test)]
+mod tests;
