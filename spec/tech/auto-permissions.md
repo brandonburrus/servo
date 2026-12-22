@@ -166,7 +166,7 @@ also matches `.gitignore` is not ignored to Git, but checkpoints skip it.
 
 - The restore point from the owner's latest message is never dropped. Today only the last 50
   changing calls are kept.
-- A project can raise `checkpoints.max_history` and not lower it.
+- `checkpoints.max_history` becomes user-only, so a project cannot lower it.
 
 **An agent's edits** are plain only in its own worktree, where a mistake stays on its branch, so
 the checkpoint condition does not apply. In a shared checkout they are reviewed, because
@@ -339,9 +339,9 @@ Claude Haiku 5.5 before caching.
 ## Records
 
 `permission.reviewed` holds the line, the context level, each question's answer, the cutoff,
-the result, the reason, the model, the wording's version, the time, and the usage. The request
-itself is kept beside the log, as model requests are, so a wrong answer can be studied and used
-as a test case. `permission.requested` can name the reviewer as its cause. A resume restores
+the result, the reason, the model, the wording's version, the time, and the usage. What the
+reviewer saw can be rebuilt from the log, and what the log does not hold, such as a script's text,
+is kept beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can name the reviewer as its cause. A resume restores
 the counts from these events.
 
 ## Components

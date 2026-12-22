@@ -23,6 +23,7 @@ the topic that owns the contract you are changing.
 * [Permissions](permissions.md) - The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
+* [Storage and memory limits](storage.md) - The planned limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and bounds on a running process.
 * [Named shells](named-shells.md) - The planned shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Subagents](subagents.md) - The planned agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Voice input](voice.md) - The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.

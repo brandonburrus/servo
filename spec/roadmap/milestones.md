@@ -88,14 +88,15 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Continue a session on a backup model when a provider is down.
   - [ ] Run in `auto`, with an ordinary model and with a decision model, and see which commands were held back or asked about and why.
   - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
-- [ ] **M11 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`.
-  The designs so far are [fork worktrees](../tech/fork-worktrees.md) and [named shells](../tech/named-shells.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
+- [ ] **M11 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`, `F135`.
+  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), and [storage and memory limits](../tech/storage.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
   **Exit gate:**
   - [ ] Search past prompts and sessions, and export, archive, and delete a session.
   - [ ] Edit what the model sees from `/inspect`.
   - [ ] Paste an image into the prompt field.
   - [ ] Dictate a prompt and edit it before sending.
   - [ ] Fork an earlier turn into its own worktree with that turn's files, and bring its changes back.
+  - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
   - [ ] Activate a virtual environment once in a named shell and use it in later commands.
 - [ ] **M12 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
   Measuring the permission reviewer (`F133`) is assigned here and does not gate the milestone.

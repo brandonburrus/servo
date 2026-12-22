@@ -87,7 +87,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M8 | Permissions | open | `F38` |
 | M9 | Agent visibility | open | `F91`, `F125` |
 | M10 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
-| M11 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128` |
+| M11 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128`, `F135` |
 | M12 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M13 | Desktop and web | open | `F65`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86` |
 | M14 | Automations | open | `F100` |
@@ -120,6 +120,7 @@ Every open feature, by priority, with deferred ones last:
 | [F34](roadmap/open/e04-execution.md) | Named shells | P2 | M11 | `F31` |
 | [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M11 |  |
 | [F128](roadmap/open/e03-tui.md) | Voice input | P2 | M11 |  |
+| [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M11 |  |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M12 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M12 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M12 |  |
@@ -166,7 +167,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [5](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |

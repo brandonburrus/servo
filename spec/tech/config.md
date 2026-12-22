@@ -354,7 +354,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions.rules` and the `session` keys this build does not read
-  (`session.storage_limit`) get hints naming their owning slices, and
+  (`session.storage`) get hints naming their owning slices, and
   capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
   provider/model `capabilities`, provider/model `pricing`, provider/model
@@ -585,12 +585,9 @@ owning roadmap item; they are not accepted early.
     "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
-  // PLANNED S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
-  // 1000) and IEC (KiB/MiB/GiB/TiB, powers of 1024) size strings, case-insensitive
-  // for the prefix (`"10mb"` and `"100KiB"` are valid). Bare byte numbers are
-  // rejected. Proposed default: "32GiB".
+  // PLANNED F135: storage.md has every key and default.
   "session": {
-    "storage_limit": "32GiB"
+    "storage": { "limit": "16GiB" }
   },
 
   "tui": {
@@ -617,8 +614,8 @@ owning roadmap item; they are not accepted early.
 
   // `auto_title` ships (default true): the first message of a new session is
   // sent to the `model.summarizer` role (the default model when unset) for a
-  // few-word title. PLANNED S443 — `storage_limit` is a size string such as
-  // "32GiB"; it is rejected with a hint until the code that reads it ships.
+  // few-word title. PLANNED F135: `storage` ([storage](storage.md)) is
+  // rejected with a hint until the code that reads it ships.
   "session": { "auto_title": true },
   "telemetry": {
     "otlp": {
@@ -679,11 +676,10 @@ Future domains, owned by existing roadmap slices, are:
   pricing is configured (`F118`/`S447`), on the catalog fetch and cache that `S456`
   ships for context windows, with explicit values always winning, a local cache with
   refresh, and offline/failure behavior that never blocks a request.
-- **Session** (`F23`/`S443`): `session.storage_limit`. The
-  storage limit grammar is a non-negative number followed by a case-insensitive
+- **Session** (`F135`): `session.storage`, with its keys in [storage](storage.md). A
+  size is a non-negative number followed by a case-insensitive
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
-  (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
-  proposed default is `"32GiB"`.
+  (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected.
 - **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `jobs.max_log_bytes` ships
   with background jobs (`F33`): an unsigned integer from `0` through `u64::MAX`,
   default `52428800` (50 MiB), absent or `null` using the default; another type or an

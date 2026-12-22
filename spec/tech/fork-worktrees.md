@@ -94,7 +94,7 @@ record files and one to restore them.
 - Only top-level sessions take them. A fork copies those of the turns it keeps, so it can be forked at
   an old turn too.
 - **`worktree.snapshots` sets how many are kept**, 100 by default, and `0` turns them off. One adds at
-  most 100 MiB, and old ones are trimmed. [Storage](storage.md) has the rules.
+  most 100 MiB, and old ones are trimmed. The setting is user-only. [Storage](storage.md) has the rules.
 - The store uses the repository's own hash format, or nothing could be borrowed.
 
 ## What the fork is told

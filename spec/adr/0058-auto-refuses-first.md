@@ -40,7 +40,7 @@ command no rule decides. Three things have changed since:
    whose provider `api` is `systemone`. Core asks both the same yes or no questions.
 4. **Plain project edits are not reviewed** when the sandbox is on and checkpoints confirm that
    they can undo them. Checkpoints gain that query, always keep the restore point from the owner's
-   latest message, and let a project only raise `max_history`.
+   latest message, and `max_history` becomes user-only.
 5. **The owner can state a policy in words.** A project can add cautions and nothing else.
 6. **What the reviewer sees can be set**, and includes earlier commands by default.
 7. **`auto` stays opt-in** until it is measured in the harness evals.

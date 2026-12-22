@@ -2,7 +2,11 @@
 
 ## 2026-12-22
 
-- Designed the first part of session management (`F8`, `F34`): the planned
+- Designed storage and memory limits (`F135`): the planned [storage](tech/storage.md) spec and
+  [ADR-0061](adr/0061-storage-is-trimmed-before-sessions.md), which amends ADR-0011 and ADR-0034.
+  `session.storage` replaces the reserved `session.storage_limit`, with `16GiB` as the default.
+  Moved `S443` there and added `S566` to `S569`.
+- The owner approved the first part of session management (`F8`, `F34`): the planned
   [fork worktrees](tech/fork-worktrees.md) and [named shells](tech/named-shells.md) specs, with
   [ADR-0059](adr/0059-forks-get-a-worktree.md) and
   [ADR-0060](adr/0060-named-shells-are-saved-state.md), which replaces decision `A3`. The planned
