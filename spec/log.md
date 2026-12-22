@@ -23,8 +23,8 @@
   calling and cross-session memory as deferred
   [open questions](product/open-questions.md).
 - Proposed [ADR-0054](adr/0054-command-permissions.md): permission modes `all`, `auto`,
-  and `manual`, and `allow`/`ask`/`deny` rules matched against each command in a parsed
-  shell tree, where the strictest match wins instead of the first. Proposed
+  and `manual`, and a map from command globs to `allow`, `ask`, or `deny`, matched against each
+  command in a parsed shell tree and inherited by subagents, where the strictest match wins instead of the first. Proposed
   [ADR-0055](adr/0055-local-voice-input.md) and the planned [voice](tech/voice.md) spec:
   local transcription into the prompt field. Nothing is built. Updated the planned part
   of [config](tech/config.md).

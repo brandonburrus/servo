@@ -468,17 +468,17 @@ owning roadmap item; they are not accepted early.
     "decision": "openai/gpt-5-mini"
   },
 
-  // PLANNED F38/S107 — a project may only restrict. Bash is the only model-facing tool, so rules
-  // match commands (no `tool` field or per-tool matrix). The strictest
-  // match wins (ADR-0054), and rules never widen sandbox containment.
+  // PLANNED F38/S107 — a project may only restrict. Each key is a command glob
+  // (ADR-0054): it names a command, and anything may follow. The strictest match
+  // wins, subagents inherit it, and nothing here widens sandbox containment.
   // `approval.headless` already ships. `mode` is "all" (default), "auto", or "manual".
   "permissions": {
     "mode": "all",
-    "rules": [
-      { "command": "cargo *", "decision": "allow" },
-      { "command": "git push *", "decision": "ask" },
-      { "command": "rm -rf *", "decision": "deny" }
-    ]
+    "commands": {
+      "cargo test": "allow",
+      "git push": "ask",
+      "rm": "deny"
+    }
   },
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
@@ -655,10 +655,11 @@ owning roadmap item; they are not accepted early.
 Future domains, owned by existing roadmap slices, are:
 
 - **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
-  (`all`, `auto`, `manual`) and command-centric `permissions.rules`
-  (`{ command, decision: allow|ask|deny }`, no `tool` field), where the strictest match
-  wins. Rules never widen sandbox containment. A trusted project may add `ask` and `deny`
-  rules or a stricter mode, never an `allow` rule or a looser one.
+  (`all`, `auto`, `manual`) and `permissions.commands`, a map from a command glob to
+  `allow`, `ask`, or `deny`, where the strictest match wins. Subagents inherit both.
+  Neither widens sandbox containment. A trusted project may add `ask` and `deny` entries or
+  a stricter mode, never an `allow` entry or a looser one. This replaces the planned
+  `permissions.rules` list, which today's build still names in its hint.
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential

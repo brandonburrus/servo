@@ -12,12 +12,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e04-execution.md](../delivered/e04-execution.md)
 
 - [ ] **F38 — Command permissions** (M8) (P1) (after `F36`, `F37`) ([ADR-0054](../../adr/0054-command-permissions.md))
-  - [ ] **S107** — Apply `permissions.rules`, each `{ command, decision: allow|ask|deny }`, to every command in every mode; the strictest match wins whatever the order, `/permissions` says which entry decided and from which config source, and rules never widen sandbox containment.
+  - [ ] **S107** — Apply `permissions.commands`, a map from a command glob to `allow`, `ask`, or `deny`, to every command in every mode and in every subagent; the strictest match wins, `/permissions` says which entry decided and from which config source, and no entry widens sandbox containment.
   - [ ] **S108** — Define how long an answer lasts, how it is revoked, and that `ask` is `deny` when there is nobody to ask; keep approvals distinct from containment.
   - [ ] **S514** — Read each `bash` call into a syntax tree and check every command in it, wherever it is nested, with length and nesting capped before parsing; what cannot be read is asked about.
   - [ ] **S515** — Add `permissions.mode` with `all` (default) and `manual`, which asks the owner about each command no rule decides.
   - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled with the child (after `F54`).
-  - [ ] **S517** — Let a trusted project add `ask` and `deny` rules or a stricter mode, and refuse an `allow` rule or a looser mode there.
+  - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse an `allow` entry or a looser mode there.
   - [ ] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
 - [ ] **F34 — Named persistent shells** (M11) (P2) (after `F31`)
   - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.

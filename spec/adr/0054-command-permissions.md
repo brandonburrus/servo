@@ -46,22 +46,39 @@ matching rule wins.
 
 ### Rules
 
-A rule is `{ "command": "<pattern>", "decision": "allow" | "ask" | "deny" }`.
+`permissions.commands` maps a command glob to `allow`, `ask`, or `deny`. A command that
+nothing matches is allowed, subject to the mode.
 
-1. **The strictest match wins**: `deny`, then `ask`, then `allow`, whatever the order.
-   This replaces first-match, under which a broad `allow` could hide a later `deny`.
+```jsonc
+"permissions": {
+  "mode": "all",
+  "commands": {
+    "rm": "deny",
+    "git push": "ask",
+    "npm*": "ask",
+    "cargo test": "allow"
+  }
+}
+```
+
+1. **The strictest match wins**: `deny`, then `ask`, then `allow`. The order in the file
+   does not matter. This replaces first-match, under which a broad `allow` could hide a
+   later `deny`.
 2. **`ask` and `deny` hold in every mode**, `all` included. `allow` skips the question
    and the model in `auto` and `manual`.
-3. **A pattern is a list of words matched against a command's words.** `*` as a whole
-   word matches any number of words, none included; `*` inside a word matches any
-   characters. `git push *` matches `git push` and `git push origin main`. It does not
-   match `git -C x push`; `git * push *` matches both.
+3. **A glob names a command, and anything may follow it.** `rm` covers every `rm`, and
+   `git push` covers `git push origin main` but not `git pushy`. `*` matches any
+   characters, spaces included, so `npm*` covers `npm` and `npmrc-tool`, and `git * push`
+   covers `git -C x push`. There is no other syntax, and no tool name: `bash` is the only
+   tool, so a rule is always about a command.
 4. **The command name matches by its last path part**, so `git` covers `/usr/bin/git`.
 5. **A project can restrict and never loosen.** A trusted project's `.servo.json` may add
-   `ask` and `deny` rules and may choose a stricter mode than the user's (`all`, then
-   `auto`, then `manual`). An `allow` rule or a looser mode there is a config error naming
+   `ask` and `deny` entries and may choose a stricter mode than the user's (`all`, then
+   `auto`, then `manual`). An `allow` entry or a looser mode there is a config error naming
    the file and key. Everything else under `permissions` stays user-only. This is how
    `sandbox` and `budgeting` already treat a project.
+6. **Subagents inherit all of it.** A child has its parent's mode and entries. Nothing in an
+   agent's definition can loosen them.
 
 ### Reading a command
 
@@ -74,8 +91,8 @@ its parts, and one refused part refuses the whole line.
 - **Wrappers are looked through** when what they run is literal: `env`, `command`,
   `exec`, `builtin`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `xargs`, `find -exec`,
   `eval`, and `bash -c` or `sh -c`. The wrapper and the inner command are both checked.
-- **An unknown word counts against, never for.** `rm $X` can match an `ask` or `deny`
-  rule on `rm -rf *`, because `$X` might be `-rf y`. It cannot match an `allow` rule that
+- **An unknown word counts against, never for.** `git $X` can match an `ask` or `deny`
+  entry for `git push`, because `$X` might be `push`. It cannot match an `allow` entry that
   needs that word.
 - **What cannot be read is asked about.** A string that does not parse, a command whose
   name is an expansion, or an `eval` of one is undecided in `auto` and `manual`, and is
@@ -98,7 +115,7 @@ The command still runs under `bash` from the original string.
   marked, and answers once, for the rest of the session, or no. A refusal can carry a
   reason, which the model is told. The command's deadline does not run while it waits.
 - **A child's question goes to the surface that owns its top session**, labelled with the
-  child. A child starts with its parent's mode and rules and can only be made stricter.
+  child.
 - **With nobody to ask**, `ask` is `deny`.
 - **Commands the owner types with `!` are not checked.** They are the owner's.
 
@@ -150,7 +167,7 @@ and expansions, and nested commands are parsed again from there.
 
 ## Alternatives Considered
 
-### Patterns over the raw string
+### Match the glob against the raw string
 - **Pros**: no dependency; simple to explain.
 - **Why rejected**: misses nested and quoted commands and matches comments and strings.
 
@@ -164,6 +181,11 @@ and expansions, and nested commands are parsed again from there.
 ### A `tool_before` hook in a plugin
 - **Why rejected**: the same reason as in ADR-0018. A hook has a deadline and cannot ask,
   and asking belongs to the core tool path.
+
+### Write rules as `Tool(pattern)`, as Claude Code does
+- **Pros**: familiar to people who use it.
+- **Why rejected**: it exists to tell many tools apart. Servo has one, so the tool name
+  would be the same word in every rule. The owner asked for a plain command glob.
 
 ### Keep first-match order
 - **Pros**: an exception can be written above a general rule.

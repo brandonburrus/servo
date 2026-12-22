@@ -166,6 +166,9 @@ locked, and `agent send` says so.
   gains one its parent lacks.
 - **`agent` is left out** for a fresh child at the depth limit, so it is not offered a
   command that would be refused.
+- **Command permissions are inherited.** The parent's mode and its `allow`, `ask`, and `deny`
+  entries ([ADR-0054](../adr/0054-command-permissions.md)) apply to every agent below it. A
+  definition cannot loosen them.
 - **It never prompts the owner.** It has no `ask-user`, and a sandbox refusal is answered by
   the headless policy. An agent that needs an answer ends its turn with the question, and
   the parent replies with `agent send`. Command permissions (`F38`) later send approval
@@ -340,7 +343,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `description` | Required. Shown to the model |
 | `model`, `effort` | Default to the parent's model and that model's own default effort |
 | `read_only`, `worktree` | As the options. Default `false` |
-| `commands` | The Servo commands it may use. Left out, it gets the parent's |
+| `commands` | Globs of the Servo commands offered to it, such as `mcp-*`. Left out, it gets the parent's |
 | `limits` | `requests`, `tokens`, `cost` |
 
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
@@ -354,22 +357,15 @@ standard exists, so Servo translates what it can and says what it did not use:
 
 | Their field | In Servo |
 |---|---|
-| `tools` left out, or including a tool that runs commands | No restriction |
-| `tools` naming only tools that read | `read_only: true` |
-| `tools` that can write files but not run commands | Refused: `bash` cannot be limited to that |
-| `tools` naming a whole MCP server | Adds `mcp-<server>` to `commands` |
-| `tools` naming single tools of an MCP server | Refused: a server's command reaches all of its tools |
 | `isolation: worktree` | `worktree: true` |
 | `maxTurns`, `max_turns`, `steps` | `limits.requests` |
 | `model: inherit` | The parent's model |
 | `model` with a short name, such as `sonnet` | Looked up in `agents.models`; if missing, starting it is refused and names that key |
-| Anything else that would restrict it, such as `permissionMode` or `disallowedTools` | Starting it is refused, unless the restriction is already met by `read_only` |
-| Anything else | Not used, and listed once as unsupported |
+| Anything else, tool lists and permission fields included | Not used, and listed once as unsupported |
 
-A restriction that Servo cannot honor refuses the start, because running with more access
-than the file asks for is the unsafe direction. The message names the field and the Servo
-field to write instead. Such a file is still listed by `/agents`, marked as unusable, and is
-left out of the prompt.
+Tool lists are not translated. They name another harness's tools, and Servo has one. What an
+agent may run comes from the owner's command permissions, which it inherits, and from
+`read_only` when the file sets it. `/agents` marks a file whose restrictions were not used.
 
 **In the prompt**, the `agent` line is followed by each definition's name and description,
 shortened to 60 words. The block is left out when the session has no `agent` command or
@@ -439,7 +435,7 @@ Each is additive. A plugin built against today's contract still compiles.
 
 ## Security
 
-- **An agent never has more access than its parent**: commands, directory trust, sandbox,
+- **An agent never has more access than its parent**: commands, command permissions, directory trust, sandbox,
   redaction, read-only, and depth all come from the parent and can only get narrower.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox and permissions still apply.
@@ -487,9 +483,10 @@ test for `M7`.
 | Budgets | A shared limit stops the tree; `requests` exact with eight in parallel; an agent's own limit; totals after a restart; `budgeting` disabled |
 | Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty; no repository hook runs; no changes cleans up; each refusal |
 | Read-only | A write is refused, and so is `git update-ref` from a linked worktree; a grant cannot allow it; it passes down; refused under `none` |
-| Definitions | Precedence, untrusted project, a bad file, each translated field, a restriction that cannot be honored |
+| Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |
 | Owner | Start, message, and stop from `/agents`; the parent is told; quitting asks |
+| Permissions | Once `F38` ships, a parent's `deny` and `ask` apply two levels down |
 | Security | An answer that copies the delimiter format stays inside its block and out of the developer message; no wider command, trust, or directory |
 
 Unit tests cover the queue, the slot rule, field translation, and budget sums. Core and the
@@ -505,7 +502,7 @@ new crate stay above their coverage floors.
 | Neutral prompt | The model decides when an agent is worth it |
 | The parent merges | Changes are reviewed before they land |
 | Read-only is enforced by the sandbox | `bash` is the only tool, so a tool list enforces nothing |
-| Other tools' files are translated, and refused when a restriction cannot be kept | Existing agents work without quietly gaining access |
+| Other tools' tool lists are not translated | They name tools Servo does not have. The owner's command permissions apply instead |
 
 ## Out of scope
 

@@ -21,7 +21,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S512** — Give an agent its own worktree with `--worktree`, starting from the parent's files with uncommitted changes, and return a branch with the command that takes only its work, running no repository hook (after `F101`).
   - [ ] **S513** — Count what an agent spends against every session above it, with a smaller limit for one agent and a default for all (after `F12`).
   - [ ] **S464** — Load Markdown definitions from Servo's folders and then other tools' folders, the project's only when it is trusted, reporting duplicates, unreadable files, and unused fields.
-  - [ ] **S319** — Give each definition its own instructions, model, effort, commands, and limits, and refuse one whose model is missing or whose restriction cannot be kept.
+  - [ ] **S319** — Give each definition its own instructions, model, effort, commands, and limits, and refuse one whose model is missing.
   - [ ] **S542** — Run an agent with no write access to the project, enforced by the sandbox, passed down to what it starts, and refused where nothing enforces it.
   - [ ] **S320** — Run a headless session as a definition with `servo run --agent`.
   - [ ] **S543** — Start, watch, message, and stop agents from `/agents`, telling the parent what the owner did.
