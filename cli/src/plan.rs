@@ -14,7 +14,7 @@ use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
     HookFaults, Hosting, Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt,
     ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
-    Shell,
+    Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
@@ -353,7 +353,11 @@ impl SessionPlan {
         session
     }
 
-    pub(crate) fn resume(mut self, findings: servo_agent_core::ResumeFindings) -> Session {
+    pub(crate) fn resume(
+        mut self,
+        log: &StoredLog,
+        findings: servo_agent_core::ResumeFindings,
+    ) -> Session {
         let shell = self.shell.take().expect("a plan resumes once");
         let mut session = Session::resume(
             self.settings.clone(),
@@ -361,7 +365,7 @@ impl SessionPlan {
             Arc::clone(&self.provider),
             shell,
             self.emitter.clone(),
-            &self.open.log(),
+            log,
             findings,
         );
         self.install(&mut session);

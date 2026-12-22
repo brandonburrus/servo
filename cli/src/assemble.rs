@@ -19,7 +19,7 @@ use servo_agent_core::{
     Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession,
     PermissionsConfig, ProviderConfig, REASONING_CAPABILITIES_HINT, ResumeFindings, Session,
     SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
-    TuiConfig, turn_left_open,
+    StoredLog, TuiConfig, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
@@ -544,6 +544,9 @@ pub(crate) fn workspace(stored: Option<String>, prepared: &app::Prepared, cwd: &
 pub(crate) struct Request {
     pub(crate) store: SessionStore,
     pub(crate) open: Arc<OpenSession>,
+    /// What `open` found in its log, taken from it: the resume reads it and the
+    /// fanout then keeps it, so nothing holds a second copy of the history.
+    pub(crate) log: StoredLog,
     pub(crate) prepared: app::Prepared,
     /// The directory the session runs in, as the store spells it.
     pub(crate) workspace: String,
@@ -700,6 +703,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let Request {
         store,
         open,
+        log,
         prepared,
         workspace,
         resuming,
@@ -755,12 +759,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
-    let fanout = Fanout::new(
-        open.append_only(),
-        forward,
-        FANOUT_CAPACITY,
-        open.events().to_vec(),
-    );
+    let fanout = Fanout::new(open.append_only(), forward, FANOUT_CAPACITY, Vec::new());
     // So a surface that shows the session as it is stored can read the lines behind
     // the events it was sent.
     fanout.set_log(open.dir().join(servo_agent_core::EVENTS_FILE));
@@ -813,14 +812,18 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let installed = Arc::clone(&plan.installed);
     let shadowed = plan.shadowed.clone();
     let session = if resuming {
-        plan.resume(ResumeFindings {
-            left_behind,
-            unsettled,
-            descendants: descendants.iter().map(DescendantOpen::summary).collect(),
-        })
+        plan.resume(
+            &log,
+            ResumeFindings {
+                left_behind,
+                unsettled,
+                descendants: descendants.iter().map(DescendantOpen::summary).collect(),
+            },
+        )
     } else {
         plan.start()
     };
+    fanout.restore_history(log.events);
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
     let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {

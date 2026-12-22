@@ -4428,10 +4428,66 @@ proptest! {
     /// Arbitrary bytes never panic the parser, and reported offsets stay in bounds.
     #[test]
     fn parsing_arbitrary_log_bytes_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
-        if let Ok(read) = parse_log(Path::new("events.jsonl"), &bytes, false) {
+        if let Ok(read) = parse_log(Path::new("events.jsonl"), bytes.as_slice(), false) {
             prop_assert!(read.good <= bytes.len() as u64);
             prop_assert_eq!(read.dropped, (bytes.len() as u64) - read.good);
             prop_assert!(read.lines.is_empty());
         }
     }
+}
+
+/// A resume moves the history out to its one owner rather than copying it, and
+/// the handle it came from goes on holding none.
+#[test]
+fn a_taken_log_is_not_kept_or_read_again() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    append(&dir, &jsonl(&[created(&id, "/work"), user(2, "hello")]));
+
+    let mut open = store.open(&id).expect("open");
+    let log = open.take_log();
+    assert_eq!(log.events.len(), 2);
+    assert!(open.events().is_empty());
+
+    let open = open.scan().expect("a taken log is not scanned again");
+    assert!(open.events().is_empty());
+}
+
+#[test]
+fn taking_an_unread_log_leaves_it_to_be_read() {
+    let (_home, store) = store();
+    let open = store.create(new_session("/work")).expect("create");
+    let id = open.meta().id.clone();
+    let events = Arc::new(open);
+    let sink = events.sink(Arc::new(DiscardEvents));
+    sink.write(created(&id, "/work")).expect("write");
+    drop(sink);
+    drop(events);
+
+    let mut locked = store.open_locked(&id).expect("locked");
+    assert!(locked.take_log().events.is_empty());
+
+    assert_eq!(locked.scan().expect("scan").events().len(), 1);
+}
+
+/// Lines longer than any read buffer still come back whole, and only the tail
+/// with no newline is counted as lost.
+#[test]
+fn a_log_of_long_lines_drops_only_its_torn_tail() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    let long = "x".repeat(100_000);
+    let good = jsonl(&[created(&id, "/work"), user(2, &long), user(3, &long)]);
+    let torn = format!("{{\"seq\":4,\"type\":\"{long}");
+    append(&dir, &good);
+    append(&dir, torn.as_bytes());
+
+    let open = store.open(&id).expect("open");
+
+    assert_eq!(open.events().len(), 3);
+    assert_eq!(open.dropped_bytes(), torn.len() as u64);
+    assert_eq!(
+        fs::metadata(dir.join(EVENTS_FILE)).expect("log").len(),
+        good.len() as u64
+    );
 }

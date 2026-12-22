@@ -100,6 +100,7 @@ pub(crate) fn new_session(cwd: &str) -> NewSession {
 fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> Request {
     Request {
         store: store.clone(),
+        log: open.log(),
         open,
         workspace: "/work".to_owned(),
         resuming: false,

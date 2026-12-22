@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use async_trait::async_trait;
 use servo_agent_core::{
     Attachment, Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
-    ProjectConfigPolicy, SessionStore, Started, TuiConfig,
+    ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
@@ -187,6 +187,13 @@ struct Settled {
     notes: Vec<String>,
 }
 
+/// A session and the log it was opened on, apart: the history moves on to the
+/// one thing that keeps it.
+fn taken(mut open: OpenSession) -> (Arc<OpenSession>, StoredLog) {
+    let log = open.take_log();
+    (Arc::new(open), log)
+}
+
 impl Manager {
     /// The manager, with the model catalogue read from this directory's config.
     ///
@@ -242,7 +249,7 @@ impl Manager {
         &self,
         settled: Settled,
         prepared: app::Prepared,
-        session: Arc<OpenSession>,
+        (session, log): (Arc<OpenSession>, StoredLog),
         workspace: String,
         resuming: bool,
     ) -> std::result::Result<Assembled, Unopened> {
@@ -266,6 +273,7 @@ impl Manager {
         let built = assemble::build(Request {
             store,
             open: session,
+            log,
             prepared,
             workspace: workspace.clone(),
             resuming,
@@ -658,7 +666,7 @@ impl Manager {
             open,
             notes,
         };
-        self.build(settled, prepared, Arc::new(session), workspace, false)
+        self.build(settled, prepared, taken(session), workspace, false)
             .await
     }
 
@@ -732,7 +740,7 @@ impl Manager {
             open,
             notes: Vec::new(),
         };
-        self.build(settled, prepared, Arc::new(stored), workspace, true)
+        self.build(settled, prepared, taken(stored), workspace, true)
             .await
     }
 }

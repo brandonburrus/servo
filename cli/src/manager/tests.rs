@@ -315,7 +315,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         .build(
             settled,
             prepared(dir.path()),
-            open,
+            (open, Default::default()),
             dir.path().to_string_lossy().into_owned(),
             false,
         )
@@ -391,7 +391,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
                 .build(
                     settled,
                     prepared_with(dir.path(), config),
-                    open,
+                    (open, Default::default()),
                     dir.path().to_string_lossy().into_owned(),
                     false,
                 )
@@ -782,7 +782,13 @@ async fn open_with(
         notes: Vec::new(),
     };
     sessions
-        .build(settled, prepared, open, workspace, false)
+        .build(
+            settled,
+            prepared,
+            (open, Default::default()),
+            workspace,
+            false,
+        )
         .await
         .expect("a session")
         .into()

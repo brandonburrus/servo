@@ -21,7 +21,7 @@
 //! process opening the session learns who has it instead of interleaving with it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -73,14 +73,14 @@ pub(crate) use codec::fuzz_torn_tail;
 use codec::parse_log;
 pub(crate) use codec::raw_records;
 use codec::{
-    LogRecord, gate_log_header, gate_log_schema, last_activity, read_log, read_log_for_fork,
-    spill_file, spill_name, truncate, write_log,
+    LogRecord, each_line, gate_log_header, gate_schema_line, last_activity, read_log,
+    read_log_for_fork, spill_file, spill_name, truncate, write_log,
 };
 pub(crate) use files::create_dir_private;
 use files::{
     copy_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
-    has_committed_event, is_initialized, open_private, read_private, same_workspace, sync_dir,
-    validate_id,
+    has_committed_event, is_initialized, open_bounded, open_private, read_private, same_workspace,
+    sync_dir, validate_id, within_limit,
 };
 #[cfg(test)]
 use forking::publish_fork;

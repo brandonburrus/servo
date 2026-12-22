@@ -36,8 +36,8 @@ pub(super) fn read_log_for_fork(dir: &Path) -> Result<Read, StoreError> {
 
 pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let bytes = match read_private(&path) {
-        Ok(bytes) => bytes,
+    let log = match open_bounded(&path) {
+        Ok(log) => log,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Read {
                 events: Vec::new(),
@@ -48,7 +48,31 @@ pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, Store
         }
         Err(error) => return Err(StoreError::io(&path, error)),
     };
-    parse_log(&path, &bytes, keep_lines)
+    parse_log(&path, BufReader::new(log), keep_lines)
+}
+
+/// Hand each line of `log` to `line_of` with its number, counted from 1, and its
+/// newline where it has one, through one buffer: a long log is never held whole.
+pub(super) fn each_line(
+    path: &Path,
+    mut log: impl BufRead,
+    mut line_of: impl FnMut(usize, &[u8]) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let mut line = Vec::new();
+    let mut read = 0;
+    for number in 1.. {
+        line.clear();
+        let taken = log
+            .read_until(b'\n', &mut line)
+            .map_err(|error| StoreError::io(path, error))?;
+        if taken == 0 {
+            break;
+        }
+        read += taken as u64;
+        within_limit(read).map_err(|error| StoreError::io(path, error))?;
+        line_of(number, &line)?;
+    }
+    Ok(())
 }
 
 /// Parse the bytes of a log, stopping at a torn final line.
@@ -56,57 +80,50 @@ pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, Store
 /// Reading and repairing are separate because a listing or a committed read
 /// must not touch what someone else may be writing. Keeping the parser pure
 /// lets recovery tests cut a log at every byte without a directory per cut.
-pub(super) fn parse_log(path: &Path, bytes: &[u8], keep_lines: bool) -> Result<Read, StoreError> {
+pub(super) fn parse_log(
+    path: &Path,
+    log: impl BufRead,
+    keep_lines: bool,
+) -> Result<Read, StoreError> {
     let mut events = Vec::new();
     let mut lines = Vec::new();
     let mut good = 0;
-    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
+    let mut dropped = 0;
+    each_line(path, log, |number, line| {
         let Some(text) = line.strip_suffix(b"\n") else {
             // No newline: the write was cut off mid-line.
-            break;
+            dropped = line.len() as u64;
+            return Ok(());
         };
-        gate_schema_line(path, text, index + 1)?;
-        match Logged::parse_line(text) {
-            Ok(record) => {
-                let expected = events.len() as u64 + 1;
-                match record.seq() {
-                    Some(seq) if seq == expected => {}
-                    Some(seq) => {
-                        return Err(StoreError::Corrupt {
-                            path: path.to_path_buf(),
-                            reason: format!(
-                                "line {}: seq {seq} follows {}, expected {expected}",
-                                index + 1,
-                                expected - 1
-                            ),
-                        });
-                    }
-                    None => {
-                        return Err(StoreError::Corrupt {
-                            path: path.to_path_buf(),
-                            reason: format!("line {}: committed record has no seq", index + 1),
-                        });
-                    }
-                }
-                events.push(record.into_event());
-                if keep_lines {
-                    lines.push(text.to_vec());
-                }
-                good += line.len();
+        gate_schema_line(path, text, number)?;
+        let corrupt = |reason: String| StoreError::Corrupt {
+            path: path.to_path_buf(),
+            reason: format!("line {number}: {reason}"),
+        };
+        let record = Logged::parse_line(text).map_err(|error| corrupt(error.to_string()))?;
+        let expected = events.len() as u64 + 1;
+        match record.seq() {
+            Some(seq) if seq == expected => {}
+            Some(seq) => {
+                return Err(corrupt(format!(
+                    "seq {seq} follows {}, expected {expected}",
+                    expected - 1
+                )));
             }
-            Err(error) => {
-                return Err(StoreError::Corrupt {
-                    path: path.to_path_buf(),
-                    reason: format!("line {}: {error}", index + 1),
-                });
-            }
+            None => return Err(corrupt("committed record has no seq".to_owned())),
         }
-    }
+        events.push(record.into_event());
+        if keep_lines {
+            lines.push(text.to_vec());
+        }
+        good += line.len() as u64;
+        Ok(())
+    })?;
 
     Ok(Read {
         events,
-        dropped: (bytes.len() - good) as u64,
-        good: good as u64,
+        dropped,
+        good,
         lines,
     })
 }
@@ -144,21 +161,11 @@ pub(super) fn gate_log_header(dir: &Path) -> Result<(), StoreError> {
     gate_schema_line(&path, text, 1)
 }
 
-/// Refuse a complete log whose `session.created` header names a schema this
-/// build cannot read, whether it is too new or older than the migrations kept.
+/// Refuse a complete record whose schema this build cannot read, whether it is
+/// too new or older than the migrations kept.
 ///
 /// Only the header is inspected, so a newer log is named as such rather than
 /// failing on the first field shape this build does not recognize.
-pub(super) fn gate_log_schema(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
-        let Some(text) = line.strip_suffix(b"\n") else {
-            break;
-        };
-        gate_schema_line(path, text, index + 1)?;
-    }
-    Ok(())
-}
-
 pub(super) fn gate_schema_line(path: &Path, line: &[u8], number: usize) -> Result<(), StoreError> {
     let Ok(Some(schema)) = servo_agent_sdk::log_schema(line) else {
         return Ok(());

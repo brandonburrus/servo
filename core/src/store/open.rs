@@ -56,6 +56,12 @@ impl OpenSession {
         self.log.clone().unwrap_or_default()
     }
 
+    /// The log moved out for the one resume that consumes it, which leaves this
+    /// handle holding no copy of the history.
+    pub fn take_log(&mut self) -> StoredLog {
+        self.log.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
     /// What an earlier resume found running in `run/` and did not record.
     ///
     /// The executor deletes the record it settles, so an outcome that reached

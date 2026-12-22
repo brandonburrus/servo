@@ -161,11 +161,13 @@ pub(super) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result
     options.open(path)
 }
 
-/// Read a session-owned file without following a symlink planted in its place.
+/// Open a session-owned file to read, without following a symlink planted in its
+/// place.
 ///
-/// Only a regular file no larger than [`MAX_PRIVATE_FILE_BYTES`] is read, and
-/// the read itself is bounded even if the file grows after its size is checked.
-pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+/// Only a regular file no larger than [`MAX_PRIVATE_FILE_BYTES`] is opened, and
+/// the reader stops one byte past that even if the file grows after its size is
+/// checked, which a caller refuses with [`within_limit`].
+pub(super) fn open_bounded(path: &Path) -> io::Result<io::Take<File>> {
     let mut options = OpenOptions::new();
     options.read(true);
     let file = open_private(path, &mut options)?;
@@ -182,15 +184,27 @@ pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
             "file is too large to read",
         ));
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_PRIVATE_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_PRIVATE_FILE_BYTES {
+    Ok(file.take(MAX_PRIVATE_FILE_BYTES + 1))
+}
+
+/// Refuse a file that grew past the read limit while `read` bytes came from it.
+pub(super) fn within_limit(read: u64) -> io::Result<()> {
+    if read > MAX_PRIVATE_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "file grew past the read limit",
         ));
     }
+    Ok(())
+}
+
+/// The whole of a session-owned file, under [`open_bounded`]'s rules.
+pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = open_bounded(path)?;
+    let len = file.get_ref().metadata()?.len();
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.read_to_end(&mut bytes)?;
+    within_limit(bytes.len() as u64)?;
     Ok(bytes)
 }
 /// Copy a session-owned file into another session, owner-only and never over an

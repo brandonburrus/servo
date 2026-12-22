@@ -240,39 +240,46 @@ impl SessionStore {
     /// `run/` written when the child is made.
     pub fn children_of(&self, id: &SessionId) -> Result<Vec<SessionId>, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);
-        let bytes = match read_private(&path) {
-            Ok(bytes) => bytes,
+        let log = match open_bounded(&path) {
+            Ok(log) => log,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::io(&path, error)),
         };
-        gate_log_schema(&path, &bytes)?;
         const SPAWN: &[u8] = b"child.spawned";
-        let copied_through = bytes
-            .split(|byte| *byte == b'\n')
-            .next()
-            .and_then(|first| Logged::parse_line(first).ok())
-            .and_then(|record| match record.into_event().payload {
-                EventPayload::SessionCreated {
-                    forked_from: Some(from),
-                    ..
-                } => Some(from.seq),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let mut copied_through = 0;
         let mut children = Vec::new();
-        for line in bytes.split(|byte| *byte == b'\n') {
+        each_line(&path, BufReader::new(log), |number, line| {
+            let text = match line.strip_suffix(b"\n") {
+                Some(text) => {
+                    gate_schema_line(&path, text, number)?;
+                    text
+                }
+                None => line,
+            };
+            if number == 1 {
+                copied_through = Logged::parse_line(text)
+                    .ok()
+                    .and_then(|record| match record.into_event().payload {
+                        EventPayload::SessionCreated {
+                            forked_from: Some(from),
+                            ..
+                        } => Some(from.seq),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+            }
             // A log holds every reply the model wrote, and only a handful of its
             // lines can name a child: the cheap test keeps a resume from parsing
             // the rest of them for it.
-            if !line.windows(SPAWN.len()).any(|window| window == SPAWN) {
-                continue;
+            if !text.windows(SPAWN.len()).any(|window| window == SPAWN) {
+                return Ok(());
             }
-            let Ok(record) = Logged::parse_line(line) else {
-                continue;
+            let Ok(record) = Logged::parse_line(text) else {
+                return Ok(());
             };
             let event = record.into_event();
             if event.seq.is_some_and(|seq| seq <= copied_through) {
-                continue;
+                return Ok(());
             }
             if let EventPayload::ChildSpawned {
                 child_id,
@@ -283,7 +290,8 @@ impl SessionStore {
             {
                 children.push(child_id);
             }
-        }
+            Ok(())
+        })?;
         Ok(children)
     }
 

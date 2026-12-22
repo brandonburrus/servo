@@ -1083,3 +1083,43 @@ fn an_emitter_and_a_fanout_describe_themselves() {
         "{printed}"
     );
 }
+
+fn warned(seq: u64, message: &str) -> Event {
+    Event::committed(
+        seq,
+        "2026-12-09T10:00:00.000Z",
+        CommittedPayload::Warning {
+            code: "test".into(),
+            message: message.into(),
+        },
+    )
+}
+
+/// A resume commits its own records before the history it was built from is
+/// handed over, and a reader still sees the history first.
+#[test]
+fn a_restored_history_goes_ahead_of_what_was_committed_since() {
+    let history = vec![warned(1, "first"), warned(2, "second")];
+    let given = Fanout::new(recorder(), recorder(), 8, history.clone());
+    let restored = Fanout::new(recorder(), recorder(), 8, Vec::new());
+    for fanout in [&given, &restored] {
+        fanout.write(warned(3, "third")).expect("write");
+    }
+
+    restored.restore_history(history);
+
+    assert_eq!(restored.committed(), given.committed());
+    assert_eq!(restored.snapshot(), given.snapshot());
+    assert_eq!(restored.committed_since(Some(2)), vec![warned(3, "third")]);
+}
+
+#[test]
+fn restoring_no_history_changes_nothing() {
+    let fanout = Fanout::new(recorder(), recorder(), 8, Vec::new());
+    fanout.write(warned(1, "only")).expect("write");
+
+    fanout.restore_history(Vec::new());
+
+    assert_eq!(fanout.committed(), vec![warned(1, "only")]);
+    assert_eq!(fanout.snapshot().warnings, ["only"]);
+}

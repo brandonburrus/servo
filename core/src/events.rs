@@ -640,6 +640,17 @@ struct Recorded {
     event: Arc<Event>,
 }
 
+impl Recorded {
+    /// A stored event, which was never broadcast and so holds the slot before
+    /// the first.
+    fn stored(event: Event) -> Self {
+        Self {
+            at: 0,
+            event: Arc::new(event),
+        }
+    }
+}
+
 struct Record {
     /// How many events have been broadcast through `live`.
     sent: u64,
@@ -698,13 +709,7 @@ impl Fanout {
         let (live, _) = broadcast::channel(capacity.max(1));
         let (ended, _) = watch::channel(false);
         let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
-        let committed = history
-            .into_iter()
-            .map(|event| Recorded {
-                at: 0,
-                event: Arc::new(event),
-            })
-            .collect();
+        let committed = history.into_iter().map(Recorded::stored).collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
             forward: Mutex::new(Some(forward)),
@@ -717,6 +722,23 @@ impl Fanout {
             }),
             log: OnceLock::new(),
         })
+    }
+
+    /// Put a stored session's history ahead of whatever was committed here since
+    /// it was built, moving the events in rather than holding a second copy.
+    pub fn restore_history(&self, history: Vec<Event>) {
+        let mut transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        for recorded in &record.committed {
+            transcript.apply(&recorded.event.payload);
+        }
+        record.transcript = transcript;
+        let since = std::mem::take(&mut record.committed);
+        record.committed = history
+            .into_iter()
+            .map(Recorded::stored)
+            .chain(since)
+            .collect();
     }
 
     /// The snapshot the committed events fold to, without refolding them.
