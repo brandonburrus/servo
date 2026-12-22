@@ -2,7 +2,7 @@
 source: plugins/tui/src/view/journey.rs
 expression: "journey_frames(TranscriptVerbosity::Full)"
 ---
-== 1 resumed [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
+== 1 resumed [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
 /work/project                                          1.2k in · 300 out
   ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
@@ -22,8 +22,8 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 2 idle [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
+a/model <key hints>
+== 2 idle [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
 /work/project                                          1.2k in · 300 out
   ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
@@ -43,8 +43,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 3 expand at the end [72x20 top=149 bottom=149 follow=true opens=Some(23) unseen=0 styles=fc67f03615f208c5]
+a/model <key hints>
+== 3 expand at the end [72x20 top=149 bottom=149 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
 /work/project                                          1.2k in · 300 out
   ⋯
    ├──────┼─────────────────────────────────────────────────────────┤
@@ -64,8 +64,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 4 collapse at the end [72x20 top=149 bottom=148 follow=true opens=Some(23) unseen=0 styles=e00db7a4a01b8057]
+a/model <key hints>
+== 4 collapse at the end [72x20 top=149 bottom=148 follow=true opens=Some(23) unseen=0 styles=9ac5e6804815720e]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ a    │ 1                                                       │
@@ -85,8 +85,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 5 page up [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=dc62ce7d0152d355]
+a/model <key hints>
+== 5 page up [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=66df48e9f00b9f15]
 /work/project                                          1.2k in · 300 out
   ⋯
    • first item
@@ -106,8 +106,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 6 page up again [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=1382621e42bcb08c]
+a/model <key hints>
+== 6 page up again [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=4190f6132a37d69a]
 /work/project                                          1.2k in · 300 out
   ⋯
  ↳ step-4-2
@@ -127,8 +127,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 7 expand while scrolled [72x20 top=124 bottom=149 follow=false opens=Some(23) unseen=0 styles=4832559955c2263a]
+a/model <key hints>
+== 7 expand while scrolled [72x20 top=124 bottom=149 follow=false opens=Some(23) unseen=0 styles=147793b6a905b5ce]
 /work/project                                          1.2k in · 300 out
   ⋯
  ↳ step-4-2
@@ -148,8 +148,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 8 page down in the expanded block [72x20 top=136 bottom=149 follow=false opens=Some(23) unseen=0 styles=15d1a79198a62f04]
+a/model <key hints>
+== 8 page down in the expanded block [72x20 top=136 bottom=149 follow=false opens=Some(23) unseen=0 styles=e94fa631162cde62]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -169,8 +169,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 9 collapse while scrolled [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=dc62ce7d0152d355]
+a/model <key hints>
+== 9 collapse while scrolled [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=66df48e9f00b9f15]
 /work/project                                          1.2k in · 300 out
   ⋯
    • first item
@@ -190,8 +190,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 10 page up to older [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=1382621e42bcb08c]
+a/model <key hints>
+== 10 page up to older [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=4190f6132a37d69a]
 /work/project                                          1.2k in · 300 out
   ⋯
  ↳ step-4-2
@@ -211,8 +211,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 11 page up to older still [72x20 top=112 bottom=148 follow=false opens=Some(21) unseen=0 styles=6e7c57fda3daced2]
+a/model <key hints>
+== 11 page up to older still [72x20 top=112 bottom=148 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -232,8 +232,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 12 expand an older block [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=6e7c57fda3daced2]
+a/model <key hints>
+== 12 expand an older block [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -253,8 +253,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 13 narrower while scrolled [48x20 top=116 bottom=216 follow=false opens=Some(20) unseen=0 styles=b1e5a92718a37d3d]
+a/model <key hints>
+== 13 narrower while scrolled [48x20 top=116 bottom=216 follow=false opens=Some(20) unseen=0 styles=978ccad0142f276e]
 /work/project                  1.2k in · 300 out
   ⋯
    ├──────┼─────────────────────────────────┤
@@ -274,8 +274,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                            → │
 ╰──────────────────────────────────────────────╯
 
-a/model       Shift+Enter Newline  Ctrl+O Expand
-== 14 taller while scrolled [48x32 top=116 bottom=204 follow=false opens=Some(21) unseen=0 styles=8d84f00e3df4bced]
+a/model <key hints>
+== 14 taller while scrolled [48x32 top=116 bottom=204 follow=false opens=Some(21) unseen=0 styles=acc409d87c35e946]
 /work/project                  1.2k in · 300 out
   ⋯
    ├──────┼─────────────────────────────────┤
@@ -307,8 +307,8 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
 │                                            → │
 ╰──────────────────────────────────────────────╯
 
-a/model       Shift+Enter Newline  Ctrl+O Expand
-== 15 back to the first size [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=6e7c57fda3daced2]
+a/model <key hints>
+== 15 back to the first size [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -328,8 +328,8 @@ a/model       Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 16 turn started behind a frozen view [72x20 top=112 bottom=180 follow=false opens=Some(21) unseen=1 styles=5137219de3688118]
+a/model <key hints>
+== 16 turn started behind a frozen view [72x20 top=112 bottom=180 follow=false opens=Some(21) unseen=1 styles=f4438e06f83b97d4]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -349,8 +349,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 17 thought behind [72x20 top=112 bottom=183 follow=false opens=Some(21) unseen=3 styles=d9777a878354d16d]
+a/model <key hints>
+== 17 thought behind [72x20 top=112 bottom=183 follow=false opens=Some(21) unseen=3 styles=f9c52e9cadb23cca]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -370,8 +370,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 18 reply behind [72x20 top=112 bottom=184 follow=false opens=Some(21) unseen=5 styles=3a15184e53fb62b5]
+a/model <key hints>
+== 18 reply behind [72x20 top=112 bottom=184 follow=false opens=Some(21) unseen=5 styles=c27359761832d32f]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╰──────┴─────────────────────────────────────────────────────────╯
@@ -391,8 +391,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 19 jump to top [72x20 top=0 bottom=184 follow=false opens=Some(4) unseen=5 styles=3b2d7f72b850b7ae]
+a/model  … fn live() { <key hints>
+== 19 jump to top [72x20 top=0 bottom=184 follow=false opens=Some(4) unseen=5 styles=57cfc1bca7a902d2]
 /work/project                                          1.2k in · 300 out
 
  ◆ question 1
@@ -412,8 +412,8 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 20 page down from top [72x20 top=13 bottom=184 follow=false opens=Some(5) unseen=5 styles=4b53a07ee77358c3]
+a/model  … fn live() { <key hints>
+== 20 page down from top [72x20 top=13 bottom=184 follow=false opens=Some(5) unseen=5 styles=85abbce50d658ee0]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -433,8 +433,8 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 21 follow [72x20 top=184 bottom=184 follow=true opens=Some(28) unseen=0 styles=3fcd03790d1d7711]
+a/model  … fn live() { <key hints>
+== 21 follow [72x20 top=184 bottom=184 follow=true opens=Some(28) unseen=0 styles=75cf5578cabe2bba]
 /work/project                                          1.2k in · 300 out
   ⋯
  ! hooks failed at tool_before: a hook failed
@@ -454,8 +454,8 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
-== 22 reply grows while following [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=8679400f23267f21]
+a/model  … fn live() { <key hints>
+== 22 reply grows while following [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=46de7e04dcaa006c]
 /work/project                                          1.2k in · 300 out
   ⋯
  ! Error: sandbox refused a command: not allowed
@@ -475,8 +475,8 @@ a/model  … fn live() {                 Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
-== 23 resize while following [60x16 top=194 bottom=194 follow=true opens=Some(28) unseen=0 styles=16f6a38174e25841]
+a/model  … two(); <key hints>
+== 23 resize while following [60x16 top=194 bottom=194 follow=true opens=Some(28) unseen=0 styles=ae1d2e531bfe3e1e]
 /work/project                              1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -492,8 +492,8 @@ a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
 │                                                        → │
 ╰──────────────────────────────────────────────────────────╯
 
-a/model  … two();          Ctrl+O Expand  Option+Enter Queue
-== 24 resize back [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=8679400f23267f21]
+a/model  … two(); <key hints>
+== 24 resize back [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=46de7e04dcaa006c]
 /work/project                                          1.2k in · 300 out
   ⋯
  ! Error: sandbox refused a command: not allowed
@@ -513,8 +513,8 @@ a/model  … two();          Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
-== 25 reply settled [72x20 top=187 bottom=187 follow=true opens=Some(28) unseen=0 styles=b6ae3c6960407887]
+a/model  … two(); <key hints>
+== 25 reply settled [72x20 top=187 bottom=187 follow=true opens=Some(28) unseen=0 styles=2a2164ad5fb0a552]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -534,8 +534,8 @@ a/model  … two();                      Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 26 call being written [72x20 top=190 bottom=190 follow=true opens=Some(29) unseen=0 styles=d7f2f4f5c50e9ad6]
+a/model <key hints>
+== 26 call being written [72x20 top=190 bottom=190 follow=true opens=Some(29) unseen=0 styles=459bd77020cbccf7]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -555,8 +555,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model  … cargo  Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 27 call finished [72x20 top=191 bottom=191 follow=true opens=Some(29) unseen=0 styles=b813c79b03f969f7]
+a/model  … cargo <key hints>
+== 27 call finished [72x20 top=191 bottom=191 follow=true opens=Some(29) unseen=0 styles=09a92e2588052288]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -576,8 +576,8 @@ a/model  … cargo  Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 28 expand the live call [72x20 top=200 bottom=200 follow=true opens=Some(29) unseen=0 styles=0a9be2176ca85b65]
+a/model <key hints>
+== 28 expand the live call [72x20 top=200 bottom=200 follow=true opens=Some(29) unseen=0 styles=31f4865775e83314]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 30 with a tail long enough to wrap
@@ -597,8 +597,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 29 page up in it [72x20 top=188 bottom=200 follow=false opens=Some(29) unseen=0 styles=b3bccdf622efddba]
+a/model <key hints>
+== 29 page up in it [72x20 top=188 bottom=200 follow=false opens=Some(29) unseen=0 styles=2c9d47b687170da7]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 18 with a tail long enough to wrap
@@ -618,8 +618,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 30 page up in it again [72x20 top=176 bottom=200 follow=false opens=Some(29) unseen=0 styles=a628015bec94976f]
+a/model <key hints>
+== 30 page up in it again [72x20 top=176 bottom=200 follow=false opens=Some(29) unseen=0 styles=ce274c5f17da4919]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -639,8 +639,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 31 another call behind the frozen view [72x20 top=176 bottom=203 follow=false opens=Some(29) unseen=3 styles=e2dbbb9d3db6479a]
+a/model <key hints>
+== 31 another call behind the frozen view [72x20 top=176 bottom=203 follow=false opens=Some(29) unseen=3 styles=d0c62e4925cf02fd]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -660,8 +660,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 32 follow again [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=3b264bb01f9496c1]
+a/model <key hints>
+== 32 follow again [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=6351e4c27d8ecb01]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -681,8 +681,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
-== 33 turn finished [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=5dfa280c613684d3]
+a/model <key hints>
+== 33 turn finished [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=e104ec99f89f7d77]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -702,8 +702,8 @@ a/model           Shift+Enter Newline  Ctrl+O Expand  Option+Enter Queue
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 34 expand after the turn [72x20 top=177 bottom=167 follow=true opens=Some(30) unseen=0 styles=896c50c9ec9de1c9]
+a/model <key hints>
+== 34 expand after the turn [72x20 top=177 bottom=167 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -723,8 +723,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 35 descriptions only [72x20 top=155 bottom=145 follow=true opens=Some(30) unseen=0 styles=896c50c9ec9de1c9]
+a/model <key hints>
+== 35 descriptions only [72x20 top=155 bottom=145 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -744,8 +744,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 36 page up before switching verbosity [72x20 top=133 bottom=167 follow=false opens=Some(23) unseen=0 styles=7c4fd01c283c9db0]
+a/model <key hints>
+== 36 page up before switching verbosity [72x20 top=133 bottom=167 follow=false opens=Some(23) unseen=0 styles=eed76567829269fd]
 /work/project                                          1.2k in · 300 out
   ⋯
    The suite passes after the fix, with a paragraph long enough to wrap
@@ -765,8 +765,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
-== 37 very narrow [30x12 top=149 bottom=206 follow=false opens=Some(23) unseen=0 styles=b467c701b2cdae91]
+a/model <key hints>
+== 37 very narrow [30x12 top=149 bottom=206 follow=false opens=Some(23) unseen=0 styles=6c1b8a1e272192b9]
 /work/project
   ⋯
    The suite passes after the
@@ -778,8 +778,8 @@ a/model                               Shift+Enter Newline  Ctrl+O Expand
 │                          → │
 ╰────────────────────────────╯
 
-a/model          Ctrl+O Expand
-== 38 very tall [72x40 top=133 bottom=147 follow=false opens=Some(28) unseen=0 styles=1ecf6af2ed0bd63e]
+a/model <key hints>
+== 38 very tall [72x40 top=133 bottom=147 follow=false opens=Some(28) unseen=0 styles=18ae0df42a0a7673]
 /work/project                                          1.2k in · 300 out
   ⋯
    The suite passes after the fix, with a paragraph long enough to wrap
@@ -819,4 +819,4 @@ a/model          Ctrl+O Expand
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
-a/model                               Shift+Enter Newline  Ctrl+O Expand
+a/model <key hints>

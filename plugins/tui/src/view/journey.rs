@@ -200,15 +200,32 @@ fn rows(buffer: &Buffer) -> (Vec<String>, u64) {
     let mut styles = DefaultHasher::new();
     let mut rows = Vec::new();
     for y in 0..buffer.area.height {
-        let mut row = String::new();
-        for x in 0..buffer.area.width {
-            row.push_str(buffer[(x, y)].symbol());
-            format!("{:?}", buffer[(x, y)].style()).hash(&mut styles);
+        let row: String = (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect();
+        // The row of key hints names Alt as the platform does, which moves its
+        // columns too. What is left of the hints is kept, so one snapshot holds
+        // on every platform.
+        match row.find(HINTS_SHARE) {
+            Some(hints) => {
+                let shown = row[..hints].trim_end().trim_end_matches(NEWLINE_HINT);
+                rows.push(format!("{} <key hints>", shown.trim_end()));
+            }
+            None => {
+                for x in 0..buffer.area.width {
+                    format!("{:?}", buffer[(x, y)].style()).hash(&mut styles);
+                }
+                rows.push(row.trim_end().to_owned());
+            }
         }
-        rows.push(row.trim_end().to_owned());
     }
     (rows, styles.finish())
 }
+
+/// The hint every row of key hints carries, whatever else fits beside it.
+const HINTS_SHARE: &str = "Ctrl+O Expand";
+/// The hint before it, when the row has room for it.
+const NEWLINE_HINT: &str = "Shift+Enter Newline";
 
 impl Surface {
     fn new(verbosity: TranscriptVerbosity, width: u16, height: u16, differential: bool) -> Self {
