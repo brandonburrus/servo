@@ -45,13 +45,13 @@ The mouse wheel scrolls the transcript by two rows per notch. Servo has no click
 
 ## Completion
 
-The completion list opens while the text under the cursor is naming something it can finish. A prompt that starts with `/` names a command or skill, and the list's top edge says `Commands and skills`. A typed `@` that begins a word, anywhere else in the prompt, names a file in the session's workspace, and the edge says `Files`. A prompt that starts with `!` is offered nothing, and neither is pasted text.
+The completion list opens while the text under the cursor is naming something it can finish. A prompt that starts with `/` names a command or skill, and the list's top edge says `Commands and skills`. A `/` that begins a later word names only a skill, and the edge says `Skills`; taking one replaces just that word and keeps the rest of the prompt. A typed `@` that begins a word names a file in the session's workspace, and the edge says `Files`. A prompt that starts with `!` is offered nothing, and neither is pasted text.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
-| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A skill or file you spelled out in full closes the list, so `Enter` sends the line. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker

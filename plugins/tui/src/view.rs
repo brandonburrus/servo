@@ -187,8 +187,8 @@ pub(crate) struct View<'a> {
 }
 
 /// What in the field is drawn apart from plain typed text: a paste, a typed
-/// leading slash command, and typed file mentions on an ordinary line. A paste
-/// takes precedence over the other marks.
+/// leading slash command or shell `!`, and typed file mentions on an ordinary
+/// line. A paste takes precedence over the other marks.
 fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
@@ -202,6 +202,8 @@ fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
             .find(char::is_whitespace)
             .unwrap_or(draft.text.len());
         marks.push((0..end, Role::Accent));
+    } else if draft.typed_at(0) && draft.text.starts_with('!') {
+        marks.push((0..1, Role::Shell));
     } else if !draft.text.starts_with(['/', '!']) {
         marks.extend(
             crate::mention::ranges(draft)
@@ -9252,7 +9254,11 @@ mod tests {
             prompt_marks(&draft("read @src/main.rs now", Vec::new())),
             vec![(within(5, 17), Role::Steer)]
         );
-        assert!(prompt_marks(&draft("!rg @src", Vec::new())).is_empty());
+        assert_eq!(
+            prompt_marks(&draft("!rg @src", Vec::new())),
+            vec![(within(0, 1), Role::Shell)],
+            "only the typed `!` is syntax; the `@` after it is a shell argument"
+        );
         assert_eq!(
             prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)])),
             vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
@@ -9324,6 +9330,7 @@ mod tests {
         let mut view = view(&blocks, &status);
         view.prompt = "!ls";
         view.cursor = view.prompt.len();
+        view.marks = vec![(within(0, 1), Role::Shell)];
         view.shell = true;
         let frame = probe_at(&view, 64, 12);
         let orange = hue(Role::Shell);
@@ -9332,6 +9339,12 @@ mod tests {
         assert_eq!(frame.hue(63, 8), orange, "the right edge");
         let arrow = frame.row(8).chars().position(|cell| cell == '→');
         assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(orange));
+        let bang = frame.row(8).chars().position(|cell| cell == '!');
+        assert_eq!(
+            bang.map(|x| frame.hue(x, 8)),
+            Some(orange),
+            "the `!` itself"
+        );
         assert!(!frame.row(8).contains("Steer"));
         assert!(!frame.row(8).contains("Queue"));
     }

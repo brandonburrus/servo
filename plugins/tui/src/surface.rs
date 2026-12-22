@@ -906,7 +906,11 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
                     .iter()
                     .map(|alias| (*alias).to_owned())
                     .collect(),
-                kind: Kind::Command,
+                kind: if command.kind() == Some("Skill") {
+                    Kind::Skill
+                } else {
+                    Kind::Command
+                },
             };
             (rank, candidate)
         })
@@ -1285,6 +1289,35 @@ mod tests {
         );
     }
 
+    struct Kinded {
+        name: &'static str,
+        kind: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl SlashCommand for Kinded {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn kind(&self) -> Option<&str> {
+            self.kind
+        }
+
+        fn summary(&self) -> &str {
+            "a command"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
     struct Long;
 
     #[async_trait]
@@ -1317,6 +1350,26 @@ mod tests {
             rows[0].summary,
             "This skill should be used when analyzing, aggregating, summarizing, or plotting…"
         );
+    }
+
+    /// A command of a kind reaches the list with that kind, so completion can
+    /// tell a skill from an ordinary command without parsing its summary.
+    #[test]
+    fn candidates_keep_the_kind_of_a_skill() {
+        let commands: Vec<Arc<dyn SlashCommand>> = vec![
+            Arc::new(Kinded {
+                name: "help",
+                kind: None,
+            }),
+            Arc::new(Kinded {
+                name: "review",
+                kind: Some("Skill"),
+            }),
+        ];
+        let rows = candidates(&commands);
+        assert_eq!(rows[0].kind, Kind::Command);
+        assert_eq!(rows[1].kind, Kind::Skill);
+        assert_eq!(rows[1].summary, "[Skill] a command");
     }
 
     /// A session switched to is a fresh `App`, so the completion list is the

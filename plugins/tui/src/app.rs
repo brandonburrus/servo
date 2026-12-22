@@ -7210,6 +7210,67 @@ last line\n",
         );
     }
 
+    /// A skill is completed after a `/` that begins a later word, just as a
+    /// file is after `@`: the word before is kept, only the skill word is
+    /// replaced, and a pasted slash is still somebody else's text.
+    #[test]
+    fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
+        let mut app = app();
+        app.candidates = vec![
+            Candidate {
+                name: "help".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            },
+            Candidate {
+                name: "review".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                kind: crate::menu::Kind::Skill,
+            },
+            Candidate {
+                name: "revise".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                kind: crate::menu::Kind::Skill,
+            },
+        ];
+        app.input.replace("please /rev");
+        let menu = app.list().expect("a later slash opens the skill list");
+        assert_eq!(menu.source, crate::menu::Source::Skills);
+        assert_eq!(
+            named(&app),
+            Some(vec!["review".to_owned(), "revise".to_owned()]),
+            "ordinary commands do not answer inside a prompt"
+        );
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "please /review ");
+
+        app.input.replace("before /rev after");
+        for _ in 0..6 {
+            app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.list().map(|menu| menu.source),
+            Some(crate::menu::Source::Skills),
+            "the cursor inside the word opens it"
+        );
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.input.text(),
+            "before /review after",
+            "the word after is kept and no space is doubled"
+        );
+
+        app.input.clear();
+        app.paste(" /rev");
+        assert!(
+            app.list().is_none(),
+            "a slash that came in a paste is not a trigger"
+        );
+    }
+
     /// A shifted arrow scrolls the transcript even while a list stands open.
     ///
     /// The list takes the plain arrows because the pick moves with them, but a

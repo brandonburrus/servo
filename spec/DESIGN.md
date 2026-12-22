@@ -181,16 +181,16 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command in the prompt, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command in the prompt, a `/` marker on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt and an `@` in inline code |
+| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, an `@` marker on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
-| `Shell` | `#ff9d2e` | `#9e4700` | a typed `!` shell line's border and send control, and a `!` in inline code |
+| `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
 | `Page` | `#201d26` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
@@ -525,9 +525,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   while a typed `!` turns the field into a shell line), text in `PROSE`.
 - **The border is dim on purpose** outside shell mode so the field recedes, while
   prompt text the surface handles in a special way takes a role of its own: a
-  typed leading `/` command is `ACCENT` through its name, a typed `@` mention is
-  `STEER` blue through the path, and a paste is `PASTE` purple as shown or held.
-  A pasted slash, `!` or `@` is plain `PROSE`.
+  typed leading `/` command is `ACCENT` through its name, a typed leading `!`
+  is `SHELL` orange, a typed `@` mention is `STEER` blue through the path, and a
+  paste is `PASTE` purple as shown or held. A pasted slash, `!` or `@` is plain
+  `PROSE`.
 - **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
   when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
@@ -571,8 +572,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **It is part of the field.** The field's own top edge becomes the seam
   (`├───┤`), so the list reads as the field opening upward.
-- **One tone**: rows, top and bottom edges and both side bars are the field's
-  border tone. The typed part of a name is `BOLD`, not tinted.
+- **The marker carries the tone**: top and bottom edges and both side bars are
+  the field's border tone, the row text is `PROSE`, and only the leading `/` of a
+  command or skill row is `ACCENT` and the leading `@` of a file row is `STEER`.
+  The typed part of a name is `BOLD`, and a summary is `DIM`.
 - **The selection is asymmetric on purpose**: the picked row takes the selected
   fill and a bright left edge, and its right edge stays plain like every other
   row. The left edge marks the row; the right edge stays quiet.
@@ -584,18 +587,22 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   edit it was made on, so a new line opens at its own top.
 - **A box with nothing in it takes no keys.** A line that names nothing draws
   one dim row saying so, and Up/Down go on walking the history while it is
-  there. The row says what happened (`no command matches`, `no file matches`, or
-  `reading the workspace` while the first read of the files runs) with `enter
-  sends it as text` against the right edge.
+  there. The row says what happened (`no command matches`, `no skill matches`,
+  `no file matches`, or `reading the workspace` while the first read of the files
+  runs) with `enter sends it as text` against the right edge.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
-  over command and skill names after a leading `/`, `╭─ Files ─╮` over paths after
-  a typed `@`, in `DIM`; the seam below carries no name. A box too narrow for its
-  name draws the plain edge, because a name that does not fit is worth less than
-  an edge that is the box's own width.
+  over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
+  after a later `/` that begins a word, and `╭─ Files ─╮` over paths after a typed
+  `@`, in `DIM`; the seam below carries no name. A box too narrow for its name
+  draws the plain edge, because a name that does not fit is worth less than an
+  edge that is the box's own width.
 - **A file row is `@path`.** The typed part is `BOLD` wherever it falls in the
   path, a long path is cut from its middle (`@src/…/main.rs`) because a path is
   known by where it starts and the file it ends in, a directory ends in `/`, and
-  there is no summary column. Nothing is tinted.
+  there is no summary column. Only the `@` is `STEER`; the path is `PROSE`.
+  **A skill row is `/name`.** A later `/` that begins a word opens `Skills`
+  instead of the command list, its rows are only skills, and taking one replaces
+  just that word with `/<name>` and a space when one does not follow.
 
 ### The reply's state mark and its thought
 
