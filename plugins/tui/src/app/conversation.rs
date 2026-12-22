@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{Change, Message, Transcript};
+use servo_agent_sdk::{Change, Message, SessionId, StoppedBy, Transcript};
 
 /// The headless conversation view-model of a session.
 ///
@@ -548,70 +548,7 @@ impl Conversation {
 
     pub(crate) fn event(&mut self, mut event: Event) -> bool {
         Self::sanitize(&mut event.payload);
-        // A command the person ran with `!` is the same block as one the model ran,
-        // told by `person`: it starts, prints and finishes the same way, so it is
-        // folded as the one it is a copy of rather than by a second set of arms.
-        let (payload, person) = match event.payload {
-            EventPayload::ShellStarted {
-                shell_id,
-                command,
-                timeout_s,
-            } => (
-                EventPayload::ToolStarted {
-                    call_id: shell_id,
-                    description: command.clone(),
-                    command,
-                    timeout_s,
-                    shell: None,
-                },
-                true,
-            ),
-            EventPayload::Transient(TransientPayload::ShellOutput { shell_id, data }) => (
-                EventPayload::Transient(TransientPayload::ToolOutput {
-                    call_id: shell_id,
-                    data,
-                }),
-                true,
-            ),
-            EventPayload::ShellFinished {
-                shell_id,
-                outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
-                        exit_code,
-                        signal,
-                        timed_out,
-                        interrupted,
-                        duration_ms,
-                        output_inline,
-                        output_path,
-                        output_bytes,
-                        output_lines,
-                        binary,
-                        ..
-                    },
-                ..
-            } => (
-                EventPayload::ToolFinished {
-                    call_id: shell_id,
-                    shell_reset: false,
-                    cwd: None,
-                    outcome: servo_agent_sdk::protocol::ExecOutcome::new(
-                        duration_ms,
-                        output_inline,
-                    )
-                    .with_exit_code(exit_code)
-                    .with_signal(signal)
-                    .with_timed_out(timed_out)
-                    .with_interrupted(interrupted)
-                    .with_output_path(output_path)
-                    .with_output_bytes(output_bytes)
-                    .with_output_lines(output_lines)
-                    .with_binary(binary),
-                },
-                true,
-            ),
-            other => (other, false),
-        };
+        let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         match payload {
             // A resume restates the model it is running with, and only when this
@@ -654,99 +591,9 @@ impl Conversation {
             }
             EventPayload::DeveloperMessage {
                 content, trigger, ..
-            } => {
-                // A harness wake is not a line the person typed: it has no user
-                // mark, carries no attachments or slash commands, and is drawn
-                // as what activated the harness rather than as the full prompt
-                // the model received.
-                let (kind, text) = match trigger {
-                    Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
-                    None => (NoteKind::Remark, content),
-                };
-                self.push_block(Block::Note { kind, text });
-                self.reply = None;
-                true
-            }
-            EventPayload::UserMessage { steered, .. } => {
-                let content = match self.appended(change) {
-                    Some(Message::User { content, .. }) => content.clone(),
-                    _ => return false,
-                };
-                let text = content
-                    .iter()
-                    .filter_map(|part| match part {
-                        ContentPart::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let attachments: Vec<Attachment> =
-                    content.iter().filter_map(Attachment::of).collect();
-                let (typed, files) = match mention::split(&text) {
-                    Some((typed, files)) => (typed.into_owned(), files),
-                    None => (text.clone(), Vec::new()),
-                };
-                if steered {
-                    self.committed_steer(&typed);
-                }
-                let skills = skill_turns(&text);
-                if !skills.is_empty() {
-                    let notes = self
-                        .mention_notes
-                        .iter()
-                        .position(|(line, _)| skill_accepted(&typed, line))
-                        .map(|at| self.mention_notes.remove(at).1)
-                        .unwrap_or_default();
-                    for name in skills {
-                        self.push_block(Block::Skill {
-                            name: name.to_owned(),
-                        });
-                    }
-                    for note in notes {
-                        self.warning(note);
-                    }
-                } else if !typed.trim().is_empty() || !attachments.is_empty() {
-                    // A message of files alone is still a turn: dropping it
-                    // would leave the reply that answers it with nothing above.
-                    // What was said about the line goes under the line it is about.
-                    let notes = self
-                        .mention_notes
-                        .iter()
-                        .position(|(line, _)| accepted(line, &typed))
-                        .map(|at| self.mention_notes.remove(at).1)
-                        .unwrap_or_default();
-                    self.push_block(Block::User {
-                        text: typed,
-                        ran: true,
-                        files,
-                        attachments,
-                    });
-                    for note in notes {
-                        self.warning(note);
-                    }
-                }
-                self.reply = None;
-                true
-            }
-            EventPayload::TurnStarted { turn_id } => {
-                // Nothing has arrived yet, so the most the surface can say is that
-                // it is working on it. The turn's own clock starts here, before
-                // the first byte of anything, because that wait is the one a
-                // person is sitting through.
-                self.set_status(Status::Working);
-                self.turn = Some(turn_id);
-                self.turn_start = self.blocks.len();
-                self.turn_since = Some(Instant::now());
-                self.turn_ms = Some(0);
-                self.thinking = None;
-                // The turn that just started is the oldest one waiting, and the
-                // dock above the field drops it rather than keeping a copy of
-                // what the transcript now shows as a turn.
-                if !self.queued.is_empty() {
-                    self.queued.remove(0);
-                }
-                true
-            }
+            } => self.developer_message(content, trigger),
+            EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
+            EventPayload::TurnStarted { turn_id } => self.turn_started(turn_id),
             EventPayload::ModelRetry { attempt, .. } => {
                 // Each attempt starts from nothing, the way the core resets its
                 // own partial reply: what the attempt before this one streamed is
@@ -760,81 +607,10 @@ impl Conversation {
                 text,
                 tool_call_delta,
                 ..
-            }) => {
-                // A delta carries a thought, a word, or a fragment of the call the
-                // model is writing, and each is a different thing happening, so each
-                // says a different word. The scroll is left alone by all three: a
-                // reader who paged up is anchored to the row they are on, and a
-                // delta does not pull them back to a reply they are not reading.
-                let mut changed = false;
-                if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
-                    self.thought_text().push_str(&reasoning);
-                    self.set_status(Status::Thinking);
-                    changed = true;
-                }
-                if let Some(text) = text.filter(|text| !text.is_empty()) {
-                    self.reply_text().push_str(&text);
-                    self.set_status(Status::Working);
-                    changed = true;
-                }
-                if let Some(delta) = tool_call_delta {
-                    changed |= self.compose(&delta);
-                    self.set_status(Status::Executing);
-                }
-                changed
-            }
+            }) => self.model_delta(reasoning, text, tool_call_delta),
             EventPayload::ModelResponse {
                 thought_ms, usage, ..
-            } => {
-                self.usage = Some(usage);
-                let (text, reasoning) = self.appended(change).map_or_else(
-                    || (String::new(), None),
-                    |message| (message.text(), message.reasoning()),
-                );
-                // The reply is authoritative: a delta lost to a lag is made good by
-                // what the response says the message was, and a retry that ends
-                // with no text at all replaces what the attempt before it streamed.
-                // A tool-call-only response has no reply at all: opening an empty
-                // one would split the working group around a row nothing draws.
-                let has_reply = !text.trim().is_empty()
-                    || reasoning
-                        .as_deref()
-                        .is_some_and(|reasoning| !reasoning.trim().is_empty());
-                let existing = self
-                    .reply
-                    .filter(|&at| matches!(self.blocks.get(at), Some(Block::Reply { .. })));
-                let at = existing.or_else(|| has_reply.then(|| self.reply_slot()));
-                if let Some(at) = at {
-                    self.mark(at);
-                    if let Some(Block::Reply {
-                        text: said,
-                        reasoning: thought,
-                        thought: clock,
-                        reasoning_tokens,
-                        ..
-                    }) = self.blocks.get_mut(at)
-                    {
-                        *said = text;
-                        *thought = reasoning.unwrap_or_default();
-                        // The measured wait travels with the response, because it is
-                        // the only copy a resumed session ever sees: the deltas that
-                        // measured it live are not in the log.
-                        if let Some(thought_ms) = thought_ms {
-                            *clock = Some(Duration::from_millis(thought_ms));
-                        }
-                        *reasoning_tokens = usage.reasoning_tokens;
-                    }
-                }
-                // The response's measurement is the exact window; settling the
-                // local clock after it would replace that number with arrival
-                // time. Close the window without overwriting what the response
-                // just supplied.
-                if thought_ms.is_some() {
-                    self.thinking = None;
-                }
-                self.finish_reply();
-                true
-            }
+            } => self.model_response(change, thought_ms, usage),
             EventPayload::ModelError { message, .. } => {
                 // The attempt stopped streaming without a response. Close the
                 // open reply and its clock before recording the failure, and
@@ -854,196 +630,13 @@ impl Conversation {
                 description,
                 command,
                 ..
-            } => {
-                self.set_status(Status::Executing);
-                // A call the model was writing has the row it was written on, and
-                // starting it is that call beginning to run rather than a second
-                // block saying the same thing: the row turns from its being
-                // composed into it running, in the place the reader watched it fill
-                // in. A call that arrives with nothing composed — a replay, or a
-                // provider that sent no fragments — opens its own row.
-                if person {
-                    self.person = Some(call_id.clone());
-                }
-                let tool = Tool {
-                    call_id,
-                    description,
-                    description_placeholder: false,
-                    command,
-                    output: String::new(),
-                    state: ToolState::Running,
-                    exit: None,
-                    duration_ms: None,
-                    output_bytes: None,
-                    output_newlines: 0,
-                    output_lines: None,
-                    output_head: String::new(),
-                    output_path: None,
-                    output_whole: true,
-                    binary: false,
-                    // What a person ran is what they asked to see, so it opens
-                    // with its output showing rather than behind a key.
-                    expanded: person,
-                    phase: 0,
-                    started: Some(Instant::now()),
-                    person,
-                    questions: 0,
-                    background_jobs: 0,
-                };
-                match self.started_call(&tool.call_id) {
-                    Some(at) => {
-                        self.mark(at);
-                        self.blocks[at] = Block::Tool(tool);
-                    }
-                    None => self.push_block(Block::Tool(tool)),
-                }
-                if !person {
-                    self.finish_reply();
-                }
-                true
-            }
+            } => self.tool_started(call_id, description, command, person),
             EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
-                let Some(at) = self.tool(&call_id) else {
-                    return false;
-                };
-                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
-                    return false;
-                };
-                tool.output.push_str(&data);
-                // Counted as it arrives, not read back off the window: what the
-                // window holds is what is left after the cut, and the size of the
-                // output is the size it all came to.
-                let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
-                tool.output_bytes = Some(seen);
-                tool.output_newlines += data.bytes().filter(|byte| *byte == b'\n').count() as u64;
-                // Cut the way a finished result is cut, so a line that ends on
-                // the window's edge is not what is left of the output.
-                if tool.output.len() > TAIL {
-                    tool.output = tail(&tool.output);
-                }
-                tool.output_whole = tool.output.len() as u64 == seen;
-                let from = group_start_at(&self.blocks, self.transcript, at);
-                self.mark(from);
-                true
+                self.tool_output(&call_id, &data)
             }
             EventPayload::ToolFinished {
-                call_id,
-                outcome:
-                    servo_agent_sdk::protocol::ExecOutcome {
-                        exit_code,
-                        timed_out,
-                        interrupted,
-                        duration_ms,
-                        output_inline,
-                        output_path,
-                        output_bytes,
-                        output_lines,
-                        binary,
-                        ..
-                    },
-                ..
-            } => {
-                // A call that never started can still finish: malformed arguments
-                // take that path, and what the executor said about them is the only
-                // record of why the command did not run.
-                if self.tool(&call_id).is_none() {
-                    let said = output_inline.trim();
-                    if !said.is_empty() {
-                        self.push_block(Block::Failure {
-                            problem: said.to_owned(),
-                            hint: None,
-                        });
-                    }
-                    self.after_command(person);
-                    return true;
-                }
-                let Some(at) = self.tool(&call_id) else {
-                    return false;
-                };
-                let replaying = self.replaying;
-                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
-                    return false;
-                };
-                tool.exit = exit_code;
-                tool.duration_ms = Some(duration_ms);
-                // The person's own command is drawn open from the first row, and what it
-                // printed was redacted on the way here: the capture on disk is the
-                // output as it was, so a block that read it back would show what the
-                // redaction had held out. Its inline text is the whole of what is
-                // drawn, and the capture stays for whoever opens it by name.
-                tool.output_path = if person { None } else { output_path };
-                tool.output_bytes = Some(output_bytes);
-                tool.output_lines = Some(output_lines);
-                tool.binary = binary;
-                // Core keeps a result inline whole when it fits its own budget and
-                // writes a capture when it does not: with nothing to point at, what
-                // arrived here is the only copy there is, so it is kept entire and
-                // the collapsed preview is what limits the drawing.
-                let captured = tool.output_path.is_some();
-                // A resume replays every tool block before the first frame, and
-                // reading each capture there would make the first frame wait on the
-                // disk for history nobody has opened. The log's inline text is the
-                // collapsed preview; the capture is read when the block is expanded.
-                let deferred = replaying && captured;
-                // A block expanded while its command ran reads the capture as soon
-                // as there is one: the preview it started with is the collapsed
-                // view, and it is not what the user asked to see.
-                let expanded = if tool.expanded && !deferred {
-                    tool.output_path
-                        .as_deref()
-                        .and_then(|path| read_tail(path, EXPAND))
-                } else {
-                    None
-                };
-                // A result core could not keep inline whole is a capture with an
-                // omission note leading its inline text: a first line past the
-                // budget leaves the note followed by the preserved tail. The capture
-                // is the output, so a bounded tail of it is what a collapsed block
-                // draws -- read only when the note leads, so a hook's rewrite and a
-                // binary's summary stay the text they were written as.
-                let collapsed = || {
-                    if deferred {
-                        return (tail(&output_inline), false);
-                    }
-                    match (captured, is_omission(&output_inline)) {
-                        (true, true) => tool
-                            .output_path
-                            .as_deref()
-                            .and_then(|path| read_tail(path, TAIL as u64))
-                            .unwrap_or_else(|| (tail(&output_inline), false)),
-                        // A capture holds the output and the preview is of it, so
-                        // this text is a preview however much of it a hook rewrote.
-                        (true, false) => (tail(&output_inline), false),
-                        (false, _) => (output_inline.clone(), true),
-                    }
-                };
-                tool.output_head = if !deferred && captured && is_omission(&output_inline) {
-                    tool.output_path
-                        .as_deref()
-                        .and_then(|path| read_head(path, TAIL))
-                        .unwrap_or_else(|| head(&output_inline))
-                } else {
-                    head(&output_inline)
-                };
-                (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
-                // An exit code has to say zero to be a success: a command killed by
-                // a signal and one the executor could not launch have none.
-                tool.state = if interrupted {
-                    ToolState::Stopped
-                } else if timed_out || exit_code != Some(0) {
-                    ToolState::Failed
-                } else {
-                    ToolState::Ok
-                };
-                // The command is done, so the session is waiting on the model again
-                // even if the next response is slow to arrive. The turn's clock is
-                // the one that counts that wait; a reply's is the thought it spent,
-                // and is opened by the thought itself.
-                self.after_command(person);
-                let from = group_start_at(&self.blocks, self.transcript, at);
-                self.mark(from);
-                true
-            }
+                call_id, outcome, ..
+            } => self.tool_finished(&call_id, outcome, person),
             // A session that was closed mid-turn leaves a process group behind,
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
@@ -1072,35 +665,7 @@ impl Conversation {
                 outcome,
                 reason,
                 session_id,
-            } => {
-                // A descendant's leftover is named for it: "the last session" is
-                // the resumed session's own predecessor, which did not leave it.
-                // The id comes out of a log file, so a terminal sequence in it is
-                // dropped rather than drawn.
-                let owner = match session_id {
-                    Some(session) => {
-                        format!("session {}", display_safe(session.as_str()))
-                    }
-                    None => "the last session".to_owned(),
-                };
-                // Stopping the leftover is the machine tidying up after itself,
-                // and it worked; failing to confirm it is a thing to look twice
-                // at, because nothing else on the surface says the workspace may
-                // still be changing under it.
-                match outcome {
-                    ReapOutcome::Stopped => self.remark(format!(
-                        "stopped the command {owner} left running (process group {pid})"
-                    )),
-                    ReapOutcome::Unverified => {
-                        let reason = reason.as_deref().unwrap_or("it could not be confirmed");
-                        self.warning(format!(
-                            "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
-                        ));
-                    }
-                    _ => {}
-                }
-                true
-            }
+            } => self.command_reaped(pid, outcome, reason, session_id),
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,
@@ -1136,53 +701,7 @@ impl Conversation {
                 turn_id,
                 reason,
                 stopped_by,
-            } => {
-                self.approval = None;
-                self.clear_questions();
-                // What the turn did not read, the session runs next as turns of
-                // their own, ahead of what was queued behind it. The dock says the
-                // same: those lines are queued now, in the order they were typed.
-                // Only this turn's: a line the next turn has already taken is that
-                // turn's to read, and this `turn.finished` may be still on its way
-                // to a surface the session has moved past.
-                let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
-                    .into_iter()
-                    .partition(|line| line.turn == turn_id);
-                self.steering = others;
-                self.queued
-                    .splice(0..0, unread.into_iter().map(|line| line.text));
-                // Queued turns are counted by their own `TurnStarted`, so finishing
-                // one must not decrement another turn's place in the queue. A turn
-                // that started before this one finished is already streaming, and
-                // closing its reply would split it in two.
-                self.last = Some(reason);
-                if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
-                    self.turn = None;
-                    self.turn_start = self.blocks.len();
-                    self.drop_composing();
-                    self.finish_reply();
-                    self.turn_since = None;
-                    self.turn_ms = None;
-                    // A turn accepted behind this one is still owed, so the
-                    // surface stays busy until that one starts, and its own clock
-                    // starts with it.
-                    self.set_status(if !self.queued.is_empty() {
-                        Status::Working
-                    } else {
-                        Status::Idle
-                    });
-                }
-                if let Some(stopped) = stopped_by {
-                    // Asked for and not done: the turn ends here, whatever was
-                    // being written is finished, so the turn's own failure shape
-                    // is what it takes.
-                    self.push_block(Block::Failure {
-                        problem: format!("{} stopped the turn: {}", stopped.plugin, stopped.reason),
-                        hint: None,
-                    });
-                }
-                true
-            }
+            } => self.turn_finished(turn_id, reason, stopped_by),
             EventPayload::SteerRefused { turn_id } => {
                 self.refused_steer(&turn_id);
                 true
@@ -1222,55 +741,555 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
-            } => {
-                let counted = self.count_question(&call_id);
-                if self.replaying {
-                    return counted;
-                }
-                if self.question.is_none() && self.approval.is_none() {
-                    self.question = Some(Question::new(
-                        question_id,
-                        question,
-                        title,
-                        choices,
-                        multiple,
-                        allow_blank,
-                    ));
-                } else {
-                    self.questions.push_back(WaitingQuestion {
-                        id: question_id,
-                        text: question,
-                        title,
-                        choices,
-                        multiple,
-                        allow_blank,
-                    });
-                }
-                true
-            }
+            } => self.question_requested(
+                &call_id,
+                WaitingQuestion {
+                    id: question_id,
+                    text: question,
+                    title,
+                    choices,
+                    multiple,
+                    allow_blank,
+                },
+            ),
             EventPayload::QuestionResolved { question_id, .. } => {
-                if self.replaying {
-                    return false;
-                }
-                let mut changed = false;
-                if self
-                    .question
-                    .as_ref()
-                    .is_some_and(|question| question.id == question_id)
-                {
-                    self.question = None;
-                    changed = true;
-                }
-                let queued = self.questions.len();
-                self.questions.retain(|question| question.id != question_id);
-                changed |= self.questions.len() != queued;
-                if changed {
-                    self.show_next_question();
-                }
-                changed
+                self.question_resolved(question_id)
             }
             _ => false,
         }
+    }
+
+    /// What the harness said to the model on its own account.
+    fn developer_message(&mut self, content: String, trigger: Option<WakeTrigger>) -> bool {
+        // A harness wake is not a line the person typed: it has no user
+        // mark, carries no attachments or slash commands, and is drawn
+        // as what activated the harness rather than as the full prompt
+        // the model received.
+        let (kind, text) = match trigger {
+            Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
+            None => (NoteKind::Remark, content),
+        };
+        self.push_block(Block::Note { kind, text });
+        self.reply = None;
+        true
+    }
+
+    /// A committed line: the person's words, with the skills and files it carried.
+    fn user_message(&mut self, change: Change, steered: bool) -> bool {
+        let content = match self.appended(change) {
+            Some(Message::User { content, .. }) => content.clone(),
+            _ => return false,
+        };
+        let text = content
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let attachments: Vec<Attachment> = content.iter().filter_map(Attachment::of).collect();
+        let (typed, files) = match mention::split(&text) {
+            Some((typed, files)) => (typed.into_owned(), files),
+            None => (text.clone(), Vec::new()),
+        };
+        if steered {
+            self.committed_steer(&typed);
+        }
+        let skills = skill_turns(&text);
+        if !skills.is_empty() {
+            let notes = self
+                .mention_notes
+                .iter()
+                .position(|(line, _)| skill_accepted(&typed, line))
+                .map(|at| self.mention_notes.remove(at).1)
+                .unwrap_or_default();
+            for name in skills {
+                self.push_block(Block::Skill {
+                    name: name.to_owned(),
+                });
+            }
+            for note in notes {
+                self.warning(note);
+            }
+        } else if !typed.trim().is_empty() || !attachments.is_empty() {
+            // A message of files alone is still a turn: dropping it
+            // would leave the reply that answers it with nothing above.
+            // What was said about the line goes under the line it is about.
+            let notes = self
+                .mention_notes
+                .iter()
+                .position(|(line, _)| accepted(line, &typed))
+                .map(|at| self.mention_notes.remove(at).1)
+                .unwrap_or_default();
+            self.push_block(Block::User {
+                text: typed,
+                ran: true,
+                files,
+                attachments,
+            });
+            for note in notes {
+                self.warning(note);
+            }
+        }
+        self.reply = None;
+        true
+    }
+
+    /// Start the turn's clock and take its line out of the queue.
+    fn turn_started(&mut self, turn_id: TurnId) -> bool {
+        // Nothing has arrived yet, so the most the surface can say is that
+        // it is working on it. The turn's own clock starts here, before
+        // the first byte of anything, because that wait is the one a
+        // person is sitting through.
+        self.set_status(Status::Working);
+        self.turn = Some(turn_id);
+        self.turn_start = self.blocks.len();
+        self.turn_since = Some(Instant::now());
+        self.turn_ms = Some(0);
+        self.thinking = None;
+        // The turn that just started is the oldest one waiting, and the
+        // dock above the field drops it rather than keeping a copy of
+        // what the transcript now shows as a turn.
+        if !self.queued.is_empty() {
+            self.queued.remove(0);
+        }
+        true
+    }
+
+    /// One streamed piece of the reply being written.
+    fn model_delta(
+        &mut self,
+        reasoning: Option<String>,
+        text: Option<String>,
+        tool_call_delta: Option<ToolCallDelta>,
+    ) -> bool {
+        // A delta carries a thought, a word, or a fragment of the call the
+        // model is writing, and each is a different thing happening, so each
+        // says a different word. The scroll is left alone by all three: a
+        // reader who paged up is anchored to the row they are on, and a
+        // delta does not pull them back to a reply they are not reading.
+        let mut changed = false;
+        if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
+            self.thought_text().push_str(&reasoning);
+            self.set_status(Status::Thinking);
+            changed = true;
+        }
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            self.reply_text().push_str(&text);
+            self.set_status(Status::Working);
+            changed = true;
+        }
+        if let Some(delta) = tool_call_delta {
+            changed |= self.compose(&delta);
+            self.set_status(Status::Executing);
+        }
+        changed
+    }
+
+    /// Settle the reply on what the response says the message was.
+    fn model_response(&mut self, change: Change, thought_ms: Option<u64>, usage: Usage) -> bool {
+        self.usage = Some(usage);
+        let (text, reasoning) = self.appended(change).map_or_else(
+            || (String::new(), None),
+            |message| (message.text(), message.reasoning()),
+        );
+        // The reply is authoritative: a delta lost to a lag is made good by
+        // what the response says the message was, and a retry that ends
+        // with no text at all replaces what the attempt before it streamed.
+        // A tool-call-only response has no reply at all: opening an empty
+        // one would split the working group around a row nothing draws.
+        let has_reply = !text.trim().is_empty()
+            || reasoning
+                .as_deref()
+                .is_some_and(|reasoning| !reasoning.trim().is_empty());
+        let existing = self
+            .reply
+            .filter(|&at| matches!(self.blocks.get(at), Some(Block::Reply { .. })));
+        let at = existing.or_else(|| has_reply.then(|| self.reply_slot()));
+        if let Some(at) = at {
+            self.mark(at);
+            if let Some(Block::Reply {
+                text: said,
+                reasoning: thought,
+                thought: clock,
+                reasoning_tokens,
+                ..
+            }) = self.blocks.get_mut(at)
+            {
+                *said = text;
+                *thought = reasoning.unwrap_or_default();
+                // The measured wait travels with the response, because it is
+                // the only copy a resumed session ever sees: the deltas that
+                // measured it live are not in the log.
+                if let Some(thought_ms) = thought_ms {
+                    *clock = Some(Duration::from_millis(thought_ms));
+                }
+                *reasoning_tokens = usage.reasoning_tokens;
+            }
+        }
+        // The response's measurement is the exact window; settling the
+        // local clock after it would replace that number with arrival
+        // time. Close the window without overwriting what the response
+        // just supplied.
+        if thought_ms.is_some() {
+            self.thinking = None;
+        }
+        self.finish_reply();
+        true
+    }
+
+    /// Open a running command's row, or turn the row it was written on into it.
+    fn tool_started(
+        &mut self,
+        call_id: CallId,
+        description: String,
+        command: String,
+        person: bool,
+    ) -> bool {
+        self.set_status(Status::Executing);
+        // A call the model was writing has the row it was written on, and
+        // starting it is that call beginning to run rather than a second
+        // block saying the same thing: the row turns from its being
+        // composed into it running, in the place the reader watched it fill
+        // in. A call that arrives with nothing composed — a replay, or a
+        // provider that sent no fragments — opens its own row.
+        if person {
+            self.person = Some(call_id.clone());
+        }
+        let tool = Tool {
+            call_id,
+            description,
+            description_placeholder: false,
+            command,
+            output: String::new(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: true,
+            binary: false,
+            // What a person ran is what they asked to see, so it opens
+            // with its output showing rather than behind a key.
+            expanded: person,
+            phase: 0,
+            started: Some(Instant::now()),
+            person,
+            questions: 0,
+            background_jobs: 0,
+        };
+        match self.started_call(&tool.call_id) {
+            Some(at) => {
+                self.mark(at);
+                self.blocks[at] = Block::Tool(tool);
+            }
+            None => self.push_block(Block::Tool(tool)),
+        }
+        if !person {
+            self.finish_reply();
+        }
+        true
+    }
+
+    /// Append what a running command printed, keeping the tail of it.
+    fn tool_output(&mut self, call_id: &CallId, data: &str) -> bool {
+        let Some(at) = self.tool(call_id) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.output.push_str(data);
+        // Counted as it arrives, not read back off the window: what the
+        // window holds is what is left after the cut, and the size of the
+        // output is the size it all came to.
+        let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
+        tool.output_bytes = Some(seen);
+        tool.output_newlines += data.bytes().filter(|byte| *byte == b'\n').count() as u64;
+        // Cut the way a finished result is cut, so a line that ends on
+        // the window's edge is not what is left of the output.
+        if tool.output.len() > TAIL {
+            tool.output = tail(&tool.output);
+        }
+        tool.output_whole = tool.output.len() as u64 == seen;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
+    /// Settle a command's row on how it ended and what it printed.
+    fn tool_finished(
+        &mut self,
+        call_id: &CallId,
+        outcome: servo_agent_sdk::protocol::ExecOutcome,
+        person: bool,
+    ) -> bool {
+        let servo_agent_sdk::protocol::ExecOutcome {
+            exit_code,
+            timed_out,
+            interrupted,
+            duration_ms,
+            output_inline,
+            output_path,
+            output_bytes,
+            output_lines,
+            binary,
+            ..
+        } = outcome;
+        // A call that never started can still finish: malformed arguments
+        // take that path, and what the executor said about them is the only
+        // record of why the command did not run.
+        if self.tool(call_id).is_none() {
+            let said = output_inline.trim();
+            if !said.is_empty() {
+                self.push_block(Block::Failure {
+                    problem: said.to_owned(),
+                    hint: None,
+                });
+            }
+            self.after_command(person);
+            return true;
+        }
+        let Some(at) = self.tool(call_id) else {
+            return false;
+        };
+        let replaying = self.replaying;
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.exit = exit_code;
+        tool.duration_ms = Some(duration_ms);
+        // The person's own command is drawn open from the first row, and what it
+        // printed was redacted on the way here: the capture on disk is the
+        // output as it was, so a block that read it back would show what the
+        // redaction had held out. Its inline text is the whole of what is
+        // drawn, and the capture stays for whoever opens it by name.
+        tool.output_path = if person { None } else { output_path };
+        tool.output_bytes = Some(output_bytes);
+        tool.output_lines = Some(output_lines);
+        tool.binary = binary;
+        // Core keeps a result inline whole when it fits its own budget and
+        // writes a capture when it does not: with nothing to point at, what
+        // arrived here is the only copy there is, so it is kept entire and
+        // the collapsed preview is what limits the drawing.
+        let captured = tool.output_path.is_some();
+        // A resume replays every tool block before the first frame, and
+        // reading each capture there would make the first frame wait on the
+        // disk for history nobody has opened. The log's inline text is the
+        // collapsed preview; the capture is read when the block is expanded.
+        let deferred = replaying && captured;
+        // A block expanded while its command ran reads the capture as soon
+        // as there is one: the preview it started with is the collapsed
+        // view, and it is not what the user asked to see.
+        let expanded = if tool.expanded && !deferred {
+            tool.output_path
+                .as_deref()
+                .and_then(|path| read_tail(path, EXPAND))
+        } else {
+            None
+        };
+        // A result core could not keep inline whole is a capture with an
+        // omission note leading its inline text: a first line past the
+        // budget leaves the note followed by the preserved tail. The capture
+        // is the output, so a bounded tail of it is what a collapsed block
+        // draws -- read only when the note leads, so a hook's rewrite and a
+        // binary's summary stay the text they were written as.
+        let collapsed = || {
+            if deferred {
+                return (tail(&output_inline), false);
+            }
+            match (captured, is_omission(&output_inline)) {
+                (true, true) => tool
+                    .output_path
+                    .as_deref()
+                    .and_then(|path| read_tail(path, TAIL as u64))
+                    .unwrap_or_else(|| (tail(&output_inline), false)),
+                // A capture holds the output and the preview is of it, so
+                // this text is a preview however much of it a hook rewrote.
+                (true, false) => (tail(&output_inline), false),
+                (false, _) => (output_inline.clone(), true),
+            }
+        };
+        tool.output_head = if !deferred && captured && is_omission(&output_inline) {
+            tool.output_path
+                .as_deref()
+                .and_then(|path| read_head(path, TAIL))
+                .unwrap_or_else(|| head(&output_inline))
+        } else {
+            head(&output_inline)
+        };
+        (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
+        // An exit code has to say zero to be a success: a command killed by
+        // a signal and one the executor could not launch have none.
+        tool.state = if interrupted {
+            ToolState::Stopped
+        } else if timed_out || exit_code != Some(0) {
+            ToolState::Failed
+        } else {
+            ToolState::Ok
+        };
+        // The command is done, so the session is waiting on the model again
+        // even if the next response is slow to arrive. The turn's clock is
+        // the one that counts that wait; a reply's is the thought it spent,
+        // and is opened by the thought itself.
+        self.after_command(person);
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
+    /// Say what happened to a command an earlier session left running.
+    fn command_reaped(
+        &mut self,
+        pid: u32,
+        outcome: ReapOutcome,
+        reason: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> bool {
+        // A descendant's leftover is named for it: "the last session" is
+        // the resumed session's own predecessor, which did not leave it.
+        // The id comes out of a log file, so a terminal sequence in it is
+        // dropped rather than drawn.
+        let owner = match session_id {
+            Some(session) => {
+                format!("session {}", display_safe(session.as_str()))
+            }
+            None => "the last session".to_owned(),
+        };
+        // Stopping the leftover is the machine tidying up after itself,
+        // and it worked; failing to confirm it is a thing to look twice
+        // at, because nothing else on the surface says the workspace may
+        // still be changing under it.
+        match outcome {
+            ReapOutcome::Stopped => self.remark(format!(
+                "stopped the command {owner} left running (process group {pid})"
+            )),
+            ReapOutcome::Unverified => {
+                let reason = reason.as_deref().unwrap_or("it could not be confirmed");
+                self.warning(format!(
+                    "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
+                ));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Close the turn, and queue what it did not read.
+    fn turn_finished(
+        &mut self,
+        turn_id: TurnId,
+        reason: TurnReason,
+        stopped_by: Option<StoppedBy>,
+    ) -> bool {
+        self.approval = None;
+        self.clear_questions();
+        // What the turn did not read, the session runs next as turns of
+        // their own, ahead of what was queued behind it. The dock says the
+        // same: those lines are queued now, in the order they were typed.
+        // Only this turn's: a line the next turn has already taken is that
+        // turn's to read, and this `turn.finished` may be still on its way
+        // to a surface the session has moved past.
+        let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
+            .into_iter()
+            .partition(|line| line.turn == turn_id);
+        self.steering = others;
+        self.queued
+            .splice(0..0, unread.into_iter().map(|line| line.text));
+        // Queued turns are counted by their own `TurnStarted`, so finishing
+        // one must not decrement another turn's place in the queue. A turn
+        // that started before this one finished is already streaming, and
+        // closing its reply would split it in two.
+        self.last = Some(reason);
+        if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
+            self.turn = None;
+            self.turn_start = self.blocks.len();
+            self.drop_composing();
+            self.finish_reply();
+            self.turn_since = None;
+            self.turn_ms = None;
+            // A turn accepted behind this one is still owed, so the
+            // surface stays busy until that one starts, and its own clock
+            // starts with it.
+            self.set_status(if !self.queued.is_empty() {
+                Status::Working
+            } else {
+                Status::Idle
+            });
+        }
+        if let Some(stopped) = stopped_by {
+            // Asked for and not done: the turn ends here, whatever was
+            // being written is finished, so the turn's own failure shape
+            // is what it takes.
+            self.push_block(Block::Failure {
+                problem: format!("{} stopped the turn: {}", stopped.plugin, stopped.reason),
+                hint: None,
+            });
+        }
+        true
+    }
+
+    /// Ask the owner now, or queue the question behind what is on screen.
+    fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
+        let WaitingQuestion {
+            id: question_id,
+            text: question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+        } = asked;
+        let counted = self.count_question(call_id);
+        if self.replaying {
+            return counted;
+        }
+        if self.question.is_none() && self.approval.is_none() {
+            self.question = Some(Question::new(
+                question_id,
+                question,
+                title,
+                choices,
+                multiple,
+                allow_blank,
+            ));
+        } else {
+            self.questions.push_back(WaitingQuestion {
+                id: question_id,
+                text: question,
+                title,
+                choices,
+                multiple,
+                allow_blank,
+            });
+        }
+        true
+    }
+
+    /// Take an answered question down, wherever it was waiting.
+    fn question_resolved(&mut self, question_id: QuestionId) -> bool {
+        if self.replaying {
+            return false;
+        }
+        let mut changed = false;
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.id == question_id)
+        {
+            self.question = None;
+            changed = true;
+        }
+        let queued = self.questions.len();
+        self.questions.retain(|question| question.id != question_id);
+        changed |= self.questions.len() != queued;
+        if changed {
+            self.show_next_question();
+        }
+        changed
     }
 
     /// Count one question against the call running it, when that call has a row.
@@ -1794,5 +1813,69 @@ impl Conversation {
             self.frozen = None;
             self.frozen_high = 0;
         }
+    }
+}
+
+/// A command the person ran with `!` is the same block as one the model ran,
+/// told by `person`: it starts, prints and finishes the same way, so it is
+/// folded as the one it is a copy of rather than by a second set of arms.
+fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
+    match payload {
+        EventPayload::ShellStarted {
+            shell_id,
+            command,
+            timeout_s,
+        } => (
+            EventPayload::ToolStarted {
+                call_id: shell_id,
+                description: command.clone(),
+                command,
+                timeout_s,
+                shell: None,
+            },
+            true,
+        ),
+        EventPayload::Transient(TransientPayload::ShellOutput { shell_id, data }) => (
+            EventPayload::Transient(TransientPayload::ToolOutput {
+                call_id: shell_id,
+                data,
+            }),
+            true,
+        ),
+        EventPayload::ShellFinished {
+            shell_id,
+            outcome:
+                servo_agent_sdk::protocol::ExecOutcome {
+                    exit_code,
+                    signal,
+                    timed_out,
+                    interrupted,
+                    duration_ms,
+                    output_inline,
+                    output_path,
+                    output_bytes,
+                    output_lines,
+                    binary,
+                    ..
+                },
+            ..
+        } => (
+            EventPayload::ToolFinished {
+                call_id: shell_id,
+                shell_reset: false,
+                cwd: None,
+                outcome: servo_agent_sdk::protocol::ExecOutcome::new(duration_ms, output_inline)
+                    .with_exit_code(exit_code)
+                    .with_signal(signal)
+                    .with_timed_out(timed_out)
+                    .with_interrupted(interrupted)
+                    .with_output_path(output_path)
+                    .with_output_bytes(output_bytes)
+                    .with_output_lines(output_lines)
+                    .with_binary(binary),
+            },
+            true,
+        ),
+        other => (other, false),
     }
 }

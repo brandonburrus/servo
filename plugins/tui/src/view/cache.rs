@@ -440,6 +440,11 @@ pub(crate) struct Rendered {
 }
 
 impl Rendered {
+    /// The width the rows were laid out at.
+    pub(super) fn width(&self) -> usize {
+        self.settings.map_or(0, |settings| settings.width)
+    }
+
     /// Whether rows drawn with `settings` share nothing with the ones kept.
     pub(super) fn stale(&self, settings: &Settings) -> bool {
         self.settings.is_none_or(|old| {

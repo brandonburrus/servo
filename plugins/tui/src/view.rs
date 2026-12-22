@@ -1164,6 +1164,239 @@ fn capture_snapshot_anchor(top: usize, snapshot: &Snapshot) -> Option<Anchor> {
     })
 }
 
+/// Which rows the view shows, and whether they are live or frozen ones.
+struct Placement<'a> {
+    /// The live bottom row.
+    live_bottom: usize,
+    total: usize,
+    top: usize,
+    follow: bool,
+    /// The snapshot the rows come from, when the view holds a frozen one.
+    kept: Option<&'a Snapshot>,
+    /// Whether this draw is the one the reader scrolled away on.
+    freeze: bool,
+    unseen: usize,
+    high: usize,
+}
+
+/// Settle the first row: following, anchored on a frozen row, or on a live one.
+fn place<'a>(
+    view: &View<'a>,
+    rendered: &Rendered,
+    layout: &[Unit],
+    height: usize,
+    (live_arrived, live_total): (usize, usize),
+    anchor: Option<Anchor>,
+) -> Placement<'a> {
+    let width = rendered.width();
+    let bottom_of = |total: usize| match (total > height, height > 1) {
+        (true, true) => total - height + 1,
+        (true, false) => total - height,
+        (false, _) => 0,
+    };
+    let live_bottom = bottom_of(live_total);
+
+    // Following keeps the highest row the transcript has reached, so a live
+    // block that grows and then folds leaves the rows above it where they rose,
+    // without letting the anchor land past the last real row. A viewport change
+    // rebases it because the old height's row no longer sits at the bottom.
+    let last_content = live_total.saturating_sub(2);
+    let follow_top = if view.window != 0 && view.window != height {
+        live_bottom
+    } else {
+        live_bottom.max(view.scroll.min(last_content))
+    };
+
+    let mut freeze = false;
+    let mut unseen = 0usize;
+    let mut high = 0usize;
+    let (total, top, follow, kept) = match view.frozen {
+        Some(snapshot) if !view.follow && snapshot.width == width => {
+            let total = snapshot.total();
+            let bottom = bottom_of(total);
+            let top = anchor
+                .and_then(|anchor| resolve_snapshot_anchor(snapshot, anchor))
+                .unwrap_or(view.scroll)
+                .min(bottom);
+            if top < bottom {
+                let seen = view.frozen_high.max(snapshot.arrived);
+                high = seen.max(live_arrived);
+                unseen = view
+                    .unseen
+                    .saturating_add(live_arrived.saturating_sub(seen));
+                (total, top, false, Some(snapshot))
+            } else {
+                // Reaching the end of the frozen transcript resumes following the
+                // live one in the same frame rather than a frame later.
+                (live_total, live_bottom, true, None)
+            }
+        }
+        _ if view.follow => (live_total, follow_top, true, None),
+        _ => {
+            let top = anchor
+                .and_then(|anchor| {
+                    resolve_live_anchor(layout, &rendered.starts, &rendered.blocks, anchor)
+                })
+                .unwrap_or(view.scroll)
+                .min(live_bottom);
+            if top >= live_bottom {
+                (live_total, live_bottom, true, None)
+            } else {
+                freeze = true;
+                high = live_arrived;
+                unseen = view.unseen;
+                (live_total, top, false, None)
+            }
+        }
+    };
+    Placement {
+        live_bottom,
+        total,
+        top,
+        follow,
+        kept,
+        freeze,
+        unseen,
+        high,
+    }
+}
+
+/// The part of the transcript a draw fills its rows from.
+struct Window<'a> {
+    view: &'a View<'a>,
+    layout: &'a [Unit],
+    expandable: &'a [bool],
+    kept: Option<&'a Snapshot>,
+    top: usize,
+    end: usize,
+}
+
+/// What the rows drawn hold besides themselves.
+struct Drawn {
+    /// The unit `Ctrl+O` would open.
+    command: Option<usize>,
+    /// The first row and height of the unit whose reply is running.
+    running: Option<(usize, usize)>,
+}
+
+/// Add the rows between `top` and `end` to `visible`, colouring the units that
+/// hold them.
+fn window_rows(
+    visible: &mut Vec<Line<'static>>,
+    rendered: &mut Rendered,
+    window: &Window<'_>,
+) -> Drawn {
+    let &Window {
+        view,
+        layout,
+        expandable,
+        kept,
+        top,
+        end,
+    } = window;
+    let offsets: &[usize] = match kept {
+        Some(snapshot) => snapshot.offsets.as_slice(),
+        None => &rendered.starts,
+    };
+    let first = offsets
+        .partition_point(|&start| start <= top)
+        .saturating_sub(1);
+    let shown = offsets.partition_point(|&start| start < end).max(first);
+    let mut at = offsets.get(first).copied().unwrap_or(0);
+    // Only the units the window holds are coloured, which is what keeps the
+    // cost of a draw to the rows it shows.
+    let rows: Vec<Arc<[Line<'static>]>> = (first..shown)
+        .map(|index| match kept {
+            Some(snapshot) => rendered.thawed(snapshot, view.blocks, index),
+            None => rendered.shown(view.blocks, index),
+        })
+        .collect();
+    let mut running = None;
+    let mut command = None;
+    // A frozen snapshot is the transcript as the reader left it: the live turn's
+    // mark turning inside those old rows would be the one thing moving while the
+    // rest of the view holds still.
+    let animates = kept.is_none();
+    for (index, block) in (first..).zip(&rows) {
+        if animates
+            && layout.get(index).is_some_and(|unit| {
+                view.blocks[unit.start()..unit.end()]
+                    .iter()
+                    .any(|block| matches!(block, Block::Reply { running: true, .. }))
+            })
+        {
+            running = Some((at, block.len()));
+        }
+        let block_end = at + block.len();
+        // The newest expandable unit the window holds, found while the rows are
+        // counted: nothing else knows where a unit sits on the screen. A window
+        // that ends inside the gap above a unit holds none of it, and the unit it
+        // would toggle is off screen while an older one is not.
+        let opens = at + gap(block) < end;
+        let can_open = match kept {
+            Some(snapshot) => snapshot.opens(index),
+            None => expandable.get(index).copied().unwrap_or(false),
+        };
+        let target = match kept {
+            Some(snapshot) => snapshot.starts.get(index).copied(),
+            None => layout.get(index).map(|unit| unit.start()),
+        };
+        if can_open
+            && block_end > top
+            && opens
+            && let Some(target) = target
+        {
+            command = Some(target);
+        }
+        if block_end <= top {
+            at = block_end;
+            continue;
+        }
+        if at >= end {
+            break;
+        }
+        let from = top.saturating_sub(at);
+        let to = block.len().min(end - at);
+        visible.extend(block[from..to].iter().cloned());
+        at = block_end;
+    }
+    if at < end && at >= top {
+        visible.push(Line::default());
+    }
+    Drawn { command, running }
+}
+
+/// Turn the running reply's mark, which is patched into the row it already has.
+fn turn_spinner(
+    visible: &mut [Line<'static>],
+    running: Option<(usize, usize)>,
+    top: usize,
+    end: usize,
+    ticks: u64,
+) {
+    // The one mark on the transcript that moves is the running turn's, and it is
+    // patched into the row it already has rather than re-rendered: a spinner is not
+    // a reason to parse and highlight a reply the reader is already looking at.
+    if let Some((start, len)) = running
+        && start >= top
+    {
+        let lead = visible.len() - (end - top);
+        let from = start - top + lead;
+        let end = (start + len - top + lead).min(visible.len());
+        // The mark is not always the block's first row — a thought row can sit above
+        // it — so the row is found by the mark it already carries rather than by its
+        // position in the block.
+        if from <= end
+            && let Some(row) = visible
+                .get_mut(from..end)
+                .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
+            && let Some(mark) = row.spans.get_mut(1)
+        {
+            mark.content = spinner((ticks / WEDGE) as u8).to_string().into();
+        }
+    }
+}
+
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
     // The full row, because a turn's band has to reach both edges to read as a
     // block; the two-cell hang a prompt is drawn under lives inside its own rows.
@@ -1219,66 +1452,24 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         touched: view.touched,
     };
     let (live_arrived, live_total) = rendered.frame(view.blocks, &layout, settings, changed);
-    let bottom_of = |total: usize| match (total > height, height > 1) {
-        (true, true) => total - height + 1,
-        (true, false) => total - height,
-        (false, _) => 0,
-    };
-    let live_bottom = bottom_of(live_total);
-
-    // Following keeps the highest row the transcript has reached, so a live
-    // block that grows and then folds leaves the rows above it where they rose,
-    // without letting the anchor land past the last real row. A viewport change
-    // rebases it because the old height's row no longer sits at the bottom.
-    let last_content = live_total.saturating_sub(2);
-    let follow_top = if view.window != 0 && view.window != height {
-        live_bottom
-    } else {
-        live_bottom.max(view.scroll.min(last_content))
-    };
-
-    let mut freeze = false;
-    let mut unseen = 0usize;
-    let mut high = 0usize;
-    let (total, top, follow, kept) = match view.frozen {
-        Some(snapshot) if !view.follow && snapshot.width == width => {
-            let total = snapshot.total();
-            let bottom = bottom_of(total);
-            let top = anchor
-                .and_then(|anchor| resolve_snapshot_anchor(snapshot, anchor))
-                .unwrap_or(view.scroll)
-                .min(bottom);
-            if top < bottom {
-                let seen = view.frozen_high.max(snapshot.arrived);
-                high = seen.max(live_arrived);
-                unseen = view
-                    .unseen
-                    .saturating_add(live_arrived.saturating_sub(seen));
-                (total, top, false, Some(snapshot))
-            } else {
-                // Reaching the end of the frozen transcript resumes following the
-                // live one in the same frame rather than a frame later.
-                (live_total, live_bottom, true, None)
-            }
-        }
-        _ if view.follow => (live_total, follow_top, true, None),
-        _ => {
-            let top = anchor
-                .and_then(|anchor| {
-                    resolve_live_anchor(&layout, &rendered.starts, &rendered.blocks, anchor)
-                })
-                .unwrap_or(view.scroll)
-                .min(live_bottom);
-            if top >= live_bottom {
-                (live_total, live_bottom, true, None)
-            } else {
-                freeze = true;
-                high = live_arrived;
-                unseen = view.unseen;
-                (live_total, top, false, None)
-            }
-        }
-    };
+    let placed = place(
+        view,
+        &rendered,
+        &layout,
+        height,
+        (live_arrived, live_total),
+        anchor,
+    );
+    let Placement {
+        live_bottom,
+        total,
+        top,
+        follow,
+        kept,
+        freeze,
+        unseen,
+        high,
+    } = placed;
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
@@ -1296,96 +1487,16 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             view.palette.style(Role::Dim),
         )));
     }
-    let offsets: &[usize] = match kept {
-        Some(snapshot) => snapshot.offsets.as_slice(),
-        None => &rendered.starts,
+    let layer = Window {
+        view,
+        layout: &layout,
+        expandable: &expandable,
+        kept,
+        top,
+        end,
     };
-    let first = offsets
-        .partition_point(|&start| start <= top)
-        .saturating_sub(1);
-    let shown = offsets.partition_point(|&start| start < end).max(first);
-    let mut at = offsets.get(first).copied().unwrap_or(0);
-    // Only the units the window holds are coloured, which is what keeps the
-    // cost of a draw to the rows it shows.
-    let window: Vec<Arc<[Line<'static>]>> = (first..shown)
-        .map(|index| match kept {
-            Some(snapshot) => rendered.thawed(snapshot, view.blocks, index),
-            None => rendered.shown(view.blocks, index),
-        })
-        .collect();
-    let mut running = None;
-    let mut command = None;
-    // A frozen snapshot is the transcript as the reader left it: the live turn's
-    // mark turning inside those old rows would be the one thing moving while the
-    // rest of the view holds still.
-    let animates = kept.is_none();
-    for (index, block) in (first..).zip(&window) {
-        if animates
-            && layout.get(index).is_some_and(|unit| {
-                view.blocks[unit.start()..unit.end()]
-                    .iter()
-                    .any(|block| matches!(block, Block::Reply { running: true, .. }))
-            })
-        {
-            running = Some((at, block.len()));
-        }
-        let block_end = at + block.len();
-        // The newest expandable unit the window holds, found while the rows are
-        // counted: nothing else knows where a unit sits on the screen. A window
-        // that ends inside the gap above a unit holds none of it, and the unit it
-        // would toggle is off screen while an older one is not.
-        let opens = at + gap(block) < end;
-        let can_open = match kept {
-            Some(snapshot) => snapshot.opens(index),
-            None => expandable.get(index).copied().unwrap_or(false),
-        };
-        let target = match kept {
-            Some(snapshot) => snapshot.starts.get(index).copied(),
-            None => layout.get(index).map(|unit| unit.start()),
-        };
-        if can_open
-            && block_end > top
-            && opens
-            && let Some(target) = target
-        {
-            command = Some(target);
-        }
-        if block_end <= top {
-            at = block_end;
-            continue;
-        }
-        if at >= end {
-            break;
-        }
-        let from = top.saturating_sub(at);
-        let to = block.len().min(end - at);
-        visible.extend(block[from..to].iter().cloned());
-        at = block_end;
-    }
-    if at < end && at >= top {
-        visible.push(Line::default());
-    }
-    // The one mark on the transcript that moves is the running turn's, and it is
-    // patched into the row it already has rather than re-rendered: a spinner is not
-    // a reason to parse and highlight a reply the reader is already looking at.
-    if let Some((start, len)) = running
-        && start >= top
-    {
-        let lead = visible.len() - (end - top);
-        let from = start - top + lead;
-        let end = (start + len - top + lead).min(visible.len());
-        // The mark is not always the block's first row — a thought row can sit above
-        // it — so the row is found by the mark it already carries rather than by its
-        // position in the block.
-        if from <= end
-            && let Some(row) = visible
-                .get_mut(from..end)
-                .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
-            && let Some(mark) = row.spans.get_mut(1)
-        {
-            mark.content = spinner((view.ticks / WEDGE) as u8).to_string().into();
-        }
-    }
+    let Drawn { command, running } = window_rows(&mut visible, &mut rendered, &layer);
+    turn_spinner(&mut visible, running, top, end, view.ticks);
     let captured = if follow {
         None
     } else {
@@ -3368,249 +3479,43 @@ fn block_lines_stream(
     cache: &mut MarkdownCache,
 ) -> usize {
     let before = out.len();
-    let mut thought_height = 0;
-    let mut drawn_thought_height = 0;
     match block {
         Block::User {
             text,
             ran,
             files,
             attachments,
-        } => {
-            // The band is the line's own base style, so every span that does not
-            // name a background — the text, the padding, the mark — sits on it.
-            // Bold on top of the fill would be two signals for one thing.
-            // The band is the turn's own words and nothing else: one row per line
-            // they take. The single blank row `spaced` puts above and below it is the
-            // whole of the air around a turn, the same row every other block gets, so
-            // a band never claims rows it did not say anything in.
-            // A line that did not run takes the alert tone rather than your own
-            // green: the failure under it is the turn's, so the mark it sits under
-            // must not read as a turn that went through.
-            let mark = match ran {
-                true => ink.mark,
-                false => ink.alert,
-            };
-            let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
-            let first = rows.remove(0);
-            out.push(turned(Some("◆"), &first, width, ink, mark));
-            for row in rows {
-                out.push(turned(None, &row, width, ink, mark));
-            }
-            // The files sit under the words they were sent with, off the band: the
-            // band is the turn's own words and nothing else, and a file is something
-            // the line carried rather than something its author wrote.
-            for attachment in attachments {
-                out.push(attached(attachment, width, ink));
-            }
-            // The files the line named with `@` went to the model beside it as text,
-            // and the reader gets a row each rather than their text, in the same
-            // place and the same shape as a file the message carried.
-            for file in files {
-                out.push(mentioned(file, width, ink));
-            }
-        }
+        } => user_lines(out, (text, *ran), files, attachments, width, ink),
         Block::Reply {
             text,
             reasoning,
             running,
             thought,
             reasoning_tokens,
-            thinking: active,
+            thinking,
         } => {
-            // The turn is one object down one column: the mark sits in the cell the
-            // user's `◆` sits in, on the turn's first row, and the reply's body
-            // hangs under it. While the turn runs the mark turns, and the motion is
-            // the only thing on the surface that says it has not stopped; when it
-            // ends the mark settles into a filled disc and the wait it spent is the
-            // one thing the row has to report.
-            //
-            // A reply with no words draws no row at all. The mark exists to precede
-            // something, and a lone ring on a blank row reads as a reply that failed
-            // to draw rather than as a reply that has none. A turn that only ran
-            // commands keeps its command blocks; its gutter stays empty until the
-            // model says something there.
-            let speaks = !text.trim().is_empty();
-            // The thought the model is having, while it is having it. It lives for
-            // the length of the turn and folds away when the turn ends: what the
-            // turn did is the reply, and the reasoning behind it is the working
-            // that a reader watching an apparently idle surface needs and a reader
-            // of a finished turn does not. That is the slot the row above was
-            // always shaped for, and it was empty because nothing filled it.
-            //
-            // It is what is happening only while the model is thinking: the moment
-            // it answers, the window closes, and a live clock over a finished
-            // thought says the model is still working on the thing it has already
-            // moved past. It went the other way once too — a `Thought for` over a
-            // thought still being written, in a turn that had already said something
-            // and was thinking again — so the block carries the flag rather than the
-            // draw reading it out of how much reasoning there is: the two states are
-            // exclusive, live while the window is open, the measurement once closed.
-            let thinking = *running && *active;
-            // One aside for the turn's thinking, never two. While a thought streams
-            // the row says what is happening and how long it has been happening
-            // for; once it stops, the row reports how long it took.
-            let aside = match thinking {
-                true => Some(heading(
-                    "Thinking…",
-                    (!hide_timers).then(|| elapsed(thought.unwrap_or_default().as_millis() as u64)),
-                    width,
-                    ink,
-                )),
-                false if suppress_thought && !expanded => None,
-                false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    let label = thought_line(wait, *reasoning_tokens, hide_timers);
-                    heading(&label, None, width, ink)
-                }),
-            };
-            if let Some(row) = &aside {
-                out.push(row.clone());
-            }
-            // The reasoning body is live only while the model is still thinking:
-            // the moment the window closes it folds to the row above, so a finished
-            // turn does not leave the working behind its answer on screen. An
-            // expanded reply is the reader asking for it back, in full.
-            let shows_thought = !reasoning.trim().is_empty() && (expanded || (*running && *active));
-            if reasoning.trim().is_empty() {
-                // A reply can keep its block and lose its reasoning on a retry.
-                // The next thought starts over rather than appending to the window
-                // the attempt before it left.
-                stream.reset();
-            } else {
-                // The thought's full height is counted even when it is folded:
-                // the rows were seen, and the answer that folded them is what
-                // arrives next. Folding must not make the transcript look shorter
-                // than what the reader has already seen.
-                if shows_thought && expanded {
-                    stream.reset();
-                    let (rows, full) = thought_rows(reasoning, width, ink, None);
-                    thought_height += full;
-                    drawn_thought_height = rows.len();
-                    out.extend(rows);
-                } else if shows_thought {
-                    let (rows, full) =
-                        thought_rows_stream(reasoning, width, ink, Some(live), stream);
-                    thought_height += full;
-                    drawn_thought_height = rows.len();
-                    out.extend(rows);
-                } else {
-                    thought_height += thought_arrival_stream(reasoning, width, ink, stream);
-                }
-            }
-            if (aside.is_some() || shows_thought) && speaks {
-                // One blank row, so the aside about the turn does not run into the
-                // first thing the turn said. The aside and the reply under it are
-                // one block, so there is nothing to separate it from when the reply
-                // said nothing.
-                out.push(Line::default());
-            }
-            if !speaks {
-                let drawn = out.len() - before;
-                return drawn + thought_height.saturating_sub(drawn_thought_height);
-            }
-            let mark = match running {
-                // The placeholder the transcript patches as the turn turns.
-                true => spinner(0),
-                false => FINISHED,
-            };
-            // The wedge and the disc are one mark in two states, so they are one
-            // colour: the arc the spinner turns through, then the disc it rests
-            // as. It is the accent `$` and the branch glyph take, so the three are
-            // the surface's own chrome and cannot drift apart.
-            let style = ink.accent;
-            let mut body = cache
-                .render(
-                    text,
-                    width.saturating_sub(MARK).max(1),
-                    ink.chrome,
-                    Style::new(),
-                    MARK,
-                )
-                .iter();
-            match body.next() {
-                Some(line) => out.push(marked_row(mark, style, line.clone())),
-                // Words that rendered to nothing still came from the model, so the
-                // mark is on the row they landed on.
-                None => out.push(marked_row(mark, style, Line::default())),
-            }
-            for line in body {
-                let mut spans = vec![Span::raw(" ".repeat(MARK))];
-                spans.extend(line.spans.iter().cloned());
-                out.push(Line::from(spans).style(line.style));
-            }
-            let drawn = out.len() - before;
-            return drawn + thought_height.saturating_sub(drawn_thought_height);
-        }
-        Block::Output(text) => {
-            // What a command said hangs off the same column every marked block's
-            // words start in, so the output sits under the `↳` that asked for it
-            // instead of running back to the edge and reading as a block of its own.
-            // It carries no mark of its own: it is not a turn, and the one thing the
-            // row would say is that nothing said it.
-            for line in cache.render(
+            let reply = ReplyParts {
                 text,
-                width.saturating_sub(MARK).max(1),
-                ink.chrome,
-                Style::new(),
-                MARK,
-            ) {
-                let mut spans = vec![Span::raw(" ".repeat(MARK))];
-                spans.extend(line.spans.iter().cloned());
-                out.push(Line::from(spans).style(line.style));
-            }
-        }
-        Block::Note { kind, text } => {
-            // The mark names the kind and the tone says how much it matters: `~`
-            // for the machine's own working, `?` while the surface waits on an
-            // answer, `!` amber for something to look twice at, and `↵` in the
-            // primary cyan accent for the harness waking itself. Only a failure gets the
-            // lighter shape, because only a failure stopped what was asked for.
-            let (mark, mark_style, style) = match kind {
-                NoteKind::Remark => (REMARK, ink.dim, ink.dim),
-                NoteKind::Question => (ASKED, ink.accent, ink.accent),
-                NoteKind::Warning => (FAULT, ink.warn, ink.warn),
-                NoteKind::Wake => (
-                    ACTIVATED,
-                    ink.accent,
-                    ink.dim.add_modifier(Modifier::ITALIC),
-                ),
+                reasoning,
+                running: *running,
+                thought: *thought,
+                reasoning_tokens: *reasoning_tokens,
+                active: *thinking,
             };
-            // A note cannot be expanded and the transcript does not scroll
-            // sideways, so each of its lines is wrapped to what the row has left
-            // after the marker. A provider's complaint is usually longer than the
-            // terminal is wide, and its end is the part that says what to do.
-            for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
-                let mut spans = lead(mark, mark_style);
-                spans.push(Span::styled(line, style));
-                out.push(Line::from(spans));
-            }
+            let look = ReplyLook {
+                width,
+                ink,
+                live,
+                expanded,
+                suppress_thought,
+                hide_timers,
+            };
+            return reply_lines(out, reply, look, stream, cache);
         }
+        Block::Output(text) => output_lines(out, text, width, ink, cache),
+        Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
         Block::Failure { problem, hint } => {
-            // The command line's failure shape, in the transcript: `Error:` and the
-            // problem at the mark, then `Hint:` and the next step beneath it, dimmer
-            // so the fix steps back behind what went wrong. Both lines start in the
-            // body's column, because the block is one object hanging off one mark.
-            let body = width.saturating_sub(MARK).max(1);
-            let mut rows = prompt_lines(&format!("Error: {problem}"), body).into_iter();
-            let first = rows.next().unwrap_or_default();
-            let mut spans = lead(FAULT, ink.alert);
-            spans.push(Span::styled(first, ink.alert));
-            out.push(Line::from(spans));
-            for row in rows {
-                out.push(Line::from(vec![
-                    Span::raw(" ".repeat(MARK)),
-                    Span::styled(row, ink.alert),
-                ]));
-            }
-            let Some(hint) = hint else {
-                return out.len() - before;
-            };
-            for row in prompt_lines(&format!("Hint: {hint}"), body) {
-                out.push(Line::from(vec![
-                    Span::raw(" ".repeat(MARK)),
-                    Span::styled(row, ink.dim),
-                ]));
-            }
+            failure_lines(out, problem, hint.as_deref(), width, ink)
         }
         Block::Tool(tool) => {
             // A command that loaded a skill is one line saying which, whatever the
@@ -3637,6 +3542,331 @@ fn block_lines_stream(
         Block::Skill { name } => out.push(skill_row("Loaded", name, width, ink)),
     }
     out.len() - before
+}
+
+/// The words of a turn the person typed, and what it carried.
+fn user_lines(
+    out: &mut Vec<Line<'static>>,
+    (text, ran): (&str, bool),
+    files: &[crate::mention::Mentioned],
+    attachments: &[Attachment],
+    width: usize,
+    ink: Ink,
+) {
+    // The band is the line's own base style, so every span that does not
+    // name a background — the text, the padding, the mark — sits on it.
+    // Bold on top of the fill would be two signals for one thing.
+    // The band is the turn's own words and nothing else: one row per line
+    // they take. The single blank row `spaced` puts above and below it is the
+    // whole of the air around a turn, the same row every other block gets, so
+    // a band never claims rows it did not say anything in.
+    // A line that did not run takes the alert tone rather than your own
+    // green: the failure under it is the turn's, so the mark it sits under
+    // must not read as a turn that went through.
+    let mark = match ran {
+        true => ink.mark,
+        false => ink.alert,
+    };
+    let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
+    let first = rows.remove(0);
+    out.push(turned(Some("◆"), &first, width, ink, mark));
+    for row in rows {
+        out.push(turned(None, &row, width, ink, mark));
+    }
+    // The files sit under the words they were sent with, off the band: the
+    // band is the turn's own words and nothing else, and a file is something
+    // the line carried rather than something its author wrote.
+    for attachment in attachments {
+        out.push(attached(attachment, width, ink));
+    }
+    // The files the line named with `@` went to the model beside it as text,
+    // and the reader gets a row each rather than their text, in the same
+    // place and the same shape as a file the message carried.
+    for file in files {
+        out.push(mentioned(file, width, ink));
+    }
+}
+
+/// What one reply block holds.
+#[derive(Clone, Copy)]
+struct ReplyParts<'a> {
+    text: &'a str,
+    reasoning: &'a str,
+    running: bool,
+    thought: Option<Duration>,
+    reasoning_tokens: Option<u64>,
+    active: bool,
+}
+
+/// How a reply is to be drawn.
+#[derive(Clone, Copy)]
+struct ReplyLook {
+    width: usize,
+    ink: Ink,
+    live: usize,
+    expanded: bool,
+    suppress_thought: bool,
+    hide_timers: bool,
+}
+
+/// A reply's thought row, thought and words; the rows that arrived in it.
+fn reply_lines(
+    out: &mut Vec<Line<'static>>,
+    reply: ReplyParts<'_>,
+    look: ReplyLook,
+    stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
+) -> usize {
+    let ReplyParts {
+        text,
+        reasoning,
+        running,
+        thought,
+        reasoning_tokens,
+        active,
+    } = reply;
+    let ReplyLook {
+        width,
+        ink,
+        expanded,
+        suppress_thought,
+        hide_timers,
+        ..
+    } = look;
+    let before = out.len();
+    // The turn is one object down one column: the mark sits in the cell the
+    // user's `◆` sits in, on the turn's first row, and the reply's body
+    // hangs under it. While the turn runs the mark turns, and the motion is
+    // the only thing on the surface that says it has not stopped; when it
+    // ends the mark settles into a filled disc and the wait it spent is the
+    // one thing the row has to report.
+    //
+    // A reply with no words draws no row at all. The mark exists to precede
+    // something, and a lone ring on a blank row reads as a reply that failed
+    // to draw rather than as a reply that has none. A turn that only ran
+    // commands keeps its command blocks; its gutter stays empty until the
+    // model says something there.
+    let speaks = !text.trim().is_empty();
+    // The thought the model is having, while it is having it. It lives for
+    // the length of the turn and folds away when the turn ends: what the
+    // turn did is the reply, and the reasoning behind it is the working
+    // that a reader watching an apparently idle surface needs and a reader
+    // of a finished turn does not. That is the slot the row above was
+    // always shaped for, and it was empty because nothing filled it.
+    //
+    // It is what is happening only while the model is thinking: the moment
+    // it answers, the window closes, and a live clock over a finished
+    // thought says the model is still working on the thing it has already
+    // moved past. It went the other way once too — a `Thought for` over a
+    // thought still being written, in a turn that had already said something
+    // and was thinking again — so the block carries the flag rather than the
+    // draw reading it out of how much reasoning there is: the two states are
+    // exclusive, live while the window is open, the measurement once closed.
+    let thinking = running && active;
+    // One aside for the turn's thinking, never two. While a thought streams
+    // the row says what is happening and how long it has been happening
+    // for; once it stops, the row reports how long it took.
+    let aside = match thinking {
+        true => Some(heading(
+            "Thinking…",
+            (!hide_timers).then(|| elapsed(thought.unwrap_or_default().as_millis() as u64)),
+            width,
+            ink,
+        )),
+        false if suppress_thought && !expanded => None,
+        false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
+            let label = thought_line(wait, reasoning_tokens, hide_timers);
+            heading(&label, None, width, ink)
+        }),
+    };
+    if let Some(row) = &aside {
+        out.push(row.clone());
+    }
+    let shows_thought = !reasoning.trim().is_empty() && (expanded || (running && active));
+    let (thought_height, drawn_thought_height) =
+        thought_body(out, reasoning, shows_thought, look, stream);
+    if (aside.is_some() || shows_thought) && speaks {
+        // One blank row, so the aside about the turn does not run into the
+        // first thing the turn said. The aside and the reply under it are
+        // one block, so there is nothing to separate it from when the reply
+        // said nothing.
+        out.push(Line::default());
+    }
+    if !speaks {
+        let drawn = out.len() - before;
+        return drawn + thought_height.saturating_sub(drawn_thought_height);
+    }
+    let mark = match running {
+        // The placeholder the transcript patches as the turn turns.
+        true => spinner(0),
+        false => FINISHED,
+    };
+    // The wedge and the disc are one mark in two states, so they are one
+    // colour: the arc the spinner turns through, then the disc it rests
+    // as. It is the accent `$` and the branch glyph take, so the three are
+    // the surface's own chrome and cannot drift apart.
+    let style = ink.accent;
+    let mut body = cache
+        .render(
+            text,
+            width.saturating_sub(MARK).max(1),
+            ink.chrome,
+            Style::new(),
+            MARK,
+        )
+        .iter();
+    match body.next() {
+        Some(line) => out.push(marked_row(mark, style, line.clone())),
+        // Words that rendered to nothing still came from the model, so the
+        // mark is on the row they landed on.
+        None => out.push(marked_row(mark, style, Line::default())),
+    }
+    for line in body {
+        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        spans.extend(line.spans.iter().cloned());
+        out.push(Line::from(spans).style(line.style));
+    }
+    let drawn = out.len() - before;
+    drawn + thought_height.saturating_sub(drawn_thought_height)
+}
+
+/// The reasoning under a reply's thought row, as far as it is shown; the rows
+/// the whole of it takes, and the rows drawn.
+fn thought_body(
+    out: &mut Vec<Line<'static>>,
+    reasoning: &str,
+    shows_thought: bool,
+    look: ReplyLook,
+    stream: &mut ThoughtStream,
+) -> (usize, usize) {
+    let ReplyLook {
+        width,
+        ink,
+        live,
+        expanded,
+        ..
+    } = look;
+    let mut thought_height = 0;
+    let mut drawn_thought_height = 0;
+    // The reasoning body is live only while the model is still thinking:
+    // the moment the window closes it folds to the row above, so a finished
+    // turn does not leave the working behind its answer on screen. An
+    // expanded reply is the reader asking for it back, in full.
+    if reasoning.trim().is_empty() {
+        // A reply can keep its block and lose its reasoning on a retry.
+        // The next thought starts over rather than appending to the window
+        // the attempt before it left.
+        stream.reset();
+    } else {
+        // The thought's full height is counted even when it is folded:
+        // the rows were seen, and the answer that folded them is what
+        // arrives next. Folding must not make the transcript look shorter
+        // than what the reader has already seen.
+        if shows_thought && expanded {
+            stream.reset();
+            let (rows, full) = thought_rows(reasoning, width, ink, None);
+            thought_height += full;
+            drawn_thought_height = rows.len();
+            out.extend(rows);
+        } else if shows_thought {
+            let (rows, full) = thought_rows_stream(reasoning, width, ink, Some(live), stream);
+            thought_height += full;
+            drawn_thought_height = rows.len();
+            out.extend(rows);
+        } else {
+            thought_height += thought_arrival_stream(reasoning, width, ink, stream);
+        }
+    }
+    (thought_height, drawn_thought_height)
+}
+
+/// What a command said, hanging under the line that asked for it.
+fn output_lines(
+    out: &mut Vec<Line<'static>>,
+    text: &str,
+    width: usize,
+    ink: Ink,
+    cache: &mut MarkdownCache,
+) {
+    // What a command said hangs off the same column every marked block's
+    // words start in, so the output sits under the `↳` that asked for it
+    // instead of running back to the edge and reading as a block of its own.
+    // It carries no mark of its own: it is not a turn, and the one thing the
+    // row would say is that nothing said it.
+    for line in cache.render(
+        text,
+        width.saturating_sub(MARK).max(1),
+        ink.chrome,
+        Style::new(),
+        MARK,
+    ) {
+        let mut spans = vec![Span::raw(" ".repeat(MARK))];
+        spans.extend(line.spans.iter().cloned());
+        out.push(Line::from(spans).style(line.style));
+    }
+}
+
+/// A marked note: the machine's own working, a question, or a warning.
+fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
+    // The mark names the kind and the tone says how much it matters: `~`
+    // for the machine's own working, `?` while the surface waits on an
+    // answer, `!` amber for something to look twice at, and `↵` in the
+    // primary cyan accent for the harness waking itself. Only a failure gets the
+    // lighter shape, because only a failure stopped what was asked for.
+    let (mark, mark_style, style) = match kind {
+        NoteKind::Remark => (REMARK, ink.dim, ink.dim),
+        NoteKind::Question => (ASKED, ink.accent, ink.accent),
+        NoteKind::Warning => (FAULT, ink.warn, ink.warn),
+        NoteKind::Wake => (
+            ACTIVATED,
+            ink.accent,
+            ink.dim.add_modifier(Modifier::ITALIC),
+        ),
+    };
+    // A note cannot be expanded and the transcript does not scroll
+    // sideways, so each of its lines is wrapped to what the row has left
+    // after the marker. A provider's complaint is usually longer than the
+    // terminal is wide, and its end is the part that says what to do.
+    for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
+        let mut spans = lead(mark, mark_style);
+        spans.push(Span::styled(line, style));
+        out.push(Line::from(spans));
+    }
+}
+
+/// A failure and, when there is one, the next step under it.
+fn failure_lines(
+    out: &mut Vec<Line<'static>>,
+    problem: &str,
+    hint: Option<&str>,
+    width: usize,
+    ink: Ink,
+) {
+    // The command line's failure shape, in the transcript: `Error:` and the
+    // problem at the mark, then `Hint:` and the next step beneath it, dimmer
+    // so the fix steps back behind what went wrong. Both lines start in the
+    // body's column, because the block is one object hanging off one mark.
+    let body = width.saturating_sub(MARK).max(1);
+    let mut rows = prompt_lines(&format!("Error: {problem}"), body).into_iter();
+    let first = rows.next().unwrap_or_default();
+    let mut spans = lead(FAULT, ink.alert);
+    spans.push(Span::styled(first, ink.alert));
+    out.push(Line::from(spans));
+    for row in rows {
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled(row, ink.alert),
+        ]));
+    }
+    let Some(hint) = hint else {
+        return;
+    };
+    for row in prompt_lines(&format!("Hint: {hint}"), body) {
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled(row, ink.dim),
+        ]));
+    }
 }
 
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
@@ -3730,6 +3960,27 @@ fn tool_lines(
     live: usize,
     hide_timers: bool,
 ) {
+    tool_title(out, tool, width, ink, hide_timers);
+    ran_rows(out, tool, width, ink, commands, live);
+    printed_rows(out, tool, width, ink, commands, live);
+}
+
+/// Whether a command has ended, however it ended.
+fn finished(tool: &Tool) -> bool {
+    matches!(
+        tool.state,
+        ToolState::Ok | ToolState::Failed | ToolState::Stopped
+    )
+}
+
+/// What a command is for, and how it went.
+fn tool_title(
+    out: &mut Vec<Line<'static>>,
+    tool: &Tool,
+    width: usize,
+    ink: Ink,
+    hide_timers: bool,
+) {
     let (mark, word) = outcome(tool, ink, hide_timers);
     let status_width = mark.width() + cells(&word);
     let description_style = if tool.description_placeholder {
@@ -3794,14 +4045,21 @@ fn tool_lines(
             }
         }
     }
+}
+
+/// The command as it ran, at the command level that shows it.
+fn ran_rows(
+    out: &mut Vec<Line<'static>>,
+    tool: &Tool,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+    live: usize,
+) {
     // A command is drawn as it ran. Wrapping it would move a flag onto a row of
     // its own and read as a different command, so it takes one row and the
     // terminal cuts the end off.
     let shows_command = tool.shows_command(commands);
-    let finished = matches!(
-        tool.state,
-        ToolState::Ok | ToolState::Failed | ToolState::Stopped
-    );
     if shows_command {
         let lines: Vec<&str> = tool.command.lines().collect();
         let room = width.saturating_sub(MARK);
@@ -3815,7 +4073,7 @@ fn tool_lines(
                 spans.push(Span::styled((*line).to_owned(), ink.dim));
                 out.push(Line::from(spans));
             }
-        } else if finished {
+        } else if finished(tool) {
             // A finished command is one clipped row. The rest is one key away,
             // and a transcript made of every argument the model ever typed stops
             // being a transcript a person can read.
@@ -3852,6 +4110,18 @@ fn tool_lines(
             }
         }
     }
+}
+
+/// What the command printed, when the reader is shown it.
+fn printed_rows(
+    out: &mut Vec<Line<'static>>,
+    tool: &Tool,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+    live: usize,
+) {
+    let shows_command = tool.shows_command(commands);
     // Output is what a reader opts into, except when there is something to
     // answer for: a failure's output is the failure.
     let shows_output = tool.shows_output(commands);
@@ -3884,7 +4154,7 @@ fn tool_lines(
         }
         return;
     }
-    if finished {
+    if finished(tool) {
         let lines: Vec<&str> = tool.output.lines().collect();
         let total = tool
             .output_lines

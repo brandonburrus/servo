@@ -390,385 +390,438 @@ impl Interactive {
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
 
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut dirty = true;
-        // Whether a folded event changed something the screen shows since the
-        // last frame. A burst of deltas folds without drawing; the next tick
-        // puts one frame up for the whole burst.
-        let mut arrived = false;
-        // A resize is another thing that arrives in bursts, one report per step
-        // of a window drag. Deferring it to the same tick coalesces the burst
-        // into one layout instead of laying the whole transcript out per step.
-        let mut resized = false;
-        // Watching the session go idle is what lets the surface leave a turn whose
-        // finish event it will never see: a log write that fails once is latched,
-        // and the actor stays silent about the turn it could not record. The probe
-        // is polled rather than awaited so the fold keeps draining while a turn runs.
-        let mut monitor = Monitor::default();
-        // The answer a floated box is waiting on, polled here rather than inside the
-        // command that floated it: that command is awaited by this loop, so the
-        // session's events would not be read for as long as the answer took.
-        let mut reply = Reply::default();
-
+        let mut attended = Attended {
+            shared,
+            session,
+            caps,
+            signals,
+            stream,
+            monitor: Monitor::default(),
+            reply: Reply::default(),
+            dirty: true,
+            arrived: false,
+            resized: false,
+        };
         // A failure from here on is a failure of a surface that is up, not of the
         // start: the session is open and has a log, so this is held until the
         // session is closed and its id printed rather than returned as a session
         // that never began, which would drop the only pointer to what the run kept.
-        let failure = async {
-            loop {
-                if signals.shutdown_requested() {
-                    shared.app().quit = true;
-                }
-                if dirty {
-                    // Taking the terminal back from a hook that panicked belongs to
-                    // the draw rather than to the loop: a command prints and asks on
-                    // its own, and those frames would otherwise land on the shell's
-                    // screen in cooked mode.
-                    shared.draw()?;
-                    dirty = false;
-                    resized = false;
-                }
-                if shared.app().quit {
-                    break;
-                }
-                // A command the person ran is busy and is no turn: the session has
-                // no outcome to report for it, so watching for one would end the
-                // run as a turn that could not be reported on.
-                //
-                // Asked under one lock: the mutex is not reentrant, so a second
-                // `shared.app()` in the same condition would wait for the first.
-                let turn_running = {
-                    let app = shared.app();
-                    app.status.busy() && !app.person_running()
-                };
-                if turn_running && monitor.watching.is_none() {
-                    monitor.watch(Arc::clone(session));
-                }
-                if monitor.watching.is_some() {
-                    match monitor.settled() {
-                        Some(Ok(outcome)) => {
-                            // A turn whose closing event has already been folded is
-                            // over: the surface saw it go idle, and draining for the
-                            // quiet gap would hold the frame open for events it
-                            // already has.
-                            if shared.app().status.busy() {
-                                absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
-                            }
-                            refresh_reasoning(&shared, &**session);
-                            refresh_branch(&shared, &**session);
-                            shared.app().finished(&outcome);
-                            dirty = true;
-                        }
-                        Some(Err(_)) => {
-                            // A turn the session cannot report an outcome for names no
-                            // turn to stop at, so only what has already arrived is read.
-                            absorb(&mut stream, &shared, None).await;
-                            refresh_reasoning(&shared, &**session);
-                            refresh_branch(&shared, &**session);
-                            shared.app().unreported();
-                            dirty = true;
-                        }
-                        None => {}
-                    }
-                }
-                // A prompt a locked send left owed is stored on any pass that finds
-                // the surface idle, not only the pass that saw a turn end: the flush
-                // takes the lock without waiting, so a send that met another
-                // session's write has to be tried again, and a command that ran
-                // with no turn behind it has no turn ending to be tried on.
-                if !shared.app().status.busy() {
-                    shared.app().history.flush();
-                }
-                reply.follow(&shared);
-                tokio::select! {
-                    // Folded without a draw: a burst of deltas is one redraw on the
-                    // next tick, not one redraw each.
-                    item = stream.next() => match item {
-                        Some(item) => {
-                            let refresh = touches_reasoning(&item);
-                            let changed = shared.fold(item);
-                            if refresh {
-                                refresh_reasoning(&shared, &**session);
-                            }
-                            arrived |= changed || refresh;
-                        }
-                        None => break,
-                    },
-                    event = shared.next_key() => match event {
-                        Some(Input::Key(key)) => match pressed(&shared, key) {
-                            Action::None => dirty = true,
-                            Action::Send(line) => {
-                                match deliver(&shared, &mut *session, &caps, line).await? {
-                                    Delivered::Sent => monitor.watch(Arc::clone(session)),
-                                    Delivered::Moved(next) => {
-                                        stream = next;
-                                        // The turn being watched belonged to the
-                                        // session that was just put away; the one
-                                        // watched now is the replacement's.
-                                        monitor = Monitor::default();
-                                        monitor.watch(Arc::clone(session));
-                                    }
-                                    // No turn was started, so there is none to watch.
-                                    Delivered::Held => {}
-                                }
-                                dirty = true;
-                            }
-                            Action::Steer(line) => {
-                                // Booked after the answer rather than before it, as
-                                // a send is: the answer says which dock the line
-                                // waits in, because a turn that had already decided
-                                // its last reply cannot take it.
-                                let wire = shared.app().wire(&line);
-                                match session.steer(&wire).await {
-                                    Ok(delivery) => {
-                                        shared.app().delivered(line, &delivery);
-                                        monitor.watch(Arc::clone(session));
-                                    }
-                                    Err(error) => shared.app().failed(error.to_string(), None),
-                                }
-                                dirty = true;
-                            }
-                            Action::Edit => {
-                                let draft = shared.app().input.draft().text;
-                                match shared.edit(&draft).await {
-                                    Ok(Edited::Saved(text)) => shared.app().edited(text),
-                                    // The draft is as it was, and the person is told
-                                    // why, because the editor closing would otherwise
-                                    // look like the keypress did nothing.
-                                    Ok(Edited::Failed(why)) => shared
-                                        .app()
-                                        .warning(format!("{why}, so the line is as it was")),
-                                    Err((problem, hint)) => shared.app().report(problem, hint),
-                                }
-                                dirty = true;
-                            }
-                            Action::Shell(command) => {
-                                // Its block comes from the events the session commits
-                                // for it, and there is no turn to watch: the command
-                                // ending is what returns the surface to idle.
-                                //
-                                // Where the session belongs is settled first, as a
-                                // first prompt would: a command run in the checkout
-                                // the surface started in, before a first prompt moved
-                                // the session into a worktree, would leave its output
-                                // in a session the prompt is not sent to.
-                                let placed = match settle_placement(&shared, session, &caps)
-                                    .await?
-                                {
-                                    Settled::Held(problem) => {
-                                        shared.app().unsent(format!("!{command}"), problem);
-                                        false
-                                    }
-                                    Settled::Moved(next) => {
-                                        stream = next;
-                                        monitor = Monitor::default();
-                                        true
-                                    }
-                                    Settled::Kept | Settled::AlreadyPlaced => true,
-                                };
-                                if placed && let Err(error) = session.run_shell(&command).await {
-                                    shared.app().report(error.to_string(), None);
-                                }
-                                dirty = true;
-                            }
-                            Action::Slash(line) => {
-                                echo(&shared, &line);
-                                let ran = if slash_is_cancellable(&shared, &line) {
-                                    slash_cancellable(&shared, session, &line, &signals).await
-                                } else {
-                                    slash_while_running(&shared, session, &line).await
-                                };
-                                if signals.shutdown_requested() {
-                                    shared.app().quit = true;
-                                    dirty = true;
-                                    continue;
-                                }
-                                if let Some((next, said)) = ran {
-                                    stream =
-                                        switch(&shared, &mut *session, next, said, &caps).await?;
-                                    // The turn being watched belonged to the session
-                                    // that was just put away.
-                                    monitor = Monitor::default();
-                                }
-                                // A `/reload` can change what the sandbox protects, and a
-                                // mention is kept from what it protects.
-                                shared.app().protected = protected(&**session);
-                                // What the command asked to send goes to the session
-                                // now on screen, the way a typed line would, placement
-                                // included: a skill submitted as the first thing typed
-                                // must settle where the session belongs too, or the
-                                // next typed prompt would ask again and could move the
-                                // session out from under the turn just sent.
-                                let submitted = shared.take_submitted();
-                                if let Some(next) = send_command_turns(
-                                    &shared,
-                                    session,
-                                    &caps,
-                                    &mut monitor,
-                                    submitted,
-                                    &line,
-                                )
-                                .await?
-                                {
-                                    stream = next;
-                                }
-                                dirty = true;
-                            }
-                            Action::InlineSkills {
-                                line,
-                                skills,
-                                steer,
-                            } => {
-                                // The line is what was typed, with any files it named
-                                // shown beside it, and what the session receives is the
-                                // loaded skills with the line as their arguments.
-                                let wired = shared.app().wire(&line);
-                                let suffix = wired
-                                    .strip_prefix(&line)
-                                    .unwrap_or_default()
-                                    .to_owned();
-                                let files = crate::mention::split(&wired)
-                                    .map(|(_, files)| files)
-                                    .unwrap_or_default();
-                                shared.app().slashed_with(&line, files.clone());
-                                let loaded =
-                                    inline_skills_loaded(&shared, session, &skills).await;
-                                let sent = match loaded {
-                                    Some(turns) if !turns.is_empty() => {
-                                        let turn = format!(
-                                            "{}{suffix}",
-                                            crate::app::inline_skill_turn(&turns, &line)
-                                        );
-                                        send_inline_skill_turn(
-                                            &shared,
-                                            session,
-                                            &caps,
-                                            &mut monitor,
-                                            InlineSkillTurn {
-                                                turn,
-                                                line: &line,
-                                                files,
-                                                steer,
-                                            },
-                                        )
-                                        .await?
-                                    }
-                                    _ => {
-                                        shared.app().discard_mention_notes(&line);
-                                        None
-                                    }
-                                };
-                                if let Some(next) = sent {
-                                    stream = next;
-                                }
-                                dirty = true;
-                            }
-                            Action::Interrupt => {
-                                if let Err(error) = session.interrupt().await {
-                                    shared.app().failed(error.to_string(), None);
-                                }
-                                dirty = true;
-                            }
-                            Action::Quit => {
-                                shared.app().quit = true;
-                            }
-                            Action::Resolve(id, decision) => {
-                                // Refused only when the request is no longer
-                                // pending, which the reader should know.
-                                if let Err(error) = session.resolve_approval(&id, decision).await {
-                                    shared.app().failed(error.to_string(), None);
-                                }
-                                dirty = true;
-                            }
-                            Action::ResolveQuestion(id, reply) => {
-                                if let Err(error) = session.resolve_question(&id, reply).await {
-                                    shared.app().failed(error.to_string(), None);
-                                }
-                                dirty = true;
-                            }
-                            Action::ForceStop => {
-                                let background = session.background();
-                                if let Some(background) = background
-                                    && let Err(error) = background.stop_all().await
-                                {
-                                    shared.app().report(
-                                        format!("could not force-stop background jobs: {error}"),
-                                        None,
-                                    );
-                                }
-                                refresh_background(&shared, &**session);
-                                dirty = true;
-                            }
-                        },
-                        Some(Input::Paste(text)) => {
-                            shared.app().paste(&text);
-                            dirty = true;
-                        }
-                        // The wheel moves the transcript, and only that: a click
-                        // is not a thing this surface has a target for, so it
-                        // asks for no frame.
-                        Some(Input::Mouse(mouse)) => {
-                            if shared.app().wheel(&mouse) {
-                                dirty = true;
-                            }
-                        }
-                        // A different size is a different transcript: the terminal
-                        // keeps nothing and the next draw lays it out again. The
-                        // tick schedules that draw so a drag's resize reports
-                        // become one frame.
-                        Some(Input::Resize(_, _)) => resized = true,
-                        // The stream is over: there is no key left to route, and a
-                        // redraw on a stream that stays ready would spin.
-                        None => break,
-                        // Focus changes and other terminal-only reports are
-                        // dropped by the surface; they draw nothing.
-                        Some(_) => {}
-                    },
-                    // The answer to a box a command floated. The turn behind it is
-                    // still being read and drawn by the arms around this one.
-                    landed = reply.landed(), if reply.is_waiting() => {
-                        shared.app().landed(landed);
-                        dirty = true;
-                    }
-                    // A termination signal the process was sent rather than
-                    // typed: raw mode turns a typed Ctrl-C into a keypress. A
-                    // supervisor's or a `kill` stops the surface on the ordinary
-                    // path, so the turn is interrupted and closed and the
-                    // terminal is given back.
-                    _ = signals.shutdown() => {
-                        shared.app().quit = true;
-                        dirty = true;
-                    }
-                    _ = tick.tick() => {
-                        let background = refresh_background(&shared, &**session);
-                        let spinned = shared.app().spin();
-                        if arrived
-                            || background
-                            || spinned
-                            || resized
-                            || shared.plugin_adornments()
-                            || shared.plugin_status_changed()
-                        {
-                            arrived = false;
-                            resized = false;
-                            dirty = true;
-                        }
-                    }
-                }
-            }
-            Ok::<(), Error>(())
-        }
-        .await
-        .err();
+        let failure = attended.run().await.err();
+        attended.leave(failure).await
+    }
+}
 
+/// The surface while it is up: what the loop holds between one event and the next.
+struct Attended<'a> {
+    shared: Shared,
+    session: &'a mut Arc<dyn SessionHandle>,
+    caps: Capabilities,
+    signals: Arc<Signals>,
+    stream: EventStream,
+    /// Watching the session go idle is what lets the surface leave a turn whose
+    /// finish event it will never see: a log write that fails once is latched,
+    /// and the actor stays silent about the turn it could not record. The probe
+    /// is polled rather than awaited so the fold keeps draining while a turn runs.
+    monitor: Monitor,
+    /// The answer a floated box is waiting on, polled by the loop rather than
+    /// inside the command that floated it: that command is awaited by the loop,
+    /// so the session's events would not be read for as long as the answer took.
+    reply: Reply,
+    dirty: bool,
+    /// Whether a folded event changed something the screen shows since the last
+    /// frame. A burst of deltas folds without drawing; the next tick puts one
+    /// frame up for the whole burst.
+    arrived: bool,
+    /// A resize is another thing that arrives in bursts, one report per step of
+    /// a window drag. Deferring it to the same tick coalesces the burst into one
+    /// layout instead of laying the whole transcript out per step.
+    resized: bool,
+}
+
+impl Attended<'_> {
+    /// Draw, and answer whatever comes next, until the surface is left.
+    async fn run(&mut self) -> Result<()> {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            if self.signals.shutdown_requested() {
+                self.shared.app().quit = true;
+            }
+            if self.dirty {
+                // Taking the terminal back from a hook that panicked belongs to
+                // the draw rather than to the loop: a command prints and asks on
+                // its own, and those frames would otherwise land on the shell's
+                // screen in cooked mode.
+                self.shared.draw()?;
+                self.dirty = false;
+                self.resized = false;
+            }
+            if self.shared.app().quit {
+                break;
+            }
+            self.follow_turn().await;
+            self.reply.follow(&self.shared);
+            tokio::select! {
+                // Folded without a draw: a burst of deltas is one redraw on the
+                // next tick, not one redraw each.
+                item = self.stream.next() => match item {
+                    Some(item) => self.fold(item),
+                    None => break,
+                },
+                event = self.shared.next_key() => match event {
+                    Some(Input::Key(key)) => {
+                        let action = pressed(&self.shared, key);
+                        self.act(action).await?;
+                    }
+                    Some(Input::Paste(text)) => {
+                        self.shared.app().paste(&text);
+                        self.dirty = true;
+                    }
+                    // The wheel moves the transcript, and only that: a click
+                    // is not a thing this surface has a target for, so it
+                    // asks for no frame.
+                    Some(Input::Mouse(mouse)) => {
+                        if self.shared.app().wheel(&mouse) {
+                            self.dirty = true;
+                        }
+                    }
+                    // A different size is a different transcript: the terminal
+                    // keeps nothing and the next draw lays it out again. The
+                    // tick schedules that draw so a drag's resize reports
+                    // become one frame.
+                    Some(Input::Resize(_, _)) => self.resized = true,
+                    // The stream is over: there is no key left to route, and a
+                    // redraw on a stream that stays ready would spin.
+                    None => break,
+                    // Focus changes and other terminal-only reports are
+                    // dropped by the surface; they draw nothing.
+                    Some(_) => {}
+                },
+                // The answer to a box a command floated. The turn behind it is
+                // still being read and drawn by the arms around this one.
+                landed = self.reply.landed(), if self.reply.is_waiting() => {
+                    self.shared.app().landed(landed);
+                    self.dirty = true;
+                }
+                // A termination signal the process was sent rather than
+                // typed: raw mode turns a typed Ctrl-C into a keypress. A
+                // supervisor's or a `kill` stops the surface on the ordinary
+                // path, so the turn is interrupted and closed and the
+                // terminal is given back.
+                _ = self.signals.shutdown() => {
+                    self.shared.app().quit = true;
+                    self.dirty = true;
+                }
+                _ = tick.tick() => self.tick(),
+            }
+        }
+        Ok(())
+    }
+
+    /// Fold one event in without drawing it.
+    fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
+        let refresh = touches_reasoning(&item);
+        let changed = self.shared.fold(item);
+        if refresh {
+            refresh_reasoning(&self.shared, &**self.session);
+        }
+        self.arrived |= changed || refresh;
+    }
+
+    /// Move the clocks, and draw when something on screen changed.
+    fn tick(&mut self) {
+        let background = refresh_background(&self.shared, &**self.session);
+        let spinned = self.shared.app().spin();
+        if self.arrived
+            || background
+            || spinned
+            || self.resized
+            || self.shared.plugin_adornments()
+            || self.shared.plugin_status_changed()
+        {
+            self.arrived = false;
+            self.resized = false;
+            self.dirty = true;
+        }
+    }
+
+    /// Watch the running turn, and take in how it ended.
+    async fn follow_turn(&mut self) {
+        // A command the person ran is busy and is no turn: the session has
+        // no outcome to report for it, so watching for one would end the
+        // run as a turn that could not be reported on.
+        //
+        // Asked under one lock: the mutex is not reentrant, so a second
+        // `shared.app()` in the same condition would wait for the first.
+        let turn_running = {
+            let app = self.shared.app();
+            app.status.busy() && !app.person_running()
+        };
+        if turn_running && self.monitor.watching.is_none() {
+            self.monitor.watch(Arc::clone(self.session));
+        }
+        if self.monitor.watching.is_some() {
+            match self.monitor.settled() {
+                Some(Ok(outcome)) => {
+                    // A turn whose closing event has already been folded is
+                    // over: the surface saw it go idle, and draining for the
+                    // quiet gap would hold the frame open for events it
+                    // already has.
+                    if self.shared.app().status.busy() {
+                        absorb(&mut self.stream, &self.shared, Some(&outcome.turn_id)).await;
+                    }
+                    refresh_reasoning(&self.shared, &**self.session);
+                    refresh_branch(&self.shared, &**self.session);
+                    self.shared.app().finished(&outcome);
+                    self.dirty = true;
+                }
+                Some(Err(_)) => {
+                    // A turn the session cannot report an outcome for names no
+                    // turn to stop at, so only what has already arrived is read.
+                    absorb(&mut self.stream, &self.shared, None).await;
+                    refresh_reasoning(&self.shared, &**self.session);
+                    refresh_branch(&self.shared, &**self.session);
+                    self.shared.app().unreported();
+                    self.dirty = true;
+                }
+                None => {}
+            }
+        }
+        // A prompt a locked send left owed is stored on any pass that finds
+        // the surface idle, not only the pass that saw a turn end: the flush
+        // takes the lock without waiting, so a send that met another
+        // session's write has to be tried again, and a command that ran
+        // with no turn behind it has no turn ending to be tried on.
+        if !self.shared.app().status.busy() {
+            self.shared.app().history.flush();
+        }
+    }
+
+    /// Do what a key asked for.
+    async fn act(&mut self, action: Action) -> Result<()> {
+        match action {
+            Action::None => self.dirty = true,
+            Action::Send(line) => {
+                match deliver(&self.shared, &mut *self.session, &self.caps, line).await? {
+                    Delivered::Sent => self.monitor.watch(Arc::clone(self.session)),
+                    Delivered::Moved(next) => {
+                        self.stream = next;
+                        // The turn being watched belonged to the
+                        // session that was just put away; the one
+                        // watched now is the replacement's.
+                        self.monitor = Monitor::default();
+                        self.monitor.watch(Arc::clone(self.session));
+                    }
+                    // No turn was started, so there is none to watch.
+                    Delivered::Held => {}
+                }
+                self.dirty = true;
+            }
+            Action::Steer(line) => {
+                // Booked after the answer rather than before it, as
+                // a send is: the answer says which dock the line
+                // waits in, because a turn that had already decided
+                // its last reply cannot take it.
+                let wire = self.shared.app().wire(&line);
+                match self.session.steer(&wire).await {
+                    Ok(delivery) => {
+                        self.shared.app().delivered(line, &delivery);
+                        self.monitor.watch(Arc::clone(self.session));
+                    }
+                    Err(error) => self.shared.app().failed(error.to_string(), None),
+                }
+                self.dirty = true;
+            }
+            Action::Edit => self.edit_line().await,
+            Action::Shell(command) => self.run_line(command).await?,
+            Action::Slash(line) => self.run_slash(line).await?,
+            Action::InlineSkills {
+                line,
+                skills,
+                steer,
+            } => self.send_skills(line, skills, steer).await?,
+            Action::Interrupt => {
+                if let Err(error) = self.session.interrupt().await {
+                    self.shared.app().failed(error.to_string(), None);
+                }
+                self.dirty = true;
+            }
+            Action::Quit => {
+                self.shared.app().quit = true;
+            }
+            Action::Resolve(id, decision) => {
+                // Refused only when the request is no longer
+                // pending, which the reader should know.
+                if let Err(error) = self.session.resolve_approval(&id, decision).await {
+                    self.shared.app().failed(error.to_string(), None);
+                }
+                self.dirty = true;
+            }
+            Action::ResolveQuestion(id, reply) => {
+                if let Err(error) = self.session.resolve_question(&id, reply).await {
+                    self.shared.app().failed(error.to_string(), None);
+                }
+                self.dirty = true;
+            }
+            Action::ForceStop => {
+                let background = self.session.background();
+                if let Some(background) = background
+                    && let Err(error) = background.stop_all().await
+                {
+                    self.shared.app().report(
+                        format!("could not force-stop background jobs: {error}"),
+                        None,
+                    );
+                }
+                refresh_background(&self.shared, &**self.session);
+                self.dirty = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Load the skills a line names and send them with it.
+    async fn send_skills(&mut self, line: String, skills: Vec<String>, steer: bool) -> Result<()> {
+        // The line is what was typed, with any files it named
+        // shown beside it, and what the session receives is the
+        // loaded skills with the line as their arguments.
+        let wired = self.shared.app().wire(&line);
+        let suffix = wired.strip_prefix(&line).unwrap_or_default().to_owned();
+        let files = crate::mention::split(&wired)
+            .map(|(_, files)| files)
+            .unwrap_or_default();
+        self.shared.app().slashed_with(&line, files.clone());
+        let loaded = inline_skills_loaded(&self.shared, self.session, &skills).await;
+        let sent = match loaded {
+            Some(turns) if !turns.is_empty() => {
+                let turn = format!("{}{suffix}", crate::app::inline_skill_turn(&turns, &line));
+                send_inline_skill_turn(
+                    &self.shared,
+                    self.session,
+                    &self.caps,
+                    &mut self.monitor,
+                    InlineSkillTurn {
+                        turn,
+                        line: &line,
+                        files,
+                        steer,
+                    },
+                )
+                .await?
+            }
+            _ => {
+                self.shared.app().discard_mention_notes(&line);
+                None
+            }
+        };
+        if let Some(next) = sent {
+            self.stream = next;
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Run a slash command, and send what it asked to send.
+    async fn run_slash(&mut self, line: String) -> Result<()> {
+        echo(&self.shared, &line);
+        let ran = if slash_is_cancellable(&self.shared, &line) {
+            slash_cancellable(&self.shared, self.session, &line, &self.signals).await
+        } else {
+            slash_while_running(&self.shared, self.session, &line).await
+        };
+        if self.signals.shutdown_requested() {
+            self.shared.app().quit = true;
+            self.dirty = true;
+            return Ok(());
+        }
+        if let Some((next, said)) = ran {
+            self.stream = switch(&self.shared, &mut *self.session, next, said, &self.caps).await?;
+            // The turn being watched belonged to the session
+            // that was just put away.
+            self.monitor = Monitor::default();
+        }
+        // A `/reload` can change what the sandbox protects, and a
+        // mention is kept from what it protects.
+        self.shared.app().protected = protected(&**self.session);
+        // What the command asked to send goes to the session
+        // now on screen, the way a typed line would, placement
+        // included: a skill submitted as the first thing typed
+        // must settle where the session belongs too, or the
+        // next typed prompt would ask again and could move the
+        // session out from under the turn just sent.
+        let submitted = self.shared.take_submitted();
+        if let Some(next) = send_command_turns(
+            &self.shared,
+            self.session,
+            &self.caps,
+            &mut self.monitor,
+            submitted,
+            &line,
+        )
+        .await?
+        {
+            self.stream = next;
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Run a `!` line the person typed.
+    async fn run_line(&mut self, command: String) -> Result<()> {
+        // Its block comes from the events the session commits
+        // for it, and there is no turn to watch: the command
+        // ending is what returns the surface to idle.
+        //
+        // Where the session belongs is settled first, as a
+        // first prompt would: a command run in the checkout
+        // the surface started in, before a first prompt moved
+        // the session into a worktree, would leave its output
+        // in a session the prompt is not sent to.
+        let placed = match settle_placement(&self.shared, self.session, &self.caps).await? {
+            Settled::Held(problem) => {
+                self.shared.app().unsent(format!("!{command}"), problem);
+                false
+            }
+            Settled::Moved(next) => {
+                self.stream = next;
+                self.monitor = Monitor::default();
+                true
+            }
+            Settled::Kept | Settled::AlreadyPlaced => true,
+        };
+        if placed && let Err(error) = self.session.run_shell(&command).await {
+            self.shared.app().report(error.to_string(), None);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Hand the draft to the editor, and take back what it saved.
+    async fn edit_line(&mut self) {
+        let draft = self.shared.app().input.draft().text;
+        match self.shared.edit(&draft).await {
+            Ok(Edited::Saved(text)) => self.shared.app().edited(text),
+            // The draft is as it was, and the person is told
+            // why, because the editor closing would otherwise
+            // look like the keypress did nothing.
+            Ok(Edited::Failed(why)) => self
+                .shared
+                .app()
+                .warning(format!("{why}, so the line is as it was")),
+            Err((problem, hint)) => self.shared.app().report(problem, hint),
+        }
+        self.dirty = true;
+    }
+
+    /// Take in what is still owed, close the session, and give the terminal back.
+    async fn leave(mut self, failure: Option<Error>) -> Result<u8> {
         // A turn that ended while the loop was busy elsewhere — a command being
         // awaited, a `/resume` picker open — landed in the stream and not in the
         // app, because nothing was reading. Folded before the close reason is
         // chosen: `/quit` straight after such a turn must not close the turn
         // before it, and a turn that failed must not exit 0.
-        for item in drain(&mut stream) {
-            shared.app().apply(item);
+        for item in drain(&mut self.stream) {
+            self.shared.app().apply(item);
         }
 
         // Only a turn still running has an outcome to wait for; waiting on an idle
@@ -778,8 +831,8 @@ impl Interactive {
         //
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
-        let signalled = signals.shutdown_requested();
-        let left = shared.app().quit;
+        let signalled = self.signals.shutdown_requested();
+        let left = self.shared.app().quit;
         // Asked of the session rather than of the screen: the display is a fold of
         // the events drawn so far, so a turn that ended a moment ago still reads as
         // running and a turn whose hooks are still running reads as idle. Either
@@ -790,62 +843,63 @@ impl Interactive {
         // that fails has nothing to report rather than something bad to report —
         // a session that has run no turn is the ordinary case — so the turn the
         // surface saw folded stands.
-        let drawn_busy = shared.app().status.busy();
+        let drawn_busy = self.shared.app().status.busy();
         let busy = failure.is_none()
-            && match outcome_on_leaving(&**session, drawn_busy).await {
+            && match outcome_on_leaving(&**self.session, drawn_busy).await {
                 Some(Ok(outcome)) => {
-                    shared.app().finished(&outcome);
+                    self.shared.app().finished(&outcome);
                     false
                 }
                 Some(Err(_)) => false,
                 None => true,
             };
         if !left && busy {
-            let outcome = match monitor.watching.take() {
+            let outcome = match self.monitor.watching.take() {
                 Some(watching) => watching.await,
-                None => session.wait_idle().await,
+                None => self.session.wait_idle().await,
             };
             match outcome {
                 Ok(outcome) => {
-                    absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
-                    refresh_reasoning(&shared, &**session);
-                    shared.app().finished(&outcome);
+                    absorb(&mut self.stream, &self.shared, Some(&outcome.turn_id)).await;
+                    refresh_reasoning(&self.shared, &**self.session);
+                    self.shared.app().finished(&outcome);
                 }
                 Err(_) => {
-                    absorb(&mut stream, &shared, None).await;
-                    refresh_reasoning(&shared, &**session);
-                    shared.app().unreported();
+                    absorb(&mut self.stream, &self.shared, None).await;
+                    refresh_reasoning(&self.shared, &**self.session);
+                    self.shared.app().unreported();
                 }
             }
         }
         // The prompt a locked send left owed is stored now if it can be: this is
         // the last moment the session exists to recall it.
-        shared.app().history.flush();
+        self.shared.app().history.flush();
         // A surface that failed has no turn it can report as well run, whatever the
         // fold thought of the last one before it went.
         let reason = match failure {
             Some(_) => TurnReason::Error,
             None if signalled => TurnReason::Interrupted,
-            None => last_turn(left, busy, shared.app().last),
+            None => last_turn(left, busy, self.shared.app().last),
         };
-        let id = session.id();
-        let closed = caps
+        let id = self.session.id();
+        let closed = self
+            .caps
             .sessions
-            .close(Arc::clone(session), end_reason(reason))
+            .close(Arc::clone(self.session), end_reason(reason))
             .await
             .err();
         // Closing can write the record the run was waiting on: a send followed
         // straight by `/quit` reaches the close before the surface has folded
         // `session.created`, and a run that kept a session has to say where it is.
-        for item in drain(&mut stream) {
-            shared.app().apply(item);
+        for item in drain(&mut self.stream) {
+            self.shared.app().apply(item);
         }
-        let committed = shared.app().committed();
-        let palette = shared.app().palette.clone();
+        let committed = self.shared.app().committed();
+        let palette = self.shared.app().palette.clone();
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.
-        drop(shared);
+        drop(self.shared);
         if let Some(error) = &failure {
             eprintln!("{}", notice::error(&palette, error));
         }
