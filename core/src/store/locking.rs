@@ -1,0 +1,171 @@
+use super::*;
+
+/// The session's exclusive lock, with the holder's pid in its file.
+///
+/// The pid is cleared before the lock is released, so a file that is not held
+/// names no process. The file itself stays, because removing a lock file races
+/// a contender that has already opened it; the lock state is what says whether
+/// a session is open.
+#[derive(Debug)]
+pub(super) struct SessionLock(pub(super) Flock<File>);
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        let _ = self.0.set_len(0);
+    }
+}
+
+/// The lock on a session, and nothing read from it.
+///
+/// [`SessionStore::lock_only`] hands one back for a caller that has to act on a
+/// session before it can know whether the session is readable: a resume settles
+/// the process group a killed servo recorded in `run/`, and an unreadable log
+/// must not skip that. [`LockedDir::into_session`] reads the index and carries
+/// this lock into the [`OpenSession`], so no other process can open the session
+/// between the act and the read.
+#[derive(Debug)]
+pub struct LockedDir {
+    pub(super) id: SessionId,
+    pub(super) dir: PathBuf,
+    /// Dropped last: the lock is released after everything else is gone.
+    pub(super) _lock: SessionLock,
+    pub(super) sync: SyncMode,
+}
+
+impl LockedDir {
+    /// The session this lock is on.
+    #[must_use]
+    pub fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// The session's directory.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where a killed servo recorded a running command's process group.
+    #[must_use]
+    pub fn run_dir(&self) -> PathBuf {
+        self.dir.join(RUN_DIR)
+    }
+
+    /// [`OpenSession::pending_reaped`], on a session that has not been read.
+    pub fn pending_reaped(&self) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
+        read_reaped(&self.dir)
+    }
+
+    /// [`OpenSession::remember_reaped`], on a session that has not been read.
+    pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
+        write_reaped(&self.dir, reaped, self.sync)
+    }
+
+    /// [`OpenSession::forget_reaped`], on a session that has not been read.
+    pub fn forget_reaped(&self) {
+        clear_reaped(&self.dir);
+    }
+
+    /// Read the index, rebuilding it from the log when it is missing or stale.
+    ///
+    /// The lock carries over, so the session cannot be opened by another process
+    /// between the reconciliation this handle exists for and this read.
+    pub fn into_session(self) -> Result<OpenSession, StoreError> {
+        match read_meta(&self.dir) {
+            Ok(meta) if meta.id == self.id => Ok(OpenSession {
+                dir: self.dir,
+                meta: Arc::new(Mutex::new(meta)),
+                log: None,
+                named: AtomicBool::new(false),
+                _discard: Discard::kept(),
+                _lock: self._lock,
+                log_file: Mutex::new(None),
+                sync: self.sync,
+            }),
+            _ => scan(&self.id, self.dir, self._lock, self.sync),
+        }
+    }
+}
+
+/// A session this process may write: the lock is held for as long as this lives.
+///
+/// [`SessionStore::open_locked`] hands back one that describes the session but
+/// has not read its log; [`OpenSession::scan`] finishes the job. Every other
+/// constructor returns one that is already complete.
+///
+/// Dropping the handle of a session that never committed anything leaves nothing
+/// behind: see [`Discard`].
+#[derive(Debug)]
+pub struct OpenSession {
+    pub(super) dir: PathBuf,
+    pub(super) meta: Arc<Mutex<SessionMeta>>,
+    /// The log as `open` found it, or `None` between `open_locked` and `scan`.
+    pub(super) log: Option<StoredLog>,
+    /// Whether a person has named the session, which a generated name must not
+    /// replace. Read from the log at the scan and kept current by the sink.
+    pub(super) named: AtomicBool,
+    /// Takes the directory with the handle when the session never started.
+    pub(super) _discard: Discard,
+    /// Dropped last: the lock is released after everything else is gone.
+    pub(super) _lock: SessionLock,
+    /// The open append descriptor, shared by every log append this session makes.
+    pub(super) log_file: Mutex<Option<File>>,
+    /// Sync strength used for log and index writes.
+    pub(super) sync: SyncMode,
+}
+
+/// Removes a session's directory when its handle goes and nothing was ever
+/// committed to it.
+///
+/// A directory is made before its first event, so a session that is opened and
+/// closed without a message would otherwise leave a lock, a `bin/`, and the
+/// system prompt blob behind for a session no listing shows and no resume
+/// accepts. Nothing is removed once the log holds a committed event: from then
+/// on the session is real, whatever happens to the handle.
+///
+/// Only a directory this process made is taken back. A session that was already
+/// there is one to recover, not one to delete: its blobs and captured outputs are
+/// still there after a log that would not read, and the directory that gave them
+/// up is the only place a recovery can find them.
+///
+/// It is a field of its own rather than a [`Drop`] on [`OpenSession`] because
+/// [`OpenSession::scan`] hands the directory and the lock to a new handle, and a
+/// type that owns a `Drop` cannot be taken apart. It is declared before the lock
+/// so it runs while the lock is still held, which is the same on both Unix
+/// filesystems servo runs on: unlinking a locked file leaves the lock with this
+/// process, and no other process can be inside a directory whose lock it could
+/// not take.
+#[derive(Debug)]
+pub(super) struct Discard {
+    /// The directory, when this process made it and may take it back.
+    pub(super) dir: Option<PathBuf>,
+}
+
+impl Discard {
+    /// A directory this process has just made for a session nobody has used.
+    pub(super) fn made(dir: PathBuf) -> Self {
+        Self { dir: Some(dir) }
+    }
+
+    /// A directory that was already there: a session resumed, or one re-read.
+    ///
+    /// Whatever it holds is the session's, not this process's: a log that
+    /// would not read is a session to recover, and taking its directory would
+    /// take the blobs and captured outputs a recovery needs.
+    pub(super) const fn kept() -> Self {
+        Self { dir: None }
+    }
+}
+
+impl Drop for Discard {
+    fn drop(&mut self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        // A directory that cannot even be read is left alone: it says nothing
+        // about the session, and this is not a place that can report a failure.
+        if matches!(has_committed_event(dir), Ok(false)) {
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+}

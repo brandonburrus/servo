@@ -1,0 +1,588 @@
+use super::*;
+
+impl SessionStore {
+    /// A store at `<home>/sessions`, the layout `SERVO_HOME` names.
+    #[must_use]
+    pub fn new(home: impl AsRef<Path>) -> Self {
+        Self::at(home.as_ref().join("sessions"))
+    }
+
+    /// A store whose root is the sessions directory itself.
+    #[must_use]
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            sync: SyncMode::default(),
+        }
+    }
+
+    /// Use full drive-cache sync for this store's writes.
+    #[must_use]
+    pub fn with_sync_mode(mut self, mode: SyncMode) -> Self {
+        self.sync = mode;
+        self
+    }
+
+    /// The sync strength this store applies.
+    #[must_use]
+    pub fn sync_mode(&self) -> SyncMode {
+        self.sync
+    }
+
+    /// The directory holding every session.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The one session a prefix names.
+    ///
+    /// A person reads a short id off a listing and types it back, so a prefix is
+    /// answered as the id it starts. One that starts more than one is refused
+    /// rather than resolved to the first: continuing the wrong conversation is
+    /// worse than being asked for more of the id.
+    ///
+    /// Read from the directory names only. No lock is taken and nothing is read,
+    /// so this is the step that comes before a session is locked.
+    pub fn resolve(&self, prefix: &str) -> Result<SessionId, StoreError> {
+        let wanted = SessionId::from(prefix.to_owned());
+        validate_id(&wanted)?;
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::NotFound(wanted));
+            }
+            Err(error) => return Err(StoreError::io(&self.root, error)),
+        };
+        let mut matches = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && name.starts_with(prefix)
+            {
+                matches.push(SessionId::from(name.to_owned()));
+            }
+        }
+        match matches.len() {
+            0 => Err(StoreError::NotFound(wanted)),
+            1 => Ok(matches.remove(0)),
+            _ => Err(StoreError::Ambiguous {
+                prefix: prefix.to_owned(),
+                matches,
+            }),
+        }
+    }
+
+    /// The directory for one session, whether or not it exists.
+    ///
+    /// The id has to be a single plain directory name: one that is empty, is
+    /// `.` or `..`, or holds a separator would name the store root or something
+    /// outside it. This rejects that before anything touches the filesystem.
+    pub fn dir(&self, id: &SessionId) -> Result<PathBuf, StoreError> {
+        validate_id(id)?;
+        Ok(self.root.join(id.as_str()))
+    }
+
+    /// Make a session directory and take its lock.
+    ///
+    /// No index entry is written here. A session becomes discoverable when its
+    /// first event, `session.created`, is committed; until then it is a
+    /// directory holding a lock, and a crash in that window leaves nothing a
+    /// listing or a resume would pick up.
+    pub fn create(&self, new: NewSession) -> Result<OpenSession, StoreError> {
+        self.create_under(new, None)
+    }
+
+    /// Make a session directory for a child of `parent` at `depth`.
+    ///
+    /// The child is an ordinary session in the store, one directory beside the
+    /// parent's, and `parent_id` in its index is what makes it a child. It is
+    /// listed, locked, resumed and recovered exactly like a session someone
+    /// started, because everything that reads a session reads it that way.
+    pub fn create_child(
+        &self,
+        parent: &SessionId,
+        depth: u8,
+        new: NewSession,
+    ) -> Result<OpenSession, StoreError> {
+        self.create_under(new, Some((parent.clone(), depth)))
+    }
+
+    fn create_under(
+        &self,
+        new: NewSession,
+        parent: Option<(SessionId, u8)>,
+    ) -> Result<OpenSession, StoreError> {
+        let id = crate::id::new_session_id();
+        let dir = self.dir(&id)?;
+        self.make_dirs(&dir)?;
+
+        let lock = self.lock(&id, &dir)?;
+        let now = utc_now();
+        let meta = SessionMeta::new(
+            id.clone(),
+            new.cwd,
+            None,
+            now.clone(),
+            now,
+            new.model,
+            new.provider,
+            new.api,
+            parent.as_ref().map(|(id, _)| id.clone()),
+            parent.map_or(0, |(_, depth)| depth),
+            None,
+            SessionStatus::Idle,
+            new.servo_version,
+        );
+
+        let discard = Discard::made(dir.clone());
+        Ok(OpenSession {
+            dir,
+            meta: Arc::new(Mutex::new(meta)),
+            log: Some(StoredLog::default()),
+            named: AtomicBool::new(false),
+            _discard: discard,
+            _lock: lock,
+            log_file: Mutex::new(None),
+            sync: self.sync,
+        })
+    }
+
+    /// Take the lock on an existing session and read its log.
+    ///
+    /// The tail of the log is repaired here, before anyone can append to it: a
+    /// half-written final line is dropped rather than folded into the session.
+    /// The index is then rebuilt from the log, because the log is the record: a
+    /// cache left behind by a crash, an ignored write, or an earlier run must
+    /// never decide which model or title a resume gets.
+    pub fn open(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
+        self.open_locked(id)?.scan()
+    }
+
+    /// Take the lock on an existing session and read its index, not its log.
+    ///
+    /// This is the first half of [`SessionStore::open`], split out for the one
+    /// caller that has to act on a session it may not be able to read: a resume
+    /// reconciles the records in `run/` first, and reconciling after the log is
+    /// scanned means a log that cannot be read also leaves a command the killed
+    /// process started running unsupervised.
+    ///
+    /// What comes back can describe the session but not its history, so
+    /// [`OpenSession::scan`] must run before the log, the sink, or the fold is
+    /// used. An index that is missing or not this session's falls back to
+    /// reading the log here: a directory that cannot even be identified is
+    /// nothing to reconcile.
+    pub fn open_locked(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
+        self.lock_only(id)?.into_session()
+    }
+
+    /// Name a stored session: append a `session.renamed` to its log and put the
+    /// name in its index.
+    ///
+    /// The name is checked before the session is touched, and what comes back is
+    /// the title as it is stored, which is the name trimmed and cut to the length a
+    /// listing shows. The session is opened the way a resume opens it, under its
+    /// lock, so a session another process is running is refused rather than
+    /// written to from two places, and a torn tail is repaired before the record
+    /// follows it. Nothing else is written: no `session.resumed`, and the session
+    /// keeps the date it had, because a name is not activity.
+    pub fn rename(&self, id: &SessionId, name: &str) -> Result<String, StoreError> {
+        let title = chosen_title(name).map_err(StoreError::Name)?;
+        let open = Arc::new(self.open(id)?);
+        let seq = open
+            .events()
+            .last()
+            .and_then(|event| event.seq)
+            .map_or(1, |seq| seq + 1);
+        let event = Event::committed(
+            seq,
+            utc_now(),
+            CommittedPayload::SessionRenamed {
+                title: title.clone(),
+                generated: false,
+            },
+        );
+        open.append_only()
+            .write(event)
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
+        Ok(title)
+    }
+
+    /// A session's committed events, read without its lock.
+    ///
+    /// A reader that must not disturb what it is reading from — a resume of a
+    /// child asking its parent what it was spawned with, while the parent is
+    /// still running — cannot open it: the lock is exclusive, and what a running
+    /// servo holds would come back as `SessionLocked` for a question the child's
+    /// own record already answers. The log is append-only and one record is one
+    /// line, so what is on disk is what was committed; a torn tail is left alone
+    /// here, exactly as a listing leaves it, and nothing is repaired.
+    ///
+    /// A session with no log has no events, which is a question not yet
+    /// answered, not an error: the caller decides what an absent record means.
+    pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
+        Ok(read_log(&self.dir(id)?)?.events)
+    }
+
+    /// The sessions a session started as children, in the order its log names
+    /// them.
+    ///
+    /// A resume settles what the session below it left running, and the parent's
+    /// `child.spawned` is the only place that link is written. It is read the way
+    /// [`SessionStore::committed`] reads a log, without the lock and without
+    /// repairing anything, but line by line and forgiving: a line that does not
+    /// parse is skipped instead of failing the read, because the log a crash
+    /// killed ends in a torn line, and one corrupt record fails an `open` while
+    /// saying nothing about the children around it, which may be the ones still
+    /// running. A fork is left out: it is an independent session, not work the
+    /// parent was waiting on. A session with no log started nothing.
+    ///
+    /// A user fork copies its source's records, `child.spawned` included, and the
+    /// ones it copied stay history: the sessions they name are the source's, and
+    /// the source is the session a resume settles them for. They are told apart by
+    /// the fork's `session.created`, whose `forked_from.seq` is the last record
+    /// copied; what the fork spawns after that is its own. A log whose first
+    /// record will not read cannot say it was a fork, and names every child it can
+    /// read: settling a child twice costs a lock, and skipping one that is still
+    /// running costs the workspace.
+    ///
+    /// The cost is one read of the whole log, and a resume does it for every
+    /// descendant. The upgrade path, if that ever matters, is a marker under
+    /// `run/` written when the child is made.
+    pub fn children_of(&self, id: &SessionId) -> Result<Vec<SessionId>, StoreError> {
+        let path = self.dir(id)?.join(EVENTS_FILE);
+        let bytes = match read_private(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        gate_log_schema(&path, &bytes)?;
+        const SPAWN: &[u8] = b"child.spawned";
+        let copied_through = bytes
+            .split(|byte| *byte == b'\n')
+            .next()
+            .and_then(|first| Logged::parse_line(first).ok())
+            .and_then(|record| match record.into_event().payload {
+                EventPayload::SessionCreated {
+                    forked_from: Some(from),
+                    ..
+                } => Some(from.seq),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let mut children = Vec::new();
+        for line in bytes.split(|byte| *byte == b'\n') {
+            // A log holds every reply the model wrote, and only a handful of its
+            // lines can name a child: the cheap test keeps a resume from parsing
+            // the rest of them for it.
+            if !line.windows(SPAWN.len()).any(|window| window == SPAWN) {
+                continue;
+            }
+            let Ok(record) = Logged::parse_line(line) else {
+                continue;
+            };
+            let event = record.into_event();
+            if event.seq.is_some_and(|seq| seq <= copied_through) {
+                continue;
+            }
+            if let EventPayload::ChildSpawned {
+                child_id,
+                kind: ChildKind::Child,
+                ..
+            } = event.payload
+                && !children.contains(&child_id)
+            {
+                children.push(child_id);
+            }
+        }
+        Ok(children)
+    }
+
+    /// Take the lock on an existing session and hold nothing but its directory.
+    ///
+    /// One step further back than [`SessionStore::open_locked`]: neither the
+    /// index nor the log is read, so this succeeds for a session whose
+    /// `meta.json` is missing and whose log cannot be parsed. That is what a
+    /// resume needs, because the command a killed servo left running is
+    /// recorded in `run/` and is settled before anything is read: failing the
+    /// resume on an unreadable log first would leave that command's process
+    /// group running against the workspace the new session is about to use.
+    ///
+    /// [`LockedDir::into_session`] is the read that follows, on this same lock,
+    /// and it is the one that can fail on the index or the log.
+    pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+
+        let lock = self.lock(id, &dir)?;
+        Ok(LockedDir {
+            id: id.clone(),
+            dir,
+            _lock: lock,
+            sync: self.sync,
+        })
+    }
+
+    /// The process holding `id` open, or `None` when no process does.
+    ///
+    /// A shared lock is tried without waiting and dropped at once, so the probe
+    /// never writes the pid file and never blocks. It holds that shared lock for
+    /// the moment it takes to drop it: a resume that tries to take the session in
+    /// that same moment is told the session is locked. Only operations a person
+    /// types probe, which is why that window is accepted rather than closed.
+    pub fn holder(&self, id: &SessionId) -> Result<Option<u32>, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let path = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let file = match open_private(&path, &mut options) {
+            Ok(file) => file,
+            // A session that was never locked has no lock file, and nothing holds it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        match Flock::lock(file, FlockArg::LockSharedNonblock) {
+            Ok(_released_on_drop) => Ok(None),
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+                // A holder that has not written its pid yet is still a holder.
+                Ok(Some(read_pid(&path).unwrap_or(0)))
+            }
+            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+        }
+    }
+
+    /// The newest session a person started in `cwd`, which is what `--resume`
+    /// means, and the directories a listing had to leave out while choosing it.
+    ///
+    /// A child, a session whose index names a `parent_id` at any depth, is never
+    /// the answer: a plugin started it for a conversation that is not its own to
+    /// continue. A servo killed while a plugin's child session runs leaves the
+    /// child with the newest log in the directory and the parent unfinished, so
+    /// resuming the newest session of any kind would continue the child and
+    /// never settle the parent. A child stays in [`SessionStore::list`] and is resumed by its id,
+    /// while the session that started it is still stored; when children are all a
+    /// directory holds, [`StoreError::NothingToResume`] says so, because "nothing
+    /// stored" would be false.
+    ///
+    /// Newest is decided from the logs, which are also what the listing
+    /// sorts by. The index is a cache: a `meta.json` write that did not
+    /// land leaves the entry older than the log behind it, and choosing on that
+    /// would resume a conversation the person moved on from while the newer one
+    /// sat unread — and unreconciled, because a session this never selects is
+    /// one no resume ever takes the lock on. The last committed event's
+    /// timestamp is the durable truth, so it is read from the end of each
+    /// candidate's log; a log that cannot be read falls back to the cached time
+    /// for that one, because a tiebreak is all a missing answer is, and it must
+    /// not cost `--resume` every other session.
+    ///
+    /// A session that cannot be read is passed over in favour of an older one
+    /// that can, and comes back in the second half of the pair: it may be newer
+    /// than the one returned, so a caller that resumes the fallback silently
+    /// would continue an older conversation with no word about the one it
+    /// bypassed. When nothing can be read and something could not, that
+    /// session's error is the answer: saying there is nothing to resume would
+    /// hide a log that needs attention. An unreadable directory has no `cwd` to
+    /// compare and no parentage to read, so it counts as a candidate wherever the
+    /// caller is, and a directory holding only children and one such directory
+    /// answers with that directory's error rather than with "only children".
+    pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
+        let Listed { entries, skipped } = self.list(Some(cwd))?;
+        let (children, started): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .partition(|meta| meta.parent_id.is_some());
+        // The listing is already ordered by activity, and partitioning keeps
+        // the relative order of the sessions a person started.
+        if let Some(newest) = started.into_iter().next() {
+            return Ok((newest.id, skipped));
+        }
+        match skipped.into_iter().next() {
+            Some(skipped) => Err(skipped.error),
+            None => Err(StoreError::NothingToResume {
+                cwd: cwd.to_owned(),
+                only_children: !children.is_empty(),
+            }),
+        }
+    }
+
+    /// The entries ordered the way a resume chooses: the newest activity first,
+    /// with the id breaking a tie because a ULID is monotonic in time.
+    ///
+    /// A listing and the resume that follows it must agree on how recent a
+    /// session is, so both are ordered out of the log's own last activity
+    /// timestamp. The cache is only the fallback for a log that has no readable
+    /// record, because a stale `meta.json` must not move a session past one whose
+    /// log is newer. A listing is ordered before its limit is applied rather than
+    /// after.
+    ///
+    /// The order says nothing about which sessions are listed. A listing shows
+    /// every session, children included, so its first entry is the newest one of
+    /// any kind; [`SessionStore::latest_in`] takes the first of the ones a person
+    /// started, and a child is resumed by its id while the session that started it
+    /// is still stored.
+    #[must_use]
+    pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
+        let mut ordered: Vec<(String, SessionMeta)> = entries
+            .into_iter()
+            .map(|meta| {
+                let dir = self.root.join(meta.id.as_str());
+                let activity = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
+                (activity, meta)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
+        ordered.into_iter().map(|(_, meta)| meta).collect()
+    }
+
+    /// Every session, newest activity first.
+    ///
+    /// `cwd` restricts the listing to sessions started in that directory, named
+    /// by any spelling of it: a session started through a symlink is a session in
+    /// the directory the caller is in, and a resume in the real directory has to
+    /// find it. A
+    /// session whose `meta.json` is unreadable is rebuilt in memory from its
+    /// log rather than left out, because a listing is where a person goes to
+    /// find it. A directory whose log cannot be read at all is listed under
+    /// [`Listed::skipped`] and the walk carries on, unless its cached
+    /// `meta.json` is valid: that cache still lists and dates the session for a
+    /// resume to report the read failure. One corrupt session must not cost the
+    /// person every other one. A log whose `session.created` names a newer
+    /// schema is skipped with [`StoreError::NewerLog`], and an older unsupported
+    /// schema is corrupt. A directory whose log holds no committed event yet is
+    /// skipped silently: it is a session that was never started, not one to
+    /// show or resume.
+    ///
+    /// A listing takes no lock and writes nothing, so it never races the
+    /// process that owns a session. Its order is the same activity order
+    /// [`SessionStore::latest_in`] chooses in, read from the log rather than
+    /// trusted from a cache the writer may not have reached yet. Only a log with
+    /// no readable record falls back to the cached `updated_at`.
+    pub fn list(&self, cwd: Option<&str>) -> Result<Listed, StoreError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
+            Err(error) => return Err(StoreError::io(&self.root, error)),
+        };
+
+        // Resolved once: every entry is compared against the same question, and
+        // the answer does not change inside one walk.
+        let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
+
+        let mut listed = Listed::default();
+        for entry in entries {
+            let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
+            // A missing or empty log is a session that was never started, and
+            // skipping it silently is right. Any other failure is a directory
+            // this listing owed the person, and hiding it would also hide it
+            // from the resume that promises to warn about what it bypassed.
+            match has_committed_event(&dir) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    listed.skipped.push(Skipped { id, error });
+                    continue;
+                }
+            }
+            // A cached `meta.json` is only trusted after the log's own header
+            // says this build reads its schema. The header is the first line,
+            // so this check is one read rather than a scan of the whole log.
+            if let Err(error) = gate_log_header(&dir) {
+                listed.skipped.push(Skipped { id, error });
+                continue;
+            }
+            let meta = match read_meta(&dir) {
+                Ok(meta) if meta.id == id => meta,
+                _ => {
+                    // The entry stays in memory: this listing holds no lock,
+                    // and the session may be one another process is writing to.
+                    let events = match read_log(&dir) {
+                        Ok(read) => read.events,
+                        Err(error) => {
+                            listed.skipped.push(Skipped { id, error });
+                            continue;
+                        }
+                    };
+                    if !is_initialized(&events) {
+                        continue;
+                    }
+                    rebuild_meta(&id, &events).0
+                }
+            };
+            if asked
+                .as_ref()
+                .is_none_or(|(cwd, resolved)| same_workspace(&meta.cwd, cwd, resolved.as_deref()))
+            {
+                listed.entries.push(meta);
+            }
+        }
+
+        listed.entries = self.ordered_by_activity(listed.entries);
+        Ok(listed)
+    }
+
+    pub(super) fn make_dirs(&self, dir: &Path) -> Result<(), StoreError> {
+        // The store root is shared and may already exist. The session directory
+        // itself must be new: adopting one already there would put two sessions
+        // under one lock and let a fresh session inherit another's records.
+        create_dir_private(&self.root).map_err(|error| StoreError::io(&self.root, error))?;
+        let session = dir.to_path_buf();
+        create_new_dir_private(&session).map_err(|error| StoreError::io(&session, error))?;
+        for sub in [
+            dir.join(BLOBS_DIR),
+            dir.join(OUTPUTS_DIR),
+            dir.join(RUN_DIR),
+            dir.join(BIN_DIR),
+            dir.join(SESSION_TMP_DIR),
+        ] {
+            create_new_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
+        }
+        // The session directory and the folders inside it are entries whose
+        // survival a later blob or log depends on.
+        sync_dir(dir, self.sync)?;
+        sync_dir(&self.root, self.sync)
+    }
+
+    /// Take the exclusive lock, or say who has it.
+    ///
+    /// The pid is written after the lock is held, so a process that reads the
+    /// file is reading the current holder's and not a crashed process's, and
+    /// [`SessionLock`] clears it before releasing the lock.
+    pub(super) fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
+        let path = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        let file =
+            open_private(&path, &mut options).map_err(|error| StoreError::io(&path, error))?;
+
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(mut lock) => {
+                // The pid lands after the lock, so whatever a reader sees is the
+                // holder's, not a stale number from a process that died.
+                let _ = lock.set_len(0);
+                let _ = write!(lock, "{}", std::process::id());
+                let _ = lock.flush();
+                Ok(SessionLock(lock))
+            }
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+                Err(StoreError::SessionLocked {
+                    id: id.clone(),
+                    pid: read_pid(&path),
+                })
+            }
+            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+        }
+    }
+}

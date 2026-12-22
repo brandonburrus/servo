@@ -1,0 +1,246 @@
+use super::*;
+
+impl SessionStore {
+    /// Copy `source` up to the end of a finished turn into a new session.
+    ///
+    /// `turn` counts from 1; `None` is the latest turn that finished. The new
+    /// session is an ordinary one in its source's directory: its log is the
+    /// source's records up to the cut ([`crate::fork`] decides where), led by a
+    /// `session.created` that names the new id and records where it came from,
+    /// and it holds its own copy of every blob and saved output those records
+    /// cite. A resume needs nothing from the source, so a fork outlives it.
+    ///
+    /// The source is read the way an inspector reads it, without its lock, so a
+    /// session another process is running can be forked; the fork takes its own
+    /// lock while it is written. Nothing of the source is written.
+    ///
+    /// Every refusal is decided before the new directory is made. A failure after
+    /// that takes the directory back with it, because the log is the last thing
+    /// written and a directory with no log is one [`Discard`] removes.
+    pub fn fork(&self, source: &SessionId, turn: Option<u32>) -> Result<Forked, StoreError> {
+        let refuse = |refusal| StoreError::Fork {
+            source: source.clone(),
+            refusal,
+        };
+        let from_dir = self.dir(source)?;
+        if !from_dir.is_dir() {
+            return Err(StoreError::NotFound(source.clone()));
+        }
+        let read = read_log_for_fork(&from_dir)?;
+        let raw_lines = read.lines;
+        let events = read.events;
+        match events.iter().find_map(|event| match &event.payload {
+            EventPayload::SessionCreated {
+                parent_id, depth, ..
+            } => Some(parent_id.is_some() || *depth > 0),
+            _ => None,
+        }) {
+            None => return Err(StoreError::NotInitialized(source.clone())),
+            Some(true) => return Err(refuse(ForkRefusal::Child)),
+            Some(false) => {}
+        }
+        let cut = cut(&events, turn).map_err(refuse)?;
+        let kept = &events[..cut.end];
+        let raw_lines = &raw_lines[..cut.end];
+
+        // What the kept records cite, found before anything is made: a source
+        // that lost one cannot be copied whole, and a half-made fork is not one.
+        let mut files = std::collections::BTreeSet::new();
+        for event in kept {
+            // A result that names its saved output by the path into this session's
+            // directory is a log from before results said `$SESSION`: the fork
+            // would copy the file and still tell the model to read the source's.
+            if let EventPayload::ToolFinished {
+                outcome:
+                    servo_agent_sdk::protocol::ExecOutcome {
+                        output_path: Some(path),
+                        output_inline,
+                        ..
+                    },
+                ..
+            }
+            | EventPayload::ShellFinished {
+                outcome:
+                    servo_agent_sdk::protocol::ExecOutcome {
+                        output_path: Some(path),
+                        output_inline,
+                        ..
+                    },
+                ..
+            } = &event.payload
+                && spill_file(path, source).is_some()
+                && output_inline.contains(path.as_str())
+            {
+                return Err(refuse(ForkRefusal::AbsoluteSpill {
+                    path: PathBuf::from(path),
+                }));
+            }
+            for blob in cited_blobs(&event.payload) {
+                files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
+            }
+            // A request names the prompt it was sent with by hash alone, and a hook
+            // can have replaced the one the session opened with, so a replay of a
+            // copied request needs that blob in the fork as well.
+            if let Some(hash) = cited_prompt(&event.payload) {
+                let blob = BlobRef::new(format!("sha256:{hash}"));
+                files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(&blob)?));
+            }
+            if let Some(name) = spill_name(&event.payload, source) {
+                files.insert(PathBuf::from(OUTPUTS_DIR).join(name));
+            }
+        }
+        for file in &files {
+            let path = from_dir.join(file);
+            if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                return Err(refuse(ForkRefusal::Missing { path }));
+            }
+        }
+
+        let id = crate::id::new_session_id();
+        let dir = self.dir(&id)?;
+        self.make_dirs(&dir)?;
+        let lock = self.lock(&id, &dir)?;
+        let discard = Discard::made(dir.clone());
+        for file in &files {
+            copy_private(&from_dir.join(file), &dir.join(file), self.sync)?;
+        }
+        // The copies are on disk, and so are the names they are under, before the
+        // log that cites them is: a crash after the log is published must not
+        // leave a fork whose records name files that are gone or half written.
+        for folder in [BLOBS_DIR, OUTPUTS_DIR] {
+            let folder = dir.join(folder);
+            if folder.is_dir() {
+                sync_dir(&folder, self.sync)?;
+            }
+        }
+
+        let from = ForkedFrom::new(
+            source.clone(),
+            cut.turn,
+            kept.last().and_then(|event| event.seq).unwrap_or_default(),
+        );
+        let mut copied = Vec::with_capacity(kept.len());
+        let mut rewritten = Vec::with_capacity(kept.len());
+        let mut named = false;
+        let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        for event in kept {
+            let mut event = event.clone();
+            let mut changed = false;
+            match &mut event.payload {
+                EventPayload::SessionCreated {
+                    session_id,
+                    forked_from,
+                    ..
+                } if !named => {
+                    named = true;
+                    changed = true;
+                    *session_id = id.clone();
+                    *forked_from = Some(from.clone());
+                }
+                EventPayload::ToolFinished {
+                    outcome:
+                        servo_agent_sdk::protocol::ExecOutcome {
+                            output_path: Some(path),
+                            ..
+                        },
+                    ..
+                }
+                | EventPayload::ShellFinished {
+                    outcome:
+                        servo_agent_sdk::protocol::ExecOutcome {
+                            output_path: Some(path),
+                            ..
+                        },
+                    ..
+                } => {
+                    // The record names the file it saved; in the fork that is
+                    // the fork's copy, so the log cites nothing outside its own
+                    // directory and still reads after the source is gone.
+                    if let Some(name) = spill_file(path, source) {
+                        *path = dir.join(OUTPUTS_DIR).join(name).display().to_string();
+                        changed = true;
+                    }
+                }
+                EventPayload::QuestionRequested { question_id, .. } => {
+                    pending_questions.push(question_id.clone());
+                }
+                EventPayload::QuestionResolved { question_id, .. } => {
+                    pending_questions.retain(|open| open != question_id);
+                }
+                _ => {}
+            }
+            rewritten.push(changed);
+            copied.push(event);
+        }
+        // A fork is a session of its own: a question still pending in the source
+        // cannot be answered in the child, so close it as cancelled there.
+        let raw_count = copied.len();
+        let mut seq = from.seq;
+        let ts = copied
+            .iter()
+            .rev()
+            .find_map(|event| event.ts.clone())
+            .unwrap_or_default();
+        for question_id in pending_questions {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::QuestionResolved {
+                    question_id,
+                    outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+                },
+            ));
+            rewritten.push(true);
+        }
+        debug_assert_eq!(raw_lines.len(), raw_count);
+        let path = dir.join(EVENTS_FILE);
+        let records = copied
+            .iter()
+            .zip(&rewritten)
+            .enumerate()
+            .map(|(index, (event, changed))| {
+                if *changed {
+                    LogRecord::Event(event)
+                } else {
+                    LogRecord::Raw(raw_lines[index].as_slice())
+                }
+            })
+            .collect::<Vec<_>>();
+        publish_fork(&dir, &rebuild_meta(&id, &copied).0, &records, self.sync).map_err(
+            |error| match error {
+                StoreError::Corrupt { reason, .. } => StoreError::Corrupt { path, reason },
+                other => other,
+            },
+        )?;
+        // The session is only listed once its directory entry is durable too.
+        sync_dir(&self.root, self.sync)?;
+
+        // The log is there, so the discard keeps the directory; the lock goes
+        // after it, as it does for every handle.
+        drop(discard);
+        drop(lock);
+        Ok(Forked {
+            id,
+            from,
+            reason: cut.reason,
+        })
+    }
+}
+
+/// Put a fork's index and log in its directory, the log last.
+///
+/// The log is what makes the directory a session, and [`Discard`] takes back a
+/// directory with none, so every step that can fail comes before it: a failed
+/// index write leaves nothing a listing shows and nothing a retry would make a
+/// second fork of. The directory is synced after the log is renamed into place.
+pub(super) fn publish_fork(
+    dir: &Path,
+    meta: &SessionMeta,
+    records: &[LogRecord<'_>],
+    sync: SyncMode,
+) -> Result<(), StoreError> {
+    write_meta(dir, meta, sync)?;
+    write_log(dir, records, sync)?;
+    sync_dir(dir, sync)
+}
