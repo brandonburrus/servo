@@ -482,6 +482,21 @@ mod catalog_refusals {
                 "{}",
                 error.hint()
             );
+            assert!(
+                error.hint().contains("overrides the catalog"),
+                "{}",
+                error.hint()
+            );
+            // A wrong fact fails every load, and only a load refreshes the cache,
+            // so the person has to be told which file holds it.
+            let cache = std::path::Path::new("servo")
+                .join("cache")
+                .join("models-dev.json");
+            assert!(
+                error.hint().contains(&cache.display().to_string()),
+                "{}",
+                error.hint()
+            );
         }
     }
 

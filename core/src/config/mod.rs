@@ -1825,8 +1825,14 @@ pub fn load_with_report(
 
     // The cache is read before the config is built because a configured knob is
     // checked against what the catalog says about its model (ADR-0041).
-    let catalog = read_catalog(&sources.env);
-    extract::check_request_against_catalog(&settings.providers, &catalog, origins)?;
+    let cache = catalog_cache(&sources.env);
+    let catalog = read_catalog(cache.as_deref());
+    extract::check_request_against_catalog(
+        &settings.providers,
+        &catalog,
+        cache.as_deref(),
+        origins,
+    )?;
 
     Ok((
         Config {
@@ -2139,12 +2145,15 @@ fn price_table(providers: &BTreeMap<String, ProviderConfig>, catalog: PriceCatal
     table
 }
 
-/// The models.dev cache under the servo home `env` names; none, or one that cannot
-/// be read, is an empty catalog.
-fn read_catalog(env: &BTreeMap<String, String>) -> ModelCatalog {
-    files::servo_home(env)
-        .map(|home| ModelCatalog::load(&ModelCatalog::cache_path(&home)))
-        .unwrap_or_default()
+/// Where the models.dev cache sits under the servo home `env` names.
+fn catalog_cache(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    files::servo_home(env).map(|home| ModelCatalog::cache_path(&home))
+}
+
+/// The models.dev cache at `path`; none, or one that cannot be read, is an empty
+/// catalog.
+fn read_catalog(path: Option<&Path>) -> ModelCatalog {
+    path.map(ModelCatalog::load).unwrap_or_default()
 }
 
 /// The non-model settings of a merged config, validated.
@@ -2203,7 +2212,8 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
-    let pricing = price_table(&settings.providers, read_catalog(env).price_catalog());
+    let catalog = read_catalog(catalog_cache(env).as_deref());
+    let pricing = price_table(&settings.providers, catalog.price_catalog());
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,

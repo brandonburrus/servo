@@ -5,6 +5,7 @@
 
 use servo_agent_sdk::ApprovalPolicy;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
@@ -889,9 +890,13 @@ fn refuse_undeclared_knobs(
 ///
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
+/// The hint names `cache`, the file `catalog` was read from: the catalog is
+/// refreshed only after a config loads, so a wrong fact would otherwise refuse
+/// every load with no way to find where it came from.
 pub(super) fn check_request_against_catalog(
     providers: &BTreeMap<String, ProviderConfig>,
     catalog: &ModelCatalog,
+    cache: Option<&Path>,
     origins: &Origins,
 ) -> Result<(), ConfigError> {
     for (provider_name, provider) in providers {
@@ -916,6 +921,15 @@ pub(super) fn check_request_against_catalog(
                 };
                 let token = knob.as_str();
                 let model = format!("providers.{provider_name}.models.{id}");
+                let cached = cache
+                    .map(|path| {
+                        format!(
+                            "; or delete the cached catalog at {}, which is fetched again once a \
+                             config loads",
+                            path.display()
+                        )
+                    })
+                    .unwrap_or_default();
                 return Err(located(
                     origins,
                     &key(&format!("{model}.request.{token}")),
@@ -924,9 +938,9 @@ pub(super) fn check_request_against_catalog(
                          {provider_name}/{id} without {lacks}"
                     ),
                     format!(
-                        "remove {model}.request.{token}, or declare `{token}` in \
-                         {model}.capabilities.request_params to say this model takes it \
-                         despite the catalog"
+                        "remove {model}.request.{token}; or list it, with the model's other \
+                         request knobs, in {model}.capabilities.request_params, which overrides \
+                         the catalog{cached}"
                     ),
                 ));
             }

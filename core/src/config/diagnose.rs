@@ -294,9 +294,11 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
     let providers = extracted.providers.clone();
     // The one refusal a load makes that extraction does not: a request knob the
     // cached catalog says its model cannot take.
+    let cache = super::catalog_cache(&sources.env);
     if let Err(error) = extract::check_request_against_catalog(
         &providers,
-        &super::read_catalog(&sources.env),
+        &super::read_catalog(cache.as_deref()),
+        cache.as_deref(),
         &origins,
     ) {
         diagnosis.errors.push(error);
@@ -619,6 +621,16 @@ mod tests {
                     .errors
                     .iter()
                     .any(|error| error.problem().contains("without tool calling")),
+                refused,
+                "{:?}",
+                diagnosis.errors
+            );
+            assert_eq!(
+                diagnosis.errors.iter().any(|error| error.hint().contains(
+                    &super::super::ModelCatalog::cache_path(&home)
+                        .display()
+                        .to_string()
+                )),
                 refused,
                 "{:?}",
                 diagnosis.errors

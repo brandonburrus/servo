@@ -43,6 +43,8 @@
   characters, are cut at 256 characters, and are redacted like the reply's text, and a
   printed warning carries no terminal escapes. Updated
   [protocols](tech/protocols.md) and [providers](tech/providers.md).
+- A knob the cached catalog refuses names the cache file beside
+  `capabilities.request_params` as the ways out. Updated [config](tech/config.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

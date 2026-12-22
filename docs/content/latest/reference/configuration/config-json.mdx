@@ -265,7 +265,10 @@ A knob is refused when the config loads, naming the key, if the model's
 `request_params` is declared without it, or if the catalog lists the model without
 tool calling (for `tool_choice`, `parallel_tool_calls`, and `strict_tools`) or
 without structured output (for `response_format`). Naming a knob in
-`request_params` says the model takes it despite the catalog. A value that is not
+`request_params` says the model takes it despite the catalog. The refusal also names
+the cached catalog, `<servo home>/cache/models-dev.json`: the catalog is refreshed
+only after a config loads, so if it states a wrong fact, declare `request_params` or
+delete that file. A value that is not
 one of the forms above is refused with its path. Naming both `max_tokens` and
 `max_completion_tokens` in a request is refused, since the endpoint rejects it.
 
