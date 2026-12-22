@@ -149,7 +149,7 @@ into, fenced code blocks and tables share one rounded grammar; the field is the
 brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
 
-Colour is spent on jobs, not on decoration: seventeen roles, each named for the
+Colour is spent on jobs, not on decoration: sixteen roles, each named for the
 thing it says. The page is the theme's: a theme that paints one draws on it, and a
 theme that does not (or a terminal that cannot take it) leaves the terminal's own
 background showing. Over the page the surface spends two fills, the turn band and
@@ -166,7 +166,7 @@ the row under the completion cursor.
 
 ## Colors
 
-Seventeen roles, each resolved once per process by `Palette::for_terminal` from
+Sixteen roles, each resolved once per process by `Palette::for_terminal` from
 the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
 `NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
 `theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
@@ -184,12 +184,11 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command in the prompt, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5) |
+| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
-| `Mention` | `#709fff` | `#2d5fc9` | a typed `@` mention in the prompt and an `@` in inline code |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
 | `Shell` | `#ff9d2e` | `#9e4700` | a typed `!` shell line's border and send control, and a `!` in inline code |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
@@ -199,7 +198,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
 13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
 5.78, queued 7.12 / 5.46, steer 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
-heading 6.91 / 5.71, key 9.45 / 5.60, mention 6.40 / 5.42, paste 6.40 / 5.99,
+heading 6.91 / 5.71, key 9.45 / 5.60, paste 6.40 / 5.99,
 shell 7.99 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the
 selected row 10.79 / 13.25, and dim is 5.40 / 5.93 on the band and 4.58 / 5.34 on
@@ -210,7 +209,7 @@ second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: sixteen role tones, fourteen code-group tones (see
+A theme is a complete table: fifteen role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved.
 
@@ -276,7 +275,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Mention` → `Blue`, `Paste` → `Magenta`, `Shell` →
+`Key` → `LightGreen`, `Paste` → `Magenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -527,7 +526,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The border is dim on purpose** outside shell mode so the field recedes, while
   prompt text the surface handles in a special way takes a role of its own: a
   typed leading `/` command is `ACCENT` through its name, a typed `@` mention is
-  `MENTION` blue through the path, and a paste is `PASTE` purple as shown or held.
+  `STEER` blue through the path, and a paste is `PASTE` purple as shown or held.
   A pasted slash, `!` or `@` is plain `PROSE`.
 - **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
   when the line will start a turn, and `SHELL` orange on a shell line. While a turn
@@ -1051,7 +1050,7 @@ at the size of the band, so the two read as one kind of object.
   output toggle, interrupt, cancel, prompt recall, and follow keys. It is not a
   table: entries flow into three columns when the width affords them, two or
   one when it does not, and wrap inside their column. Each key stays inline
-  code, drawn by what it means: `@` in `MENTION` blue, `!` in `SHELL` orange, `/`
+  code, drawn by what it means: `@` in `STEER` blue, `!` in `SHELL` orange, `/`
   in the accent cyan, and a key chord with its key caps in `KEY` green and `+` and
   `/` in `PROSE`, with its action in the ordinary tone beside it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
 - **One row is one line.** A description that does not fit the terminal gives up

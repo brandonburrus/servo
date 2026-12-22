@@ -40,7 +40,6 @@ pub(crate) struct Chrome {
     pub steer: Style,
     pub prose: Style,
     pub key: Style,
-    pub mention: Style,
     pub shell: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
@@ -59,7 +58,6 @@ impl Chrome {
             steer: palette.style(Role::Steer),
             prose: palette.style(Role::Prose),
             key: palette.style(Role::Key),
-            mention: palette.style(Role::Mention),
             shell: palette.style(Role::Shell),
             code: Code::ALL.map(|group| palette.code_style(group)),
         }
@@ -79,7 +77,6 @@ impl Chrome {
             steer: Style::new(),
             prose: Style::new(),
             key: Style::new(),
-            mention: Style::new(),
             shell: Style::new(),
             code: [Style::new(); 14],
         }
@@ -1762,13 +1759,13 @@ fn shortcut_spans(
     underline: bool,
 ) -> Option<Vec<Span<'static>>> {
     let role = match code {
-        "@" => "mention",
+        "@" => "steer",
         "!" => "shell",
         _ => "",
     };
     if !role.is_empty() {
-        let style = if role == "mention" {
-            base.patch(chrome.mention)
+        let style = if role == "steer" {
+            base.patch(chrome.steer)
         } else {
             base.patch(chrome.shell)
         };
@@ -3199,7 +3196,7 @@ mod tests {
                 .style
         };
         let chrome = chrome();
-        assert_eq!(style_of("@").fg, chrome.mention.fg);
+        assert_eq!(style_of("@").fg, chrome.steer.fg);
         assert_eq!(style_of("!").fg, chrome.shell.fg);
         assert_eq!(style_of("/").fg, chrome.accent.fg);
         assert_eq!(style_of("Ctrl").fg, chrome.key.fg);

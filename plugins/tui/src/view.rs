@@ -206,7 +206,7 @@ fn prompt_marks(draft: &crate::input::Draft) -> Vec<(Range<usize>, Role)> {
         marks.extend(
             crate::mention::ranges(draft)
                 .into_iter()
-                .map(|range| (range, Role::Mention)),
+                .map(|range| (range, Role::Steer)),
         );
     }
     marks
@@ -9250,7 +9250,7 @@ mod tests {
         );
         assert_eq!(
             prompt_marks(&draft("read @src/main.rs now", Vec::new())),
-            vec![(within(5, 17), Role::Mention)]
+            vec![(within(5, 17), Role::Steer)]
         );
         assert!(prompt_marks(&draft("!rg @src", Vec::new())).is_empty());
         assert_eq!(
@@ -9270,16 +9270,16 @@ mod tests {
         let mut view = view(&blocks, &status);
         view.prompt = "read @src/main.rs now";
         view.cursor = view.prompt.len();
-        view.marks = vec![(within(5, 17), Role::Mention)];
+        view.marks = vec![(within(5, 17), Role::Steer)];
         let frame = probe_at(&view, 64, 12);
         let row = frame.row(8);
         let col = |needle: &str| row[..row.find(needle).unwrap()].chars().count();
         let mention = col("@src/main.rs");
         assert_eq!(frame.hue(col("read"), 8), hue(Role::Prose));
-        assert_eq!(frame.hue(mention, 8), hue(Role::Mention), "the `@`");
+        assert_eq!(frame.hue(mention, 8), hue(Role::Steer), "the `@`");
         assert_eq!(
             frame.hue(mention + "@src/main.rs".len() - 1, 8),
-            hue(Role::Mention),
+            hue(Role::Steer),
             "the whole mention"
         );
         assert_eq!(frame.hue(col("now"), 8), hue(Role::Prose));

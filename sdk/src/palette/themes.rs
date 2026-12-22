@@ -1,6 +1,6 @@
 //! The built-in themes, as the tables the palette reads.
 //!
-//! Each table is complete: sixteen role tones, fourteen code tones, and the page
+//! Each table is complete: fifteen role tones, fourteen code tones, and the page
 //! the theme paints, if it paints one. `dark` and `light` are the neonchalk
 //! scheme on the two backgrounds it was drawn for. The two high-contrast themes
 //! keep those hues and move each one until text holds 7:1 against the page, the
@@ -17,8 +17,8 @@ pub(super) struct Table {
     pub(super) slots_only: bool,
     pub(super) page: Option<Rgb>,
     /// Prose, Dim, Faint, Accent, User, Queued, Steer, Alert, Warn, Heading, Key,
-    /// Mention, Paste, Shell, Band, Selected, in that order.
-    pub(super) roles: [Rgb; 16],
+    /// Paste, Shell, Band, Selected, in that order.
+    pub(super) roles: [Rgb; 15],
     /// Keyword, String, Function, Variable, Comment, Delimiter, Type, Constant,
     /// Regex, Special, PreProc, Error, Title, Normal, in that order.
     pub(super) code: [Rgb; 14],
@@ -46,7 +46,6 @@ pub(super) const DARK: Table = Table {
         rgb(0xe0_b0_50), // warn
         rgb(0x70_b9_50), // heading
         rgb(0x7e_d9_57), // key
-        rgb(0x70_9f_ff), // mention
         rgb(0xb5_8b_ff), // paste
         rgb(0xff_9d_2e), // shell
         // The band groups a turn; it is not a surface competing with the words on
@@ -98,7 +97,6 @@ pub(super) const LIGHT: Table = Table {
         rgb(0x7d_5c_0a), // warn
         rgb(0x44_6c_1d), // heading
         rgb(0x33_70_1c), // key
-        rgb(0x2d_5f_c9), // mention
         rgb(0x7d_3f_b5), // paste
         rgb(0x9e_47_00), // shell
         rgb(0xf7_f1_e1), // band
@@ -141,7 +139,6 @@ pub(super) const DARK_HIGH_CONTRAST: Table = Table {
         rgb(0xe1_b2_56), // warn
         rgb(0x94_c7_83), // heading
         rgb(0x8c_f0_9e), // key
-        rgb(0x98_be_ff), // mention
         rgb(0xd0_ad_ff), // paste
         rgb(0xff_b1_5c), // shell
         rgb(0x15_15_15), // band
@@ -184,7 +181,6 @@ pub(super) const LIGHT_HIGH_CONTRAST: Table = Table {
         rgb(0x51_3d_17), // warn
         rgb(0x29_48_1b), // heading
         rgb(0x0f_4d_24), // key
-        rgb(0x06_2c_7a), // mention
         rgb(0x45_18_6f), // paste
         rgb(0x6b_2d_00), // shell
         rgb(0xf0_f0_f0), // band
