@@ -905,6 +905,19 @@ fn cancelled() -> Error {
 /// The deprecated spelling of the ending that means the model made a call.
 const FUNCTION_CALL_FINISH: &str = "function_call";
 
+/// The most characters kept of a name or code an endpoint reports.
+const MAX_LABEL_CHARS: usize = 256;
+
+/// A name or code an endpoint reports, fit to be printed and logged: without
+/// control characters, which a terminal would act on, and no longer than
+/// [`MAX_LABEL_CHARS`].
+fn label(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_LABEL_CHARS)
+        .collect()
+}
+
 /// Translate the endpoint's ending into servo's vocabulary.
 ///
 /// The deprecated `function_call` ending becomes `tool_calls`. A reply that only
@@ -914,7 +927,7 @@ const FUNCTION_CALL_FINISH: &str = "function_call";
 /// other ending is passed through as the endpoint wrote it, because the set is
 /// open: a refusal cut off by `length` or `content_filter` is that ending.
 fn canonical_finish(reason: Option<String>, refused: bool) -> FinishReason {
-    match reason {
+    match reason.map(|reason| label(&reason)) {
         None if refused => FinishReason::new(FinishReason::REFUSAL),
         None => FinishReason::new(FinishReason::STOP),
         Some(reason) if reason == FUNCTION_CALL_FINISH => {
@@ -1012,7 +1025,7 @@ fn api_error_of(body: &str) -> Option<Box<ApiError>> {
     let value: Value = serde_json::from_str(body).ok()?;
     let error = value.get("error")?.as_object()?;
     let field = |name: &str| match error.get(name)? {
-        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::String(text) => Some(label(text)).filter(|text| !text.is_empty()),
         Value::Number(number) if name == "code" => Some(number.to_string()),
         _ => None,
     };
@@ -1412,7 +1425,10 @@ impl WireServed {
             (self.system_fingerprint, &mut into.system_fingerprint),
             (self.service_tier, &mut into.service_tier),
         ] {
-            if let Some(value) = from.filter(|value| !value.is_empty()) {
+            if let Some(value) = from
+                .map(|value| label(&value))
+                .filter(|value| !value.is_empty())
+            {
                 *to = Some(value);
             }
         }
@@ -4971,6 +4987,84 @@ mod tests {
             let folded = both(&whole, &chunks).await;
             let (_, usage) = folded.finish.expect("a finish");
             assert_eq!(usage.reasoning_tokens, Some(6));
+        }
+
+        /// The served fields and the ending of one reply, whole and streamed.
+        async fn labelled(model: &str, fingerprint: &str, tier: &str, ending: &str) -> Folded {
+            let envelope = serde_json::json!({
+                "model": model,
+                "system_fingerprint": fingerprint,
+                "service_tier": tier,
+            });
+            let with = |choices: Value| {
+                let mut body = envelope.clone();
+                body["choices"] = choices;
+                body.to_string()
+            };
+            let whole = with(serde_json::json!([
+                {"message": {"content": "hi"}, "finish_reason": ending}
+            ]));
+            let chunks = [
+                with(serde_json::json!([{"delta": {"content": "hi"}}])),
+                with(serde_json::json!([{"delta": {}, "finish_reason": ending}])),
+            ];
+            let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+            both(&whole, &chunks).await
+        }
+
+        /// What an endpoint calls itself is printed on a terminal and written to
+        /// the log, so control characters go and the length is bounded, and a
+        /// known ending still matches what it was.
+        #[tokio::test]
+        async fn names_an_endpoint_reports_lose_control_characters_and_are_bounded() {
+            let long = "é".repeat(400);
+            let folded = labelled(
+                "gpt\u{1b}[31m-5\r\n",
+                &long,
+                "de\u{7}fault\u{0}",
+                "content\u{8}_filter",
+            )
+            .await;
+
+            let served = folded.served.expect("the reply names what served it");
+            assert_eq!(served.model.as_deref(), Some("gpt[31m-5"));
+            assert_eq!(served.system_fingerprint, Some("é".repeat(256)));
+            assert_eq!(served.service_tier.as_deref(), Some("default"));
+            assert_eq!(folded.finish.expect("a finish").0, "content_filter");
+        }
+
+        #[tokio::test]
+        async fn a_name_at_the_bound_is_kept_whole_and_one_of_only_controls_is_absent() {
+            let at_bound = "m".repeat(256);
+            let folded = labelled(&at_bound, "\u{1b}\u{7}", "default", "stop").await;
+
+            let served = folded.served.expect("the reply names what served it");
+            assert_eq!(served.model, Some(at_bound));
+            assert_eq!(served.system_fingerprint, None);
+            assert_eq!(folded.finish.expect("a finish").0, "stop");
+
+            let folded = labelled("gpt-5", "fp_1", "default", &"z".repeat(1_000)).await;
+            assert_eq!(folded.finish.expect("a finish").0, "z".repeat(256));
+        }
+
+        #[test]
+        fn an_error_envelope_is_cleaned_and_bounded_and_still_read_for_what_it_says() {
+            let body = serde_json::json!({"error": {
+                "type": "insufficient\u{1b}_quota",
+                "code": "context_length_exceeded\u{0}",
+                "param": "p".repeat(400),
+            }});
+
+            let error = api_error_of(&body.to_string()).expect("the envelope is read");
+
+            assert_eq!(error.kind.as_deref(), Some("insufficient_quota"));
+            assert_eq!(error.code.as_deref(), Some("context_length_exceeded"));
+            assert_eq!(error.param, Some("p".repeat(256)));
+            assert_eq!(
+                api_error_of(r#"{"error":{"type":"\u001b"}}"#),
+                None,
+                "a field of only controls says nothing"
+            );
         }
 
         fn finish_of(deltas: &[ModelDelta]) -> &str {

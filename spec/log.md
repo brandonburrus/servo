@@ -39,6 +39,10 @@
   suffixed with a build number of three digits or more, so `gpt-5-mini` served for
   `gpt-5` is named. Updated [agent loop](tech/agent-loop.md),
   [providers](tech/providers.md), and the [roadmap](ROADMAP.md).
+- The served names, finish reason, and error fields an endpoint reports lose control
+  characters, are cut at 256 characters, and are redacted like the reply's text, and a
+  printed warning carries no terminal escapes. Updated
+  [protocols](tech/protocols.md) and [providers](tech/providers.md).
 - Publish `servo-agent-plugin-jobs` as the sixteenth crate (`F33`,
   [ADR-0038](adr/0038-publish-the-jobs-plugin.md)): the CLI links the jobs plugin
   unconditionally, so the release script and skill now publish it between

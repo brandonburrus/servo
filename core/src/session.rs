@@ -3140,7 +3140,7 @@ impl Session {
         };
         self.emitter.commit(EventPayload::Warning {
             code: code.to_owned(),
-            message,
+            message: self.redaction.redact_text(&message),
         });
     }
 
@@ -3163,7 +3163,9 @@ impl Session {
         }
         self.emitter.commit(EventPayload::Warning {
             code: "served_model".to_owned(),
-            message: format!("the endpoint served `{model}` for the requested `{requested}`"),
+            message: self.redaction.redact_text(&format!(
+                "the endpoint served `{model}` for the requested `{requested}`"
+            )),
         });
     }
 
@@ -3191,10 +3193,10 @@ impl Session {
         {
             self.emitter.commit(EventPayload::Warning {
                 code: "prompt_cache".to_owned(),
-                message: format!(
+                message: self.redaction.redact_text(&format!(
                     "the endpoint's backend changed (`{previous}` to `{fingerprint}`), so the \
                      cached prefix may not be reused"
-                ),
+                )),
             });
         }
     }
@@ -3604,6 +3606,18 @@ impl Session {
             pass.text(&mut reply.text);
             pass.text(&mut reply.reasoning);
             pass.details(&mut reply.reasoning_details);
+            // Who served it and why it ended are the endpoint's own strings too.
+            if let Some(served) = &mut reply.served {
+                pass.optional(&mut served.model);
+                pass.optional(&mut served.system_fingerprint);
+                pass.optional(&mut served.service_tier);
+            }
+            if let Some(finish) = &mut reply.finish {
+                let mut ending = finish.as_str().to_owned();
+                if pass.text(&mut ending) {
+                    *finish = FinishReason::new(ending);
+                }
+            }
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
@@ -12350,6 +12364,72 @@ mod tests {
         )
         .expect("the transcript serializes");
         assert!(!transcript.contains("session-secret"), "{transcript}");
+    }
+
+    /// Who served a reply and why it ended are the endpoint's strings as much as
+    /// the text is, so they cross the same boundary: in the record, in the parsed
+    /// reply blob, which has to agree with it, and in the warnings made from them.
+    #[tokio::test]
+    async fn the_served_names_and_the_ending_are_redacted_like_the_rest_of_a_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut config = settings(&cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        let reply = |fingerprint: &str| {
+            vec![
+                Ok(ModelDelta::Text {
+                    text: "ok".to_owned(),
+                }),
+                Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                    model: Some("session-secret-model".to_owned()),
+                    system_fingerprint: Some(fingerprint.to_owned()),
+                    service_tier: Some("session-secret-tier".to_owned()),
+                })),
+                finishing("session-secret-ending"),
+            ]
+        };
+        let provider = Plays::new([reply("fp_a"), reply("session-secret-fp")]);
+        let mut session = session_with_settings(&cwd, &keeps, config, provider);
+        session.set_redaction(test_redaction());
+
+        for input in ["first", "second"] {
+            session
+                .send(input, &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+        }
+
+        let logged = committed(&keeps)
+            .iter()
+            .map(|event| serde_json::to_string(event).expect("an event serializes"))
+            .collect::<String>();
+        assert!(!logged.contains("session-secret"), "{logged}");
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            served: Some(served),
+            finish_reason,
+            raw_blob,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply that says who served it: {replies:?}");
+        };
+        assert_eq!(served.model.as_deref(), Some("[redacted]-model"));
+        assert_eq!(served.service_tier.as_deref(), Some("[redacted]-tier"));
+        assert_eq!(finish_reason.as_str(), "[redacted]-ending");
+        let parsed: crate::response::ParsedReply =
+            serde_json::from_slice(&captures.bytes(raw_blob)).expect("a parsed reply");
+        assert_eq!(parsed.finish_reason.as_ref(), Some(finish_reason));
+        let warnings = warnings_in(&keeps);
+        for code in ["served_model", "finish_reason", "prompt_cache"] {
+            assert!(
+                messages_of(&warnings, code)
+                    .iter()
+                    .any(|message| message.contains("[redacted]")),
+                "{code}: {warnings:?}"
+            );
+        }
     }
 
     /// The reply is persisted in its parsed blob and announced before the
