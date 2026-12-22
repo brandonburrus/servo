@@ -9,21 +9,16 @@ page shows the controls for changing direction without starting over.
 
 ## Send a steering message
 
-Type in the prompt while a turn runs and press `Enter`. Your message appears
-under `Steering Messages` above the input and waits for the turn's next step.
-The model reads it after the command or reply in progress.
-
-In a terminal that reports held modifier keys, such as kitty, WezTerm, Ghostty,
-or recent iTerm2, the send arrow says `Steer`. It changes to `Queue` in orange
-while you hold `Ctrl` or `Option`. Other terminals show a plain arrow.
+Type in the prompt while a turn runs and press `Enter`. The message waits for
+the turn's next step, and the model reads it after the command or reply in
+progress.
 
 ## Queue a message instead
 
 Press `Ctrl+Enter` to queue a message instead of steering. On a terminal that
 cannot send `Ctrl+Enter`, use `Alt+Enter`, or `Option+Enter` on macOS.
 
-Queued messages appear under `Queued Messages`. They wait until the turn ends,
-then each runs as a turn of its own.
+Queued messages wait until the turn ends, then each runs as a turn of its own.
 
 Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
@@ -58,7 +53,7 @@ command.
 ## Approve a refused command
 
 When the sandbox refuses a command, a question replaces the prompt and lists
-what was refused. `Deny` is selected.
+what was refused. Nothing runs again until you choose.
 
 Move with the arrow keys and choose with `Enter`. You can allow the named access
 for one more run, run the command once without the sandbox, or deny it. If you
@@ -73,8 +68,7 @@ choice allows.
 
 ## Answer a model question
 
-When the model asks you something, a question box replaces the prompt. Its
-title is usually `Question`.
+When the model asks you something, a question box replaces the prompt.
 
 A free-form question takes a non-blank multiline answer. Press `Enter` to submit
 and `Shift+Enter` for a newline.
@@ -84,12 +78,10 @@ Press `Enter` to choose a single option, or `Space` to toggle options and
 `Enter` to submit a multi-select answer.
 
 Every choice question also offers an optional context field below the choices.
-When empty and unfocused it shows `Tab to add additional context.`. Press `Tab`
-or `Shift+Tab` to focus it, type with `Shift+Enter` for newlines, and press
-`Enter` to submit.
+Press `Tab` or `Shift+Tab` to focus it, type with `Shift+Enter` for newlines,
+and press `Enter` to submit.
 
-`Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question. The
-activity line says `Waiting for user input...` while the box is up.
+`Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question.
 
 An approval or startup question takes precedence. It hides the model's question
 while keeping your draft, chosen options, and context.

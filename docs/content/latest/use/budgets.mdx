@@ -65,8 +65,7 @@ Headless `servo run` writes the reason to stderr even with `--quiet` or
 `--json`, then exits `4`. Exit `4` is reserved for budgets, so a script can tell
 a capped run from a failure (`1`) or a finished one (`0`).
 
-In the terminal, the stop appears as a failure block, for example `budgeting
-stopped the turn: budget reached: 20 of 20 requests`, and the session stays
+In the terminal, the stop ends the turn with that reason and the session stays
 open. Work done so far is saved. Raise or remove the limit, then `/reload` or
 resume later. A limit still reached refuses the next turn before any request
 goes out. A turn refused at its start is recorded without your message, so send

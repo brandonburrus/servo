@@ -25,6 +25,7 @@ Docs guides teach a task or a plain-language idea. Reference pages answer exact 
 - Use sentence-case headings. A heading describes what the reader will find, not just a topic label.
 - Do not write heading warm-ups or a paragraph that restates the heading.
 - Show a minimal working example early. Put options, flags, and edge cases after the example.
+- Do not narrate what the reader can already see: label names, placeholder hints, selection defaults, or where a visible element sits. Describe the action and its consequence instead.
 - Use numbered steps for procedures, bullets for conditions and choices, and tables for fields, options, and comparisons.
 - Define a term the first time it appears. Keep new subject-specific terms to one or two per paragraph.
 - End every Docs page with one to three Next links that follow the learning path.
@@ -117,6 +118,7 @@ When a check fires, supply the missing term, stake, consequence, or example from
 - [ ] Terms are defined before use.
 - [ ] Likely misconceptions or failures have concrete symptoms and fixes.
 - [ ] No Rust, event log, protocol, broker, or source folder internals appear.
+- [ ] No sentence narrates a visible label, placeholder, selection default, or status message the reader can already see.
 - [ ] Longer pages and Understand pages end with a concrete recap.
 - [ ] One to three Next links follow the learning path.
 - [ ] Frontmatter `order` matches the intended reading order.

@@ -50,23 +50,20 @@ Without a selector, `all` wakes when every running job stops. `any` wakes when
 the first stops. A job ID wakes when that job stops.
 
 When the selected jobs stop, Servo wakes the session with each job's final
-status and tells the model to continue with `job list` and `job logs`. The
-terminal shows a note, `Servo activated from N background job(s) completing`. If
-a turn is running, the wake waits behind it. If the session is idle, the wake
+status and tells the model to continue with `job list` and `job logs`. If a
+turn is running, the wake waits behind it. If the session is idle, the wake
 starts a turn. A job that ends as unverified appears that way in the wake.
 
 ## In the terminal
 
-While any job runs, the readout shows a spinner and `Background Job(s): N` in
-the prompt's above-right slot, just before the turn clock. It stays visible
-while the session is idle.
+Running jobs stay visible in the prompt while the session is idle.
 
 On an idle session with running jobs, `Esc` asks `Stop background jobs?`. Press
 `Enter` to force-stop every running job. Press `Esc`, `Ctrl+C`, or any other key
 to close the question without stopping them.
 
-In a condensed transcript, a successful start appears as `started N background
-jobs` in the folded work summary. A failed or unclosed start is not counted.
+In a condensed transcript, a successful start is counted in the folded work
+summary. A failed or unclosed start is not counted.
 
 ## Logs and limits
 

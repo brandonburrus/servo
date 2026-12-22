@@ -22,8 +22,8 @@ to point it at something specific.
 
 ## Mention files with `@`
 
-Type `@` to pick a file from the workspace. A `Files` list opens above the
-prompt. Keep typing to narrow it, move with `Up` and `Down`, and press `Tab` or
+Type `@` to pick a file from the workspace. A picker opens with the matching
+files. Keep typing to narrow it, move with `Up` and `Down`, and press `Tab` or
 `Enter` to take a row. A directory opens its contents, and a file ends the
 mention.
 
@@ -32,17 +32,16 @@ mention.
 </Prompt>
 
 When you send the line, Servo reads each named file and sends its text after
-your words. The transcript shows what you typed plus one row per file, such as
-`File · src/main.rs, 120 lines`.
+your words. The transcript shows what you typed and each file it attached.
 
 Servo reads a mentioned file only when it is inside the project folder and
 outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
 one line can total at most 1 MiB.
 
 Write a path containing spaces as `@"my notes.txt"`. If a file cannot be read,
-Servo sends the mention as typed and shows a warning under your line. The file
-list hides hidden files and paths ignored by `.gitignore`, though typing the
-full path still reads the file if it passes the checks.
+Servo sends the mention as typed and warns you. The file list hides hidden
+files and paths ignored by `.gitignore`, though typing the full path still reads
+the file if it passes the checks.
 
 Servo scans only a line you typed that does not start with `/` or `!`. Pasted
 text and the model's own messages never become mentions.
@@ -55,9 +54,8 @@ Start a line with `!` to run a shell command without the model:
   !git status
 </Prompt>
 
-The command runs in the project folder under the same sandbox as the model's
-commands, and a refused command raises the same approval question. While the
-line starts with `!`, the status row says `Enter Run`.
+Press `Enter` to run the command in the project folder under the same sandbox
+as the model's commands. A refused command raises the same approval question.
 
 The output appears in the transcript in full. Press `Ctrl+C` to stop a long
 command.
@@ -74,9 +72,9 @@ just as a first prompt does. See [Using Worktrees](/docs/use/worktrees/).
 
 ## Paste long text
 
-A paste of more than 10 lines or 1,000 characters collapses into a dim
-placeholder such as `[Pasted 42 lines]`. The cursor moves over it, and
-`Backspace` removes it as one character. The model receives the whole text.
+A paste of more than 10 lines or 1,000 characters collapses into one
+placeholder. The cursor moves over it, and `Backspace` removes it as one
+character. The model receives the whole text.
 
 Pasted text is never treated as a command. A pasted `/Users/me/notes.md` goes to
 the model as text, and a pasted `!` or `@` means nothing special. Line breaks in
@@ -106,8 +104,8 @@ one before it. See [/copy](/reference/slash-commands/copy/) for clipboard
 behavior over `ssh`.
 
 `/clear` starts a fresh session with an empty screen, the same as `/new`. It
-deletes nothing. If the session you left has anything in it, the transcript
-shows its ID, and `/resume` with that ID brings it back.
+deletes nothing. If the session you left has anything in it, Servo prints its
+ID, and `/resume` with that ID brings it back.
 
 ## Recap
 
