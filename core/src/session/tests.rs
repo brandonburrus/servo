@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    ContentPart, FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest,
+    CommittedPayload, ContentPart, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage,
+    WireRequest,
 };
 use servo_agent_sdk::{Provider, Reaped};
 use tokio_util::sync::CancellationToken;
@@ -191,7 +192,7 @@ async fn a_close_before_the_first_turn_leaves_the_commands_where_they_were() {
 async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
     use opentelemetry_sdk::error::OTelSdkResult;
     use opentelemetry_sdk::trace::{SpanData, SpanExporter};
-    use servo_agent_sdk::{EventPayload, SessionId, TurnId};
+    use servo_agent_sdk::{CommittedPayload, SessionId, TurnId};
 
     #[derive(Debug)]
     struct RecordingExporter(Arc<Mutex<Vec<SpanData>>>);
@@ -219,7 +220,7 @@ async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
     let telemetry = crate::Telemetry::with_exporter(RecordingExporter(Arc::clone(&spans)), false);
     let session_id = SessionId::from("sess_1");
     session.emitter().attach_telemetry(&telemetry, &session_id);
-    session.emitter().commit(EventPayload::SessionResumed {
+    session.emitter().commit(CommittedPayload::SessionResumed {
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 2,
         dropped_bytes: 0,
@@ -235,10 +236,10 @@ async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
         .end(EndReason::Completed)
         .await
         .expect("a close before the first turn");
-    session.emitter().commit(EventPayload::TurnStarted {
+    session.emitter().commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-1"),
     });
-    session.emitter().commit(EventPayload::TurnFinished {
+    session.emitter().commit(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("turn-1"),
         reason: servo_agent_sdk::TurnReason::Completed,
         stopped_by: None,
@@ -1028,6 +1029,11 @@ async fn alpha_at_high() -> Vec<servo_agent_sdk::Event> {
     committed(&keeps)
 }
 
+fn push_log(events: &mut Vec<Event>, payload: CommittedPayload) {
+    let seq = events.iter().rev().find_map(|event| event.seq).unwrap_or(0) + 1;
+    events.push(Event::committed(seq, "2026-12-09T10:00:00.000Z", payload));
+}
+
 #[tokio::test]
 async fn a_resume_flag_is_recorded_for_a_new_model_even_at_the_stored_level() {
     let cwd = std::env::temp_dir();
@@ -1047,13 +1053,14 @@ async fn a_resume_flag_is_recorded_for_a_new_model_even_at_the_stored_level() {
 async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
     let cwd = std::env::temp_dir();
     let mut events = alpha_at_high().await;
-    events.push(servo_agent_sdk::Event::transient(
-        servo_agent_sdk::EventPayload::ModelChanged {
+    push_log(
+        &mut events,
+        CommittedPayload::ModelChanged {
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
         },
-    ));
+    );
 
     let (session, keeps) =
         resume_effort_session(effort_settings(&cwd, "gamma/multi"), events.clone());
@@ -1072,13 +1079,14 @@ async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
 async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() {
     let cwd = std::env::temp_dir();
     let mut events = alpha_at_high().await;
-    events.push(servo_agent_sdk::Event::transient(
-        servo_agent_sdk::EventPayload::ModelChanged {
+    push_log(
+        &mut events,
+        CommittedPayload::ModelChanged {
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
         },
-    ));
+    );
     let mut set = effort_settings(&cwd, "gamma/multi");
     set.reasoning_effort = servo_agent_sdk::ReasoningEffort::parse("high").ok();
 
@@ -1091,26 +1099,24 @@ async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() 
 /// A log whose `gamma/multi` remembers a level it no longer declares, left
 /// on `alpha/keep`.
 async fn gamma_remembers_a_withdrawn_level() -> Vec<servo_agent_sdk::Event> {
-    use servo_agent_sdk::{Event, EventPayload};
     let mut events = alpha_at_high().await;
-    let switch = |provider: &str, model: &str| {
-        Event::transient(EventPayload::ModelChanged {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-            api: "chat_completions".to_owned(),
-        })
+    let switch = |provider: &str, model: &str| CommittedPayload::ModelChanged {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        api: "chat_completions".to_owned(),
     };
-    let level = |effort: &str| {
-        Event::transient(EventPayload::ReasoningChanged {
-            reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
-        })
+    let level = |effort: &str| CommittedPayload::ReasoningChanged {
+        reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
     };
-    events.push(switch("gamma", "multi"));
-    events.push(level("max"));
-    events.push(switch("alpha", "keep"));
-    events.push(Event::transient(EventPayload::ReasoningChanged {
-        reasoning_effort: None,
-    }));
+    push_log(&mut events, switch("gamma", "multi"));
+    push_log(&mut events, level("max"));
+    push_log(&mut events, switch("alpha", "keep"));
+    push_log(
+        &mut events,
+        CommittedPayload::ReasoningChanged {
+            reasoning_effort: None,
+        },
+    );
     events
 }
 
@@ -1454,7 +1460,7 @@ fn an_owner_that_did_not_write_the_record_waits_for_the_one_that_did() {
             // What spawning a child commits the moment it is told the log
             // names the session.
             if named {
-                emitter.commit(servo_agent_sdk::EventPayload::ChildSpawned {
+                emitter.commit(servo_agent_sdk::CommittedPayload::ChildSpawned {
                     child_id: "sess_child".into(),
                     kind: servo_agent_sdk::ChildKind::Child,
                     spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
@@ -1991,11 +1997,9 @@ async fn a_command_hands_its_output_to_a_frontend_without_recording_it() {
     let shown: String = events
         .iter()
         .filter_map(|event| match &event.payload {
-            servo_agent_sdk::EventPayload::ToolOutput { call_id, data }
-                if call_id.as_str() == "call_live" =>
-            {
-                Some(data.clone())
-            }
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ToolOutput { call_id, data },
+            ) if call_id.as_str() == "call_live" => Some(data.clone()),
             _ => None,
         })
         .collect();
@@ -2027,11 +2031,9 @@ async fn a_tool_output_stream_redacts_a_secret_split_across_pieces() {
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ToolOutput { call_id, data }
-                if call_id.as_str() == "call_live" =>
-            {
-                Some(data)
-            }
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ToolOutput { call_id, data },
+            ) if call_id.as_str() == "call_live" => Some(data),
             _ => None,
         })
         .collect();
@@ -2161,7 +2163,9 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ToolOutput { data, .. } => Some(data),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ToolOutput { data, .. },
+            ) => Some(data),
             _ => None,
         })
         .collect();
@@ -4702,10 +4706,12 @@ async fn parallel_calls_with_one_index_and_distinct_ids_stay_separate() {
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                tool_call_delta: Some(delta),
-                ..
-            } => Some((delta.index, delta.id.map(|id| id.as_str().to_owned()))),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                },
+            ) => Some((delta.index, delta.id.map(|id| id.as_str().to_owned()))),
             _ => None,
         })
         .collect();
@@ -5356,12 +5362,12 @@ async fn a_resume_with_no_sessions_below_it_records_only_its_own() {
 /// A child's log as a killed servo left it: a turn that never finished, inside
 /// a bash call whose shim had asked the session to run `delegate`.
 fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
-    use servo_agent_sdk::{BlobRef, EventPayload, FinishReason, ReqId, ToolCall, Usage};
+    use servo_agent_sdk::{BlobRef, CommittedPayload, FinishReason, ReqId, ToolCall, Usage};
     let payloads = [
-        EventPayload::TurnStarted {
+        CommittedPayload::TurnStarted {
             turn_id: servo_agent_sdk::TurnId::from("turn_1"),
         },
-        EventPayload::ModelResponse {
+        CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_2"),
             msg_id: MsgId::from("msg_3"),
             blocks: {
@@ -5396,14 +5402,14 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             reply_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
         },
-        EventPayload::ToolStarted {
+        CommittedPayload::ToolStarted {
             call_id: CallId::from("call_a"),
             description: "ask".to_owned(),
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
         },
-        EventPayload::CommandInvoked {
+        CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
             invocation_id: servo_agent_sdk::InvocationId::from("inv_1"),
             name: "delegate".to_owned(),
@@ -5487,7 +5493,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
     let log = crate::recover::StoredLog::new(vec![servo_agent_sdk::Event::committed(
         1,
         "2026-12-09T10:00:00.000Z",
-        servo_agent_sdk::EventPayload::UserMessage {
+        CommittedPayload::UserMessage {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
@@ -5747,8 +5753,10 @@ async fn a_resume_with_no_request_in_the_log_has_no_cache_to_lose() {
 #[test]
 fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
     let request = |api: &str, encoder_version: u32| {
-        let mut event =
-            servo_agent_sdk::Event::transient(servo_agent_sdk::EventPayload::ModelRequest {
+        servo_agent_sdk::Event::committed(
+            1,
+            "2026-12-09T10:00:00.000Z",
+            CommittedPayload::ModelRequest {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 req_id: servo_agent_sdk::ReqId::from("req_1"),
                 attempt: 1,
@@ -5765,9 +5773,8 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
                 system_prompt_sha256: crate::hash::sha256_hex(b"p"),
                 body_sha256: crate::hash::sha256_hex(b"b"),
                 body_len: 1,
-            });
-        event.seq = Some(1);
-        event
+            },
+        )
     };
     let prompt = crate::hash::sha256_hex(b"p");
     let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
@@ -6246,9 +6253,11 @@ async fn a_secret_split_across_reply_deltas_is_redacted_before_it_is_streamed() 
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                text: Some(text), ..
-            } => Some(text),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    text: Some(text), ..
+                },
+            ) => Some(text),
             _ => None,
         })
         .collect();
@@ -6292,10 +6301,10 @@ async fn a_redactor_that_streams_emits_safe_deltas_before_the_reply_ends() {
             let live = keeps.events().iter().any(|event| {
                 matches!(
                     &event.payload,
-                    servo_agent_sdk::EventPayload::ModelDelta {
+                    servo_agent_sdk::EventPayload::Transient(servo_agent_sdk::TransientPayload::ModelDelta {
                         text: Some(text),
                         ..
-                    } if text == "Hello there "
+                    }) if text == "Hello there "
                 )
             });
             if live {
@@ -6316,9 +6325,11 @@ async fn a_redactor_that_streams_emits_safe_deltas_before_the_reply_ends() {
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                text: Some(text), ..
-            } => Some(text),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    text: Some(text), ..
+                },
+            ) => Some(text),
             _ => None,
         })
         .collect();
@@ -6376,10 +6387,10 @@ async fn a_redacted_tool_call_name_streams_before_its_arguments_and_stream_ends(
             let live = keeps.events().iter().any(|event| {
                 matches!(
                     &event.payload,
-                    servo_agent_sdk::EventPayload::ModelDelta {
+                    servo_agent_sdk::EventPayload::Transient(servo_agent_sdk::TransientPayload::ModelDelta {
                         tool_call_delta: Some(delta),
                         ..
-                    } if delta.name.as_deref() == Some("bash") && delta.arguments.is_none()
+                    }) if delta.name.as_deref() == Some("bash") && delta.arguments.is_none()
                 )
             });
             if live {
@@ -6400,10 +6411,12 @@ async fn a_redacted_tool_call_name_streams_before_its_arguments_and_stream_ends(
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                tool_call_delta: Some(delta),
-                ..
-            } => Some(delta),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                },
+            ) => Some(delta),
             _ => None,
         })
         .collect();
@@ -6457,10 +6470,12 @@ async fn a_legacy_cumulative_tool_name_does_not_stream_before_whole_field_redact
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                tool_call_delta: Some(delta),
-                ..
-            } => Some(delta),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                },
+            ) => Some(delta),
             _ => None,
         })
         .collect();
@@ -6502,9 +6517,11 @@ async fn held_reasoning_tail_flushes_before_answer_text() {
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                reasoning, text, ..
-            } if reasoning.is_some() || text.is_some() => Some((reasoning, text)),
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    reasoning, text, ..
+                },
+            ) if reasoning.is_some() || text.is_some() => Some((reasoning, text)),
             _ => None,
         })
         .collect();
@@ -6551,17 +6568,21 @@ async fn held_text_flushes_before_tool_metadata() {
     let mut tool_seen = false;
     for event in keeps.events() {
         match event.payload {
-            servo_agent_sdk::EventPayload::ModelDelta {
-                text: Some(chunk), ..
-            } => {
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    text: Some(chunk), ..
+                },
+            ) => {
                 if !tool_seen {
                     text.push_str(&chunk);
                 }
             }
-            servo_agent_sdk::EventPayload::ModelDelta {
-                tool_call_delta: Some(delta),
-                ..
-            } => {
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                },
+            ) => {
                 assert_eq!(
                     text, "Answer session-",
                     "tool metadata arrived before held answer text: {delta:?}"
@@ -8446,40 +8467,40 @@ fn commit_history(emitter: &Emitter) {
     let turn = servo_agent_sdk::TurnId::from("turn_past");
     let req = servo_agent_sdk::ReqId::from("req_past");
     let kind = servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::CONNECT);
-    emitter.commit(servo_agent_sdk::EventPayload::TurnStarted {
+    emitter.commit(servo_agent_sdk::CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
     });
-    emitter.commit(servo_agent_sdk::EventPayload::ModelRetry {
+    emitter.commit(servo_agent_sdk::CommittedPayload::ModelRetry {
         req_id: req.clone(),
         attempt: 1,
         error_kind: kind.clone(),
         status: None,
         retry_in_ms: 1,
     });
-    emitter.commit(servo_agent_sdk::EventPayload::ModelError {
+    emitter.commit(servo_agent_sdk::CommittedPayload::ModelError {
         req_id: req,
         error_kind: kind,
         status: None,
         message: "no route".to_owned(),
     });
-    emitter.commit(servo_agent_sdk::EventPayload::Warning {
+    emitter.commit(servo_agent_sdk::CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "something to know".to_owned(),
     });
-    emitter.commit(servo_agent_sdk::EventPayload::CommandReaped {
+    emitter.commit(servo_agent_sdk::CommittedPayload::CommandReaped {
         pid: 7,
         outcome: servo_agent_sdk::ReapOutcome::Stopped,
         reason: None,
         session_id: None,
     });
-    emitter.commit(servo_agent_sdk::EventPayload::ContextEdit {
+    emitter.commit(servo_agent_sdk::CommittedPayload::ContextEdit {
         edit: servo_agent_sdk::ContextEdit::new(
             servo_agent_sdk::ContextOp::Pin,
             vec![servo_agent_sdk::MsgId::from("msg_past")],
             None,
         ),
     });
-    emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
+    emitter.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
         turn_id: turn,
         reason: servo_agent_sdk::TurnReason::Error,
         stopped_by: None,

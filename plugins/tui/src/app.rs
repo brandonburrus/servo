@@ -12,7 +12,7 @@ use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome,
-    StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
+    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -1922,12 +1922,12 @@ impl App {
                     Self::safe_content(part);
                 }
             }
-            EventPayload::ModelDelta {
+            EventPayload::Transient(TransientPayload::ModelDelta {
                 reasoning,
                 text,
                 tool_call_delta,
                 ..
-            } => {
+            }) => {
                 Self::safe_option(reasoning);
                 Self::safe_option(text);
                 if let Some(delta) = tool_call_delta {
@@ -2038,11 +2038,11 @@ impl App {
                 },
                 true,
             ),
-            EventPayload::ShellOutput { shell_id, data } => (
-                EventPayload::ToolOutput {
+            EventPayload::Transient(TransientPayload::ShellOutput { shell_id, data }) => (
+                EventPayload::Transient(TransientPayload::ToolOutput {
                     call_id: shell_id,
                     data,
-                },
+                }),
                 true,
             ),
             EventPayload::ShellFinished {
@@ -2213,12 +2213,12 @@ impl App {
                 self.set_status(Status::Retrying(attempt));
                 true
             }
-            EventPayload::ModelDelta {
+            EventPayload::Transient(TransientPayload::ModelDelta {
                 reasoning,
                 text,
                 tool_call_delta,
                 ..
-            } => {
+            }) => {
                 // A delta carries a thought, a word, or a fragment of the call the
                 // model is writing, and each is a different thing happening, so each
                 // says a different word. The scroll is left alone by all three: a
@@ -2362,7 +2362,7 @@ impl App {
                 }
                 true
             }
-            EventPayload::ToolOutput { call_id, data } => {
+            EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
                 let Some(at) = self.tool(&call_id) else {
                     return false;
                 };

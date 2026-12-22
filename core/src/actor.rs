@@ -1022,7 +1022,7 @@ async fn run(
         let turn_id = TurnId::from(ids.next("turn"));
         session
             .emitter()
-            .transient(servo_agent_sdk::EventPayload::SteeringRequeued {
+            .transient(servo_agent_sdk::TransientPayload::SteeringRequeued {
                 from_turn: turn.clone(),
                 turn_id: turn_id.clone(),
             });
@@ -1044,7 +1044,7 @@ async fn run(
             // went wrong. The warning goes to the log and to whoever is reading.
             session
                 .emitter()
-                .commit(servo_agent_sdk::EventPayload::Warning {
+                .commit(servo_agent_sdk::CommittedPayload::Warning {
                     code: "turn.failed".to_owned(),
                     message: error.to_string(),
                 });

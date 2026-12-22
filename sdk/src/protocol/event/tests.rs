@@ -1,7 +1,7 @@
 use super::*;
 
-fn warning() -> EventPayload {
-    EventPayload::Warning {
+fn warning() -> CommittedPayload {
+    CommittedPayload::Warning {
         code: "truncated".to_owned(),
         message: "reply hit the token limit".to_owned(),
     }
@@ -30,7 +30,7 @@ fn committed_events_are_flat_lines() {
 /// `user_message` and break every existing log.
 #[test]
 fn type_names_are_dotted() {
-    let payload = EventPayload::UserMessage {
+    let payload = CommittedPayload::UserMessage {
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -75,7 +75,7 @@ fn a_developer_message_round_trips_as_its_own_event() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload.clone())
     );
 }
 
@@ -93,7 +93,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
     let plain = EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg_4"),
@@ -175,7 +175,7 @@ fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 }
 
@@ -215,7 +215,7 @@ fn a_wake_trigger_without_a_valid_kind_or_count_is_refused() {
 /// The flag is written only when set, and survives a round trip.
 #[test]
 fn a_steered_user_message_says_so_and_round_trips() {
-    let payload = EventPayload::UserMessage {
+    let payload = CommittedPayload::UserMessage {
         msg_id: MsgId::from("msg_2"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
@@ -226,7 +226,7 @@ fn a_steered_user_message_says_so_and_round_trips() {
     assert_eq!(json["steered"], true);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 }
 
@@ -275,10 +275,37 @@ fn an_unknown_context_op_is_not_read() {
 /// Transient events are broadcast only, so they carry no `seq`.
 #[test]
 fn transient_events_omit_seq_and_ts() {
-    assert!(!Event::transient(warning()).is_committed());
-    let json = serde_json::to_value(Event::transient(warning())).unwrap();
+    let payload = TransientPayload::ToolOutput {
+        call_id: CallId::from("call_1"),
+        data: "out".to_owned(),
+    };
+    assert!(!Event::transient(payload.clone()).is_committed());
+    let json = serde_json::to_value(Event::transient(payload.clone())).unwrap();
     assert!(json.get("seq").is_none());
     assert!(json.get("ts").is_none());
+    assert_eq!(json["type"], "tool.output");
+    let read: Event = serde_json::from_value(json).unwrap();
+    assert_eq!(read.payload, EventPayload::Transient(payload));
+    assert!(!read.is_committed());
+}
+
+/// The committed and transient vocabularies are disjoint on the wire too: a
+/// payload the log may keep never decodes as one the broadcast alone carries,
+/// and the reverse.
+#[test]
+fn committed_and_transient_payloads_do_not_cross() {
+    let delta = serde_json::json!({
+        "type": "model.delta",
+        "req_id": "req_1",
+        "text": "hi",
+    });
+    assert!(serde_json::from_value::<CommittedPayload>(delta).is_err());
+    let warning = serde_json::json!({
+        "type": "session.warning",
+        "code": "test",
+        "message": "careful",
+    });
+    assert!(serde_json::from_value::<TransientPayload>(warning).is_err());
 }
 
 #[test]
@@ -300,7 +327,7 @@ fn optional_fields_are_omitted() {
 /// one and not the other has to be able to tell them apart.
 #[test]
 fn a_delta_of_thought_carries_no_text() {
-    let payload = EventPayload::ModelDelta {
+    let payload = TransientPayload::ModelDelta {
         req_id: ReqId::from("req_1"),
         reasoning: Some("weighing it".to_owned()),
         text: None,
@@ -311,7 +338,7 @@ fn a_delta_of_thought_carries_no_text() {
     assert_eq!(json["reasoning"], "weighing it");
     assert!(json.get("text").is_none());
     assert_eq!(
-        serde_json::from_value::<EventPayload>(json).unwrap(),
+        serde_json::from_value::<TransientPayload>(json).unwrap(),
         payload
     );
 }
@@ -341,7 +368,7 @@ fn a_reply_records_its_reasoning_and_the_wait_for_it() {
     assert_eq!(json["thought_ms"], 6400);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 
     let quiet = EventPayload::ModelResponse {
@@ -470,7 +497,7 @@ fn a_resume_event_round_trips() {
     assert!(json.get("provider").is_none());
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload.clone())
     );
 
     // A record written before `session.resumed` carried the version reads
@@ -479,7 +506,7 @@ fn a_resume_event_round_trips() {
     legacy.as_object_mut().unwrap().remove("schema_version");
     assert_eq!(
         serde_json::from_value::<EventPayload>(legacy).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 }
 
@@ -585,7 +612,7 @@ fn a_resume_event_keeps_the_model_override() {
     assert_eq!(json["dropped_bytes"], 17);
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 }
 
@@ -603,7 +630,7 @@ fn a_model_change_round_trips() {
     assert_eq!(json["model"], "gpt-5");
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
 }
 
@@ -621,7 +648,7 @@ fn a_rename_is_a_flat_dotted_line() {
     );
     assert_eq!(
         serde_json::from_value::<EventPayload>(json).unwrap(),
-        payload
+        EventPayload::from(payload)
     );
     let missing = serde_json::json!({"type": "session.renamed"});
     assert!(serde_json::from_value::<EventPayload>(missing).is_err());
@@ -676,7 +703,7 @@ fn a_persons_command_is_flat_dotted_lines_that_round_trip() {
         started
     );
 
-    let output = EventPayload::ShellOutput {
+    let output = TransientPayload::ShellOutput {
         shell_id: CallId::from("shell_3"),
         data: "total 0\n".to_owned(),
     };
@@ -686,7 +713,7 @@ fn a_persons_command_is_flat_dotted_lines_that_round_trip() {
         serde_json::json!({"type": "shell.output", "shell_id": "shell_3", "data": "total 0\n"})
     );
     assert_eq!(
-        serde_json::from_value::<EventPayload>(json).unwrap(),
+        serde_json::from_value::<TransientPayload>(json).unwrap(),
         output
     );
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::config::LogLevel;
 use servo_agent_sdk::{
     BlobRef, CallId, ContentPart, EventPayload, HookPoint, InvocationId, MsgId, ReapOutcome, ReqId,
-    SessionId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
+    SessionId, Sha256Hex, StoppedBy, ToolCall, TransientPayload, TurnId, TurnReason, Usage,
 };
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, UNIX_EPOCH};
@@ -237,10 +237,10 @@ fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
         );
         handle.observe(
             &session(),
-            &EventPayload::ShellOutput {
+            &EventPayload::Transient(TransientPayload::ShellOutput {
                 shell_id: CallId::from("shell_1"),
                 data: "live chunk".to_owned(),
-            },
+            }),
         );
         handle.observe(
             &session(),
@@ -545,20 +545,20 @@ fn transient_deltas_and_tool_output_are_ignored() {
     let (dir, _clock, _log, handle) = setup(LogLevel::Trace, true, 1_780_000_000);
     handle.observe(
         &session(),
-        &EventPayload::ModelDelta {
+        &EventPayload::Transient(TransientPayload::ModelDelta {
             req_id: ReqId::from("req_1"),
             reasoning: Some("think".to_owned()),
             text: Some("hello".to_owned()),
             tool_call_delta: None,
             opaque: None,
-        },
+        }),
     );
     handle.observe(
         &session(),
-        &EventPayload::ToolOutput {
+        &EventPayload::Transient(TransientPayload::ToolOutput {
             call_id: CallId::from("call_1"),
             data: "chunk".to_owned(),
-        },
+        }),
     );
     assert!(!log_path(&dir).exists());
     assert!(lines(&dir).is_empty());

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use servo_agent_sdk::{
-    BlobRef, CallId, EventPayload, FinishReason, MsgId, ReqId, SessionId, ToolCall, Usage,
+    BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId, SessionId, ToolCall, Usage,
 };
 
 use super::*;
@@ -59,7 +59,7 @@ impl Seeded {
 
     fn response(&self, blob: Vec<u8>, text: &str, reasoning: Option<&str>) -> u64 {
         let seq = self.emitter.next_seq();
-        self.emitter.commit(EventPayload::ModelResponse {
+        self.emitter.commit(CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
             blocks: {
@@ -131,7 +131,7 @@ fn a_stored_response_reads_back_only_after_its_blob_verifies() {
 fn a_response_lookup_refuses_an_event_that_is_not_a_model_response() {
     let seeded = Seeded::new();
     let seq = seeded.emitter.next_seq();
-    seeded.emitter.commit(EventPayload::UserMessage {
+    seeded.emitter.commit(CommittedPayload::UserMessage {
         msg_id: MsgId::from("msg_user"),
         content: Vec::new(),
         steered: false,
@@ -147,7 +147,7 @@ fn a_response_lookup_refuses_an_event_that_is_not_a_model_response() {
 fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
     let seeded = Seeded::new();
     let seq = seeded.emitter.next_seq();
-    seeded.emitter.commit(EventPayload::ModelResponse {
+    seeded.emitter.commit(CommittedPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
         blocks: {
@@ -438,7 +438,7 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
     }))
     .unwrap();
     let seq = seeded.emitter.next_seq();
-    seeded.emitter.commit(EventPayload::ModelResponse {
+    seeded.emitter.commit(CommittedPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_1"),
         blocks: {

@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    Denial, Escalation, EventPayload, Grant, HostPort, NetworkGrant,
+    CommittedPayload, Denial, Escalation, Grant, HostPort, NetworkGrant,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -137,7 +137,7 @@ impl Session {
             self.approvals
                 .wait_for(approval_id.clone(), offer.is_some())
         });
-        self.emitter.commit(EventPayload::ApprovalRequested {
+        self.emitter.commit(CommittedPayload::ApprovalRequested {
             approval_id: approval_id.clone(),
             call_id: CallId::from(call.call_id),
             detail: self.redacted(Escalation::new(
@@ -171,7 +171,7 @@ impl Session {
             }
         };
         self.approvals.forget_approval(&approval_id);
-        self.emitter.commit(EventPayload::ApprovalResolved {
+        self.emitter.commit(CommittedPayload::ApprovalResolved {
             approval_id,
             decision,
             by,

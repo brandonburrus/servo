@@ -25,7 +25,7 @@ use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
     SessionHandle,
 };
-use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
+use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
@@ -578,7 +578,7 @@ fn commit_startup_warnings(
     warnings: Vec<(&'static str, String)>,
 ) {
     for (code, warning) in warnings {
-        emitter.commit(EventPayload::Warning {
+        emitter.commit(CommittedPayload::Warning {
             code: code.to_owned(),
             message: redaction.redact_text(&warning),
         });

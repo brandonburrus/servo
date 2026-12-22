@@ -22,7 +22,7 @@ use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role, Theme};
 use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
-    TurnReason,
+    TransientPayload, TurnReason,
 };
 
 use crate::hint;
@@ -257,7 +257,7 @@ impl StreamSink {
     /// owed.
     fn is_streamed_text(&self, event: &Event) -> bool {
         let streamed = match &event.payload {
-            EventPayload::ModelDelta { text, .. } => {
+            EventPayload::Transient(TransientPayload::ModelDelta { text, .. }) => {
                 text.as_deref().is_some_and(|text| !text.is_empty())
             }
             _ => false,
@@ -438,9 +438,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         match &event.payload {
             // The answer's text, drawn between the blocks the turn ran rather than
             // held back to the end: this is the whole of what streaming changes.
-            EventPayload::ModelDelta {
+            EventPayload::Transient(TransientPayload::ModelDelta {
                 text: Some(text), ..
-            } if !text.is_empty() => {
+            }) if !text.is_empty() => {
                 self.streamed_text(text);
             }
             // One round of a turn is one reply: the next round starts on a line

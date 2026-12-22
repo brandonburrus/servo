@@ -7,7 +7,7 @@ use std::io::Write as _;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use servo_agent_core::{EVENTS_FILE, SessionStore, fold, recovery};
-use servo_agent_sdk::{BlobRef, ContentPart, Event, EventPayload, MsgId, SessionId, Sha256Hex};
+use servo_agent_sdk::{BlobRef, CommittedPayload, ContentPart, Event, MsgId, SessionId, Sha256Hex};
 
 const EVENTS: usize = 1_000;
 
@@ -15,7 +15,7 @@ fn created(id: &SessionId) -> Event {
     Event::committed(
         1,
         "2026-12-09T10:00:00.000Z",
-        EventPayload::SessionCreated {
+        CommittedPayload::SessionCreated {
             schema_version: 1,
             session_id: id.clone(),
             parent_id: None,
@@ -39,7 +39,7 @@ fn user(seq: u64) -> Event {
     Event::committed(
         seq,
         "2026-12-09T10:00:01.000Z",
-        EventPayload::UserMessage {
+        CommittedPayload::UserMessage {
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: format!("message {seq}"),

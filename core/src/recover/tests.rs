@@ -5,26 +5,26 @@ use servo_agent_sdk::{
 
 use super::*;
 
-fn committed(seq: u64, payload: EventPayload) -> Event {
+fn committed(seq: u64, payload: CommittedPayload) -> Event {
     Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
 }
 
-fn started(turn: &str) -> EventPayload {
-    EventPayload::TurnStarted {
+fn started(turn: &str) -> CommittedPayload {
+    CommittedPayload::TurnStarted {
         turn_id: TurnId::from(turn),
     }
 }
 
-fn finished(turn: &str, reason: TurnReason) -> EventPayload {
-    EventPayload::TurnFinished {
+fn finished(turn: &str, reason: TurnReason) -> CommittedPayload {
+    CommittedPayload::TurnFinished {
         turn_id: TurnId::from(turn),
         reason,
         stopped_by: None,
     }
 }
 
-fn user(msg_id: &str) -> EventPayload {
-    EventPayload::UserMessage {
+fn user(msg_id: &str) -> CommittedPayload {
+    CommittedPayload::UserMessage {
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: "run it".to_owned(),
@@ -33,8 +33,8 @@ fn user(msg_id: &str) -> EventPayload {
     }
 }
 
-fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> EventPayload {
-    EventPayload::ModelResponse {
+fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> CommittedPayload {
+    CommittedPayload::ModelResponse {
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
         blocks: {
@@ -76,8 +76,8 @@ fn reply(req_id: &str, msg_id: &str, calls: &[&str]) -> EventPayload {
     }
 }
 
-fn tool_started(call_id: &str) -> EventPayload {
-    EventPayload::ToolStarted {
+fn tool_started(call_id: &str) -> CommittedPayload {
+    CommittedPayload::ToolStarted {
         call_id: CallId::from(call_id),
         description: "list".to_owned(),
         command: "ls".to_owned(),
@@ -86,8 +86,8 @@ fn tool_started(call_id: &str) -> EventPayload {
     }
 }
 
-fn tool_finished(call_id: &str) -> EventPayload {
-    EventPayload::ToolFinished {
+fn tool_finished(call_id: &str) -> CommittedPayload {
+    CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
         cwd: None,
@@ -103,8 +103,8 @@ fn tool_finished(call_id: &str) -> EventPayload {
     }
 }
 
-fn created() -> EventPayload {
-    EventPayload::SessionCreated {
+fn created() -> CommittedPayload {
+    CommittedPayload::SessionCreated {
         schema_version: 1,
         session_id: SessionId::from("sess_1"),
         parent_id: None,
@@ -123,8 +123,8 @@ fn created() -> EventPayload {
     }
 }
 
-fn question_requested(question_id: &str, call_id: &str) -> EventPayload {
-    EventPayload::QuestionRequested {
+fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
+    CommittedPayload::QuestionRequested {
         question_id: QuestionId::from(question_id),
         call_id: CallId::from(call_id),
         question: "which environment?".to_owned(),
@@ -153,7 +153,7 @@ fn a_question_left_open_in_a_finished_turn_is_closed_as_cancelled() {
 
     assert_eq!(
         repair,
-        [EventPayload::QuestionResolved {
+        [CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,
         }]
@@ -179,12 +179,12 @@ fn a_pending_question_closes_its_call_with_the_unanswered_note() {
 
     assert_eq!(
         repair[0],
-        EventPayload::QuestionResolved {
+        CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,
         }
     );
-    let EventPayload::ToolFinished {
+    let CommittedPayload::ToolFinished {
         outcome:
             servo_agent_sdk::protocol::ExecOutcome {
                 output_inline,
@@ -209,7 +209,7 @@ fn an_answered_question_is_not_closed_again_on_recovery() {
         reply("req_3", "msg_4", &["call_1"]),
         tool_started("call_1"),
         question_requested("q_5", "call_1"),
-        EventPayload::QuestionResolved {
+        CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Answered,
         },
@@ -225,14 +225,14 @@ fn an_answered_question_is_not_closed_again_on_recovery() {
     assert!(
         !repair
             .iter()
-            .any(|payload| matches!(payload, EventPayload::QuestionResolved { .. })),
+            .any(|payload| matches!(payload, CommittedPayload::QuestionResolved { .. })),
         "{repair:?}"
     );
 }
 
 #[test]
 fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
-    let requested = EventPayload::ApprovalRequested {
+    let requested = CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_7"),
         call_id: CallId::from("call_1"),
         detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
@@ -254,13 +254,13 @@ fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
 
     assert_eq!(
         recovery.repair[0],
-        EventPayload::ApprovalResolved {
+        CommittedPayload::ApprovalResolved {
             approval_id: ApprovalId::from("apr_7"),
             decision: ApprovalDecision::Deny,
             by: ApprovalBy::Policy,
         }
     );
-    let EventPayload::ToolFinished {
+    let CommittedPayload::ToolFinished {
         outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
     } = &recovery.repair[1]
@@ -274,11 +274,11 @@ fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
     assert_eq!(recovery.last_counter, 7, "the id is not minted again");
 }
 
-fn call_ids(repair: &[EventPayload]) -> Vec<String> {
+fn call_ids(repair: &[CommittedPayload]) -> Vec<String> {
     repair
         .iter()
         .filter_map(|payload| match payload {
-            EventPayload::ToolFinished { call_id, .. } => Some(call_id.to_string()),
+            CommittedPayload::ToolFinished { call_id, .. } => Some(call_id.to_string()),
             _ => None,
         })
         .collect()
@@ -324,7 +324,7 @@ fn an_unanswered_call_gets_an_interrupted_result() {
     );
     // Every result is an interrupt, whether the command had started or not.
     for payload in &recovery.repair {
-        if let EventPayload::ToolFinished {
+        if let CommittedPayload::ToolFinished {
             outcome: servo_agent_sdk::protocol::ExecOutcome { interrupted, .. },
             ..
         } = payload
@@ -343,7 +343,7 @@ fn a_vetoed_call_is_not_answered_a_second_time() {
         committed(2, reply("req_2", "msg_3", &["call_a"])),
         committed(
             3,
-            EventPayload::ToolVetoed {
+            CommittedPayload::ToolVetoed {
                 call_id: CallId::from("call_a"),
                 plugin: "guard".to_owned(),
                 reason: "no".to_owned(),
@@ -373,7 +373,7 @@ fn an_invocation_the_dead_process_was_hosting_is_closed_before_its_call() {
         committed(3, tool_started("call_a")),
         committed(
             4,
-            EventPayload::CommandInvoked {
+            CommittedPayload::CommandInvoked {
                 call_id: Some(CallId::from("call_a")),
                 invocation_id: InvocationId::from("inv_1"),
                 name: "hello".to_owned(),
@@ -385,7 +385,7 @@ fn an_invocation_the_dead_process_was_hosting_is_closed_before_its_call() {
 
     assert_eq!(
         repair.first(),
-        Some(&EventPayload::CommandFinished {
+        Some(&CommittedPayload::CommandFinished {
             invocation_id: InvocationId::from("inv_1"),
             exit_code: 1,
             duration_ms: 0,
@@ -393,7 +393,7 @@ fn an_invocation_the_dead_process_was_hosting_is_closed_before_its_call() {
     );
     assert!(matches!(
         repair.get(1),
-        Some(EventPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
+        Some(CommittedPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
     ));
     assert_eq!(
         repair.last(),
@@ -413,7 +413,7 @@ fn an_invocation_a_finished_turn_left_open_is_closed() {
         committed(4, tool_finished("call_a")),
         committed(
             5,
-            EventPayload::CommandInvoked {
+            CommittedPayload::CommandInvoked {
                 call_id: None,
                 invocation_id: InvocationId::from("inv_1"),
                 name: "hello".to_owned(),
@@ -428,7 +428,7 @@ fn an_invocation_a_finished_turn_left_open_is_closed() {
     // repaired. Only the command is closed.
     assert_eq!(
         repair,
-        vec![EventPayload::CommandFinished {
+        vec![CommittedPayload::CommandFinished {
             invocation_id: InvocationId::from("inv_1"),
             exit_code: 1,
             duration_ms: 0,
@@ -446,7 +446,7 @@ fn an_invocation_that_finished_is_not_closed_again() {
         committed(3, tool_started("call_a")),
         committed(
             4,
-            EventPayload::CommandInvoked {
+            CommittedPayload::CommandInvoked {
                 call_id: Some(CallId::from("call_a")),
                 invocation_id: InvocationId::from("inv_1"),
                 name: "hello".to_owned(),
@@ -455,7 +455,7 @@ fn an_invocation_that_finished_is_not_closed_again() {
         ),
         committed(
             5,
-            EventPayload::CommandFinished {
+            CommittedPayload::CommandFinished {
                 invocation_id: InvocationId::from("inv_1"),
                 exit_code: 0,
                 duration_ms: 3,
@@ -467,20 +467,20 @@ fn an_invocation_that_finished_is_not_closed_again() {
     assert!(
         !repair
             .iter()
-            .any(|payload| matches!(payload, EventPayload::CommandFinished { .. })),
+            .any(|payload| matches!(payload, CommittedPayload::CommandFinished { .. })),
         "{repair:?}"
     );
     assert!(matches!(
         repair.first(),
-        Some(EventPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
+        Some(CommittedPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
     ));
 }
 
-fn result_of(repair: &[EventPayload], call_id: &str) -> (String, u64, u64) {
+fn result_of(repair: &[CommittedPayload], call_id: &str) -> (String, u64, u64) {
     repair
         .iter()
         .find_map(|payload| match payload {
-            EventPayload::ToolFinished {
+            CommittedPayload::ToolFinished {
                 call_id: id,
                 outcome:
                     servo_agent_sdk::protocol::ExecOutcome {
@@ -583,7 +583,7 @@ fn the_note_goes_to_the_first_unanswered_occurrence_of_the_running_call() {
     let notes: Vec<String> = repair
         .iter()
         .filter_map(|payload| match payload {
-            EventPayload::ToolFinished {
+            CommittedPayload::ToolFinished {
                 call_id,
                 outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
@@ -755,8 +755,8 @@ fn the_folded_transcript_pairs_every_call_with_one_result() {
     assert_eq!(snapshot.turns[0].reason, Some(TurnReason::Interrupted));
 }
 
-fn invoked(call: Option<&str>, invocation: &str) -> EventPayload {
-    EventPayload::CommandInvoked {
+fn invoked(call: Option<&str>, invocation: &str) -> CommittedPayload {
+    CommittedPayload::CommandInvoked {
         call_id: call.map(CallId::from),
         invocation_id: InvocationId::from(invocation),
         name: "delegate".to_owned(),
@@ -1064,7 +1064,7 @@ fn a_hosted_command_that_did_not_delegate_is_still_blamed_on_older_sessions_belo
     let mut events = inside_a_hosted_command();
     events[3] = committed(
         4,
-        EventPayload::CommandInvoked {
+        CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
             invocation_id: InvocationId::from("inv_1"),
             name: "hello".to_owned(),
@@ -1104,7 +1104,7 @@ fn a_command_another_call_hosted_or_one_that_ended_is_not_what_the_call_waited_o
         committed(4, invoked(Some("call_b"), "inv_1")),
         committed(
             5,
-            EventPayload::CommandFinished {
+            CommittedPayload::CommandFinished {
                 invocation_id: InvocationId::from("inv_1"),
                 exit_code: 0,
                 duration_ms: 3,
@@ -1121,7 +1121,7 @@ fn a_command_another_call_hosted_or_one_that_ended_is_not_what_the_call_waited_o
         committed(4, invoked(Some("call_a"), "inv_1")),
         committed(
             5,
-            EventPayload::CommandFinished {
+            CommittedPayload::CommandFinished {
                 invocation_id: InvocationId::from("inv_1"),
                 exit_code: 0,
                 duration_ms: 3,
@@ -1162,7 +1162,7 @@ fn the_pending_approval_note_outranks_the_children() {
     let mut events = inside_a_hosted_command();
     events.push(committed(
         5,
-        EventPayload::ApprovalRequested {
+        CommittedPayload::ApprovalRequested {
             approval_id: ApprovalId::from("apr_7"),
             call_id: CallId::from("call_a"),
             detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
@@ -1208,13 +1208,13 @@ fn what_was_found_below_does_not_reorder_the_repair() {
     let with = recovery_with(&events, None, &[left_stopped("c1")]).repair;
     let without = recovery_with(&events, None, &[]).repair;
 
-    let kinds = |repair: &[EventPayload]| -> Vec<&'static str> {
+    let kinds = |repair: &[CommittedPayload]| -> Vec<&'static str> {
         repair
             .iter()
             .map(|payload| match payload {
-                EventPayload::CommandFinished { .. } => "command.finished",
-                EventPayload::ToolFinished { .. } => "tool.finished",
-                EventPayload::TurnFinished { .. } => "turn.finished",
+                CommittedPayload::CommandFinished { .. } => "command.finished",
+                CommittedPayload::ToolFinished { .. } => "tool.finished",
+                CommittedPayload::TurnFinished { .. } => "turn.finished",
                 _ => "other",
             })
             .collect()
@@ -1280,16 +1280,16 @@ fn a_stored_log_built_from_a_slice_keeps_its_events() {
     assert_eq!(log.dropped_bytes, 0);
 }
 
-fn shell_started(shell_id: &str, command: &str) -> EventPayload {
-    EventPayload::ShellStarted {
+fn shell_started(shell_id: &str, command: &str) -> CommittedPayload {
+    CommittedPayload::ShellStarted {
         shell_id: CallId::from(shell_id),
         command: command.to_owned(),
         timeout_s: 120,
     }
 }
 
-fn shell_finished(shell_id: &str, msg_id: &str) -> EventPayload {
-    EventPayload::ShellFinished {
+fn shell_finished(shell_id: &str, msg_id: &str) -> CommittedPayload {
+    CommittedPayload::ShellFinished {
         shell_id: CallId::from(shell_id),
         msg_id: MsgId::from(msg_id),
         command: "make".to_owned(),
@@ -1326,7 +1326,7 @@ fn a_persons_command_the_process_died_in_is_closed_as_interrupted() {
     let recovery = recovery(&a_command_the_process_died_in());
 
     assert_eq!(recovery.repair.len(), 1, "{:?}", recovery.repair);
-    let EventPayload::ShellFinished {
+    let CommittedPayload::ShellFinished {
         shell_id,
         msg_id,
         command,
@@ -1362,14 +1362,14 @@ fn a_developer_message_id_raises_the_next_minted_id() {
     let mut events = a_command_the_process_died_in();
     events.push(committed(
         7,
-        EventPayload::DeveloperMessage {
+        CommittedPayload::DeveloperMessage {
             msg_id: MsgId::from("msg_7"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
         },
     ));
     let recovery = recovery(&events);
-    let EventPayload::ShellFinished { msg_id, .. } = &recovery.repair[0] else {
+    let CommittedPayload::ShellFinished { msg_id, .. } = &recovery.repair[0] else {
         panic!("a result for the command: {:?}", recovery.repair);
     };
     assert_eq!(msg_id.as_str(), "msg_8");
@@ -1386,7 +1386,7 @@ fn a_persons_command_reports_what_became_of_its_process_group() {
         (Leftover::Ended, "may have finished"),
     ] {
         let recovery = recovery_with(&a_command_the_process_died_in(), Some(leftover), &[]);
-        let EventPayload::ShellFinished {
+        let CommittedPayload::ShellFinished {
             outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
             ..
         } = &recovery.repair[0]
@@ -1425,7 +1425,7 @@ fn a_persons_command_in_a_session_with_no_turn_is_closed() {
     let recovery = recovery(&events);
     assert!(matches!(
                 recovery.repair.as_slice(),
-                [EventPayload::ShellFinished {
+                [CommittedPayload::ShellFinished {
         shell_id,
         outcome: servo_agent_sdk::protocol::ExecOutcome {
         interrupted: true,
@@ -1445,7 +1445,7 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
     let mut events = a_command_the_process_died_in();
     events.push(committed(
         7,
-        EventPayload::ApprovalRequested {
+        CommittedPayload::ApprovalRequested {
             approval_id: ApprovalId::from("apr_7"),
             call_id: CallId::from("shell_5"),
             detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
@@ -1455,13 +1455,13 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
 
     assert_eq!(
         recovery.repair[0],
-        EventPayload::ApprovalResolved {
+        CommittedPayload::ApprovalResolved {
             approval_id: ApprovalId::from("apr_7"),
             decision: ApprovalDecision::Deny,
             by: ApprovalBy::Policy,
         }
     );
-    let EventPayload::ShellFinished {
+    let CommittedPayload::ShellFinished {
         msg_id,
         outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
         ..
@@ -1481,13 +1481,13 @@ fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun(
 /// scan for it.
 #[test]
 fn an_invocation_a_persons_command_was_hosting_is_closed_once() {
-    let invoked = EventPayload::CommandInvoked {
+    let invoked = CommittedPayload::CommandInvoked {
         call_id: Some(CallId::from("shell_1")),
         invocation_id: InvocationId::from("inv_1"),
         name: "context".to_owned(),
         argv: Vec::new(),
     };
-    let closed = EventPayload::CommandFinished {
+    let closed = CommittedPayload::CommandFinished {
         invocation_id: InvocationId::from("inv_1"),
         exit_code: 1,
         duration_ms: 0,
@@ -1506,7 +1506,7 @@ fn an_invocation_a_persons_command_was_hosting_is_closed_once() {
         assert_eq!(repair.len(), 2, "{name}: {repair:?}");
         assert_eq!(repair[0], closed, "{name}");
         assert!(
-            matches!(&repair[1], EventPayload::ShellFinished { .. }),
+            matches!(&repair[1], CommittedPayload::ShellFinished { .. }),
             "{name}: {repair:?}"
         );
     }
@@ -1545,7 +1545,7 @@ fn a_persons_command_that_was_hosting_a_command_names_the_sessions_below() {
         .repair
         .iter()
         .find_map(|payload| match payload {
-            EventPayload::ShellFinished {
+            CommittedPayload::ShellFinished {
                 outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
@@ -1555,7 +1555,7 @@ fn a_persons_command_that_was_hosting_a_command_names_the_sessions_below() {
     assert!(said.contains("waiting on session c1"), "{said}");
     assert!(
             recovery.repair.iter().any(
-                |payload| matches!(payload, EventPayload::CommandFinished { invocation_id, .. } if invocation_id.as_str() == "inv_1")
+                |payload| matches!(payload, CommittedPayload::CommandFinished { invocation_id, .. } if invocation_id.as_str() == "inv_1")
             ),
             "the invocation it hosted is closed first"
         );
@@ -1579,7 +1579,7 @@ fn a_hosting_command_still_names_the_sessions_below_when_the_turn_repair_closed_
             .repair
             .iter()
             .filter(|payload| {
-                matches!(payload, EventPayload::CommandFinished { invocation_id, .. } if invocation_id.as_str() == "inv_1")
+                matches!(payload, CommittedPayload::CommandFinished { invocation_id, .. } if invocation_id.as_str() == "inv_1")
             })
             .count();
     assert_eq!(closed, 1, "{:?}", recovery.repair);
@@ -1587,7 +1587,7 @@ fn a_hosting_command_still_names_the_sessions_below_when_the_turn_repair_closed_
         .repair
         .iter()
         .find_map(|payload| match payload {
-            EventPayload::ShellFinished {
+            CommittedPayload::ShellFinished {
                 outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
                 ..
             } => Some(output_inline.clone()),
@@ -1610,7 +1610,7 @@ fn a_persons_command_that_hosted_nothing_is_not_blamed_on_the_sessions_below() {
             .repair
             .into_iter()
             .find_map(|payload| match payload {
-                EventPayload::ShellFinished {
+                CommittedPayload::ShellFinished {
                     outcome: servo_agent_sdk::protocol::ExecOutcome { output_inline, .. },
                     ..
                 } => Some(output_inline),

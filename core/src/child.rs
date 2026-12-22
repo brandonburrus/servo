@@ -22,8 +22,8 @@ use servo_agent_sdk::{
     SessionRef, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{
-    ChildKind, ChildSpawnSpec, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId,
-    SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
+    ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Message, MsgId,
+    SessionId, SessionSnapshot, TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -908,7 +908,7 @@ impl SessionOps for CurrentSession {
         // The summary is text somebody wrote: it crosses the session's redaction
         // boundary like a user message does, before the log and the stream see it.
         let redaction = self.lineage.hosting.redaction();
-        self.lineage.emitter.commit(EventPayload::ContextEdit {
+        self.lineage.emitter.commit(CommittedPayload::ContextEdit {
             edit: ContextEdit::new(
                 edit.op,
                 edit.msg_ids,
@@ -938,10 +938,12 @@ impl SessionOps for CurrentSession {
                 "the session has no log yet: send a message, then rename it".to_owned(),
             ));
         }
-        self.lineage.emitter.commit(EventPayload::SessionRenamed {
-            title,
-            generated: false,
-        });
+        self.lineage
+            .emitter
+            .commit(CommittedPayload::SessionRenamed {
+                title,
+                generated: false,
+            });
         match self.lineage.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
                 "the session log could not be written: {error}"
@@ -1227,7 +1229,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // The parent's log is the only place the link to this child exists. A child
     // whose link could not be written is one no frontend can find, so it does not
     // run: the store error is the answer instead.
-    lineage.emitter.commit(EventPayload::ChildSpawned {
+    lineage.emitter.commit(CommittedPayload::ChildSpawned {
         child_id: id.clone(),
         kind: ChildKind::Child,
         spec: spec_json(&spec, &commands, &lineage.hosting.redaction()),
@@ -1493,7 +1495,7 @@ async fn serve_child(turns: &mut ChildTurns<'_>, opening: &str) {
                 **last = match session.send_developer(&input, Some(trigger), &cancel).await {
                     Ok(ran) => ran.reason,
                     Err(error) => {
-                        session.emitter().commit(EventPayload::Warning {
+                        session.emitter().commit(CommittedPayload::Warning {
                             code: "turn.failed".to_owned(),
                             message: error.to_string(),
                         });

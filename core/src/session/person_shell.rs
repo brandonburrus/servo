@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, EventPayload, MsgId, Result};
+use servo_agent_sdk::{CallId, CommittedPayload, EventPayload, MsgId, Result};
 use tokio_util::sync::CancellationToken;
 
 use super::{RedactingTap, Session, hook_output, store_error};
@@ -48,7 +48,7 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut recorded);
         }
-        self.emitter.commit(EventPayload::ShellStarted {
+        self.emitter.commit(CommittedPayload::ShellStarted {
             shell_id: shell_id.clone(),
             command: recorded.clone(),
             timeout_s: self.shell.applied_timeout_s(None),
@@ -131,7 +131,7 @@ impl Session {
             }
         };
 
-        let payload = EventPayload::ShellFinished {
+        let payload = CommittedPayload::ShellFinished {
             shell_id: shell_id.clone(),
             msg_id: MsgId::from(self.mint("msg")),
             command: recorded,
@@ -149,7 +149,7 @@ impl Session {
             .with_binary(finished.binary),
         };
         self.emitter.commit(payload.clone());
-        self.transcript.apply(&payload);
+        self.transcript.apply(&EventPayload::from(payload));
         // An edit can name the message from here, and a command reads it.
         self.sync_context();
         match self.emitter.failure() {

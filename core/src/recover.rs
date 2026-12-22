@@ -14,8 +14,8 @@
 use std::borrow::Cow;
 
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, MsgId,
-    QuestionId, QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, CallId, CommittedPayload, Event, EventPayload,
+    InvocationId, MsgId, QuestionId, QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
 };
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -176,7 +176,7 @@ pub struct Recovery {
     /// The turn that never finished, if there was one.
     pub turn_id: Option<TurnId>,
     /// Payloads to commit, in order, to close it.
-    pub repair: Vec<EventPayload>,
+    pub repair: Vec<CommittedPayload>,
     /// The highest `seq` the log already used.
     pub last_seq: u64,
     /// The number the next minted id must be above.
@@ -247,11 +247,11 @@ fn close_unanswered_questions(events: &[Event], recovery: &mut Recovery) {
         let settled = recovery.repair.iter().any(|payload| {
             matches!(
                 payload,
-                EventPayload::QuestionResolved { question_id: done, .. } if done == question_id
+                CommittedPayload::QuestionResolved { question_id: done, .. } if done == question_id
             )
         });
         if !settled {
-            recovery.repair.push(EventPayload::QuestionResolved {
+            recovery.repair.push(CommittedPayload::QuestionResolved {
                 question_id: question_id.clone(),
                 outcome: QuestionOutcome::Cancelled,
             });
@@ -319,7 +319,7 @@ fn turn_recovery(
     let hosting: Vec<CallId> = open.iter().filter_map(|(_, call)| call.clone()).collect();
     for (invocation_id, _) in open {
         // The same exit code a live stop earns: it did not finish on its own.
-        recovery.repair.push(EventPayload::CommandFinished {
+        recovery.repair.push(CommittedPayload::CommandFinished {
             invocation_id,
             exit_code: 1,
             duration_ms: 0,
@@ -346,7 +346,7 @@ fn turn_recovery(
         }
     }
     for (question_id, _) in &pending_questions {
-        recovery.repair.push(EventPayload::QuestionResolved {
+        recovery.repair.push(CommittedPayload::QuestionResolved {
             question_id: (*question_id).clone(),
             outcome: QuestionOutcome::Cancelled,
         });
@@ -373,7 +373,7 @@ fn turn_recovery(
         }
     }
     for (approval_id, _) in &pending {
-        recovery.repair.push(EventPayload::ApprovalResolved {
+        recovery.repair.push(CommittedPayload::ApprovalResolved {
             approval_id: (*approval_id).clone(),
             decision: ApprovalDecision::Deny,
             by: ApprovalBy::Policy,
@@ -455,7 +455,7 @@ fn turn_recovery(
         } else {
             None
         };
-        recovery.repair.push(EventPayload::ToolFinished {
+        recovery.repair.push(CommittedPayload::ToolFinished {
             call_id: call.clone(),
             shell_reset: false,
             cwd: None,
@@ -474,7 +474,7 @@ fn turn_recovery(
         });
     }
 
-    recovery.repair.push(EventPayload::TurnFinished {
+    recovery.repair.push(CommittedPayload::TurnFinished {
         turn_id,
         reason: TurnReason::Interrupted,
         stopped_by: None,
@@ -548,8 +548,14 @@ fn close_shells(
             let logged = Settled {
                 payloads: payloads(events).collect(),
             };
+            let repaired: Vec<EventPayload> = recovery
+                .repair
+                .iter()
+                .cloned()
+                .map(EventPayload::from)
+                .collect();
             let settled = Settled {
-                payloads: payloads(events).chain(&recovery.repair).collect(),
+                payloads: payloads(events).chain(&repaired).collect(),
             };
             let mut closing = Vec::new();
             let mut waiting = false;
@@ -564,7 +570,7 @@ fn close_shells(
                     } if call_id == *shell_id && !logged.invocation(invocation_id) => {
                         hosting = true;
                         if !settled.invocation(invocation_id) {
-                            closing.push(EventPayload::CommandFinished {
+                            closing.push(CommittedPayload::CommandFinished {
                                 invocation_id: invocation_id.clone(),
                                 exit_code: 1,
                                 duration_ms: 0,
@@ -577,7 +583,7 @@ fn close_shells(
                         ..
                     } if call_id == *shell_id && !settled.approval(approval_id) => {
                         waiting = true;
-                        closing.push(EventPayload::ApprovalResolved {
+                        closing.push(CommittedPayload::ApprovalResolved {
                             approval_id: approval_id.clone(),
                             decision: ApprovalDecision::Deny,
                             by: ApprovalBy::Policy,
@@ -589,7 +595,7 @@ fn close_shells(
                         ..
                     } if call_id == *shell_id && !settled.question(question_id) => {
                         asking = true;
-                        closing.push(EventPayload::QuestionResolved {
+                        closing.push(CommittedPayload::QuestionResolved {
                             question_id: question_id.clone(),
                             outcome: QuestionOutcome::Cancelled,
                         });
@@ -618,7 +624,7 @@ fn close_shells(
             Cow::Borrowed(NO_VERDICT_NOTE)
         };
         recovery.last_counter += 1;
-        recovery.repair.push(EventPayload::ShellFinished {
+        recovery.repair.push(CommittedPayload::ShellFinished {
             shell_id: (*shell_id).clone(),
             msg_id: MsgId::from(format!("msg_{}", recovery.last_counter)),
             command: (*command).to_owned(),
@@ -749,9 +755,9 @@ fn counter_of(event: &Event) -> u64 {
             turn_id.as_str()
         }
         EventPayload::ModelRequest { req_id, .. } => req_id.as_str(),
-        EventPayload::ModelError { req_id, .. }
-        | EventPayload::ModelRetry { req_id, .. }
-        | EventPayload::ModelDelta { req_id, .. } => req_id.as_str(),
+        EventPayload::ModelError { req_id, .. } | EventPayload::ModelRetry { req_id, .. } => {
+            req_id.as_str()
+        }
         EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
         EventPayload::QuestionRequested { question_id, .. } => question_id.as_str(),
         EventPayload::ShellStarted { shell_id, .. } => shell_id.as_str(),

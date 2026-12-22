@@ -251,16 +251,12 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
         | EventPayload::TurnStarted { .. }
-        | EventPayload::SteeringRequeued { .. }
-        | EventPayload::ModelDelta { .. }
         | EventPayload::ModelRetry { .. }
         | EventPayload::ModelError { .. }
         | EventPayload::ToolStarted { .. }
-        | EventPayload::ToolOutput { .. }
         | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }
         | EventPayload::ShellStarted { .. }
-        | EventPayload::ShellOutput { .. }
         | EventPayload::ShellFinished { .. }
         | EventPayload::PluginError { .. }
         | EventPayload::ChildSpawned { .. }
@@ -276,6 +272,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::Warning { .. }
         | EventPayload::PluginEvent { .. }
         | EventPayload::Unknown { .. } => Vec::new(),
+        EventPayload::Transient(_) => Vec::new(),
         _ => Vec::new(),
     }
 }

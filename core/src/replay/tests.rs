@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CallId, ContentPart, FinishReason, ModelDelta, Provider, ReqId, TurnId, Usage, WireRequest,
+    CallId, CommittedPayload, ContentPart, FinishReason, ModelDelta, Provider, ReqId, TurnId,
+    Usage, WireRequest,
 };
 
 use super::*;
@@ -101,7 +102,7 @@ impl Seeded {
         let id = open.meta().id.clone();
         let prompt_hash = sha256_hex(PROMPT.as_bytes());
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
-        emitter.commit(EventPayload::SessionCreated {
+        emitter.commit(CommittedPayload::SessionCreated {
             schema_version: 1,
             session_id: id.clone(),
             parent_id: None,
@@ -141,7 +142,7 @@ impl Seeded {
     }
 
     fn say_parts(&self, msg_id: &str, content: Vec<ContentPart>) {
-        self.emitter.commit(EventPayload::UserMessage {
+        self.emitter.commit(CommittedPayload::UserMessage {
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
@@ -149,7 +150,7 @@ impl Seeded {
     }
 
     fn answer(&self, msg_id: &str, text: &str) {
-        self.emitter.commit(EventPayload::ModelResponse {
+        self.emitter.commit(CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from(msg_id),
             blocks: {
@@ -183,7 +184,7 @@ impl Seeded {
     }
 
     fn result(&self, call_id: &str) {
-        self.emitter.commit(EventPayload::ToolFinished {
+        self.emitter.commit(CommittedPayload::ToolFinished {
             call_id: CallId::from(call_id),
             shell_reset: false,
             cwd: None,
@@ -271,7 +272,7 @@ impl Seeded {
         tools_blob: Option<BlobRef>,
         body: &[u8],
     ) {
-        self.emitter.commit(EventPayload::ModelRequest {
+        self.emitter.commit(CommittedPayload::ModelRequest {
             turn_id: TurnId::from("turn_1"),
             req_id: ReqId::from(format!("req_{seq}")),
             attempt: 1,

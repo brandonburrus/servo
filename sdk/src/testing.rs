@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use crate::{
-    AssistantBlock, BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef,
+    AssistantBlock, BlobRef, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef,
     QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps,
-    SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+    SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TransientPayload, TurnId, TurnReason,
+    Usage,
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
@@ -280,7 +281,7 @@ impl FakeSession {
     ///
     /// A test uses this to stand in for the session producing something between
     /// two turns.
-    pub fn commit(&self, payload: EventPayload) {
+    pub fn commit(&self, payload: CommittedPayload) {
         // The number, the log entry, and the broadcast are one step: two threads
         // that took numbers in order but published out of order would have a
         // subscriber treat the later number as its watermark and drop the earlier
@@ -289,7 +290,7 @@ impl FakeSession {
         self.commit_locked(&mut events, payload);
     }
 
-    fn commit_locked(&self, events: &mut Vec<Event>, payload: EventPayload) {
+    fn commit_locked(&self, events: &mut Vec<Event>, payload: CommittedPayload) {
         self.open_log(events);
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let event = Event::committed(seq, "2026-01-01T00:00:00.000Z", payload);
@@ -319,7 +320,7 @@ impl FakeSession {
         let event = Event::committed(
             seq,
             "2026-01-01T00:00:00.000Z",
-            EventPayload::SessionCreated {
+            CommittedPayload::SessionCreated {
                 schema_version: crate::protocol::EVENT_SCHEMA_VERSION,
                 session_id: self.id.clone(),
                 parent_id: None,
@@ -353,7 +354,7 @@ impl FakeSession {
 
     fn commit_switch(&self) {
         let info = self.model_info();
-        self.commit(EventPayload::ModelChanged {
+        self.commit(CommittedPayload::ModelChanged {
             provider: info.provider,
             model: info.model,
             api: info.api,
@@ -373,7 +374,7 @@ impl FakeSession {
         }
         self.commit_locked(
             &mut events,
-            EventPayload::ModelChanged {
+            CommittedPayload::ModelChanged {
                 provider: info.provider,
                 model: info.model,
                 api: info.api,
@@ -393,7 +394,7 @@ impl FakeSession {
     }
 
     /// Broadcast an event that is not in the log.
-    pub fn transient(&self, payload: EventPayload) {
+    pub fn transient(&self, payload: TransientPayload) {
         self.broadcast(StreamItem::Event {
             event: Box::new(Event::transient(payload)),
             queued_at: Some(Instant::now()),
@@ -507,7 +508,7 @@ impl FakeSession {
             (TurnReason::Interrupted, String::new())
         } else {
             if !turn.reply.is_empty() {
-                self.commit(EventPayload::ModelResponse {
+                self.commit(CommittedPayload::ModelResponse {
                     req_id: ReqId::from(format!("req-{}", turn.id.as_str())),
                     msg_id: MsgId::from(format!("msg-{}", turn.id.as_str())),
                     blocks: vec![AssistantBlock::Text {
@@ -523,7 +524,7 @@ impl FakeSession {
             }
             (turn.reason, turn.reply)
         };
-        self.commit(EventPayload::TurnFinished {
+        self.commit(CommittedPayload::TurnFinished {
             turn_id: turn.id.clone(),
             reason,
             stopped_by: None,
@@ -653,14 +654,14 @@ impl SessionOps for FakeSession {
         // The input is in the log before the turn that answers it, as a real
         // session records it, so a subscriber sees the prompt and a folded
         // transcript holds both sides of the conversation.
-        self.commit(EventPayload::UserMessage {
+        self.commit(CommittedPayload::UserMessage {
             msg_id: MsgId::from(format!("msg-user-{}", turn_id.as_str())),
             content: vec![ContentPart::Text {
                 text: input.to_owned(),
             }],
             steered: false,
         });
-        self.commit(EventPayload::TurnStarted {
+        self.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
         drop(open);

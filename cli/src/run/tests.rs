@@ -356,7 +356,7 @@ fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::pa
         .write(servo_agent_sdk::Event::committed(
             1,
             "2026-12-09T10:00:00.000Z",
-            servo_agent_sdk::EventPayload::UserMessage {
+            servo_agent_sdk::CommittedPayload::UserMessage {
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
                     text: "hello".to_owned(),

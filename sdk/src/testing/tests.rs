@@ -1,4 +1,5 @@
 use super::*;
+use crate::EventPayload;
 
 fn test_fold(events: Vec<Event>) -> SessionSnapshot {
     use crate::{SessionInfo, TurnRecord};
@@ -134,7 +135,7 @@ async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
 #[tokio::test]
 async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
     let session = FakeSession::new(test_fold);
-    session.commit(EventPayload::TurnStarted {
+    session.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-9"),
     });
     let mut stream = session.subscribe(Some(0)).await.unwrap();
@@ -147,11 +148,11 @@ async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
 #[tokio::test]
 async fn subscribing_without_a_sequence_starts_at_the_live_stream() {
     let session = FakeSession::new(test_fold);
-    session.commit(EventPayload::TurnStarted {
+    session.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-9"),
     });
     let mut stream = session.subscribe(None).await.unwrap();
-    session.commit(EventPayload::TurnStarted {
+    session.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-10"),
     });
     let StreamItem::Event { event, .. } = stream.next().await.expect("one after subscribing")
@@ -174,11 +175,11 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
         let session = Arc::clone(&session);
         tokio::spawn(async move { session.subscribe(Some(0)).await })
     };
-    session.commit(EventPayload::TurnStarted {
+    session.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-9"),
     });
     let mut stream = opening.await.unwrap().unwrap();
-    session.commit(EventPayload::TurnStarted {
+    session.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-10"),
     });
     let mut seqs = Vec::new();
@@ -196,7 +197,7 @@ async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
     let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(Some(0)).await.unwrap();
     for turn in 0..100 {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
         });
     }
@@ -214,7 +215,7 @@ async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
 async fn a_subscriber_can_resume_after_the_last_sequence_number_it_saw() {
     let session = FakeSession::new(test_fold);
     for turn in ["turn-1", "turn-2"] {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(turn),
         });
     }
@@ -438,13 +439,13 @@ fn an_ask_whose_turn_another_caller_ended_is_still_answered() {
 async fn a_live_only_subscriber_that_lags_is_not_given_the_history() {
     let session = FakeSession::new(test_fold);
     for turn in 0..3 {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
         });
     }
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 3..100 {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
         });
     }
@@ -597,7 +598,7 @@ async fn a_lag_over_committed_events_alone_is_not_reported_as_a_loss() {
     let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
         });
     }
@@ -623,12 +624,16 @@ async fn a_lag_says_how_much_live_output_is_gone() {
     let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..60 {
-        session.transient(EventPayload::TurnStarted {
-            turn_id: TurnId::from(format!("live-{turn}")),
+        session.transient(TransientPayload::ModelDelta {
+            req_id: ReqId::from(format!("req-{turn}")),
+            reasoning: None,
+            text: Some(format!("live-{turn}")),
+            tool_call_delta: None,
+            opaque: None,
         });
     }
     for turn in 0..60 {
-        session.commit(EventPayload::TurnStarted {
+        session.commit(CommittedPayload::TurnStarted {
             turn_id: TurnId::from(format!("turn-{turn}")),
         });
     }
@@ -645,7 +650,8 @@ async fn a_lag_says_how_much_live_output_is_gone() {
             StreamItem::Event { event, .. } => {
                 if matches!(
                     &event.payload,
-                    EventPayload::TurnStarted { turn_id } if turn_id.as_str().starts_with("live-")
+                    EventPayload::Transient(TransientPayload::ModelDelta { text: Some(text), .. })
+                        if text.starts_with("live-")
                 ) {
                     read += 1;
                 }
@@ -664,8 +670,12 @@ async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
     let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
-        session.transient(EventPayload::TurnStarted {
-            turn_id: TurnId::from(format!("live-{turn}")),
+        session.transient(TransientPayload::ModelDelta {
+            req_id: ReqId::from(format!("req-{turn}")),
+            reasoning: None,
+            text: Some(format!("live-{turn}")),
+            tool_call_delta: None,
+            opaque: None,
         });
     }
     let StreamItem::Lagged { dropped } = stream.next().await.expect("still subscribed") else {
@@ -677,10 +687,13 @@ async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
         let StreamItem::Event { event, .. } = item else {
             panic!("nothing else was sent, so nothing else can be dropped");
         };
-        let EventPayload::TurnStarted { turn_id } = &event.payload else {
+        let EventPayload::Transient(TransientPayload::ModelDelta {
+            text: Some(text), ..
+        }) = &event.payload
+        else {
             panic!("a transient carries the payload it was sent with");
         };
-        read.push(turn_id.to_string());
+        read.push(text.clone());
         if read.len() == 64 {
             break;
         }
@@ -699,8 +712,12 @@ async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
     let mut first = session.subscribe(None).await.unwrap();
     let mut second = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
-        session.transient(EventPayload::TurnStarted {
-            turn_id: TurnId::from(format!("live-{turn}")),
+        session.transient(TransientPayload::ModelDelta {
+            req_id: ReqId::from(format!("req-{turn}")),
+            reasoning: None,
+            text: Some(format!("live-{turn}")),
+            tool_call_delta: None,
+            opaque: None,
         });
     }
     // Reading one reader's gap is not the other's: each is behind by the 36
@@ -716,14 +733,13 @@ async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
         let Some(StreamItem::Event { event, .. }) = reader.next().await else {
             panic!("{name} is handed what survived the channel");
         };
-        let EventPayload::TurnStarted { turn_id } = &event.payload else {
+        let EventPayload::Transient(TransientPayload::ModelDelta {
+            text: Some(text), ..
+        }) = &event.payload
+        else {
             panic!("a transient carries the payload it was sent with");
         };
-        assert_eq!(
-            turn_id.as_str(),
-            "live-36",
-            "{name} starts where the gap ends"
-        );
+        assert_eq!(text.as_str(), "live-36", "{name} starts where the gap ends");
     }
 }
 
@@ -732,14 +748,18 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
     let session = FakeSession::new(test_fold);
     let mut stream = session.subscribe(None).await.unwrap();
     for turn in 0..100 {
-        session.transient(EventPayload::TurnStarted {
-            turn_id: TurnId::from(format!("delta-{turn}")),
+        session.transient(TransientPayload::ModelDelta {
+            req_id: ReqId::from(format!("req-{turn}")),
+            reasoning: None,
+            text: Some(format!("delta-{turn}")),
+            tool_call_delta: None,
+            opaque: None,
         });
     }
     // Committed after the output that the channel still holds: a reader whose
     // gap is filled must not be handed this before the suriving output it was
     // sent after.
-    session.commit(EventPayload::Warning {
+    session.commit(CommittedPayload::Warning {
         code: "done".to_owned(),
         message: "done".to_owned(),
     });
@@ -747,7 +767,9 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
     while let Some(item) = stream.next().await {
         match item {
             StreamItem::Event { event, .. } => match &event.payload {
-                EventPayload::TurnStarted { turn_id } => deltas.push(turn_id.to_string()),
+                EventPayload::Transient(TransientPayload::ModelDelta {
+                    text: Some(text), ..
+                }) => deltas.push(text.clone()),
                 EventPayload::Warning { .. } => break,
                 _ => {}
             },

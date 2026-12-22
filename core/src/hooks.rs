@@ -19,7 +19,7 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    EventPayload, FaultPolicy, HookPoint, ModelRequestAnswer, ModelRequestInput,
+    CommittedPayload, FaultPolicy, HookPoint, ModelRequestAnswer, ModelRequestInput,
     ModelResponseAnswer, ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, ToolAfterAnswer,
     ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
@@ -175,7 +175,7 @@ impl HookChain {
         // it is in the log and on the surface like any other.
         let warnings = emitter.clone();
         state.set_warner(Arc::new(move |plugin: &str, message: &str| {
-            warnings.commit(EventPayload::Warning {
+            warnings.commit(CommittedPayload::Warning {
                 code: plugin.to_owned(),
                 message: message.to_owned(),
             });
@@ -649,7 +649,7 @@ impl HookChain {
     fn fault(&self, entry: &Entry, point: HookPoint, message: String) -> Option<Verdict> {
         let fail_open = entry.policy == FaultPolicy::FailOpen;
         if self.off.note_fault(&entry.key, fail_open) {
-            self.emitter.commit(EventPayload::PluginError {
+            self.emitter.commit(CommittedPayload::PluginError {
                 plugin: entry.plugin.clone(),
                 point,
                 message: message.clone(),

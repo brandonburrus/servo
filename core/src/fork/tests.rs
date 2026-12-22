@@ -1,4 +1,6 @@
-use servo_agent_sdk::{CallId, FinishReason, MsgId, ReqId, ToolCall, TurnId, Usage};
+use servo_agent_sdk::{
+    CallId, CommittedPayload, FinishReason, MsgId, ReqId, ToolCall, TurnId, Usage,
+};
 
 use super::*;
 
@@ -14,25 +16,25 @@ fn log(shape: &str) -> Vec<Event> {
         .enumerate()
         .map(|(index, kind)| {
             let payload = match kind {
-                'u' => EventPayload::UserMessage {
+                'u' => CommittedPayload::UserMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
                     steered: false,
                 },
-                'd' => EventPayload::DeveloperMessage {
+                'd' => CommittedPayload::DeveloperMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: "wake".to_owned(),
                     trigger: None,
                 },
                 's' => {
                     turn += 1;
-                    EventPayload::TurnStarted {
+                    CommittedPayload::TurnStarted {
                         turn_id: TurnId::from(format!("turn_{turn}")),
                     }
                 }
-                'f' | 'i' => EventPayload::TurnFinished {
+                'f' | 'i' => CommittedPayload::TurnFinished {
                     turn_id: TurnId::from(format!("turn_{turn}")),
                     reason: if kind == 'f' {
                         TurnReason::Completed
@@ -41,12 +43,12 @@ fn log(shape: &str) -> Vec<Event> {
                     },
                     stopped_by: None,
                 },
-                'm' => EventPayload::ModelChanged {
+                'm' => CommittedPayload::ModelChanged {
                     provider: "p".to_owned(),
                     model: "other".to_owned(),
                     api: "chat_completions".to_owned(),
                 },
-                'r' => EventPayload::SessionRenamed {
+                'r' => CommittedPayload::SessionRenamed {
                     title: "a chosen name".to_owned(),
                     generated: false,
                 },
@@ -165,7 +167,7 @@ fn a_finish_for_a_turn_that_never_started_is_ignored() {
         Event::committed(
             0,
             "2026-12-18T10:00:00.000Z",
-            EventPayload::TurnFinished {
+            CommittedPayload::TurnFinished {
                 turn_id: TurnId::from("turn_9"),
                 reason: TurnReason::Error,
                 stopped_by: None,
@@ -285,7 +287,7 @@ fn a_user_message_of_text_alone_cites_nothing() {
 }
 /// A log written call by call, for the cases a shorthand cannot name: each
 /// payload is numbered in the order it is given, the way a session commits.
-fn numbered(payloads: Vec<EventPayload>) -> Vec<Event> {
+fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
     payloads
         .into_iter()
         .enumerate()
@@ -295,14 +297,18 @@ fn numbered(payloads: Vec<EventPayload>) -> Vec<Event> {
         .collect()
 }
 
-fn asked() -> EventPayload {
-    user(vec![ContentPart::Text {
-        text: "hello".to_owned(),
-    }])
+fn asked() -> CommittedPayload {
+    CommittedPayload::UserMessage {
+        msg_id: MsgId::from("msg_1"),
+        content: vec![ContentPart::Text {
+            text: "hello".to_owned(),
+        }],
+        steered: false,
+    }
 }
 
-fn steered() -> EventPayload {
-    EventPayload::UserMessage {
+fn steered() -> CommittedPayload {
+    CommittedPayload::UserMessage {
         msg_id: MsgId::from("msg_steered"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
@@ -311,14 +317,14 @@ fn steered() -> EventPayload {
     }
 }
 
-fn opened() -> EventPayload {
-    EventPayload::TurnStarted {
+fn opened() -> CommittedPayload {
+    CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn_1"),
     }
 }
 
-fn closed(reason: TurnReason) -> EventPayload {
-    EventPayload::TurnFinished {
+fn closed(reason: TurnReason) -> CommittedPayload {
+    CommittedPayload::TurnFinished {
         turn_id: TurnId::from("turn_1"),
         reason,
         stopped_by: None,
@@ -326,8 +332,8 @@ fn closed(reason: TurnReason) -> EventPayload {
 }
 
 /// A reply that announces `calls`, which is none for a reply that only talks.
-fn said(calls: &[&str]) -> EventPayload {
-    EventPayload::ModelResponse {
+fn said(calls: &[&str]) -> CommittedPayload {
+    CommittedPayload::ModelResponse {
         req_id: ReqId::from("req_1"),
         msg_id: MsgId::from("msg_reply"),
         blocks: {
@@ -365,8 +371,8 @@ fn said(calls: &[&str]) -> EventPayload {
     }
 }
 
-fn running(call: &str) -> EventPayload {
-    EventPayload::ToolStarted {
+fn running(call: &str) -> CommittedPayload {
+    CommittedPayload::ToolStarted {
         call_id: CallId::from(call),
         description: "check".to_owned(),
         command: "true".to_owned(),
@@ -375,8 +381,8 @@ fn running(call: &str) -> EventPayload {
     }
 }
 
-fn answered(call: &str) -> EventPayload {
-    EventPayload::ToolFinished {
+fn answered(call: &str) -> CommittedPayload {
+    CommittedPayload::ToolFinished {
         call_id: CallId::from(call),
         shell_reset: false,
         cwd: None,
@@ -392,8 +398,8 @@ fn answered(call: &str) -> EventPayload {
     }
 }
 
-fn refused(call: &str) -> EventPayload {
-    EventPayload::ToolVetoed {
+fn refused(call: &str) -> CommittedPayload {
+    CommittedPayload::ToolVetoed {
         call_id: CallId::from(call),
         plugin: "guard".to_owned(),
         reason: "not here".to_owned(),
@@ -507,7 +513,7 @@ fn input_steered_in_after_the_results_is_kept() {
 #[test]
 fn an_interrupted_turn_that_answered_every_call_is_settled_whole() {
     let mut skipped = answered("call_2");
-    if let EventPayload::ToolFinished {
+    if let CommittedPayload::ToolFinished {
         outcome: servo_agent_sdk::protocol::ExecOutcome { interrupted, .. },
         ..
     } = &mut skipped
@@ -540,16 +546,16 @@ fn a_turn_still_open_is_settled_once_every_call_is_answered() {
     );
 }
 
-fn shell_started(command: &str) -> EventPayload {
-    EventPayload::ShellStarted {
+fn shell_started(command: &str) -> CommittedPayload {
+    CommittedPayload::ShellStarted {
         shell_id: CallId::from("shell_1"),
         command: command.to_owned(),
         timeout_s: 120,
     }
 }
 
-fn shell_finished(command: &str) -> EventPayload {
-    EventPayload::ShellFinished {
+fn shell_finished(command: &str) -> CommittedPayload {
+    CommittedPayload::ShellFinished {
         shell_id: CallId::from("shell_1"),
         msg_id: MsgId::from("msg_9"),
         command: command.to_owned(),

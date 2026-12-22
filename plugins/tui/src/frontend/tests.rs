@@ -1,6 +1,6 @@
 use super::*;
 use async_trait::async_trait;
-use servo_agent_sdk::SlashCommand;
+use servo_agent_sdk::{CommittedPayload, SlashCommand};
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
 /// A command that panics is a line in the transcript, not an unwind through
@@ -369,23 +369,27 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
         )),
         queued_at: None,
     };
-    assert!(touches_reasoning(&event(EventPayload::ReasoningChanged {
-        reasoning_effort: None,
-    })));
-    assert!(touches_reasoning(&event(EventPayload::ModelChanged {
+    assert!(touches_reasoning(&event(
+        CommittedPayload::ReasoningChanged {
+            reasoning_effort: None,
+        }
+    )));
+    assert!(touches_reasoning(&event(CommittedPayload::ModelChanged {
         provider: "a".to_owned(),
         model: "b".to_owned(),
         api: "chat".to_owned(),
     })));
     // A reload can move the model's default level without any override.
-    assert!(touches_reasoning(&event(EventPayload::SessionReloaded {
-        system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
-        system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
-        plugins: Vec::new(),
-        api: None,
-        executor: None,
-        reasoning_effort_cleared: false,
-    })));
+    assert!(touches_reasoning(&event(
+        CommittedPayload::SessionReloaded {
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            plugins: Vec::new(),
+            api: None,
+            executor: None,
+            reasoning_effort_cleared: false,
+        }
+    )));
     assert!(!touches_reasoning(&closing("t1")));
 }
 
@@ -395,7 +399,7 @@ fn closing(id: &str) -> StreamItem {
         event: Box::new(servo_agent_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
-            EventPayload::TurnFinished {
+            CommittedPayload::TurnFinished {
                 turn_id: turn(id),
                 reason: TurnReason::Completed,
                 stopped_by: None,
@@ -516,7 +520,7 @@ fn started(id: &str) -> StreamItem {
         event: Box::new(servo_agent_sdk::Event::committed(
             1,
             "1970-01-01T00:00:00.000Z",
-            EventPayload::TurnStarted { turn_id: turn(id) },
+            CommittedPayload::TurnStarted { turn_id: turn(id) },
         )),
         queued_at: None,
     }

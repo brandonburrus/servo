@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
-    CallId, Error, EventPayload, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE,
+    CallId, CommittedPayload, Error, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE,
     METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
     QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
     Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION,
@@ -1514,7 +1514,7 @@ impl QuestionHost for ModelQuestionHost {
             self.emitter.clone(),
             release,
         )?;
-        self.emitter.commit(EventPayload::QuestionRequested {
+        self.emitter.commit(CommittedPayload::QuestionRequested {
             question_id,
             call_id: self.call_id.clone(),
             question: request.question,
@@ -1651,7 +1651,7 @@ impl Server {
                 pass.text(argument);
             }
         }
-        self.emitter.commit(EventPayload::CommandInvoked {
+        self.emitter.commit(CommittedPayload::CommandInvoked {
             call_id,
             invocation_id: invocation_id.clone(),
             name,
@@ -1868,7 +1868,7 @@ impl Server {
         started: Instant,
         tracked: Tracked,
     ) {
-        self.emitter.commit(EventPayload::CommandFinished {
+        self.emitter.commit(CommittedPayload::CommandFinished {
             invocation_id: invocation_id.clone(),
             exit_code,
             duration_ms: started.elapsed().as_millis() as u64,

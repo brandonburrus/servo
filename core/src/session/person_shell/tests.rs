@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     CallId, Event, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
-    Provider, Redaction, Redactor, SpawnSpec, WireRequest,
+    Provider, Redaction, Redactor, SpawnSpec, TransientPayload, WireRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -94,7 +94,7 @@ impl Keeps {
         self.payloads()
             .into_iter()
             .filter_map(|payload| match payload {
-                EventPayload::ShellOutput { data, .. } => Some(data),
+                EventPayload::Transient(TransientPayload::ShellOutput { data, .. }) => Some(data),
                 _ => None,
             })
             .collect()
@@ -206,7 +206,10 @@ async fn a_persons_command_is_recorded_streamed_and_read_by_the_model() {
         keeps
             .events()
             .iter()
-            .filter(|event| matches!(event.payload, EventPayload::ShellOutput { .. }))
+            .filter(|event| matches!(
+                event.payload,
+                EventPayload::Transient(TransientPayload::ShellOutput { .. })
+            ))
             .all(|event| !event.is_committed()),
         "live output is never in the log"
     );

@@ -514,7 +514,7 @@ fn stored_in(
         .write(servo_agent_sdk::Event::committed(
             1,
             "2026-12-18T10:00:00.000Z",
-            servo_agent_sdk::EventPayload::UserMessage {
+            servo_agent_sdk::CommittedPayload::UserMessage {
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
                     text: "hello".to_owned(),

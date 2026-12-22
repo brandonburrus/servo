@@ -1,7 +1,7 @@
 use super::*;
 use servo_agent_sdk::{
-    BlobRef, Capabilities, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId,
-    Sha256Hex, StoppedBy, TurnId,
+    BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId,
+    SessionId, Sha256Hex, StoppedBy, TurnId,
 };
 fn app() -> App {
     let mut app = App::new("a/model".to_owned(), History::at(None));
@@ -13,7 +13,7 @@ fn app() -> App {
 /// `servo` was typed in: a session resumed from another project would
 /// otherwise be titled with the project it was resumed from.
 fn asked(grant: Option<Capabilities>) -> StreamItem {
-    event(EventPayload::ApprovalRequested {
+    event(CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_1"),
         call_id: "call_1".into(),
         detail: Escalation::new(
@@ -103,7 +103,7 @@ fn the_box_names_the_command_and_withholds_a_grant_too_long_to_read() {
         (0..GRANT_ITEMS + 1).map(|n| format!("/opt/{n}")).collect(),
         None,
     );
-    app.apply(event(EventPayload::ApprovalRequested {
+    app.apply(event(CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_1"),
         call_id: call("call_1"),
         detail: Escalation::new(
@@ -129,7 +129,7 @@ fn the_box_names_the_command_and_withholds_a_grant_too_long_to_read() {
 }
 
 fn started_with(command: &str) -> StreamItem {
-    event(EventPayload::ToolStarted {
+    event(CommittedPayload::ToolStarted {
         call_id: call("call_1"),
         description: "running".to_owned(),
         command: command.to_owned(),
@@ -298,7 +298,7 @@ fn typing_as_the_box_appears_approves_nothing() {
 fn a_long_path_is_cut_in_the_middle_wherever_the_box_names_it() {
     let long = format!("/opt/start/{}/end", "x".repeat(3000));
     let mut app = app();
-    app.apply(event(EventPayload::ApprovalRequested {
+    app.apply(event(CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_1"),
         call_id: "call_1".into(),
         detail: Escalation::new(
@@ -383,7 +383,7 @@ fn without_a_narrow_grant_only_deny_and_unsandboxed_are_offered() {
 fn escape_denies_typing_is_ignored_and_ctrl_c_still_interrupts() {
     let mut app = app();
     // A request is only ever pending inside a turn.
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn_1"),
     }));
     app.apply(asked(narrow()));
@@ -408,7 +408,7 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
         "/opt/\u{1b}[2J\u{1b}[31mout\r/a",
     )];
     denials.extend((0..20).map(|n| Denial::new("file-write-create", format!("/opt/{n}"))));
-    app.apply(event(EventPayload::ApprovalRequested {
+    app.apply(event(CommittedPayload::ApprovalRequested {
         approval_id: ApprovalId::from("apr_1"),
         call_id: "call_1".into(),
         detail: Escalation::new(
@@ -440,7 +440,7 @@ fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
 fn an_answered_request_closes_its_box_as_a_replay_would() {
     let mut app = app();
     app.apply(asked(narrow()));
-    app.apply(event(EventPayload::ApprovalResolved {
+    app.apply(event(CommittedPayload::ApprovalResolved {
         approval_id: ApprovalId::from("apr_1"),
         decision: ApprovalDecision::Deny,
         by: servo_agent_sdk::ApprovalBy::Policy,
@@ -572,9 +572,16 @@ fn a_directory_that_stopped_being_a_checkout_shows_no_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn event(payload: EventPayload) -> StreamItem {
+fn event(payload: CommittedPayload) -> StreamItem {
     StreamItem::Event {
         event: Box::new(event_of(payload)),
+        queued_at: None,
+    }
+}
+
+fn transient(payload: TransientPayload) -> StreamItem {
+    StreamItem::Event {
+        event: Box::new(Event::transient(payload)),
         queued_at: None,
     }
 }
@@ -628,12 +635,12 @@ fn thinking_of(app: &App) -> bool {
     })
 }
 
-fn event_of(payload: EventPayload) -> Event {
+fn event_of(payload: CommittedPayload) -> Event {
     Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
 }
 
-fn started_payload(id: &str) -> EventPayload {
-    EventPayload::ToolStarted {
+fn started_payload(id: &str) -> CommittedPayload {
+    CommittedPayload::ToolStarted {
         call_id: call(id),
         description: "listing".to_owned(),
         command: "ls".to_owned(),
@@ -642,8 +649,8 @@ fn started_payload(id: &str) -> EventPayload {
     }
 }
 
-fn session_resumed(model: Option<&str>) -> EventPayload {
-    EventPayload::SessionResumed {
+fn session_resumed(model: Option<&str>) -> CommittedPayload {
+    CommittedPayload::SessionResumed {
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 3,
         dropped_bytes: 0,
@@ -656,8 +663,8 @@ fn session_resumed(model: Option<&str>) -> EventPayload {
     }
 }
 
-fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> EventPayload {
-    EventPayload::ToolFinished {
+fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> CommittedPayload {
+    CommittedPayload::ToolFinished {
         call_id: call(id),
         shell_reset: false,
         cwd: None,
@@ -682,7 +689,7 @@ fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
 }
 
 fn thought(text: &str) -> StreamItem {
-    event(EventPayload::ModelDelta {
+    transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
         reasoning: Some(text.to_owned()),
         text: None,
@@ -692,7 +699,7 @@ fn thought(text: &str) -> StreamItem {
 }
 
 fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
-    event(EventPayload::ModelDelta {
+    transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
         reasoning: None,
         text: None,
@@ -707,7 +714,7 @@ fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
 }
 
 fn delta(text: &str) -> StreamItem {
-    event(EventPayload::ModelDelta {
+    transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
         reasoning: None,
         text: Some(text.to_owned()),
@@ -722,7 +729,7 @@ fn delta(text: &str) -> StreamItem {
 #[test]
 fn a_leftover_command_is_reported_with_what_happened_to_it() {
     let mut app = app();
-    app.apply(event(EventPayload::CommandReaped {
+    app.apply(event(CommittedPayload::CommandReaped {
         pid: 4711,
         outcome: ReapOutcome::Stopped,
         reason: None,
@@ -734,7 +741,7 @@ fn a_leftover_command_is_reported_with_what_happened_to_it() {
         "a stopped leftover is said: {:?}",
         notes(&app)
     );
-    app.apply(event(EventPayload::CommandReaped {
+    app.apply(event(CommittedPayload::CommandReaped {
         pid: 4712,
         outcome: ReapOutcome::Unverified,
         reason: Some("the group leader is not this pid".to_owned()),
@@ -752,7 +759,7 @@ fn a_leftover_command_is_reported_with_what_happened_to_it() {
 }
 
 fn reaped(outcome: ReapOutcome, reason: Option<&str>, session: Option<&str>) -> StreamItem {
-    event(EventPayload::CommandReaped {
+    event(CommittedPayload::CommandReaped {
         pid: 4711,
         outcome,
         reason: reason.map(str::to_owned),
@@ -961,7 +968,7 @@ fn a_long_tail_is_cut_at_a_line_break() {
 fn a_tail_is_cut_between_characters_rather_than_inside_one() {
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolOutput {
+    app.apply(transient(TransientPayload::ToolOutput {
         call_id: call("c1"),
         data: "日".repeat(1_500),
     }));
@@ -976,7 +983,7 @@ fn a_tail_is_cut_between_characters_rather_than_inside_one() {
 }
 
 fn user_said(text: &str) -> StreamItem {
-    event(EventPayload::UserMessage {
+    event(CommittedPayload::UserMessage {
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -987,7 +994,7 @@ fn user_said(text: &str) -> StreamItem {
 
 fn skill_load_run(id: &str, command: &str, exit_code: i32) -> [StreamItem; 2] {
     let mut start = started_payload(id);
-    if let EventPayload::ToolStarted { command: said, .. } = &mut start {
+    if let CommittedPayload::ToolStarted { command: said, .. } = &mut start {
         *said = command.to_owned();
     }
     [
@@ -1265,7 +1272,7 @@ fn a_result_is_paired_once_so_a_reused_id_pairs_in_order() {
 #[test]
 fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
     let mut app = app();
-    app.apply(event(EventPayload::PluginError {
+    app.apply(event(CommittedPayload::PluginError {
         plugin: "guard".to_owned(),
         point: servo_agent_sdk::HookPoint::TurnStart,
         message: "the hook panicked: it was not expecting that".to_owned(),
@@ -1422,11 +1429,11 @@ fn a_reasoning_change_sets_or_clears_the_effort_the_app_shows() {
     let mut app = app();
     assert_eq!(app.effort, None, "a fresh app has no effort in force");
     let high = "high".parse().expect("a valid level");
-    app.apply(event(EventPayload::ReasoningChanged {
+    app.apply(event(CommittedPayload::ReasoningChanged {
         reasoning_effort: Some(high),
     }));
     assert_eq!(app.effort.as_deref(), Some("high"));
-    app.apply(event(EventPayload::ReasoningChanged {
+    app.apply(event(CommittedPayload::ReasoningChanged {
         reasoning_effort: None,
     }));
     assert_eq!(app.effort, None, "a cleared override leaves no level shown");
@@ -1437,7 +1444,7 @@ fn a_replayed_reasoning_change_sets_or_clears_the_effort_the_app_shows() {
     let mut app = app();
     let high = "high".parse().expect("a valid level");
     let change = |effort| {
-        event(EventPayload::ReasoningChanged {
+        event(CommittedPayload::ReasoningChanged {
             reasoning_effort: effort,
         })
     };
@@ -1453,7 +1460,7 @@ fn a_reload_that_cleared_the_override_leaves_no_level_shown() {
     let mut app = app();
     let high = "high".parse().expect("a valid level");
     let reloaded = |cleared| {
-        event(EventPayload::SessionReloaded {
+        event(CommittedPayload::SessionReloaded {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -1462,7 +1469,7 @@ fn a_reload_that_cleared_the_override_leaves_no_level_shown() {
             reasoning_effort_cleared: cleared,
         })
     };
-    app.apply(event(EventPayload::ReasoningChanged {
+    app.apply(event(CommittedPayload::ReasoningChanged {
         reasoning_effort: Some(high),
     }));
 
@@ -1669,7 +1676,7 @@ fn two_composed_calls_that_never_start_are_both_taken_back() {
     app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     app.apply(fragment(1, Some("c2"), r#"{"command": "pwd"}"#));
     assert_eq!(tools(&app).len(), 2, "a row each, while they are written");
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("t1".to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -1704,7 +1711,7 @@ fn the_started_call_takes_over_the_row_it_was_written_on() {
 #[test]
 fn the_status_says_whether_the_model_is_thinking_or_working() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: servo_agent_sdk::TurnId::new("t1"),
     }));
     assert_eq!(app.status.activity().as_deref(), Some("Working"));
@@ -1723,7 +1730,7 @@ fn the_status_says_whether_the_model_is_thinking_or_working() {
 #[test]
 fn the_thoughts_clock_stops_when_the_answer_starts() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
     app.apply(thought("Let me look."));
@@ -1753,7 +1760,7 @@ fn the_thoughts_clock_stops_when_the_answer_starts() {
 #[test]
 fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
     app.apply(thought("Let me look."));
@@ -1785,7 +1792,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
 #[test]
 fn a_second_thought_after_the_answer_opens_its_own_window() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
     app.apply(thought("Let me look."));
@@ -1814,7 +1821,7 @@ fn a_second_thought_after_the_answer_opens_its_own_window() {
 #[test]
 fn a_call_the_thought_led_to_ends_the_thought() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
     app.apply(thought("The suite is slow, so run it quiet."));
@@ -1831,7 +1838,7 @@ fn a_call_the_thought_led_to_ends_the_thought() {
 #[test]
 fn the_status_previews_the_call_when_there_is_no_text_yet() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: servo_agent_sdk::TurnId::new("t1"),
     }));
     assert_eq!(app.preview(), None);
@@ -1850,11 +1857,11 @@ fn finishing_a_turn_leaves_the_turns_still_queued() {
     let mut app = app();
     app.sent("second".to_owned());
     app.sent("third".to_owned());
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
     assert_eq!(app.queued, ["third"]);
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("t1".to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -1872,7 +1879,7 @@ fn output_belongs_to_the_newest_running_call_with_that_id() {
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "first"));
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolOutput {
+    app.apply(transient(TransientPayload::ToolOutput {
         call_id: call("c1"),
         data: "second".to_owned(),
     }));
@@ -2146,7 +2153,7 @@ fn a_slash_line_is_never_steered() {
 }
 
 fn user_message(text: &str, steered: bool) -> StreamItem {
-    event(EventPayload::UserMessage {
+    event(CommittedPayload::UserMessage {
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2164,7 +2171,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
         (2, "Servo activated from 2 background jobs completing"),
     ] {
         let mut app = app();
-        assert!(app.apply(event(EventPayload::DeveloperMessage {
+        assert!(app.apply(event(CommittedPayload::DeveloperMessage {
             msg_id: MsgId::from("m_wake".to_owned()),
             content: "Background jobs you asked to wake on settled: - build".to_owned(),
             trigger: Some(WakeTrigger::BackgroundJobs { count }),
@@ -2186,7 +2193,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
 #[test]
 fn an_unknown_wake_trigger_is_shown_generically() {
     let mut app = app();
-    assert!(app.apply(event(EventPayload::DeveloperMessage {
+    assert!(app.apply(event(CommittedPayload::DeveloperMessage {
         msg_id: MsgId::from("m_wake".to_owned()),
         content: "A future wake prompt".to_owned(),
         trigger: Some(WakeTrigger::Unknown {
@@ -2224,13 +2231,13 @@ fn waiting(app: &App) -> Vec<&str> {
 }
 
 fn started_turn(app: &mut App, id: &str) {
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: turn_id(id),
     }));
 }
 
 fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: turn_id(id),
         reason,
         stopped_by: None,
@@ -2312,7 +2319,7 @@ fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
 /// A `user.message` as the core writes one that carries files: the files
 /// first, in the order they were sent, then the words.
 fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
-    event(EventPayload::UserMessage {
+    event(CommittedPayload::UserMessage {
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,
@@ -2523,8 +2530,8 @@ fn enter_on_an_empty_field_asks_for_nothing() {
     assert!(action == Action::None);
 }
 
-fn reply_payload(text: &str) -> EventPayload {
-    EventPayload::ModelResponse {
+fn reply_payload(text: &str) -> CommittedPayload {
+    CommittedPayload::ModelResponse {
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
@@ -2683,7 +2690,7 @@ fn a_wheel_notch_moves_two_rows() {
 fn a_retry_starts_the_reply_from_nothing() {
     let mut app = app();
     app.apply(delta("Hello"));
-    app.apply(event(EventPayload::ModelRetry {
+    app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
@@ -2727,7 +2734,7 @@ fn the_size_reported_survives_the_cut() {
     app.apply(started("c1"));
     let chunk = format!("{}\n", "x".repeat(TAIL / 2));
     for _ in 0..4 {
-        app.apply(event(EventPayload::ToolOutput {
+        app.apply(transient(TransientPayload::ToolOutput {
             call_id: call("c1"),
             data: chunk.clone(),
         }));
@@ -2745,7 +2752,7 @@ fn the_size_reported_survives_the_cut() {
 fn a_running_command_keeps_its_last_line_when_the_output_is_cut() {
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolOutput {
+    app.apply(transient(TransientPayload::ToolOutput {
         call_id: call("c1"),
         data: format!("{}\n", "x".repeat(TAIL)),
     }));
@@ -2768,7 +2775,7 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
     // calls the toggle without one.
     app.command = Some(0);
     app.toggle_output();
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2804,7 +2811,7 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
     std::fs::write(&path, body).expect("the capture is written");
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2855,7 +2862,7 @@ last line\n",
     );
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2899,7 +2906,7 @@ fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
     );
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2937,7 +2944,7 @@ fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
     std::fs::write(&path, "the raw output\n").expect("the capture is written");
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2963,7 +2970,7 @@ fn a_capture_that_cannot_be_read_leaves_the_note() {
     let note = "[… 1 lines / 4097 bytes omitted]".to_owned();
     let mut app = app();
     app.apply(started("c1"));
-    app.apply(event(EventPayload::ToolFinished {
+    app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
         cwd: None,
@@ -2997,7 +3004,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
     app.replay(
         [
             started("c1"),
-            event(EventPayload::ToolFinished {
+            event(CommittedPayload::ToolFinished {
                 call_id: call("c1"),
                 shell_reset: false,
                 cwd: None,
@@ -3064,10 +3071,10 @@ fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
     app.sent("first".to_owned());
     app.sent("second".to_owned());
     let turn = TurnId::from("t1".to_owned());
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
     }));
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: turn,
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -3081,14 +3088,14 @@ fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
 #[test]
 fn a_finish_for_a_turn_already_overtaken_leaves_the_new_one_alone() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t2".to_owned()),
     }));
     app.apply(delta("the newer reply"));
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("t1".to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -3104,10 +3111,10 @@ fn a_finish_for_a_turn_already_overtaken_leaves_the_new_one_alone() {
 fn a_turn_a_plugin_stopped_is_a_failure_naming_it() {
     let mut app = app();
     let turn = TurnId::from("t1".to_owned());
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
     }));
-    app.apply(event(EventPayload::TurnFinished {
+    app.apply(event(CommittedPayload::TurnFinished {
         turn_id: turn,
         reason: TurnReason::Error,
         stopped_by: Some(StoppedBy::new(
@@ -3869,7 +3876,7 @@ fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
 }
 
 fn shell_started(id: &str, command: &str) -> StreamItem {
-    event(EventPayload::ShellStarted {
+    event(CommittedPayload::ShellStarted {
         shell_id: call(id),
         command: command.to_owned(),
         timeout_s: 120,
@@ -3877,7 +3884,7 @@ fn shell_started(id: &str, command: &str) -> StreamItem {
 }
 
 fn shell_finished(id: &str, command: &str, exit_code: i32, output: &str) -> StreamItem {
-    event(EventPayload::ShellFinished {
+    event(CommittedPayload::ShellFinished {
         shell_id: call(id),
         msg_id: MsgId::from("m9".to_owned()),
         command: command.to_owned(),
@@ -4045,7 +4052,7 @@ fn a_command_the_person_ran_is_a_block_that_shows_what_it_printed() {
         Status::Executing,
         "Ctrl+C has something to stop"
     );
-    app.apply(event(EventPayload::ShellOutput {
+    app.apply(transient(TransientPayload::ShellOutput {
         shell_id: call("shell_1"),
         data: "hi\n".to_owned(),
     }));
@@ -4083,7 +4090,7 @@ fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
     std::fs::write(&capture, "token=hunter2\n".repeat(400)).expect("a capture");
     let mut app = app();
     app.apply(shell_started("shell_1", "env"));
-    app.apply(event(EventPayload::ShellFinished {
+    app.apply(event(CommittedPayload::ShellFinished {
         shell_id: call("shell_1"),
         msg_id: MsgId::from("m9".to_owned()),
         command: "env".to_owned(),
@@ -4586,7 +4593,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         "a session that has not been written is not one"
     );
 
-    app.apply(event(EventPayload::SessionCreated {
+    app.apply(event(CommittedPayload::SessionCreated {
         schema_version: 1,
         session_id: SessionId::from("s1".to_owned()),
         parent_id: None,
@@ -4679,7 +4686,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         background_jobs: 0,
     };
     let finish = || {
-        event(EventPayload::TurnFinished {
+        event(CommittedPayload::TurnFinished {
             turn_id: TurnId::from("t1".to_owned()),
             reason: TurnReason::Completed,
             stopped_by: None,
@@ -4719,7 +4726,7 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
     app.apply(delta("Hello"));
     app.expanded_reply = Some(0);
     app.command = Some(0);
-    app.apply(event(EventPayload::ModelRetry {
+    app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
@@ -4903,7 +4910,7 @@ fn reply_event_with_tokens(
     thought_ms: Option<u64>,
     reasoning_tokens: Option<u64>,
 ) -> StreamItem {
-    event(EventPayload::ModelResponse {
+    event(CommittedPayload::ModelResponse {
         req_id: ReqId::from("r1".to_owned()),
         msg_id: MsgId::from("m1".to_owned()),
         blocks: {
@@ -4937,13 +4944,13 @@ fn reply_event_with_tokens(
 }
 
 fn turn_started(id: &str) -> StreamItem {
-    event(EventPayload::TurnStarted {
+    event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from(id.to_owned()),
     })
 }
 
 fn turn_finished(id: &str) -> StreamItem {
-    event(EventPayload::TurnFinished {
+    event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from(id.to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -5261,7 +5268,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
 }
 
 fn command_started(host: Option<&str>, invocation: &str, argv: &[&str]) -> StreamItem {
-    event(EventPayload::CommandInvoked {
+    event(CommittedPayload::CommandInvoked {
         call_id: host.map(call),
         invocation_id: InvocationId::from(invocation),
         name: "job".to_owned(),
@@ -5270,7 +5277,7 @@ fn command_started(host: Option<&str>, invocation: &str, argv: &[&str]) -> Strea
 }
 
 fn command_finished(invocation: &str, exit_code: i32) -> StreamItem {
-    event(EventPayload::CommandFinished {
+    event(CommittedPayload::CommandFinished {
         invocation_id: InvocationId::from(invocation),
         exit_code,
         duration_ms: 1,
@@ -5412,7 +5419,7 @@ fn a_tool_call_only_response_without_a_thought_opens_no_reply_block() {
 fn live_text_loses_terminal_controls_and_direction_overrides() {
     let noisy = "left\u{202e}right\u{1b}[31m red\u{1b}[0m\u{7}";
     let mut app = app();
-    app.apply(event(EventPayload::ModelError {
+    app.apply(event(CommittedPayload::ModelError {
         req_id: ReqId::from("r1".to_owned()),
         error_kind: ErrorKind::new(ErrorKind::STREAM),
         status: None,
@@ -5425,14 +5432,15 @@ fn live_text_loses_terminal_controls_and_direction_overrides() {
 
     // Raw output keeps its colour sequences for the painter, which drops
     // the direction override without losing the colour.
-    let mut payload = EventPayload::ToolOutput {
+    let mut payload = EventPayload::Transient(TransientPayload::ToolOutput {
         call_id: "c1".into(),
         data: "\u{1b}[32mok\u{202e}\u{1b}[0m".to_owned(),
-    };
+    });
     App::sanitize(&mut payload);
     assert!(matches!(
         payload,
-        EventPayload::ToolOutput { data, .. } if data == "\u{1b}[32mok\u{202e}\u{1b}[0m"
+        EventPayload::Transient(TransientPayload::ToolOutput { data, .. })
+            if data == "\u{1b}[32mok\u{202e}\u{1b}[0m"
     ));
 }
 
@@ -5449,7 +5457,7 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
         Some(Block::Tool(tool)) if tool.state == ToolState::Composing
     ));
 
-    app.apply(event(EventPayload::ModelError {
+    app.apply(event(CommittedPayload::ModelError {
         req_id: ReqId::from("r1".to_owned()),
         error_kind: ErrorKind::new(ErrorKind::STREAM),
         status: None,
@@ -5841,7 +5849,7 @@ fn enter_closes_the_box_and_sends_nothing() {
 #[test]
 fn ctrl_c_closes_the_box_and_does_not_interrupt_the_turn() {
     let mut app = app();
-    app.apply(event(EventPayload::TurnStarted {
+    app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn_1"),
     }));
     app.float("btw");
@@ -6116,7 +6124,7 @@ fn owner_question_with(
     choices: &[&str],
     multiple: bool,
 ) -> StreamItem {
-    event(EventPayload::QuestionRequested {
+    event(CommittedPayload::QuestionRequested {
         question_id: QuestionId::from(id.to_owned()),
         call_id: "call_q".into(),
         question: text.to_owned(),
@@ -6127,7 +6135,7 @@ fn owner_question_with(
 }
 
 fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
-    event(EventPayload::QuestionResolved {
+    event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from(id.to_owned()),
         outcome,
     })

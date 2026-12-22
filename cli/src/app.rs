@@ -19,7 +19,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, Error as SdkError, EventPayload, HostContext, NetworkDenial,
+    AuditSink, BuildInfo, CommittedPayload, Error as SdkError, HostContext, NetworkDenial,
     ProjectApproval, PromptEnv, SecretStore, SecretValue, SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
@@ -870,7 +870,7 @@ impl AuditSink for SessionAudit {
             "reason".to_owned(),
             serde_json::Value::String(self.redactor.redact(&denial.reason)),
         );
-        self.emitter.commit(EventPayload::PluginEvent {
+        self.emitter.commit(CommittedPayload::PluginEvent {
             plugin: "sandbox".to_owned(),
             kind: "network.denied".to_owned(),
             data: serde_json::Value::Object(data),
@@ -878,7 +878,7 @@ impl AuditSink for SessionAudit {
     }
 
     fn warning(&self, message: &str) {
-        self.emitter.commit(EventPayload::Warning {
+        self.emitter.commit(CommittedPayload::Warning {
             code: "sandbox.audit".to_owned(),
             message: self.redactor.redact(message),
         });

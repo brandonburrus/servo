@@ -30,8 +30,9 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
-    BlobRef, ChildKind, ContentPart, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked, ForkedFrom,
-    Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus, TurnReason,
+    BlobRef, ChildKind, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, EventPayload,
+    Forked, ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
+    TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -452,7 +453,7 @@ impl SessionStore {
         let event = Event::committed(
             seq,
             utc_now(),
-            EventPayload::SessionRenamed {
+            CommittedPayload::SessionRenamed {
                 title: title.clone(),
                 generated: false,
             },
@@ -738,7 +739,7 @@ impl SessionStore {
             copied.push(Event::committed(
                 seq,
                 ts.clone(),
-                EventPayload::QuestionResolved {
+                CommittedPayload::QuestionResolved {
                     question_id,
                     outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
                 },

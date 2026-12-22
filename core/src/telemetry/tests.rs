@@ -6,8 +6,8 @@ use opentelemetry::trace::{Event as OtelEvent, SpanKind, Status};
 use opentelemetry::{KeyValue, Value};
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use servo_agent_sdk::{
-    BlobRef, CallId, ErrorKind, Event, EventPayload, FinishReason, HookPoint, InvocationId, MsgId,
-    ReqId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
+    BlobRef, CallId, CommittedPayload, ErrorKind, Event, EventPayload, FinishReason, HookPoint,
+    InvocationId, MsgId, ReqId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;
@@ -94,8 +94,8 @@ fn blob() -> BlobRef {
     BlobRef::new("sha256:abc")
 }
 
-fn session_created(id: &str) -> EventPayload {
-    EventPayload::SessionCreated {
+fn session_created(id: &str) -> CommittedPayload {
+    CommittedPayload::SessionCreated {
         schema_version: 1,
         session_id: SessionId::from(id),
         parent_id: None,
@@ -288,7 +288,7 @@ impl EventSink for Recorder {
 }
 
 fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
-    trace.observe(&session_created("sess-1"));
+    trace.observe(&EventPayload::from(session_created("sess-1")));
     trace.observe(&EventPayload::UserMessage {
         msg_id: MsgId::from("msg-0"),
         content: vec![servo_agent_sdk::ContentPart::Text {
@@ -368,7 +368,7 @@ async fn a_reload_that_withdraws_the_effort_is_traced_as_a_reasoning_change() {
     let trace = session_telemetry.session(SessionId::from("sess-reload"));
     {
         let mut trace = trace.lock().unwrap();
-        trace.observe(&session_created("sess-reload"));
+        trace.observe(&EventPayload::from(session_created("sess-reload")));
         trace.observe(&EventPayload::SessionReloaded {
             system_prompt_sha256: sha(),
             system_prompt_blob: blob(),
@@ -397,7 +397,10 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
     let trace = session_telemetry.session(SessionId::from("sess-effort"));
     {
         let mut trace = trace.lock().unwrap();
-        trace.observe(&with_effort(session_created("sess-effort"), "high"));
+        trace.observe(&with_effort(
+            EventPayload::from(session_created("sess-effort")),
+            "high",
+        ));
         trace.observe(&EventPayload::DeveloperMessage {
             msg_id: "msg_dev".into(),
             content: "DEVELOPER_VISIBLE CONFIG_SECRET_VALUE".into(),
@@ -668,7 +671,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
             steered,
         };
         let turn = |id: &str| TurnId::from(id);
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&user("msg-0", "FIRST_OPENING", false));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: turn("turn-1"),
@@ -742,7 +745,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
     );
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::UserMessage {
             msg_id: MsgId::from("msg-0"),
             content: vec![servo_agent_sdk::ContentPart::Text {
@@ -850,7 +853,7 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -890,7 +893,7 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -963,7 +966,7 @@ async fn model_error_without_partial_response_exports_at_turn_finish() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -999,7 +1002,7 @@ async fn model_retry_finishes_the_failed_attempt_span() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1059,7 +1062,7 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1150,7 +1153,7 @@ async fn command_span_outlives_its_turn_until_completion() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1187,7 +1190,7 @@ async fn unfinished_command_drains_when_the_session_ends() {
     let session = telemetry.session(SessionId::from("sess-1"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1218,10 +1221,10 @@ async fn failed_export_warns_once_and_sessions_continue() {
     let emitter = Emitter::new(first.clone());
     emitter.attach_telemetry(&telemetry, &SessionId::from("parent"));
     emitter.commit(session_created("parent"));
-    emitter.commit(EventPayload::TurnStarted {
+    emitter.commit(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn-1"),
     });
-    emitter.commit(EventPayload::TurnFinished {
+    emitter.commit(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("turn-1"),
         reason: TurnReason::Completed,
         stopped_by: None,
@@ -1230,7 +1233,7 @@ async fn failed_export_warns_once_and_sessions_continue() {
     telemetry.flush().await;
     assert!(telemetry.has_failed());
     // The next ordinary commit delivers the one warning after the write.
-    emitter.commit(EventPayload::ModelChanged {
+    emitter.commit(CommittedPayload::ModelChanged {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
@@ -1261,7 +1264,7 @@ async fn failed_export_warns_once_and_sessions_continue() {
     let child = Emitter::new(second.clone());
     child.attach_telemetry(&telemetry, &SessionId::from("child"));
     child.commit(session_created("child"));
-    child.commit(EventPayload::ModelChanged {
+    child.commit(CommittedPayload::ModelChanged {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
@@ -1320,7 +1323,7 @@ fn shutdown_waits_for_a_slow_export_failure_before_the_warning_can_be_lost() {
     let telemetry = telemetry(collector, false);
     let trace = telemetry.session(SessionId::from("sess-1"));
     let mut trace = trace.lock().unwrap();
-    trace.observe(&session_created("sess-1"));
+    trace.observe(&EventPayload::from(session_created("sess-1")));
     trace.finish("completed", false);
     drop(trace);
     telemetry.shutdown(Duration::from_secs(2));
@@ -1391,7 +1394,7 @@ async fn flush_is_bounded_and_full_queue_never_blocks_observation() {
     let started = Instant::now();
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1481,7 +1484,7 @@ fn otlp_http_sends_the_configured_url_verbatim() {
     .expect("the local endpoint builds");
     let trace = telemetry.session(SessionId::from("http-session"));
     let mut trace = trace.lock().unwrap();
-    trace.observe(&session_created("http-session"));
+    trace.observe(&EventPayload::from(session_created("http-session")));
     trace.finish("completed", false);
     drop(trace);
     telemetry.shutdown(Duration::from_secs(2));
@@ -1544,7 +1547,7 @@ async fn otlp_http_does_not_follow_a_collector_redirect() {
     let session = telemetry.session(SessionId::from("redirect-session"));
     {
         let mut trace = session.lock().unwrap();
-        trace.observe(&session_created("redirect-session"));
+        trace.observe(&EventPayload::from(session_created("redirect-session")));
         trace.finish("completed", false);
     }
     telemetry.flush().await;
@@ -1572,7 +1575,7 @@ fn shutdown_flushes_spans_still_in_the_batch() {
     let telemetry = telemetry(collector.clone(), false);
     let trace = telemetry.session(SessionId::from("sess-1"));
     let mut trace = trace.lock().unwrap();
-    trace.observe(&session_created("sess-1"));
+    trace.observe(&EventPayload::from(session_created("sess-1")));
     trace.finish("completed", false);
     drop(trace);
     telemetry.shutdown(Duration::from_secs(1));

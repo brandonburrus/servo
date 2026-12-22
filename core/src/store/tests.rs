@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use servo_agent_sdk::{CallId, ContentPart, MsgId};
+use servo_agent_sdk::{CallId, ContentPart, MsgId, TransientPayload};
 
 use super::*;
 use crate::events::DiscardEvents;
@@ -40,7 +40,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
     Event::committed(
         1,
         "2026-12-09T10:00:00.000Z",
-        EventPayload::SessionCreated {
+        CommittedPayload::SessionCreated {
             schema_version: 1,
             session_id: id.clone(),
             parent_id: parent.cloned(),
@@ -68,7 +68,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
     Event::committed(
         seq,
         at,
-        EventPayload::UserMessage {
+        CommittedPayload::UserMessage {
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -101,7 +101,7 @@ fn child_spawned(seq: u64, child: &SessionId, kind: servo_agent_sdk::ChildKind) 
     Event::committed(
         seq,
         "2026-12-09T10:00:02.000Z",
-        EventPayload::ChildSpawned {
+        CommittedPayload::ChildSpawned {
             child_id: child.clone(),
             kind,
             spec: servo_agent_sdk::ChildSpawnSpec::new("look around"),
@@ -627,7 +627,7 @@ fn a_truncated_tail_is_recorded_in_the_session_directory() {
         .write(Event::committed(
             2,
             "2026-12-09T10:00:02.000Z",
-            EventPayload::SessionResumed {
+            CommittedPayload::SessionResumed {
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: torn.len() as u64,
@@ -1708,7 +1708,7 @@ fn a_developer_message_updates_time_without_deriving_the_title() {
     let developer = Event::committed(
         2,
         "2026-12-09T10:00:01.000Z",
-        EventPayload::DeveloperMessage {
+        CommittedPayload::DeveloperMessage {
             msg_id: MsgId::from("msg_1"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -1787,7 +1787,7 @@ fn a_rebuilt_cache_keeps_an_unfinished_turn_active() {
         .write(Event::committed(
             2,
             "2026-12-09T10:00:01.000Z",
-            EventPayload::TurnStarted {
+            CommittedPayload::TurnStarted {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
             },
         ))
@@ -1857,7 +1857,7 @@ fn a_resume_override_reaches_the_index() {
         .write(Event::committed(
             2,
             "2026-12-09T10:00:01.000Z",
-            EventPayload::SessionResumed {
+            CommittedPayload::SessionResumed {
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
@@ -2120,12 +2120,12 @@ fn a_transient_event_stays_out_of_the_log() {
     let open = Arc::new(store.create(new_session("/work")).expect("create"));
     let events = open.sink(Arc::new(DiscardEvents));
     events
-        .write(Event::transient(EventPayload::ToolStarted {
-            call_id: CallId::from("call_1"),
-            description: "list".to_owned(),
-            command: "ls".to_owned(),
-            timeout_s: 30,
-            shell: None,
+        .write(Event::transient(TransientPayload::ModelDelta {
+            req_id: servo_agent_sdk::ReqId::from("req_1"),
+            reasoning: None,
+            text: Some("hi".to_owned()),
+            tool_call_delta: None,
+            opaque: None,
         }))
         .expect("write");
 
@@ -2381,7 +2381,7 @@ fn the_index_moves_status_with_the_turn() {
         .write(Event::committed(
             2,
             "2026-12-09T10:00:01.000Z",
-            EventPayload::TurnStarted {
+            CommittedPayload::TurnStarted {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
             },
         ))
@@ -2392,7 +2392,7 @@ fn the_index_moves_status_with_the_turn() {
         .write(Event::committed(
             3,
             "2026-12-09T10:00:02.000Z",
-            EventPayload::TurnFinished {
+            CommittedPayload::TurnFinished {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 reason: TurnReason::Interrupted,
                 stopped_by: None,
@@ -2430,7 +2430,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
         .write(Event::committed(
             1,
             "2026-12-09T10:00:00.000Z",
-            EventPayload::UserMessage {
+            CommittedPayload::UserMessage {
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
                 steered: false,
@@ -2445,7 +2445,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
         .write(Event::committed(
             2,
             "2026-12-09T10:00:01.000Z",
-            EventPayload::TurnFinished {
+            CommittedPayload::TurnFinished {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 reason: TurnReason::Completed,
                 stopped_by: None,
@@ -2663,14 +2663,14 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
             .write(Event::committed(
                 seq,
                 "2026-12-09T10:00:01.000Z",
-                EventPayload::TurnStarted { turn_id: turn() },
+                CommittedPayload::TurnStarted { turn_id: turn() },
             ))
             .expect("write");
         events
             .write(Event::committed(
                 seq + 1,
                 "2026-12-09T10:00:02.000Z",
-                EventPayload::TurnFinished {
+                CommittedPayload::TurnFinished {
                     turn_id: turn(),
                     reason,
                     stopped_by: None,
@@ -2684,7 +2684,7 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
         .write(Event::committed(
             10,
             "2026-12-09T10:00:03.000Z",
-            EventPayload::ModelChanged {
+            CommittedPayload::ModelChanged {
                 api: "chat_completions".to_owned(),
                 provider: "other".to_owned(),
                 model: "other/model".to_owned(),
@@ -2711,7 +2711,7 @@ fn a_reload_reaches_the_index_with_the_api_it_moved_to_and_dates_the_session() {
         Event::committed(
             seq,
             ts,
-            EventPayload::SessionReloaded {
+            CommittedPayload::SessionReloaded {
                 system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
                 plugins: Vec::new(),
@@ -2761,14 +2761,14 @@ fn a_rebuilt_cache_says_how_the_last_turn_ended() {
                 Event::committed(
                     2,
                     "2026-12-09T10:00:01.000Z",
-                    EventPayload::TurnStarted {
+                    CommittedPayload::TurnStarted {
                         turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                     },
                 ),
                 Event::committed(
                     3,
                     "2026-12-09T10:00:02.000Z",
-                    EventPayload::TurnFinished {
+                    CommittedPayload::TurnFinished {
                         turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                         reason,
                         stopped_by: None,
@@ -2979,7 +2979,7 @@ fn a_live_session_that_is_renamed_updates_its_index_and_not_its_date() {
         .write(Event::committed(
             3,
             "2026-12-20T10:00:00.000Z",
-            EventPayload::SessionRenamed {
+            CommittedPayload::SessionRenamed {
                 title: "a name".to_owned(),
                 generated: false,
             },
@@ -2995,7 +2995,7 @@ fn renamed(seq: u64, title: &str, generated: bool) -> Event {
     Event::committed(
         seq,
         "2026-12-20T10:00:00.000Z",
-        EventPayload::SessionRenamed {
+        CommittedPayload::SessionRenamed {
             title: title.to_owned(),
             generated,
         },
@@ -3028,7 +3028,7 @@ fn a_persons_command_dates_the_session_live_and_after_a_rebuild() {
     let ran = Event::committed(
         3,
         "2026-12-21T10:00:00.000Z",
-        EventPayload::ShellFinished {
+        CommittedPayload::ShellFinished {
             shell_id: CallId::from("shell_3"),
             msg_id: MsgId::from("msg_4"),
             command: "make".to_owned(),
@@ -3068,7 +3068,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         Event::committed(
             seq,
             format!("2026-12-09T10:00:{seconds:02}.000Z"),
-            EventPayload::ReasoningChanged {
+            CommittedPayload::ReasoningChanged {
                 reasoning_effort: None,
             },
         )
@@ -3081,7 +3081,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         2,
         1,
-        EventPayload::SessionResumed {
+        CommittedPayload::SessionResumed {
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
@@ -3097,7 +3097,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         3,
         2,
-        EventPayload::ModelChanged {
+        CommittedPayload::ModelChanged {
             api: "api3".to_owned(),
             provider: "p3".to_owned(),
             model: "m3".to_owned(),
@@ -3107,7 +3107,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         4,
         3,
-        EventPayload::SessionReloaded {
+        CommittedPayload::SessionReloaded {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -3120,7 +3120,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         5,
         4,
-        EventPayload::TurnStarted {
+        CommittedPayload::TurnStarted {
             turn_id: servo_agent_sdk::TurnId::from("turn_1"),
         },
     ))
@@ -3128,7 +3128,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         6,
         5,
-        EventPayload::TurnFinished {
+        CommittedPayload::TurnFinished {
             turn_id: servo_agent_sdk::TurnId::from("turn_1"),
             reason: TurnReason::Error,
             stopped_by: None,
@@ -3138,7 +3138,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         7,
         6,
-        EventPayload::UserMessage {
+        CommittedPayload::UserMessage {
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
                 text: "first thing said".to_owned(),
@@ -3154,7 +3154,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         11,
         7,
-        EventPayload::SessionReloaded {
+        CommittedPayload::SessionReloaded {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -3168,7 +3168,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         13,
         9,
-        EventPayload::TurnStarted {
+        CommittedPayload::TurnStarted {
             turn_id: servo_agent_sdk::TurnId::from("turn_2"),
         },
     ))
@@ -3176,7 +3176,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
     sink.write(turn(
         14,
         10,
-        EventPayload::TurnFinished {
+        CommittedPayload::TurnFinished {
             turn_id: servo_agent_sdk::TurnId::from("turn_2"),
             reason: TurnReason::Interrupted,
             stopped_by: None,
@@ -3547,7 +3547,7 @@ fn a_published_fork_has_its_index_and_its_log() {
 fn a_fork_cancels_only_the_questions_its_source_left_pending() {
     let (_home, store) = store();
     let (source, dir) = forkable(&store);
-    let open = EventPayload::QuestionRequested {
+    let open = CommittedPayload::QuestionRequested {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),
         call_id: CallId::from("call_1"),
         question: "which branch?".to_owned(),
@@ -3555,11 +3555,11 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
     };
-    let settled = EventPayload::QuestionResolved {
+    let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
         outcome: servo_agent_sdk::QuestionOutcome::Declined,
     };
-    let asked = EventPayload::QuestionRequested {
+    let asked = CommittedPayload::QuestionRequested {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
         call_id: CallId::from("call_1"),
         question: "which port?".to_owned(),
@@ -4005,7 +4005,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
     events.push(Event::committed(
         seq,
         "2026-12-09T10:00:01.000Z",
-        EventPayload::TurnStarted {
+        CommittedPayload::TurnStarted {
             turn_id: TurnId::from("turn_1"),
         },
     ));
@@ -4028,7 +4028,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
         events.push(Event::committed(
             seq,
             "2026-12-09T10:00:01.000Z",
-            EventPayload::ModelResponse {
+            CommittedPayload::ModelResponse {
                 req_id: servo_agent_sdk::ReqId::from(format!("req_{batch}")),
                 msg_id: MsgId::from(format!("msg_{batch}")),
                 blocks: {
@@ -4068,7 +4068,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
             events.push(Event::committed(
                 seq,
                 "2026-12-09T10:00:01.000Z",
-                EventPayload::ToolFinished {
+                CommittedPayload::ToolFinished {
                     call_id: TestCallId::from(name.clone()),
                     shell_reset: false,
                     cwd: None,

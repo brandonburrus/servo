@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Error, EventPayload,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
     QuestionId, QuestionOutcome, QuestionReply, Result,
 };
 use tokio::sync::oneshot;
@@ -336,7 +336,7 @@ impl QuestionAttempt {
             release();
         }
         if self.requested && self.emitter.failure().is_none() {
-            self.emitter.commit(EventPayload::QuestionResolved {
+            self.emitter.commit(CommittedPayload::QuestionResolved {
                 question_id: self.question_id.clone(),
                 outcome,
             });

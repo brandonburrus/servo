@@ -39,10 +39,10 @@ pub use dispatch::{
     VERSION,
 };
 pub use event::{
-    BlobRef, CallId, ChildKind, ChildSpawnSpec, ContextOp, EVENT_SCHEMA_VERSION, ErrorKind, Event,
-    EventPayload, ExecOutcome, InvocationId, LogSchema, Logged, MIN_EVENT_SCHEMA_VERSION, MsgId,
-    PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId,
-    TurnReason, WakeTrigger, log_schema,
+    BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
+    ErrorKind, Event, EventPayload, ExecOutcome, InvocationId, LogSchema, Logged,
+    MIN_EVENT_SCHEMA_VERSION, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex,
+    StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger, log_schema,
 };
 pub use hook::HookPoint;
 pub use message::{

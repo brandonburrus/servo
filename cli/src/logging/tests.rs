@@ -81,7 +81,7 @@ fn a_visible_session_claim_consumes_the_failed_log_warning() {
     use std::sync::Mutex;
 
     use servo_agent_core::{Emitter, EventSink};
-    use servo_agent_sdk::{Event, EventPayload, SessionId};
+    use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId};
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);
@@ -107,7 +107,7 @@ fn a_visible_session_claim_consumes_the_failed_log_warning() {
     let recorder = Arc::new(Recorder::default());
     let emitter = Emitter::new(recorder.clone());
     emitter.attach_logging(&handle, &SessionId::from("ses_visible"));
-    emitter.commit(EventPayload::Warning {
+    emitter.commit(CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "first".to_owned(),
     });

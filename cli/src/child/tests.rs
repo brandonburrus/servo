@@ -283,8 +283,8 @@ fn a_path_is_resolved_without_touching_the_filesystem() {
 
 /// A `session.created` record, so a log a test writes by hand is one the store
 /// will open.
-fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> EventPayload {
-    EventPayload::SessionCreated {
+fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> CommittedPayload {
+    CommittedPayload::SessionCreated {
         schema_version: SCHEMA_VERSION,
         session_id: id.clone(),
         parent_id,
@@ -349,7 +349,7 @@ fn lineage(
         let id = child.meta().id.clone();
         meta = child.meta();
         if let Some(spec) = spec {
-            spawner.commit(EventPayload::ChildSpawned {
+            spawner.commit(CommittedPayload::ChildSpawned {
                 child_id: id.clone(),
                 kind: servo_agent_sdk::ChildKind::Child,
                 spec,
@@ -538,17 +538,17 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     let blob = open.write_blob(b"the prompt").expect("a prompt blob");
     let root = Emitter::resume_from(open.sink(Arc::new(DiscardEvents)), 2);
     let turn = servo_agent_sdk::TurnId::from("turn_1");
-    root.commit(EventPayload::UserMessage {
+    root.commit(CommittedPayload::UserMessage {
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: "hello".to_owned(),
         }],
         steered: false,
     });
-    root.commit(EventPayload::TurnStarted {
+    root.commit(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
     });
-    root.commit(EventPayload::TurnFinished {
+    root.commit(CommittedPayload::TurnFinished {
         turn_id: turn,
         reason: servo_agent_sdk::TurnReason::Completed,
         stopped_by: None,

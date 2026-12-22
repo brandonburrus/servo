@@ -22,11 +22,11 @@ use servo_agent_sdk::{
     TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
-    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload,
-    FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef,
-    ProviderOpaque, ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TurnId, TurnReason, Usage, WakeTrigger,
+    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
+    EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
+    PluginRef, ProviderOpaque, ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId,
+    SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -395,7 +395,7 @@ struct IdentityState {
     /// Changed rather than set once, because a model switch before the first
     /// turn is part of what the session is: the record says what it was opened
     /// with until the switch rewrites it, and nothing reads it but a commit.
-    record: Mutex<Vec<EventPayload>>,
+    record: Mutex<Vec<CommittedPayload>>,
     /// Whether that record is in the log: committed, or already there because
     /// this session was resumed rather than opened.
     written: AtomicBool,
@@ -444,7 +444,7 @@ impl Identity {
         }
     }
 
-    fn of(records: Vec<EventPayload>, written: bool) -> Self {
+    fn of(records: Vec<CommittedPayload>, written: bool) -> Self {
         Self {
             state: Arc::new(IdentityState {
                 record: Mutex::new(records),
@@ -459,7 +459,7 @@ impl Identity {
     /// The session rewrites this when something it describes changes before the
     /// record is written, so the handle it shares with a command sees the same
     /// answer the session would have written itself.
-    fn seal(&self, records: Vec<EventPayload>) {
+    fn seal(&self, records: Vec<CommittedPayload>) {
         *self
             .state
             .record
@@ -896,7 +896,7 @@ impl Session {
                 )
             })
             .and_then(|causes| cache_reset_note(&causes));
-        emitter.commit(EventPayload::SessionResumed {
+        emitter.commit(CommittedPayload::SessionResumed {
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -908,12 +908,12 @@ impl Session {
             reasoning_effort: resumed_effort,
         });
         if retained != after_resume || withdrawn {
-            emitter.commit(EventPayload::ReasoningChanged {
+            emitter.commit(CommittedPayload::ReasoningChanged {
                 reasoning_effort: retained,
             });
         }
         if let Some(message) = cache_note {
-            emitter.commit(EventPayload::Warning {
+            emitter.commit(CommittedPayload::Warning {
                 code: "prompt_cache".to_owned(),
                 message,
             });
@@ -944,21 +944,12 @@ impl Session {
                 .insert(settings.session_id.clone(), Arc::downgrade(&service));
         }
 
-        // `fold` reads payloads only, so the repairs go in unnumbered rather than
-        // through a second clock read to stamp them.
-        let repaired: Vec<servo_agent_sdk::Event> = log
-            .events
-            .iter()
-            .cloned()
-            .chain(
-                recovery
-                    .repair
-                    .iter()
-                    .cloned()
-                    .map(servo_agent_sdk::Event::transient),
-            )
-            .collect();
-        let transcript = Transcript::from_events(repaired);
+        // The repairs are committed payloads that were never logged, so they
+        // fold directly after the log without another clock read to stamp them.
+        let mut transcript = Transcript::from_events(log.events.iter().cloned());
+        for payload in &recovery.repair {
+            transcript.apply(&EventPayload::from(payload.clone()));
+        }
 
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
         let mut session = Self {
@@ -1120,13 +1111,13 @@ impl Session {
         let identity = self.identity.clone();
         let _settling = identity.settling();
         if self.identity.written() {
-            self.emitter.commit(EventPayload::ModelChanged {
+            self.emitter.commit(CommittedPayload::ModelChanged {
                 provider: choice.provider.clone(),
                 model: choice.model.clone(),
                 api: choice.api.clone(),
             });
             if effort_changed || withdrawn {
-                self.emitter.commit(EventPayload::ReasoningChanged {
+                self.emitter.commit(CommittedPayload::ReasoningChanged {
                     reasoning_effort: retained.clone(),
                 });
             }
@@ -1369,7 +1360,7 @@ impl Session {
         let identity = self.identity.clone();
         let _settling = identity.settling();
         if self.identity.written() {
-            self.emitter.commit(EventPayload::ReasoningChanged {
+            self.emitter.commit(CommittedPayload::ReasoningChanged {
                 reasoning_effort: requested.clone(),
             });
             if let Some(error) = self.emitter.failure() {
@@ -1403,29 +1394,29 @@ impl Session {
     /// then, when levels were chosen on other models before the first message,
     /// the switches that replay them and the return to this one. `session.created`
     /// holds one level, so a resume would otherwise forget the rest.
-    fn identity_records(&self) -> Vec<EventPayload> {
+    fn identity_records(&self) -> Vec<CommittedPayload> {
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         for (key, effort) in &self.reasoning_by_model {
             let Some(api) = self.api_by_model.get(key).filter(|_| *key != current) else {
                 continue;
             };
-            records.push(EventPayload::ModelChanged {
+            records.push(CommittedPayload::ModelChanged {
                 provider: key.0.clone(),
                 model: key.1.clone(),
                 api: api.clone(),
             });
-            records.push(EventPayload::ReasoningChanged {
+            records.push(CommittedPayload::ReasoningChanged {
                 reasoning_effort: Some(effort.clone()),
             });
         }
         if records.len() > 1 {
-            records.push(EventPayload::ModelChanged {
+            records.push(CommittedPayload::ModelChanged {
                 provider: current.0,
                 model: current.1,
                 api: self.settings.api.clone(),
             });
-            records.push(EventPayload::ReasoningChanged {
+            records.push(CommittedPayload::ReasoningChanged {
                 reasoning_effort: self.settings.reasoning_effort.clone(),
             });
         }
@@ -1525,7 +1516,7 @@ impl Session {
             // The record that names the session is in the log before a name can
             // follow it, and a session that has ended takes no more.
             if identity.written() && emitter.failure().is_none() {
-                emitter.commit(EventPayload::SessionRenamed {
+                emitter.commit(CommittedPayload::SessionRenamed {
                     title,
                     generated: true,
                 });
@@ -1682,7 +1673,7 @@ impl Session {
         let identity = self.identity.clone();
         let settling = identity.settling();
         if self.identity.written() {
-            self.emitter.commit(EventPayload::SessionReloaded {
+            self.emitter.commit(CommittedPayload::SessionReloaded {
                 system_prompt_sha256: prompt_sha256.clone(),
                 system_prompt_blob: prompt_blob.clone(),
                 plugins: refresh.plugins.clone(),
@@ -2129,7 +2120,7 @@ impl Session {
         let settled = self.shell.reconcile();
         record_reaped(&self.emitter, &settled.reaped, None);
         if !settled.failed.is_empty() {
-            self.emitter.commit(EventPayload::Warning {
+            self.emitter.commit(CommittedPayload::Warning {
                 code: "commands.left-running".to_owned(),
                 message: format!(
                     "a command the turn left running could not be stopped: {}",
@@ -2147,7 +2138,7 @@ impl Session {
     /// next resume as an interruption.
     fn turn_started(&mut self, turn_id: &TurnId) {
         self.open = Some(turn_id.clone());
-        self.emitter.commit(EventPayload::TurnStarted {
+        self.emitter.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
         let started = self
@@ -2175,7 +2166,7 @@ impl Session {
         stopped_by: Option<StoppedBy>,
     ) {
         self.open = None;
-        self.emitter.commit(EventPayload::TurnFinished {
+        self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
             stopped_by,
@@ -2280,13 +2271,13 @@ impl Session {
         let msg_id = MsgId::from(self.mint("msg"));
         let mut content = attachments;
         content.push(ContentPart::Text { text: text.clone() });
-        let payload = EventPayload::UserMessage {
+        let payload = CommittedPayload::UserMessage {
             msg_id,
             content,
             steered,
         };
         self.emitter.commit(payload.clone());
-        self.transcript.apply(&payload);
+        self.transcript.apply(&EventPayload::from(payload));
         text
     }
 
@@ -2302,13 +2293,13 @@ impl Session {
             pass.text(&mut text);
         }
         let msg_id = MsgId::from(self.mint("msg"));
-        let payload = EventPayload::DeveloperMessage {
+        let payload = CommittedPayload::DeveloperMessage {
             msg_id,
             content: text.clone(),
             trigger,
         };
         self.emitter.commit(payload.clone());
-        self.transcript.apply(&payload);
+        self.transcript.apply(&EventPayload::from(payload));
         text
     }
 
@@ -2626,7 +2617,7 @@ impl Session {
             }
 
             if unenumerated {
-                self.emitter.commit(EventPayload::Warning {
+                self.emitter.commit(CommittedPayload::Warning {
                     code: "finish_reason".to_owned(),
                     message: format!(
                         "the reply ended with an unenumerated finish_reason `{}`; the turn ends here",
@@ -2647,7 +2638,7 @@ impl Session {
                 // steered input arrived, and the answer is the last one.
                 self.last_reply_truncated = finish.is_length();
                 if finish.is_length() {
-                    self.emitter.commit(EventPayload::Warning {
+                    self.emitter.commit(CommittedPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
                     });
@@ -2732,7 +2723,7 @@ impl Session {
         // `messages_blob` holds is what goes out.
         let left_out = self.leave_out_refused_attachments(&mut request.messages);
         if !left_out.is_empty() && !self.degrade_noted.swap(true, Ordering::Relaxed) {
-            self.emitter.commit(EventPayload::Warning {
+            self.emitter.commit(CommittedPayload::Warning {
                 code: ATTACHMENTS_WARNING.to_owned(),
                 message: format!(
                     "{} attachments already in this conversation were left out of the request: \
@@ -2815,7 +2806,7 @@ impl Session {
                 // record has to name the text the model will actually read.
                 let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
                 let body_sha256 = sha256_hex(&wire.body);
-                emitter.commit(EventPayload::ModelRequest {
+                emitter.commit(CommittedPayload::ModelRequest {
                     turn_id: turn_id.clone(),
                     req_id: req_id.clone(),
                     attempt: n,
@@ -2936,7 +2927,7 @@ impl Session {
         };
 
         let outcome = attempt_with_retry(&self.settings.retry, cancel, attempt, |notice| {
-            emitter.commit(EventPayload::ModelRetry {
+            emitter.commit(CommittedPayload::ModelRetry {
                 req_id: last_req(&last),
                 attempt: notice.attempt,
                 error_kind: notice.kind(),
@@ -2962,7 +2953,7 @@ impl Session {
                 // Provider errors can echo the key or a URL credential, so they
                 // cross the same boundary as model text before being recorded.
                 let redacted = self.redaction.redact_error(error);
-                emitter.commit(EventPayload::ModelError {
+                emitter.commit(CommittedPayload::ModelError {
                     req_id: last_req(&last),
                     error_kind: error_kind(&redacted),
                     status: redacted.status(),
@@ -2975,7 +2966,7 @@ impl Session {
                     && matches!(redacted.status(), Some(400 | 415 | 422))
                     && request.messages.iter().any(carries_attachment)
                 {
-                    emitter.commit(EventPayload::Warning {
+                    emitter.commit(CommittedPayload::Warning {
                         code: ATTACHMENTS_WARNING.to_owned(),
                         message: format!(
                             "the endpoint refused a request that carried an attachment; if \
@@ -3057,7 +3048,7 @@ impl Session {
         let blocks = reply.blocks();
         self.announcing = Some(calls.clone());
         self.just_announcing = true;
-        let payload = EventPayload::ModelResponse {
+        let payload = CommittedPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id,
             blocks,
@@ -3075,7 +3066,7 @@ impl Session {
             self.last_input_tokens = Some(reply.usage.input_tokens);
             self.last_usage = Some(reply.usage);
         }
-        self.transcript.apply(&payload);
+        self.transcript.apply(&EventPayload::from(payload.clone()));
         self.announcing = None;
         self.just_announcing = false;
         Ok(original_calls)
@@ -3161,7 +3152,7 @@ impl Session {
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
-                self.finish_tool(EventPayload::ToolFinished {
+                self.finish_tool(CommittedPayload::ToolFinished {
                     call_id: call.call_id.clone(),
                     shell_reset: false,
                     cwd: None,
@@ -3203,7 +3194,7 @@ impl Session {
                 // A refused call never ran, so it gets no `tool.started`: what it
                 // would have run is in the reply that asked for it, and the model is
                 // told who refused and why.
-                self.finish_tool(EventPayload::ToolVetoed {
+                self.finish_tool(CommittedPayload::ToolVetoed {
                     call_id: call_id.clone(),
                     plugin,
                     reason,
@@ -3229,7 +3220,7 @@ impl Session {
             return;
         }
 
-        self.emitter.commit(EventPayload::ToolStarted {
+        self.emitter.commit(CommittedPayload::ToolStarted {
             call_id: call_id.clone(),
             description: recorded.description,
             command: recorded.command,
@@ -3300,7 +3291,7 @@ impl Session {
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
-                EventPayload::ToolFinished {
+                CommittedPayload::ToolFinished {
                     call_id: call_id.clone(),
                     shell_reset: false,
                     cwd: None,
@@ -3330,10 +3321,10 @@ impl Session {
         outcome: Outcome,
         note: Option<&str>,
         cancel: &CancellationToken,
-    ) -> EventPayload {
+    ) -> CommittedPayload {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
         self.keep_output(&mut output, note);
-        EventPayload::ToolFinished {
+        CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
             shell_reset: false,
             cwd: Some(outcome.cwd.display().to_string()),
@@ -3400,8 +3391,8 @@ impl Session {
     /// records it and then unwinds would otherwise leave the log with a result
     /// the transcript never took, and the abandonment would synthesize a second
     /// one for the same call.
-    fn finish_tool(&mut self, payload: EventPayload) {
-        self.transcript.apply(&payload);
+    fn finish_tool(&mut self, payload: CommittedPayload) {
+        self.transcript.apply(&EventPayload::from(payload.clone()));
         self.emitter.commit(payload);
     }
 
@@ -3434,7 +3425,7 @@ impl Session {
             }
         }
         for call_id in unrun {
-            self.finish_tool(EventPayload::ToolFinished {
+            self.finish_tool(CommittedPayload::ToolFinished {
                 call_id: call_id.clone(),
                 shell_reset: false,
                 cwd: None,
@@ -3611,8 +3602,11 @@ fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, Rea
     memory
 }
 
-pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex) -> EventPayload {
-    EventPayload::SessionCreated {
+pub(crate) fn identity_of(
+    settings: &SessionSettings,
+    prompt_sha256: &Sha256Hex,
+) -> CommittedPayload {
+    CommittedPayload::SessionCreated {
         schema_version: SCHEMA_VERSION,
         session_id: settings.session_id.clone(),
         parent_id: settings.parent_id.clone(),
@@ -3727,7 +3721,7 @@ fn report_background(emitter: &Emitter, background: &BackgroundReconciliation) {
                 .iter()
                 .map(|failure| format!("background guard could not be read: {failure}")),
         );
-        emitter.commit(EventPayload::Warning {
+        emitter.commit(CommittedPayload::Warning {
             code: "background_jobs".to_owned(),
             message: parts.join("; "),
         });
@@ -3752,7 +3746,7 @@ fn record_reaped(emitter: &Emitter, reaped: &[Reaped], session: Option<&SessionI
             Reaped::Gone => continue,
             _ => continue,
         };
-        emitter.commit(EventPayload::CommandReaped {
+        emitter.commit(CommittedPayload::CommandReaped {
             pid,
             outcome,
             reason,
@@ -3951,13 +3945,13 @@ impl<'a> RedactingTap<'a> {
     fn show(&self, data: String) {
         match &self.target {
             TapTarget::Tool(call_id) => {
-                self.emitter.transient(EventPayload::ToolOutput {
+                self.emitter.transient(TransientPayload::ToolOutput {
                     call_id: call_id.clone(),
                     data,
                 });
             }
             TapTarget::Shell(shell_id) => {
-                self.emitter.transient(EventPayload::ShellOutput {
+                self.emitter.transient(TransientPayload::ShellOutput {
                     shell_id: shell_id.clone(),
                     data,
                 });
@@ -4086,7 +4080,7 @@ impl StreamedReply {
         req_id: &ReqId,
         delta: &ModelDelta,
         pass: &RedactionPass,
-    ) -> Vec<EventPayload> {
+    ) -> Vec<TransientPayload> {
         let mut events = Vec::new();
         match delta {
             ModelDelta::Reasoning { text, opaque } => {
@@ -4143,7 +4137,7 @@ impl StreamedReply {
         &mut self,
         req_id: &ReqId,
         pass: &RedactionPass,
-        events: &mut Vec<EventPayload>,
+        events: &mut Vec<TransientPayload>,
     ) {
         if self.reasoning.has_pending() || self.deferred_text.is_empty() {
             return;
@@ -4156,7 +4150,7 @@ impl StreamedReply {
         }
     }
 
-    fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<EventPayload> {
+    fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<TransientPayload> {
         let mut events = Vec::new();
         let opaque = self.reasoning_opaque.take();
         if let Some(text) = self.reasoning.finish(pass) {
@@ -4204,7 +4198,7 @@ impl StreamedToolMeta {
         req_id: &ReqId,
         delta: &ModelDelta,
         pass: &RedactionPass,
-    ) -> Option<EventPayload> {
+    ) -> Option<TransientPayload> {
         let ModelDelta::ToolCall {
             index,
             id,
@@ -4268,7 +4262,7 @@ fn redacted_tool_call_events(
     req_id: &ReqId,
     reply: &Reply,
     pass: &RedactionPass,
-) -> Vec<EventPayload> {
+) -> Vec<TransientPayload> {
     let mut events = Vec::new();
     for (index, call) in &reply.calls {
         let mut name = call.name.clone();
@@ -4292,7 +4286,7 @@ fn redacted_tool_call_events(
     events
 }
 
-fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
+fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
     let (reasoning, text, tool_call_delta, opaque) = match delta {
         ModelDelta::Reasoning { text, opaque } => (Some(text.clone()), None, None, opaque.clone()),
         ModelDelta::Text { text } => (None, Some(text.clone()), None, None),
@@ -4316,7 +4310,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
         ModelDelta::Finish { .. } => return None,
         _ => return None,
     };
-    Some(EventPayload::ModelDelta {
+    Some(TransientPayload::ModelDelta {
         req_id: req_id.clone(),
         reasoning,
         text,

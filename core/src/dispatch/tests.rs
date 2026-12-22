@@ -1,7 +1,8 @@
 use async_trait::async_trait;
+use servo_agent_sdk::EventPayload;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{Event, SessionDriver, SessionId, SessionOps, SessionRef};
+use servo_agent_sdk::{CommittedPayload, Event, SessionDriver, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -2905,7 +2906,7 @@ async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
 #[tokio::test]
 async fn a_question_refuses_a_failed_log_before_registering() {
     let fail = Emitter::new(Arc::new(Failing));
-    fail.commit(EventPayload::Warning {
+    fail.commit(CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "the log is gone".to_owned(),
     });

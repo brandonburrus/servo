@@ -19,7 +19,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ContextEdit, EditContextPolicy, EndReason, Error, Event, EventPayload, Message, PromptEnv,
-    Result, SessionHandle, StreamItem, TurnReason,
+    Result, SessionHandle, StreamItem, TransientPayload, TurnReason,
 };
 use servo_agent_testkit::{DyingSink, RecordingSink, Script, ScriptedProvider, text_reply};
 
@@ -385,7 +385,7 @@ async fn an_interrupt_stops_the_command_and_the_session_is_idle_again() {
         .await
         .expect("the command starts");
     rig.seen(|payload| {
-        matches!(payload, EventPayload::ShellOutput { data, .. } if data.contains("begun"))
+        matches!(payload, EventPayload::Transient(TransientPayload::ShellOutput { data, .. }) if data.contains("begun"))
     })
     .await;
 

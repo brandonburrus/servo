@@ -120,8 +120,8 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
 
 /// The `session.created` record, written the way the session writes it when
 /// it is first used: nothing else in a log can be read without it.
-fn created(id: &SessionId) -> servo_agent_sdk::EventPayload {
-    servo_agent_sdk::EventPayload::SessionCreated {
+fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
+    servo_agent_sdk::CommittedPayload::SessionCreated {
         schema_version: servo_agent_core::SCHEMA_VERSION,
         session_id: id.clone(),
         parent_id: None,
@@ -238,7 +238,7 @@ async fn stored_with(
     // accepting task still holds the session until the runtime has dropped it.
     settle().await;
     let mut payload = created(&id);
-    if let servo_agent_sdk::EventPayload::SessionCreated {
+    if let servo_agent_sdk::CommittedPayload::SessionCreated {
         reasoning_effort, ..
     } = &mut payload
     {
@@ -260,7 +260,7 @@ fn stored_child(store: &SessionStore, parent: &SessionId) -> SessionId {
     );
     let id = open.meta().id.clone();
     let mut payload = created(&id);
-    if let servo_agent_sdk::EventPayload::SessionCreated {
+    if let servo_agent_sdk::CommittedPayload::SessionCreated {
         parent_id, depth, ..
     } = &mut payload
     {
@@ -276,7 +276,7 @@ fn stored_child(store: &SessionStore, parent: &SessionId) -> SessionId {
 fn logged(
     store: &SessionStore,
     parent: Option<&SessionId>,
-    payloads: Vec<servo_agent_sdk::EventPayload>,
+    payloads: Vec<servo_agent_sdk::CommittedPayload>,
 ) -> SessionId {
     let depth = u8::from(parent.is_some());
     let open = Arc::new(
@@ -288,7 +288,7 @@ fn logged(
     );
     let id = open.meta().id.clone();
     let mut opening = created(&id);
-    if let servo_agent_sdk::EventPayload::SessionCreated {
+    if let servo_agent_sdk::CommittedPayload::SessionCreated {
         parent_id,
         depth: recorded,
         ..
@@ -306,7 +306,11 @@ fn logged(
 }
 
 /// More events on the end of a session's log, numbered on from what is there.
-fn appended(store: &SessionStore, id: &SessionId, payloads: Vec<servo_agent_sdk::EventPayload>) {
+fn appended(
+    store: &SessionStore,
+    id: &SessionId,
+    payloads: Vec<servo_agent_sdk::CommittedPayload>,
+) {
     let open = Arc::new(store.open(id).expect("the session reads"));
     let last = open
         .events()
@@ -326,7 +330,7 @@ fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
     appended(
         store,
         parent,
-        vec![servo_agent_sdk::EventPayload::ChildSpawned {
+        vec![servo_agent_sdk::CommittedPayload::ChildSpawned {
             child_id: child.clone(),
             kind: servo_agent_sdk::ChildKind::Child,
             spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
@@ -334,8 +338,8 @@ fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
     );
 }
 
-fn turn_started() -> servo_agent_sdk::EventPayload {
-    servo_agent_sdk::EventPayload::TurnStarted {
+fn turn_started() -> servo_agent_sdk::CommittedPayload {
+    servo_agent_sdk::CommittedPayload::TurnStarted {
         turn_id: servo_agent_sdk::TurnId::from("turn_1"),
     }
 }
@@ -419,7 +423,7 @@ fn a_session_below_that_finished_its_turn_is_not_interrupted() {
         Some(&root),
         vec![
             turn_started(),
-            servo_agent_sdk::EventPayload::TurnFinished {
+            servo_agent_sdk::CommittedPayload::TurnFinished {
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 reason: servo_agent_sdk::TurnReason::Completed,
                 stopped_by: None,
@@ -443,7 +447,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     let open = Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
     let mut opening = created(&id);
-    if let servo_agent_sdk::EventPayload::SessionCreated {
+    if let servo_agent_sdk::CommittedPayload::SessionCreated {
         system_prompt_blob, ..
     } = &mut opening
     {
@@ -451,13 +455,13 @@ fn finished_once(store: &SessionStore) -> SessionId {
     }
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.commit(opening);
-    emitter.commit(servo_agent_sdk::EventPayload::UserMessage {
+    emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
     });
     emitter.commit(turn_started());
-    emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
+    emitter.commit(servo_agent_sdk::CommittedPayload::TurnFinished {
         turn_id: servo_agent_sdk::TurnId::from("turn_1"),
         reason: servo_agent_sdk::TurnReason::Completed,
         stopped_by: None,
@@ -1116,16 +1120,16 @@ fn a_session_that_could_not_be_taken_is_not_repaired() {
 /// The log of a session a delegated child's command was running inside, as a
 /// killed servo left it: a turn open in a bash call whose shim had asked the
 /// session to run `delegate`.
-fn killed_inside_delegate() -> Vec<servo_agent_sdk::EventPayload> {
-    use servo_agent_sdk::{BlobRef, CallId, EventPayload, FinishReason, MsgId, ReqId};
+fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
+    use servo_agent_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
     vec![
-        EventPayload::UserMessage {
+        CommittedPayload::UserMessage {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
         },
         turn_started(),
-        EventPayload::ModelResponse {
+        CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_2"),
             msg_id: MsgId::from("msg_3"),
             blocks: {
@@ -1160,14 +1164,14 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::EventPayload> {
             reply_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
         },
-        EventPayload::ToolStarted {
+        CommittedPayload::ToolStarted {
             call_id: CallId::from("call_a"),
             description: "ask".to_owned(),
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
         },
-        EventPayload::CommandInvoked {
+        CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
             invocation_id: servo_agent_sdk::InvocationId::from("inv_1"),
             name: "delegate".to_owned(),

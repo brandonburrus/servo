@@ -73,7 +73,8 @@ pub(crate) fn is_history(payload: &EventPayload) -> bool {
 ///
 /// Shared by [`fold`] and the live session, so a context policy sees the history
 /// a reader of the log would.
-pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
+pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPayload>) {
+    let payload = payload.into();
     match payload {
         EventPayload::TurnStarted { turn_id } => {
             snapshot.turns.push(TurnRecord::new(turn_id, None))

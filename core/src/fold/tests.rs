@@ -11,25 +11,28 @@ fn a_shell_tag_is_neutralised_whatever_its_case() {
 }
 
 use servo_agent_sdk::{
-    BlobRef, CallId, ContentPart, ErrorKind, FinishReason, Message, MsgId, ReapOutcome, ReqId,
-    SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+    BlobRef, CallId, CommittedPayload, ContentPart, ErrorKind, EventPayload, FinishReason, Message,
+    MsgId, ReapOutcome, ReqId, SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
 };
 
 use super::*;
 
 #[test]
 fn approvals_are_history_so_a_live_snapshot_keeps_them() {
-    let asked = EventPayload::ApprovalRequested {
+    let asked = CommittedPayload::ApprovalRequested {
         approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
         call_id: CallId::from("call_1"),
         detail: servo_agent_sdk::Escalation::new(Some(1), Vec::new(), None),
     };
-    let answered = EventPayload::ApprovalResolved {
+    let answered = CommittedPayload::ApprovalResolved {
         approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
         decision: servo_agent_sdk::ApprovalDecision::Deny,
         by: servo_agent_sdk::ApprovalBy::Policy,
     };
-    assert!(is_history(&asked) && is_history(&answered));
+    assert!(
+        is_history(&EventPayload::from(asked.clone()))
+            && is_history(&EventPayload::from(answered.clone()))
+    );
 
     let mut live = SessionSnapshot::default();
     record(&mut live, asked.clone());
@@ -48,8 +51,8 @@ fn approvals_are_history_so_a_live_snapshot_keeps_them() {
     assert!(live.approvals[0].resolution.is_some());
 }
 
-fn created() -> EventPayload {
-    EventPayload::SessionCreated {
+fn created() -> CommittedPayload {
+    CommittedPayload::SessionCreated {
         schema_version: 1,
         session_id: SessionId::from("sess_1"),
         parent_id: None,
@@ -68,13 +71,13 @@ fn created() -> EventPayload {
     }
 }
 
-fn committed(seq: u64, payload: EventPayload) -> Event {
+fn committed(seq: u64, payload: CommittedPayload) -> Event {
     Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
 }
 
 #[test]
 fn questions_fold_into_the_snapshot_and_never_the_transcript() {
-    let requested = EventPayload::QuestionRequested {
+    let requested = CommittedPayload::QuestionRequested {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),
         call_id: CallId::from("call_1"),
         question: "which environment?".to_owned(),
@@ -82,7 +85,7 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         choices: vec!["Staging".to_owned(), "Production".to_owned()],
         multiple: true,
     };
-    let resolved = EventPayload::QuestionResolved {
+    let resolved = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),
         outcome: servo_agent_sdk::QuestionOutcome::Answered,
     };
@@ -107,8 +110,8 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
     assert_eq!(snapshot.messages, [Message::user("deploy it")]);
 }
 
-fn user(msg_id: &str, text: &str) -> EventPayload {
-    EventPayload::UserMessage {
+fn user(msg_id: &str, text: &str) -> CommittedPayload {
+    CommittedPayload::UserMessage {
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -123,8 +126,8 @@ fn response(
     text: &str,
     tool_calls: Vec<ToolCall>,
     interrupted: bool,
-) -> EventPayload {
-    EventPayload::ModelResponse {
+) -> CommittedPayload {
+    CommittedPayload::ModelResponse {
         req_id: ReqId::from(req_id),
         msg_id: MsgId::from(msg_id),
         blocks: {
@@ -165,8 +168,8 @@ fn call(call_id: &str) -> ToolCall {
     )
 }
 
-fn finished(call_id: &str, exit_code: Option<i32>) -> EventPayload {
-    EventPayload::ToolFinished {
+fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
+    CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
         cwd: None,
@@ -186,14 +189,14 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> EventPayload {
 /// returns stays whole and the edits ride beside it in log order.
 #[test]
 fn context_edits_fold_in_log_order_and_leave_the_transcript_whole() {
-    let pin = EventPayload::ContextEdit {
+    let pin = CommittedPayload::ContextEdit {
         edit: servo_agent_sdk::ContextEdit::new(
             servo_agent_sdk::ContextOp::Pin,
             vec![MsgId::from("msg_1")],
             None,
         ),
     };
-    let summarize = EventPayload::ContextEdit {
+    let summarize = CommittedPayload::ContextEdit {
         edit: servo_agent_sdk::ContextEdit::new(
             servo_agent_sdk::ContextOp::Summarize,
             vec![MsgId::from("msg_1")],
@@ -232,7 +235,7 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
         committed(2, user("msg_1", "list the tree")),
         committed(
             3,
-            EventPayload::TurnStarted {
+            CommittedPayload::TurnStarted {
                 turn_id: TurnId::from("turn_1"),
             },
         ),
@@ -244,7 +247,7 @@ fn a_turn_folds_to_user_tool_and_assistant_messages() {
         committed(6, response("req_2", "msg_3", "done", Vec::new(), false)),
         committed(
             7,
-            EventPayload::TurnFinished {
+            CommittedPayload::TurnFinished {
                 turn_id: TurnId::from("turn_1"),
                 reason: TurnReason::Completed,
                 stopped_by: None,
@@ -316,7 +319,7 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
         ),
         committed(
             4,
-            EventPayload::ToolFinished {
+            CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
                 cwd: None,
@@ -386,7 +389,7 @@ fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
         ),
         committed(
             4,
-            EventPayload::ToolVetoed {
+            CommittedPayload::ToolVetoed {
                 call_id: CallId::from("call_1"),
                 plugin: "guard".to_owned(),
                 reason: "not that".to_owned(),
@@ -431,7 +434,7 @@ fn a_command_killed_by_a_signal_reports_both_the_code_and_the_signal() {
 fn a_developer_message_folds_to_a_developer_message() {
     let snapshot = fold([committed(
         1,
-        EventPayload::DeveloperMessage {
+        CommittedPayload::DeveloperMessage {
             msg_id: MsgId::from("msg_5"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -486,8 +489,8 @@ fn a_tool_result_reaches_the_model_without_the_terminal_sequences() {
     );
 }
 
-fn shell_finished(msg_id: &str, command: &str, output: &str) -> EventPayload {
-    EventPayload::ShellFinished {
+fn shell_finished(msg_id: &str, command: &str, output: &str) -> CommittedPayload {
+    CommittedPayload::ShellFinished {
         shell_id: CallId::from("shell_2"),
         msg_id: MsgId::from(msg_id),
         command: command.to_owned(),
@@ -503,8 +506,8 @@ fn shell_finished(msg_id: &str, command: &str, output: &str) -> EventPayload {
     }
 }
 
-fn shell_started(command: &str) -> EventPayload {
-    EventPayload::ShellStarted {
+fn shell_started(command: &str) -> CommittedPayload {
+    CommittedPayload::ShellStarted {
         shell_id: CallId::from("shell_2"),
         command: command.to_owned(),
         timeout_s: 120,
@@ -645,7 +648,7 @@ fn failures_and_warnings_are_collected_in_order() {
     let events = vec![
         committed(
             1,
-            EventPayload::ModelRetry {
+            CommittedPayload::ModelRetry {
                 req_id: ReqId::from("req_1"),
                 attempt: 1,
                 error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
@@ -655,7 +658,7 @@ fn failures_and_warnings_are_collected_in_order() {
         ),
         committed(
             2,
-            EventPayload::ModelError {
+            CommittedPayload::ModelError {
                 req_id: ReqId::from("req_1"),
                 error_kind: ErrorKind::new(ErrorKind::STREAM),
                 status: None,
@@ -664,7 +667,7 @@ fn failures_and_warnings_are_collected_in_order() {
         ),
         committed(
             3,
-            EventPayload::Warning {
+            CommittedPayload::Warning {
                 code: "truncated".to_owned(),
                 message: "reply hit the token limit".to_owned(),
             },
@@ -684,7 +687,7 @@ fn commands_reaped_at_a_resume_are_collected_in_order() {
     let events = vec![
         committed(
             1,
-            EventPayload::CommandReaped {
+            CommittedPayload::CommandReaped {
                 pid: 4711,
                 outcome: ReapOutcome::Stopped,
                 reason: None,
@@ -693,7 +696,7 @@ fn commands_reaped_at_a_resume_are_collected_in_order() {
         ),
         committed(
             2,
-            EventPayload::CommandReaped {
+            CommittedPayload::CommandReaped {
                 pid: 4712,
                 outcome: ReapOutcome::Unverified,
                 reason: Some("the group started 3600s away from the record".to_owned()),
@@ -725,7 +728,7 @@ fn a_reaped_command_keeps_the_session_it_belonged_to() {
     let events = vec![
         committed(
             1,
-            EventPayload::CommandReaped {
+            CommittedPayload::CommandReaped {
                 pid: 4711,
                 outcome: ReapOutcome::Stopped,
                 reason: None,
@@ -734,7 +737,7 @@ fn a_reaped_command_keeps_the_session_it_belonged_to() {
         ),
         committed(
             2,
-            EventPayload::CommandReaped {
+            CommittedPayload::CommandReaped {
                 pid: 4712,
                 outcome: ReapOutcome::Stopped,
                 reason: None,
@@ -765,7 +768,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
         committed(1, created()),
         committed(
             2,
-            EventPayload::SessionResumed {
+            CommittedPayload::SessionResumed {
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 9,
@@ -794,7 +797,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
 /// a later change is what the session uses now.
 #[test]
 fn reasoning_effort_folds_from_creation_resume_and_changes() {
-    let resume = |effort: Option<&str>| EventPayload::SessionResumed {
+    let resume = |effort: Option<&str>| CommittedPayload::SessionResumed {
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 1,
         dropped_bytes: 0,
@@ -828,7 +831,7 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         committed(1, created()),
         committed(
             2,
-            EventPayload::ReasoningChanged {
+            CommittedPayload::ReasoningChanged {
                 reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
             },
         ),
@@ -842,13 +845,13 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         committed(1, created()),
         committed(
             2,
-            EventPayload::ReasoningChanged {
+            CommittedPayload::ReasoningChanged {
                 reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
             },
         ),
         committed(
             3,
-            EventPayload::ReasoningChanged {
+            CommittedPayload::ReasoningChanged {
                 reasoning_effort: None,
             },
         ),
@@ -863,7 +866,7 @@ fn a_resume_without_an_override_keeps_the_stored_model() {
         committed(1, created()),
         committed(
             2,
-            EventPayload::SessionResumed {
+            CommittedPayload::SessionResumed {
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
@@ -890,7 +893,7 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
         committed(1, created()),
         committed(
             2,
-            EventPayload::ModelChanged {
+            CommittedPayload::ModelChanged {
                 provider: "first".to_owned(),
                 model: "one".to_owned(),
                 api: "chat_completions".to_owned(),
@@ -898,7 +901,7 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
         ),
         committed(
             3,
-            EventPayload::ModelChanged {
+            CommittedPayload::ModelChanged {
                 provider: "second".to_owned(),
                 model: "two".to_owned(),
                 api: "chat_completions".to_owned(),
@@ -919,7 +922,7 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
         committed(2, user("msg_1", "ask \u{202e}now")),
         committed(
             3,
-            EventPayload::ToolFinished {
+            CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
                 cwd: None,
@@ -936,14 +939,14 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
         ),
         committed(
             4,
-            EventPayload::Warning {
+            CommittedPayload::Warning {
                 code: "test".to_owned(),
                 message: "warn \u{2067}here".to_owned(),
             },
         ),
         committed(
             5,
-            EventPayload::ApprovalRequested {
+            CommittedPayload::ApprovalRequested {
                 approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
                 call_id: CallId::from("call_1"),
                 detail: servo_agent_sdk::Escalation::new(

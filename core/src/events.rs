@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream;
-use servo_agent_sdk::{Event, EventPayload, SessionId, SessionSnapshot};
+use servo_agent_sdk::{
+    CommittedPayload, Event, EventPayload, SessionId, SessionSnapshot, TransientPayload,
+};
 use servo_agent_sdk::{EventStream, StreamItem};
 use tokio::sync::{broadcast, watch};
 
@@ -235,14 +237,15 @@ impl Emitter {
     /// has failed, no later one is attempted. A `turn.finished` that landed
     /// after a lost `tool.finished` would make the log look complete, and
     /// recovery would never synthesize the result it is missing.
-    pub fn commit(&self, payload: EventPayload) {
+    pub fn commit(&self, payload: CommittedPayload) {
         if self.commit_durable(payload) {
             self.deliver_telemetry_warning();
             self.deliver_logging_warning();
         }
     }
 
-    fn commit_durable(&self, payload: EventPayload) -> bool {
+    fn commit_durable(&self, payload: CommittedPayload) -> bool {
+        let event_payload = EventPayload::from(payload.clone());
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.
@@ -276,8 +279,8 @@ impl Emitter {
             .clone();
         let attachment = self.trace_attachment();
         let logging = self.log_attachment();
-        let observed = (attachment.is_some() || logging.is_some()).then(|| payload.clone());
-        let history = is_history(&payload).then(|| payload.clone());
+        let observed = (attachment.is_some() || logging.is_some()).then(|| event_payload.clone());
+        let history = is_history(&event_payload).then(|| event_payload.clone());
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -381,7 +384,7 @@ impl Emitter {
         if !attachment.log.claim_warning(&attachment.session) {
             return;
         }
-        let payload = EventPayload::Warning {
+        let payload = CommittedPayload::Warning {
             code: LOGGING_WARNING_CODE.to_owned(),
             message: crate::logging::LOGGING_WARNING_MESSAGE.to_owned(),
         };
@@ -410,7 +413,7 @@ impl Emitter {
         let Some(message) = attachment.telemetry.claim_warning(&attachment.session) else {
             return;
         };
-        let payload = EventPayload::Warning {
+        let payload = CommittedPayload::Warning {
             code: TELEMETRY_WARNING_CODE.to_owned(),
             message: message.to_owned(),
         };
@@ -480,7 +483,7 @@ impl Emitter {
     /// Best-effort by definition: a transient event is for a frontend that is
     /// watching live, and it is not part of the record, so losing one is not a
     /// reason to stop the session.
-    pub fn transient(&self, payload: EventPayload) {
+    pub fn transient(&self, payload: TransientPayload) {
         let sink = self
             .inner
             .sink

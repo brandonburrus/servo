@@ -7,8 +7,8 @@ use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role, Theme};
 use servo_agent_sdk::{
-    BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId, SessionId,
-    TurnId, TurnReason, Usage,
+    BlobRef, CommittedPayload, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome,
+    ReqId, SessionId, TransientPayload, TurnId, TurnReason, Usage,
 };
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -39,17 +39,13 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
 }
 
 fn delta(text: &str) -> Event {
-    Event::committed(
-        6,
-        "2026-01-01T00:00:00Z",
-        EventPayload::ModelDelta {
-            req_id: "req_1".into(),
-            reasoning: None,
-            text: Some(text.to_owned()),
-            tool_call_delta: None,
-            opaque: None,
-        },
-    )
+    Event::transient(TransientPayload::ModelDelta {
+        req_id: "req_1".into(),
+        reasoning: None,
+        text: Some(text.to_owned()),
+        tool_call_delta: None,
+        opaque: None,
+    })
 }
 
 /// A stream a writer writes to that reads back as one log of what it said.
@@ -90,7 +86,7 @@ fn started() -> Event {
     Event::committed(
         5,
         "2026-01-01T00:00:00Z",
-        EventPayload::ToolStarted {
+        CommittedPayload::ToolStarted {
             call_id: "call_1".into(),
             description: "Print a line".to_owned(),
             command: "echo hi from bash".to_owned(),
@@ -104,7 +100,7 @@ fn printed(text: &str) -> Event {
     Event::committed(
         5,
         "2026-01-01T00:00:00Z",
-        EventPayload::ToolFinished {
+        CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
             cwd: None,
@@ -253,7 +249,7 @@ fn failed() -> Event {
     Event::committed(
         4,
         "2026-01-01T00:00:00Z",
-        EventPayload::ModelError {
+        CommittedPayload::ModelError {
             req_id: ReqId::from("req_1"),
             error_kind: ErrorKind::new(ErrorKind::OTHER),
             status: None,
@@ -266,7 +262,7 @@ fn retry(attempt: u32) -> Event {
     Event::committed(
         7,
         "2026-01-01T00:00:00Z",
-        EventPayload::ModelRetry {
+        CommittedPayload::ModelRetry {
             req_id: ReqId::from("req_1"),
             attempt,
             error_kind: ErrorKind::new(ErrorKind::CONNECT),
@@ -277,7 +273,7 @@ fn retry(attempt: u32) -> Event {
 }
 
 fn output(data: &str) -> Event {
-    Event::transient(EventPayload::ToolOutput {
+    Event::transient(TransientPayload::ToolOutput {
         call_id: "call_1".into(),
         data: data.to_owned(),
     })
@@ -287,7 +283,7 @@ fn finished() -> Event {
     Event::committed(
         3,
         "2026-01-01T00:00:00Z",
-        EventPayload::TurnFinished {
+        CommittedPayload::TurnFinished {
             turn_id: TurnId::from("turn_1"),
             reason: TurnReason::Completed,
             stopped_by: None,
@@ -433,7 +429,7 @@ fn human_output_drops_controls_and_bidi_but_keeps_its_own_style() {
     out.event(&Event::committed(
         5,
         "2026-01-01T00:00:00Z",
-        EventPayload::ToolStarted {
+        CommittedPayload::ToolStarted {
             call_id: "call_1".into(),
             description: format!("Run {hostile}it"),
             command: format!("echo {hostile}it"),
@@ -507,7 +503,7 @@ fn failed_command() -> Event {
     Event::committed(
         5,
         "2026-01-01T00:00:00Z",
-        EventPayload::ToolFinished {
+        CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
             cwd: None,
@@ -658,7 +654,7 @@ fn responded() -> Event {
     Event::committed(
         8,
         "2026-01-01T00:00:00Z",
-        EventPayload::ModelResponse {
+        CommittedPayload::ModelResponse {
             req_id: ReqId::from("req_1"),
             msg_id: MsgId::from("msg_1"),
             blocks: {
@@ -727,7 +723,7 @@ fn warned() -> Event {
     Event::committed(
         9,
         "2026-01-01T00:00:00Z",
-        EventPayload::Warning {
+        CommittedPayload::Warning {
             code: "truncated".to_owned(),
             message: "the reply hit the token limit".to_owned(),
         },
@@ -754,7 +750,7 @@ fn faulted(plugin: &str, message: &str) -> Event {
     Event::committed(
         11,
         "2026-01-01T00:00:00Z",
-        EventPayload::PluginError {
+        CommittedPayload::PluginError {
             plugin: plugin.to_owned(),
             point: servo_agent_sdk::HookPoint::ModelRequest,
             message: message.to_owned(),
@@ -825,7 +821,7 @@ fn a_plugin_fault_message_cannot_move_the_cursor() {
 
 #[test]
 fn a_refused_command_and_the_policys_answer_are_both_said() {
-    let asked = EventPayload::ApprovalRequested {
+    let asked = CommittedPayload::ApprovalRequested {
         approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
         call_id: "call_1".into(),
         detail: servo_agent_sdk::Escalation::new(
@@ -855,7 +851,7 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
         out.event(&Event::committed(
             2,
             "2026-01-01T00:00:00Z",
-            EventPayload::ApprovalResolved {
+            CommittedPayload::ApprovalResolved {
                 approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
                 decision,
                 by: servo_agent_sdk::ApprovalBy::Policy,
@@ -879,7 +875,7 @@ fn what_was_granted_is_said_even_when_quiet() {
     out.event(&Event::committed(
         1,
         "2026-01-01T00:00:00Z",
-        EventPayload::ApprovalRequested {
+        CommittedPayload::ApprovalRequested {
             approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
             call_id: "call_1".into(),
             detail: servo_agent_sdk::Escalation::new(
@@ -897,7 +893,7 @@ fn what_was_granted_is_said_even_when_quiet() {
     out.event(&Event::committed(
         2,
         "2026-01-01T00:00:00Z",
-        EventPayload::ApprovalResolved {
+        CommittedPayload::ApprovalResolved {
             approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
             decision: servo_agent_sdk::ApprovalDecision::AllowOnce,
             by: servo_agent_sdk::ApprovalBy::Policy,
@@ -915,7 +911,7 @@ fn abandoned() -> Event {
     Event::committed(
         10,
         "2026-01-01T00:00:00Z",
-        EventPayload::CommandReaped {
+        CommittedPayload::CommandReaped {
             pid: 4711,
             outcome: ReapOutcome::Stopped,
             reason: None,
@@ -946,7 +942,7 @@ fn reaped_event(outcome: ReapOutcome, reason: Option<&str>, session: Option<&str
     Event::committed(
         10,
         "2026-01-01T00:00:00Z",
-        EventPayload::CommandReaped {
+        CommittedPayload::CommandReaped {
             pid: 4711,
             outcome,
             reason: reason.map(str::to_owned),
@@ -1041,7 +1037,7 @@ fn finished_early() -> Event {
     Event::committed(
         11,
         "2026-01-01T00:00:00Z",
-        EventPayload::TurnFinished {
+        CommittedPayload::TurnFinished {
             turn_id: TurnId::from("turn_1"),
             reason: TurnReason::Interrupted,
             stopped_by: None,
@@ -1124,7 +1120,7 @@ fn unreachable() -> Event {
     Event::committed(
         12,
         "2026-01-01T00:00:00Z",
-        EventPayload::ModelError {
+        CommittedPayload::ModelError {
             req_id: ReqId::from("req_1"),
             error_kind: ErrorKind::new(ErrorKind::CONNECT),
             status: None,
@@ -1158,7 +1154,7 @@ fn sink(mode: Mode, stream: bool) -> StreamSink {
 /// A piece of the reply as the session emits one: unnumbered, because it is
 /// drawn and never part of the record the transcript is rebuilt from.
 fn piece(text: &str) -> Event {
-    Event::transient(EventPayload::ModelDelta {
+    Event::transient(TransientPayload::ModelDelta {
         req_id: "req_1".into(),
         reasoning: None,
         text: Some(text.to_owned()),

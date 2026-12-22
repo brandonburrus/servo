@@ -99,6 +99,7 @@ impl ReapedRecord {
 }
 
 /// One `context.edit` the log recorded, in the shape a context policy reads it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ContextEdit {

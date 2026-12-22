@@ -16,7 +16,7 @@ use servo_agent_core::{
     render,
 };
 use servo_agent_sdk::{Delivery, EndReason, Error, SessionHandle, SessionRef};
-use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
+use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
 use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -657,7 +657,9 @@ async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
         .events()
         .into_iter()
         .filter_map(|event| match event.payload {
-            EventPayload::SteeringRequeued { from_turn, turn_id } => Some((from_turn, turn_id)),
+            EventPayload::Transient(TransientPayload::SteeringRequeued { from_turn, turn_id }) => {
+                Some((from_turn, turn_id))
+            }
             _ => None,
         })
         .collect();

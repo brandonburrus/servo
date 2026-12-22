@@ -240,22 +240,22 @@ pub struct Event {
 impl Event {
     /// An event the log will keep. `seq` starts at 1 and is gap-free.
     #[must_use]
-    pub fn committed(seq: u64, ts: impl Into<String>, payload: EventPayload) -> Self {
+    pub fn committed(seq: u64, ts: impl Into<String>, payload: CommittedPayload) -> Self {
         Self {
             seq: Some(seq),
             ts: Some(ts.into()),
-            payload,
+            payload: payload.into(),
         }
     }
 
     /// An event that is broadcast only. Streamed deltas will be folded into a
     /// later committed event, so persisting them would grow the log for nothing.
     #[must_use]
-    pub fn transient(payload: EventPayload) -> Self {
+    pub fn transient(payload: TransientPayload) -> Self {
         Self {
             seq: None,
             ts: None,
-            payload,
+            payload: EventPayload::Transient(payload),
         }
     }
 
@@ -566,7 +566,7 @@ macro_rules! event_payload {
             },
         )* $(,)?
     ) => {
-        /// The event vocabulary this slice can emit. Names and fields come from
+        /// The event vocabulary this slice can commit. Names and fields come from
         /// `spec/tech/protocols.md`; renaming one breaks stored logs.
         ///
         /// Types the slice cannot produce yet (children, context edits) are
@@ -584,6 +584,10 @@ macro_rules! event_payload {
                     )*
                 },
             )*
+            /// A broadcast-only payload. It carries no sequence number and is
+            /// never written to the log; the variant exists so one wire type can
+            /// decode either kind.
+            Transient(TransientPayload),
             /// A record whose `type` this build does not know. The raw payload is
             /// kept intact so reading and forking preserve it for a build that
             /// does know the type.
@@ -593,10 +597,15 @@ macro_rules! event_payload {
             },
         }
 
+        /// The committed half of the event vocabulary. [`Event::committed`] and
+        /// the emitter accept only this enum, so a transient payload cannot be
+        /// persisted by mistake; [`EventPayload`] is the flat wire union that
+        /// also decodes transient records and ones this build does not know.
         #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(tag = "type")]
-        enum KnownEventPayload {
+        #[non_exhaustive]
+        pub enum CommittedPayload {
             $(
                 #[serde(rename = $tag)]
                 $variant {
@@ -609,11 +618,11 @@ macro_rules! event_payload {
             )*
         }
 
-        impl From<KnownEventPayload> for EventPayload {
-            fn from(value: KnownEventPayload) -> Self {
+        impl From<CommittedPayload> for EventPayload {
+            fn from(value: CommittedPayload) -> Self {
                 match value {
                     $(
-                        KnownEventPayload::$variant { $($field),* } => {
+                        CommittedPayload::$variant { $($field),* } => {
                             Self::$variant { $($field),* }
                         }
                     )*
@@ -621,17 +630,16 @@ macro_rules! event_payload {
             }
         }
 
-        impl From<&EventPayload> for KnownEventPayload {
-            fn from(value: &EventPayload) -> Self {
+        impl CommittedPayload {
+            /// The committed form of a wire payload, when it has one.
+            fn known(value: &EventPayload) -> Option<Self> {
                 match value {
                     $(
                         EventPayload::$variant { $($field),* } => {
-                            Self::$variant { $($field: $field.clone()),* }
+                            Some(Self::$variant { $($field: $field.clone()),* })
                         }
                     )*
-                    EventPayload::Unknown { .. } => {
-                        unreachable!("an unknown payload has no known encoding")
-                    }
+                    EventPayload::Transient(_) | EventPayload::Unknown { .. } => None,
                 }
             }
         }
@@ -645,8 +653,14 @@ macro_rules! event_payload {
                         Self::Unknown { r#type: left_type, raw: left_raw },
                         Self::Unknown { r#type: right_type, raw: right_raw },
                     ) => left_type == right_type && left_raw.get() == right_raw.get(),
-                    (Self::Unknown { .. }, _) | (_, Self::Unknown { .. }) => false,
-                    _ => KnownEventPayload::from(self) == KnownEventPayload::from(other),
+                    (Self::Transient(left), Self::Transient(right)) => left == right,
+                    (Self::Unknown { .. }, _)
+                    | (_, Self::Unknown { .. })
+                    | (Self::Transient(_), _)
+                    | (_, Self::Transient(_)) => false,
+                    _ => {
+                        CommittedPayload::known(self) == CommittedPayload::known(other)
+                    }
                 }
             }
         }
@@ -657,13 +671,16 @@ macro_rules! event_payload {
                 S: serde::Serializer,
             {
                 match self {
+                    Self::Transient(payload) => payload.serialize(serializer),
                     Self::Unknown { raw, .. } => {
                         let payload: serde_json::Map<String, Value> =
                             serde_json::from_str(raw.get())
                                 .map_err(serde::ser::Error::custom)?;
                         serde::Serialize::serialize(&payload, serializer)
                     }
-                    known => KnownEventPayload::from(known).serialize(serializer),
+                    known => CommittedPayload::known(known)
+                        .expect("a known committed payload")
+                        .serialize(serializer),
                 }
             }
         }
@@ -685,7 +702,7 @@ macro_rules! event_payload {
                     if let Some(object) = value.as_object_mut() {
                         object.insert("type".to_owned(), Value::String("session.warning".to_owned()));
                     }
-                    return serde_json::from_value::<KnownEventPayload>(value)
+                    return serde_json::from_value::<CommittedPayload>(value)
                         .map(Into::into)
                         .map_err(serde::de::Error::custom);
                 }
@@ -735,8 +752,13 @@ macro_rules! event_payload {
                         }
                     }
                 }
+                if TRANSIENT_EVENT_TYPES.contains(&tag.as_str()) {
+                    return serde_json::from_value::<TransientPayload>(value)
+                        .map(Self::Transient)
+                        .map_err(serde::de::Error::custom);
+                }
                 if KNOWN_EVENT_TYPES.contains(&tag.as_str()) {
-                    return serde_json::from_value::<KnownEventPayload>(value)
+                    return serde_json::from_value::<CommittedPayload>(value)
                         .map(Into::into)
                         .map_err(serde::de::Error::custom);
                 }
@@ -757,6 +779,7 @@ macro_rules! event_payload {
                     $(
                         Self::$variant { .. } => $tag,
                     )*
+                    Self::Transient(payload) => payload.event_type(),
                     Self::Unknown { r#type, .. } => r#type,
                 }
             }
@@ -773,11 +796,88 @@ macro_rules! event_payload {
             }
 
             fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                KnownEventPayload::json_schema(generator)
+                let committed = CommittedPayload::json_schema(generator);
+                let transient = TransientPayload::json_schema(generator);
+                let (Some(committed_obj), Some(transient_obj)) =
+                    (committed.as_object(), transient.as_object())
+                else {
+                    return committed;
+                };
+                let mut merged = committed_obj.clone();
+                let mut options = committed_obj
+                    .get("oneOf")
+                    .and_then(|value| value.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                options.extend(
+                    transient_obj
+                        .get("oneOf")
+                        .and_then(|value| value.as_array())
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                if !options.is_empty() {
+                    merged.insert("oneOf".to_owned(), options.into());
+                }
+                merged.into()
             }
         }
     };
 }
+
+/// The broadcast-only payloads. None of these is ever written to a session
+/// log: streamed output is folded into the committed record that follows it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum TransientPayload {
+    /// Broadcast only: input steered into `from_turn` was not read by it and now
+    /// opens `turn_id` as the next turn.
+    #[serde(rename = "steering.requeued")]
+    SteeringRequeued { from_turn: TurnId, turn_id: TurnId },
+    /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
+    #[serde(rename = "model.delta")]
+    ModelDelta {
+        req_id: ReqId,
+        /// What the model is thinking before it answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_delta: Option<ToolCallDelta>,
+        /// Provider metadata for the chunk that carried this delta.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
+    },
+    /// Broadcast only: output as it arrives.
+    #[serde(rename = "tool.output")]
+    ToolOutput { call_id: CallId, data: String },
+    /// Broadcast only: a command's output as it arrives, already redacted.
+    #[serde(rename = "shell.output")]
+    ShellOutput { shell_id: CallId, data: String },
+}
+
+impl TransientPayload {
+    /// The event type tag as it is written to the wire.
+    #[must_use]
+    pub fn event_type(&self) -> &str {
+        match self {
+            Self::SteeringRequeued { .. } => "steering.requeued",
+            Self::ModelDelta { .. } => "model.delta",
+            Self::ToolOutput { .. } => "tool.output",
+            Self::ShellOutput { .. } => "shell.output",
+        }
+    }
+}
+
+const TRANSIENT_EVENT_TYPES: &[&str] = &[
+    "steering.requeued",
+    "model.delta",
+    "tool.output",
+    "shell.output",
+];
 
 event_payload! {
     SessionCreated("session.created") {
@@ -923,15 +1023,6 @@ event_payload! {
     TurnStarted("turn.started") {
         turn_id: TurnId,
     },
-    /// Broadcast only: input steered into `from_turn` was not read by it and now
-    /// opens `turn_id` as the next turn. No committed event is needed because the
-    /// input's own `user.message` in that turn is the durable record of where it
-    /// went; a watcher gets this one as soon as the move is decided rather than
-    /// waiting to recognise its text in the next turn's opening message.
-    SteeringRequeued("steering.requeued") {
-        from_turn: TurnId,
-        turn_id: TurnId,
-    },
     ModelRequest("model.request") {
  turn_id: TurnId,
         req_id: ReqId,
@@ -967,23 +1058,6 @@ event_payload! {
         system_prompt_sha256: Sha256Hex,
         body_sha256: Sha256Hex,
         body_len: u64,
-    },
-    /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
-    ModelDelta("model.delta") {
-        req_id: ReqId,
-        /// What the model is thinking before it answers, when its provider
-        /// streams it. Its own field rather than a flavour of `text`, so a
-        /// reader tells a thought from an answer without reading either.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        reasoning: Option<String>,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        text: Option<String>,
-        @serde(default, skip_serializing_if = "Option::is_none")
-        tool_call_delta: Option<ToolCallDelta>,
-        /// Provider metadata for the chunk that carried this delta, returned
-        /// untouched on a later request.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        opaque: Option<ProviderOpaque>,
     },
     ModelRetry("model.retry") {
         req_id: ReqId,
@@ -1035,11 +1109,6 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<String>,
     },
-    /// Broadcast only: output as it arrives.
-    ToolOutput("tool.output") {
-        call_id: CallId,
-        data: String,
-    },
     ToolFinished("tool.finished") {
         call_id: CallId,
         @serde(flatten)
@@ -1067,11 +1136,6 @@ event_payload! {
         shell_id: CallId,
         command: String,
         timeout_s: u64,
-    },
-    /// Broadcast only: that command's output as it arrives, already redacted.
-    ShellOutput("shell.output") {
-        shell_id: CallId,
-        data: String,
     },
     /// How that command ended, and the message it became. It is the one record a
     /// fold reads: it folds to a user message the model reads before its next turn,

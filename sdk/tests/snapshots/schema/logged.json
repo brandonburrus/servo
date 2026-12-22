@@ -387,26 +387,6 @@
     {
       "type": "object",
       "properties": {
-        "from_turn": {
-          "$ref": "#/$defs/TurnId"
-        },
-        "turn_id": {
-          "$ref": "#/$defs/TurnId"
-        },
-        "type": {
-          "type": "string",
-          "const": "steering.requeued"
-        }
-      },
-      "required": [
-        "type",
-        "from_turn",
-        "turn_id"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
         "api": {
           "type": "string"
         },
@@ -509,56 +489,6 @@
         "system_prompt_sha256",
         "body_sha256",
         "body_len"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
-        "opaque": {
-          "description": "Provider metadata for the chunk that carried this delta, returned\nuntouched on a later request.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProviderOpaque"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "reasoning": {
-          "description": "What the model is thinking before it answers, when its provider\nstreams it. Its own field rather than a flavour of `text`, so a\nreader tells a thought from an answer without reading either.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "req_id": {
-          "$ref": "#/$defs/ReqId"
-        },
-        "text": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tool_call_delta": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ToolCallDelta"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "type": "string",
-          "const": "model.delta"
-        }
-      },
-      "required": [
-        "type",
-        "req_id"
       ]
     },
     {
@@ -733,26 +663,6 @@
       ]
     },
     {
-      "type": "object",
-      "properties": {
-        "call_id": {
-          "$ref": "#/$defs/CallId"
-        },
-        "data": {
-          "type": "string"
-        },
-        "type": {
-          "type": "string",
-          "const": "tool.output"
-        }
-      },
-      "required": [
-        "type",
-        "call_id",
-        "data"
-      ]
-    },
-    {
       "description": "How a command ended, shared by `tool.finished` and `shell.finished`.",
       "type": "object",
       "properties": {
@@ -884,26 +794,6 @@
         "shell_id",
         "command",
         "timeout_s"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "string"
-        },
-        "shell_id": {
-          "$ref": "#/$defs/CallId"
-        },
-        "type": {
-          "type": "string",
-          "const": "shell.output"
-        }
-      },
-      "required": [
-        "type",
-        "shell_id",
-        "data"
       ]
     },
     {
@@ -1351,6 +1241,120 @@
         "type",
         "plugin",
         "kind",
+        "data"
+      ]
+    },
+    {
+      "description": "Broadcast only: input steered into `from_turn` was not read by it and now\nopens `turn_id` as the next turn.",
+      "type": "object",
+      "properties": {
+        "from_turn": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "steering.requeued"
+        }
+      },
+      "required": [
+        "type",
+        "from_turn",
+        "turn_id"
+      ]
+    },
+    {
+      "description": "Broadcast only: the streamed reasoning, text, and tool-call fragments.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for the chunk that carried this delta.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasoning": {
+          "description": "What the model is thinking before it answers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool_call_delta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolCallDelta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "model.delta"
+        }
+      },
+      "required": [
+        "type",
+        "req_id"
+      ]
+    },
+    {
+      "description": "Broadcast only: output as it arrives.",
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "data": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.output"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "data"
+      ]
+    },
+    {
+      "description": "Broadcast only: a command's output as it arrives, already redacted.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "shell_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "type": {
+          "type": "string",
+          "const": "shell.output"
+        }
+      },
+      "required": [
+        "type",
+        "shell_id",
         "data"
       ]
     }

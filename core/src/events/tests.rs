@@ -3,7 +3,7 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use servo_agent_sdk::TurnReason;
+use servo_agent_sdk::{CommittedPayload, TransientPayload, TurnReason};
 
 use super::*;
 
@@ -118,10 +118,17 @@ impl EventSink for Gated {
     }
 }
 
-fn payload() -> EventPayload {
-    EventPayload::Warning {
+fn payload() -> CommittedPayload {
+    CommittedPayload::Warning {
         code: "test".into(),
         message: "a warning".into(),
+    }
+}
+
+fn transient_payload() -> TransientPayload {
+    TransientPayload::ToolOutput {
+        call_id: "call_test".into(),
+        data: "a chunk".into(),
     }
 }
 
@@ -146,7 +153,7 @@ fn a_close_waits_for_the_write_that_is_in_flight() {
     let writing = Arc::clone(&fanout);
     let writer = thread::spawn(move || {
         writing
-            .write(Event::transient(payload()))
+            .write(Event::transient(transient_payload()))
             .expect("the write finishes")
     });
     started_at.recv().expect("the write started");
@@ -189,7 +196,7 @@ fn committed_events_are_numbered_from_one_without_gaps() {
 fn a_transient_event_has_no_sequence_and_no_time() {
     let recorder = recorder();
     let emitter = Emitter::with_clock(recorder.clone(), || "unused".into());
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     let event = recorder.events().remove(0);
     assert!(!event.is_committed());
     assert_eq!(event.seq, None);
@@ -238,7 +245,7 @@ fn a_frontend_can_read_the_record_while_it_is_handed_the_event() {
     );
     *frontend.fanout.lock().expect("no test poisons the lock") = Some(Arc::downgrade(&fanout));
     fanout
-        .write(Event::transient(payload()))
+        .write(Event::transient(transient_payload()))
         .expect("the write succeeds");
     assert!(
         frontend.record_was_free.load(Ordering::SeqCst),
@@ -400,7 +407,7 @@ fn a_close_lets_go_of_the_frontend_it_drew_through() {
 fn the_discarding_sink_keeps_nothing() {
     let emitter = Emitter::new(Arc::new(DiscardEvents));
     emitter.commit(payload());
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     assert_eq!(emitter.next_seq(), 2);
 }
 
@@ -424,7 +431,7 @@ fn a_sink_failure_latches_the_first_error() {
 fn a_transient_failure_does_not_latch() {
     let full = Arc::new(Full(Mutex::new(0)));
     let emitter = Emitter::new(full);
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     assert!(emitter.failure().is_none());
 }
 
@@ -650,7 +657,7 @@ async fn a_live_event_carries_the_moment_it_was_handed_over() {
     let emitter = emitter_over(&fanout);
     let mut events = fanout.subscribe(None);
     let before = Instant::now();
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
         .await
         .expect("the event is waiting")
@@ -699,8 +706,8 @@ async fn a_lag_counts_the_deltas_the_log_cannot_supply() {
     let mut events = fanout.subscribe(None);
     // Two slots, four events: both deltas fall out of the buffer, and both
     // committed events are still in the log.
-    emitter.transient(payload());
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
+    emitter.transient(transient_payload());
     emitter.commit(payload());
     emitter.commit(payload());
     let mut seen = Vec::new();
@@ -770,7 +777,7 @@ async fn a_lag_replays_only_the_slots_that_fell_out() {
     let mut events = fanout.subscribe(None);
     emitter.commit(payload());
     emitter.commit(payload());
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     emitter.commit(payload());
     let mut seen = Vec::new();
     for _ in 0..4 {
@@ -802,7 +809,7 @@ async fn releasing_still_delivers_the_events_already_written() {
     let emitter = emitter_over(&fanout);
     let mut events = fanout.subscribe(None);
     emitter.commit(payload());
-    emitter.transient(payload());
+    emitter.transient(transient_payload());
     fanout.release();
     let mut seen = Vec::new();
     while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
@@ -891,7 +898,7 @@ async fn releasing_the_fanout_ends_every_stream_and_refuses_later_writes() {
 fn a_turn_reason_survives_the_round_trip_through_a_sink() {
     let recorder = recorder();
     let emitter = Emitter::new(recorder.clone());
-    emitter.commit(EventPayload::TurnFinished {
+    emitter.commit(CommittedPayload::TurnFinished {
         turn_id: servo_agent_sdk::TurnId::new("turn_1"),
         reason: TurnReason::Completed,
         stopped_by: None,
