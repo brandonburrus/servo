@@ -355,17 +355,16 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
 - **Worktree settings** (`F101`, [ADR-0028](../adr/0028-worktree-plugin.md)) are the
   `worktree` plugin's entry. `worktree.root` is where Servo creates worktrees, as
-  `<root>/<repo>/<name>`: an absolute path or one starting with `~/`, defaulting to
+  `<root>/<repo>/<branch>`: an absolute path or one starting with `~/`, defaulting to
   `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
   `worktree.auto` (default `false`) gives every new top-level session its own
   worktree on its first prompt. `worktree.default_prefix` (default `"agents"`) is
-  the leading path segment given to a name Servo draws itself (never one given
-  explicitly): a drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
-  from a fixed word list, and with a non-empty prefix it becomes
-  `<prefix>/<adjective>-<noun>-<3 hex characters>`, nesting the worktree one
-  directory deeper and giving its branch the same extra segment. An empty
-  `default_prefix` turns the leading segment off; any value set is validated by
-  the same character and branch-segment rules as an explicit name. Any other key
+  the leading path segment of every worktree Servo names a branch for, typed or
+  drawn: the branch is `<prefix>/<name>`, and the worktree nests one directory
+  deeper to match. A drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
+  from a fixed word list. An empty `default_prefix` turns the leading segment off;
+  any value set is validated by the same character and branch-segment rules as an
+  explicit name. Any other key
   is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
   entry only with a trust grant, like any plugin entry.
