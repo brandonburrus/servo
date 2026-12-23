@@ -15,7 +15,6 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -47,6 +46,7 @@ use crate::external_command::granted;
 use crate::id;
 use crate::session::{Ids, OwnerRequests};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
+use crate::socket::{BindError, bind_private, socket_path};
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -61,11 +61,6 @@ const MAX_CONNECTIONS: usize = 64;
 /// whole request in memory before it connects, so a line that has not arrived by
 /// now is a client that is not following the protocol.
 const FIRST_LINE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The longest `sun_path` a Unix socket may have, with room for the terminating
-/// NUL. A path over this is refused by the kernel, so it is what picks the
-/// fallback directory.
-const SUN_PATH_MAX: usize = 100;
 
 /// A dispatcher that could not be started, in the two lines the CLI prints.
 #[derive(Debug)]
@@ -505,55 +500,7 @@ impl Dispatcher {
         };
         let token = mint_token()?;
 
-        let dir = socket.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-        crate::store::create_dir_private(&dir).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the runtime directory {} could not be made: {error}",
-                    dir.display()
-                ),
-                "a session needs a place for its socket; check $SERVO_HOME",
-            )
-        })?;
-        // The fallback root is `/tmp`, where any user can pre-create a directory
-        // named after this one. A directory that is not ours, or that anyone else
-        // can reach, is one whose socket could be replaced between the bind below
-        // and the shim that connects to it.
-        check_private_dir(&dir).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the runtime directory {} is not private to this user: {error}",
-                    dir.display()
-                ),
-                "remove it, or point $SERVO_HOME at a directory only you own",
-            )
-        })?;
-        // A socket file at this path is one a dead servo left: the name is minted
-        // per session, so nothing else can own it.
-        let _ = std::fs::remove_file(&socket);
-        let listener = UnixListener::bind(&socket).map_err(|error| {
-            DispatchError::new(
-                format!(
-                    "the dispatcher socket {} could not be bound: {error}",
-                    socket.display()
-                ),
-                "this is where a session's plugin commands arrive; check the runtime directory",
-            )
-        })?;
-        if let Err(error) =
-            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
-        {
-            // A socket others can reach is no better than no private directory:
-            // remove it rather than leave it behind for a later start to trust.
-            let _ = std::fs::remove_file(&socket);
-            return Err(DispatchError::new(
-                format!(
-                    "the dispatcher socket {} could not be restricted to this user: {error}",
-                    socket.display()
-                ),
-                "the runtime directory has to allow owner-only socket permissions",
-            ));
-        }
+        let listener = bind_private(&socket).map_err(|error| unbound(&socket, error))?;
 
         let warnings = match &bin {
             Some(bin) => match install_shims(bin, &commands) {
@@ -2301,86 +2248,28 @@ fn mint_token() -> Result<String, DispatchError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Where the socket goes: a per-user directory under the host-owned servo home,
-/// or under `/tmp` when that path is too long for a socket.
-fn socket_path() -> PathBuf {
-    let name = format!("{}.sock", id::new_id_string());
-    let primary = socket_dir().join(&name);
-    if primary.as_os_str().len() <= SUN_PATH_MAX {
-        return primary;
+/// What a dispatcher whose `socket` could not be bound says about it.
+fn unbound(socket: &Path, error: BindError) -> DispatchError {
+    let dir = socket.parent().unwrap_or(Path::new("")).display();
+    let socket = socket.display();
+    match error {
+        BindError::Folder(error) => DispatchError::new(
+            format!("the runtime directory {dir} could not be made: {error}"),
+            "a session needs a place for its socket; check $SERVO_HOME",
+        ),
+        BindError::NotPrivate(error) => DispatchError::new(
+            format!("the runtime directory {dir} is not private to this user: {error}"),
+            "remove it, or point $SERVO_HOME at a directory only you own",
+        ),
+        BindError::Bind(error) => DispatchError::new(
+            format!("the dispatcher socket {socket} could not be bound: {error}"),
+            "this is where a session's plugin commands arrive; check the runtime directory",
+        ),
+        BindError::Restrict(error) => DispatchError::new(
+            format!("the dispatcher socket {socket} could not be restricted to this user: {error}"),
+            "the runtime directory has to allow owner-only socket permissions",
+        ),
     }
-    // `sun_path` is 104 bytes and every socket path here ends in a 26-character
-    // id, so a deep servo home has to be shortened rather than guessed at.
-    Path::new("/tmp")
-        .join(format!("servo-{}", uid()))
-        .join(name)
-}
-
-/// The directory the per-user socket lives in.
-///
-/// It sits under the host-owned servo home, outside every sandbox-writable
-/// directory. The path reaches a shim as `SERVO_SOCKET`, which is a string, so a
-/// home whose bytes are not UTF-8 cannot name its own socket: the shim would
-/// connect somewhere that does not exist. Such a root is skipped rather than
-/// spelled lossily, and `/tmp` answers instead.
-fn socket_dir() -> PathBuf {
-    socket_dir_from(
-        std::env::var_os("SERVO_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-}
-
-fn socket_dir_from(
-    servo_home: Option<&std::ffi::OsStr>,
-    home: Option<&std::ffi::OsStr>,
-) -> PathBuf {
-    let root = servo_home
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(servo_agent_sdk::SERVO_HOME_DIR))
-        })
-        .filter(|path| path.as_os_str().to_str().is_some());
-    match root {
-        Some(root) => root
-            .join(servo_agent_sdk::RUN_DIR)
-            .join(format!("servo-{}", uid())),
-        None => PathBuf::from("/tmp").join(format!("servo-{}", uid())),
-    }
-}
-
-fn uid() -> u32 {
-    nix::unistd::Uid::current().as_raw()
-}
-
-/// Whether `dir` is one this user alone can use.
-///
-/// It has to be a real directory, owned by this user, that no group or other user
-/// can write to. A directory this user cannot write to cannot be bound in at all,
-/// so the case left to catch is one that is writable *and* shared: whoever owns it
-/// could unlink this session's socket and answer in its place.
-fn check_private_dir(dir: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(dir)?;
-    if !metadata.is_dir() {
-        return Err(io::Error::other("it is not a directory"));
-    }
-    use std::os::unix::fs::MetadataExt as _;
-    if metadata.uid() != uid() {
-        return Err(io::Error::other(format!(
-            "it is owned by uid {}, not {}",
-            metadata.uid(),
-            uid()
-        )));
-    }
-    let shared = metadata.permissions().mode() & 0o077;
-    if shared != 0 {
-        return Err(io::Error::other(format!(
-            "its mode is {:o}",
-            metadata.permissions().mode() & 0o777
-        )));
-    }
-    Ok(())
 }
 
 /// One symlink per command, named after it and pointing at this executable.

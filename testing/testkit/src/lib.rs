@@ -6,15 +6,15 @@
 
 pub use servo_agent_sdk::testing::{FakeManager, FakeSession, FakeTurn};
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_agent_core::{Emitter, EventSink};
+use servo_agent_core::{BlobStore, Emitter, EventSink, sha256_hex};
 use servo_agent_sdk::{
-    CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, TextDelta, Usage,
+    BlobRef, CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, TextDelta, Usage,
     WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
@@ -163,6 +163,31 @@ impl Provider for ScriptedProvider {
             Some(Script::Fail(error)) => Err(error),
             None => Err(Error::Other("the scripted provider ran out".to_owned())),
         }
+    }
+}
+
+/// A blob store in memory, addressed the way the session store addresses one.
+#[derive(Debug, Default)]
+pub struct MemoryBlobs(Mutex<HashMap<String, Vec<u8>>>);
+
+impl BlobStore for MemoryBlobs {
+    fn write(&self, bytes: &[u8]) -> Result<BlobRef> {
+        let hash = sha256_hex(bytes);
+        let blob = BlobRef::new(format!("sha256:{}", hash.as_str()));
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .insert(blob.as_str().to_owned(), bytes.to_vec());
+        Ok(blob)
+    }
+
+    fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .get(blob.as_str())
+            .cloned()
+            .ok_or_else(|| Error::Other(format!("no blob {blob}")))
     }
 }
 

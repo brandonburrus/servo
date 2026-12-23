@@ -7,8 +7,9 @@ Code-level features shipped as removable plugins.
 Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
 specs, and decision records. Product truth is `spec/PRD.md`; the visual system
 of the terminal surfaces is `spec/DESIGN.md`. A subsystem with its own
-`AGENTS.md` (`cli/`, `plugins/tui/`, `plugins/mcp/`, `plugins/context-files/`,
-`plugins/agents/`) keeps its rules there; read it before working in that directory.
+`AGENTS.md` (`cli/`, `core/src/connection/`, `plugins/tui/`, `plugins/mcp/`,
+`plugins/context-files/`, `plugins/agents/`) keeps its rules there; read it before
+working in that directory.
 
 ## Invariants
 
@@ -116,7 +117,7 @@ reference tables from `core/src/config/schema.rs`). What CI requires and why is 
 
 | Path | Crate | Role |
 |---|---|---|
-| `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
+| `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor, and both ends of the session connection |
 | `sdk/` | `servo-agent-sdk` | Feature-gated wire types, plugin contract, host surface, palette, and `testing` fakes |
 | `cli/` | `servo-agent` | The `servo` binary; `tui` and `otlp` are default-on features |
 | `plugins/<name>/` | `servo-agent-plugin-<name>` | One built-in plugin each; `plugins/tui/` is `servo-agent-tui` |

@@ -1708,6 +1708,26 @@
         "shell_id",
         "data"
       ]
+    },
+    {
+      "description": "Broadcast only: the messages that wait to be read, whole, each time the list\nchanges.",
+      "type": "object",
+      "properties": {
+        "queue": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedInput"
+          }
+        },
+        "type": {
+          "type": "string",
+          "const": "queue.changed"
+        }
+      },
+      "required": [
+        "type",
+        "queue"
+      ]
     }
   ],
   "$defs": {
@@ -2548,6 +2568,44 @@
           "type": "string",
           "const": "cancelled"
         }
+      ]
+    },
+    "QueueId": {
+      "description": "Names one queued message, so it can be taken back.",
+      "type": "string"
+    },
+    "QueuedInput": {
+      "description": "One message that waits for the session to read it.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The names of the files attached to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "steering": {
+          "description": "Whether it was steered into the running turn, which reads it at its next\nround.",
+          "type": "boolean",
+          "default": false
+        },
+        "text": {
+          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "type": "string"
+        },
+        "turn_id": {
+          "description": "The turn that will read it: one of its own, or the running turn when it was\nsteered.",
+          "$ref": "#/$defs/TurnId"
+        }
+      },
+      "required": [
+        "id",
+        "turn_id",
+        "text"
       ]
     },
     "ReapOutcome": {

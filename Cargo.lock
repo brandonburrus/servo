@@ -3267,6 +3267,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.23.1",
+ "futures",
  "portable-pty",
  "regex",
  "serde",
@@ -3518,6 +3519,7 @@ name = "servo-agent-testkit"
 version = "0.11.2"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "insta",
  "serde_json",

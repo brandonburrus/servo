@@ -6,9 +6,10 @@
 //! part these tests are for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use futures::stream::StreamExt as _;
 use servo_agent_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
@@ -16,11 +17,15 @@ use servo_agent_core::{
     render,
 };
 use servo_agent_sdk::{
-    Attachment, BlobRef, ContentPart, Delivery, EndReason, Error, Input, Message, SessionHandle,
-    SessionRef,
+    Attachment, BoxStream, ContentPart, Delivery, EndReason, Error, Input, Message, ModelDelta,
+    ModelRequest, Provider, QueueId, RegisteredHook, SessionCtx, SessionHandle, SessionRef,
+    StreamItem, TextDelta, UserMessageAnswer, UserMessageHook, UserMessageInput, WatchFrom,
+    WireRequest,
 };
 use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
-use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
+use servo_agent_testkit::{
+    FakeSession, MemoryBlobs, RecordingSink, Script, ScriptedProvider, text_reply,
+};
 
 fn settings(cwd: &Path) -> SessionSettings {
     SessionSettings {
@@ -67,6 +72,16 @@ struct Driven {
     _dir: PathBuf,
 }
 
+/// What a session is given beyond its model.
+#[derive(Default)]
+struct Setup {
+    blobs: Option<Arc<dyn BlobStore>>,
+    policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+    reasoning: servo_agent_core::ReasoningProfile,
+    hooks: Vec<RegisteredHook>,
+    providers: Option<Arc<dyn servo_agent_core::Providers>>,
+}
+
 impl Driven {
     async fn open(answers: impl IntoIterator<Item = &'static str>) -> Self {
         Self::scripted(
@@ -100,10 +115,43 @@ impl Driven {
         policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
         reasoning: servo_agent_core::ReasoningProfile,
     ) -> Self {
+        let setup = Setup {
+            blobs,
+            policy,
+            reasoning,
+            ..Setup::default()
+        };
+        Self::set_up(ScriptedProvider::new(script), setup).await
+    }
+
+    /// A session whose messages from a person are read by `hook` first.
+    async fn screened(script: Vec<Script>, hook: &Arc<Screen>) -> Self {
+        let hook = RegisteredHook::user_message("screen", Arc::clone(hook) as Arc<_>);
+        let setup = Setup {
+            hooks: vec![hook],
+            ..Setup::default()
+        };
+        Self::set_up(ScriptedProvider::new(script), setup).await
+    }
+
+    async fn set_up(provider: Arc<ScriptedProvider>, setup: Setup) -> Self {
+        let asked = Arc::clone(&provider) as Arc<dyn Provider>;
+        Self::assembled(provider, asked, setup).await
+    }
+
+    /// A session whose model is `asked`.
+    async fn through(asked: Arc<dyn Provider>) -> Self {
+        Self::assembled(ScriptedProvider::new([]), asked, Setup::default()).await
+    }
+
+    async fn assembled(
+        provider: Arc<ScriptedProvider>,
+        asked: Arc<dyn Provider>,
+        setup: Setup,
+    ) -> Self {
         let dir = tempdir();
         let cwd = dir.clone();
         let sink = RecordingSink::new();
-        let provider = ScriptedProvider::new(script);
         // The log writes first and the broadcast second, as in a real session: the
         // recorder stands in for the store.
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
@@ -114,18 +162,20 @@ impl Driven {
             Vec::new(),
         );
         let mut settings = settings(&cwd);
-        settings.blobs = blobs;
-        settings.reasoning = reasoning;
+        settings.blobs = setup.blobs;
+        settings.reasoning = setup.reasoning;
+        settings.hooks = setup.hooks;
+        settings.providers = setup.providers;
         let session = Session::start(
             settings,
             prompt(&cwd),
-            provider.clone(),
+            asked,
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
             Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
                 "1970-01-01T00:00:00.000Z".to_owned()
             }),
         );
-        let session = match policy {
+        let session = match setup.policy {
             Some(policy) => session.with_context_policy(policy),
             None => session,
         };
@@ -150,6 +200,38 @@ impl Driven {
             .close(EndReason::Completed)
             .await
             .expect("the session ends");
+    }
+}
+
+/// A hook that holds one message, and lets the others by.
+struct Screen {
+    holds: &'static str,
+    held: tokio::sync::Notify,
+    go: tokio::sync::Notify,
+}
+
+impl Screen {
+    fn holding(text: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            holds: text,
+            held: tokio::sync::Notify::new(),
+            go: tokio::sync::Notify::new(),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl UserMessageHook for Screen {
+    async fn call(
+        &self,
+        input: UserMessageInput,
+        _: &SessionCtx,
+    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+        if input.input == self.holds {
+            self.held.notify_one();
+            self.go.notified().await;
+        }
+        Ok(UserMessageAnswer::unchanged())
     }
 }
 
@@ -813,31 +895,6 @@ fn picture() -> Attachment {
     Attachment::new("shot.png", PNG.to_vec())
 }
 
-/// A blob store in memory, addressed the way the session store addresses one.
-#[derive(Debug, Default)]
-struct Keeps(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
-
-impl BlobStore for Keeps {
-    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<BlobRef> {
-        let hash = servo_agent_core::sha256_hex(bytes);
-        let blob = BlobRef::new(format!("sha256:{}", hash.as_str()));
-        self.0
-            .lock()
-            .expect("no test poisons the lock")
-            .insert(blob.as_str().to_owned(), bytes.to_vec());
-        Ok(blob)
-    }
-
-    fn read(&self, blob: &BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
-        self.0
-            .lock()
-            .expect("no test poisons the lock")
-            .get(blob.as_str())
-            .cloned()
-            .ok_or_else(|| Error::Other(format!("no blob {blob}")))
-    }
-}
-
 fn with_picture(text: &str) -> Input {
     Input::new(text).with_attachments(vec![picture()])
 }
@@ -862,7 +919,7 @@ fn text_part(text: &str) -> ContentPart {
 }
 
 fn picture_part() -> ContentPart {
-    let blob = Keeps::default().write(PNG).expect("memory has room");
+    let blob = MemoryBlobs::default().write(PNG).expect("memory has room");
     ContentPart::Image {
         media_type: "image/png".to_owned(),
         blob,
@@ -881,7 +938,7 @@ async fn held_turn(
             Script::Gated(call("true"), Arc::clone(&gate)),
             Script::Deltas(text_reply("done")),
         ],
-        Some(Arc::new(Keeps::default())),
+        Some(Arc::new(MemoryBlobs::default())),
         None,
         reasoning,
     )
@@ -993,7 +1050,7 @@ async fn a_file_steered_into_an_interrupted_turn_runs_with_the_next_turn() {
             Script::Deltas(call("sleep 60")),
             Script::Deltas(text_reply("handled")),
         ],
-        Some(Arc::new(Keeps::default())),
+        Some(Arc::new(MemoryBlobs::default())),
     )
     .await;
     driven
@@ -1020,4 +1077,517 @@ async fn a_file_steered_into_an_interrupted_turn_runs_with_the_next_turn() {
         Some(&(vec![picture_part(), text_part("redo it")], false))
     );
     driven.close().await;
+}
+
+/// The text of each message the session lists as waiting, with `>` on a steered one.
+async fn waiting(session: &Arc<dyn SessionHandle>) -> Vec<String> {
+    let watched = session
+        .watch(WatchFrom::Newest(10))
+        .await
+        .expect("a frontend's handle can be watched");
+    watched
+        .moment
+        .queue
+        .iter()
+        .map(|waits| format!("{}{}", if waits.steering { ">" } else { "" }, waits.text))
+        .collect()
+}
+
+async fn named(session: &Arc<dyn SessionHandle>, text: &str) -> QueueId {
+    let watched = session
+        .watch(WatchFrom::Newest(10))
+        .await
+        .expect("a frontend's handle can be watched");
+    watched
+        .moment
+        .queue
+        .iter()
+        .find(|waits| waits.text == text)
+        .unwrap_or_else(|| panic!("{text} is listed: {:?}", watched.moment.queue))
+        .id
+        .clone()
+}
+
+/// A message is either run or taken back, and one that was taken back never reaches
+/// the model.
+#[tokio::test]
+async fn a_queued_message_can_be_taken_back_before_its_turn() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::stored(
+        vec![
+            Script::Gated(text_reply("first"), Arc::clone(&gate)),
+            Script::Deltas(text_reply("third")),
+        ],
+        Some(Arc::new(MemoryBlobs::default())),
+    )
+    .await;
+    let file = Attachment::new("a.png", b"\x89PNG\r\n\x1a\n".to_vec());
+    let edited = Input::new("two").with_attachments(vec![file]);
+    for input in [Input::new("one"), edited.clone(), Input::new("three")] {
+        driven.session.send(input).await.expect("it is taken");
+    }
+    assert_eq!(waiting(&driven.session).await, ["two", "three"]);
+
+    let id = named(&driven.session, "two").await;
+    let taken = driven.session.take_queued(&id).await.expect("it waits");
+    assert_eq!(taken, edited, "as it was sent, its file included");
+    assert_eq!(waiting(&driven.session).await, ["three"]);
+
+    gate.notify_one();
+    let outcome = driven.session.wait_idle().await.expect("the turns end");
+    assert_eq!(outcome.text, "third");
+    let texts: Vec<String> = said(&driven.sink)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(texts, ["one", "three"]);
+    assert!(waiting(&driven.session).await.is_empty());
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_message_that_was_read_cannot_be_taken_back() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ])
+    .await;
+    for text in ["one", "two"] {
+        driven.session.send(Input::new(text)).await.expect("taken");
+    }
+    let id = named(&driven.session, "two").await;
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turns end");
+    for id in [id, QueueId::new("queue_99")] {
+        let refused = driven.session.take_queued(&id).await.expect_err("it ran");
+        assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    }
+    driven.close().await;
+}
+
+/// Nothing has to be handed over from the task that owns the session, so an asker that
+/// goes away has either not asked yet or has the message.
+#[tokio::test]
+async fn a_message_is_taken_back_at_once_and_never_on_its_way() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("last")),
+    ])
+    .await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+    let steered = driven.session.steer(Input::new("now")).await;
+    assert!(matches!(steered, Ok(Delivery::Steered(_))), "{steered:?}");
+    for text in ["two", "three"] {
+        driven.session.send(Input::new(text)).await.expect("queued");
+    }
+    for text in ["now", "two"] {
+        let id = named(&driven.session, text).await;
+        let taken = driven.session.take_queued(&id).now_or_never();
+        let taken = taken.expect("it waits for nobody").expect("unread");
+        assert_eq!(taken.text, text);
+    }
+    assert_eq!(waiting(&driven.session).await, ["three"]);
+
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turns end");
+    assert_eq!(
+        said(&driven.sink),
+        [("go".to_owned(), false), ("three".to_owned(), false)]
+    );
+    driven.close().await;
+}
+
+/// What the list shows is what can be taken back, also while the session is getting
+/// ready to read it.
+#[tokio::test]
+async fn a_message_leaves_the_list_as_its_turn_comes_up() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let screen = Screen::holding("two");
+    let driven = Driven::screened(
+        vec![
+            Script::Gated(text_reply("first"), Arc::clone(&gate)),
+            Script::Deltas(text_reply("second")),
+        ],
+        &screen,
+    )
+    .await;
+    for text in ["one", "two"] {
+        driven.session.send(Input::new(text)).await.expect("taken");
+    }
+    let id = named(&driven.session, "two").await;
+    gate.notify_one();
+    screen.held.notified().await;
+
+    let listed = waiting(&driven.session).await;
+    let taken = driven.session.take_queued(&id).await;
+    assert!(matches!(taken, Err(Error::Invalid(_))), "{taken:?}");
+    assert!(
+        listed.is_empty(),
+        "it is listed and was refused: {listed:?}"
+    );
+
+    screen.go.notify_one();
+    let outcome = driven.session.wait_idle().await.expect("the turns end");
+    assert_eq!(outcome.text, "second");
+    driven.close().await;
+}
+
+/// Steered words a hook is still reading are listed, so they can be taken back. The
+/// turn went on only to read them, so it is over.
+#[tokio::test]
+async fn a_steered_message_can_be_taken_back_while_a_hook_reads_it() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let screen = Screen::holding("drop this");
+    let driven = Driven::screened(
+        vec![Script::Gated(text_reply("answer"), Arc::clone(&gate))],
+        &screen,
+    )
+    .await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+    let steered = driven.session.steer(Input::new("drop this")).await;
+    assert!(matches!(steered, Ok(Delivery::Steered(_))), "{steered:?}");
+    gate.notify_one();
+    screen.held.notified().await;
+
+    let id = named(&driven.session, "drop this").await;
+    let taken = driven.session.take_queued(&id).await.expect("it is listed");
+    assert_eq!(taken.text, "drop this");
+    screen.go.notify_one();
+
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+    assert_eq!(outcome.reason, TurnReason::Completed);
+    assert_eq!(outcome.text, "answer");
+    assert_eq!(driven.provider.attempts(), 1, "there was nothing to answer");
+    assert_eq!(said(&driven.sink), [("go".to_owned(), false)]);
+    driven.close().await;
+}
+
+/// A sender that is told its message is queued has let go of it, so what would stop
+/// the message is found before that.
+#[tokio::test]
+async fn a_file_queued_at_a_session_that_cannot_keep_it_is_refused() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![Script::Gated(text_reply("ok"), Arc::clone(&gate))]).await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+
+    let refused = driven.session.send(with_picture("look")).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("blob store")),
+        "{refused:?}"
+    );
+
+    assert!(waiting(&driven.session).await.is_empty());
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+    assert_eq!(said(&driven.sink), [("go".to_owned(), false)]);
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_file_the_model_does_not_take_is_refused_before_it_is_queued() {
+    let text_only = servo_agent_core::ReasoningProfile {
+        parts: Some(Default::default()),
+        ..Default::default()
+    };
+    let (driven, gate) = held_turn(text_only).await;
+
+    let refused = driven.session.send(with_picture("look")).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("image")),
+        "{refused:?}"
+    );
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+    assert_eq!(contents(&driven.sink).len(), 1);
+    driven.close().await;
+}
+
+/// A store that takes nothing until the test lets it.
+#[derive(Debug)]
+struct Slow(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl BlobStore for Slow {
+    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
+        let _ = self.0.lock().unwrap().recv();
+        MemoryBlobs::default().write(bytes)
+    }
+
+    fn read(&self, _: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+        Err(Error::Other("nothing was kept".to_owned()))
+    }
+}
+
+/// A surface that sends and then waits for idle is waiting for that turn, also while
+/// the session is still putting its file away. One that lets go of the send has none.
+#[tokio::test]
+async fn a_message_counts_from_the_moment_it_is_sent() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let driven = Driven::stored(Vec::new(), Some(Arc::new(Slow(Mutex::new(wait))))).await;
+    let mut sending = driven.session.send(with_picture("look"));
+    assert!(sending.as_mut().now_or_never().is_none());
+    assert!(driven.session.activity().busy);
+    drop(sending);
+    assert!(!driven.session.activity().busy, "nothing was sent");
+    go.send(()).expect("the store waits");
+    driven.close().await;
+}
+
+/// Every model is the one the session has, and takes no file.
+#[derive(Debug)]
+struct Blind(Arc<ScriptedProvider>);
+
+impl servo_agent_core::Providers for Blind {
+    fn resolve(
+        &self,
+        model: &str,
+    ) -> servo_agent_sdk::Result<(
+        Arc<dyn Provider>,
+        servo_agent_core::ModelChoice,
+        servo_agent_core::ReasoningProfile,
+    )> {
+        let choice = servo_agent_core::ModelChoice {
+            provider: "test".to_owned(),
+            model: model.to_owned(),
+            api: "chat_completions".to_owned(),
+        };
+        let blind = servo_agent_core::ReasoningProfile {
+            parts: Some(Default::default()),
+            ..Default::default()
+        };
+        Ok((Arc::clone(&self.0) as Arc<dyn Provider>, choice, blind))
+    }
+}
+
+/// A model that was switched to while the message waited does not lose it: the file is
+/// in the log, and the model is told of it in words.
+#[tokio::test]
+async fn a_queued_file_outlives_a_switch_to_a_model_that_does_not_take_it() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let provider = ScriptedProvider::new(vec![
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let setup = Setup {
+        blobs: Some(Arc::new(MemoryBlobs::default())),
+        providers: Some(Arc::new(Blind(Arc::clone(&provider)))),
+        ..Setup::default()
+    };
+    let driven = Driven::set_up(Arc::clone(&provider), setup).await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+    driven
+        .session
+        .send(with_picture("look"))
+        .await
+        .expect("this model takes it");
+    let switch = driven.session.set_model("blind");
+    let (switched, ()) = tokio::join!(switch, async {
+        tokio::task::yield_now().await;
+        gate.notify_one();
+    });
+    switched.expect("it switches once the turn has ended");
+    let outcome = driven.session.wait_idle().await.expect("the turns end");
+    assert_eq!(
+        (outcome.reason, outcome.text.as_str()),
+        (TurnReason::Completed, "second")
+    );
+    assert_eq!(
+        contents(&driven.sink).last(),
+        Some(&(vec![picture_part(), text_part("look")], false))
+    );
+    let asked = format!("{:?}", provider.requests()[1].messages);
+    assert!(asked.contains("omitted"), "{asked}");
+    driven.close().await;
+}
+
+/// Words steered into a turn wait in its inbox, where they can still be taken back.
+#[tokio::test]
+async fn a_steered_message_is_listed_until_the_turn_reads_it() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(call("true"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("done")),
+    ])
+    .await;
+    let first = driven.session.send(Input::new("go")).await.expect("starts");
+    for text in ["drop this", "keep this"] {
+        let delivery = driven.session.steer(Input::new(text)).await.expect("taken");
+        assert_eq!(delivery, Delivery::Steered(first.clone()));
+    }
+    driven
+        .session
+        .send(Input::new("later"))
+        .await
+        .expect("queued");
+    assert_eq!(
+        waiting(&driven.session).await,
+        [">drop this", ">keep this", "later"]
+    );
+    let id = named(&driven.session, "drop this").await;
+    let taken = driven.session.take_queued(&id).await.expect("unread");
+    assert_eq!(taken.text, "drop this");
+    let id = named(&driven.session, "later").await;
+    driven.session.take_queued(&id).await.expect("unread");
+
+    gate.notify_one();
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+    assert_eq!(outcome.turn_id, first, "taking back `later` left one turn");
+    assert_eq!(
+        said(&driven.sink),
+        [("go".to_owned(), false), ("keep this".to_owned(), true)]
+    );
+    assert!(waiting(&driven.session).await.is_empty());
+    driven.close().await;
+}
+
+/// An interrupted turn never reads what was steered into it, so the list shows it as
+/// the next turn, and it keeps its name.
+#[tokio::test]
+async fn a_steered_message_the_turn_never_read_stays_listed_as_a_turn() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(text_reply("never"), Arc::new(tokio::sync::Notify::new())),
+        Script::Gated(text_reply("answered"), Arc::clone(&gate)),
+    ])
+    .await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+    driven
+        .session
+        .steer(Input::new("next"))
+        .await
+        .expect("taken");
+    let mut events = driven.session.subscribe(None).await.expect("live");
+    // A turn stopped before it asked leaves the first script for the turn after it.
+    while driven.provider.attempts() == 0 {
+        tokio::task::yield_now().await;
+    }
+    driven.session.interrupt().await.expect("it stops");
+    let mut lists = Vec::new();
+    while let Some(StreamItem::Event { event, .. }) = events.next().await {
+        match event.payload {
+            EventPayload::Transient(TransientPayload::QueueChanged { queue }) => lists.push(queue),
+            EventPayload::TurnStarted { .. } => break,
+            _ => {}
+        }
+    }
+    let [requeued, read] = &lists[..] else {
+        panic!("it moved, and then its turn came up: {lists:?}");
+    };
+    assert!(read.is_empty());
+    assert!(!requeued[0].steering, "it is a turn of its own now");
+    assert_eq!(requeued[0].id, QueueId::new("queue_1"));
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+    driven.close().await;
+}
+
+/// A frontend that joins in the middle of a reply is given what it missed of it.
+#[tokio::test]
+async fn joining_in_the_middle_of_a_reply_gives_the_reply_so_far() {
+    let (pieces, stream) = futures::channel::mpsc::unbounded();
+    let driven = Driven::through(Arc::new(Fed(Mutex::new(Some(stream))))).await;
+    driven.session.send(Input::new("go")).await.expect("starts");
+    let mut events = driven.session.subscribe(None).await.expect("live");
+    for text in ["one ", "two "] {
+        pieces
+            .unbounded_send(Ok(ModelDelta::Text(TextDelta::new(text))))
+            .expect("the model is asked");
+        next_piece(&mut events).await;
+    }
+
+    let mut watched = driven
+        .session
+        .watch(WatchFrom::Newest(10))
+        .await
+        .expect("live");
+    assert!(driven.session.activity().busy);
+    let [so_far] = &watched.moment.live[..] else {
+        panic!("the pieces are joined: {:?}", watched.moment.live);
+    };
+    assert!(
+        matches!(
+            &so_far.payload,
+            EventPayload::Transient(TransientPayload::ModelDelta { text: Some(text), .. })
+                if text == "one two "
+        ),
+        "{so_far:?}"
+    );
+    for piece in text_reply("three") {
+        pieces.unbounded_send(Ok(piece)).expect("the model goes on");
+    }
+    drop(pieces);
+    let next = watched.events.next().await.expect("the next piece");
+    assert!(
+        matches!(
+            &next,
+            StreamItem::Event { event, .. } if matches!(
+                &event.payload,
+                EventPayload::Transient(TransientPayload::ModelDelta { text: Some(text), .. })
+                    if text == "three"
+            )
+        ),
+        "only what came after: {next:?}"
+    );
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+    let activity = driven.session.activity();
+    assert!(!activity.busy);
+    assert_eq!(activity.last.as_deref(), Some(&outcome));
+    let again = driven.session.activity().last;
+    assert!(
+        Arc::ptr_eq(&activity.last.unwrap(), &again.unwrap()),
+        "asking again copies no text"
+    );
+    let settled = driven
+        .session
+        .watch(WatchFrom::Newest(10))
+        .await
+        .expect("live");
+    assert!(
+        settled.moment.live.is_empty(),
+        "the reply is in the log now"
+    );
+    let session = Arc::clone(&driven.session);
+    driven.close().await;
+    assert!(session.activity().ended);
+}
+
+/// Read on until a piece of the reply arrives.
+async fn next_piece(events: &mut servo_agent_sdk::EventStream) {
+    while let Some(StreamItem::Event { event, .. }) = events.next().await {
+        if matches!(
+            event.payload,
+            EventPayload::Transient(TransientPayload::ModelDelta { .. })
+        ) {
+            return;
+        }
+    }
+    panic!("the stream ended before the piece");
+}
+
+/// A provider whose reply arrives as the test feeds it.
+struct Fed(Mutex<Option<futures::channel::mpsc::UnboundedReceiver<Result<ModelDelta, Error>>>>);
+
+#[async_trait::async_trait]
+impl Provider for Fed {
+    fn id(&self) -> &str {
+        "fed"
+    }
+
+    fn encode(&self, _: &ModelRequest) -> Result<WireRequest, Error> {
+        Ok(WireRequest::new(Vec::new()))
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    async fn send(
+        &self,
+        _: WireRequest,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelDelta, Error>>, Error> {
+        let stream = self.0.lock().expect("one reader").take();
+        Ok(stream.expect("the model is asked once").boxed())
+    }
 }

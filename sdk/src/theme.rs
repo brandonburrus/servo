@@ -13,7 +13,9 @@ pub type Rgb = (u8, u8, u8);
 ///
 /// The list is closed on purpose. A new hue means a new job, and a new job means
 /// a decision, not a call site that wanted one more shade of grey.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     /// What the model said, and what you typed.
     Prose,

@@ -230,9 +230,10 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    ApprovalReport, ChildSpec, Delivery, EventStream, InspectedMessage, Inspection, ModelInfo,
-    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, TurnOutcome,
+    Activity, ApprovalReport, ChildSpec, Delivery, EventStream, HistoryPage, InspectedMessage,
+    Inspection, ModelInfo, Moment, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
+    SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned, StoredRecord, StreamItem,
+    TurnOutcome, WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

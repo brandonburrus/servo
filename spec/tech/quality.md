@@ -27,6 +27,8 @@ What the build promises, how it is measured, and what happens when a component f
 | Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench `resume/1k_events` in `core/benches/resume.rs` (`S178`) |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
+| A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
+| Joining a 10,000-message session over its connection | ≤300ms p95 | criterion bench `connection/attach_10k_rows`, the same file |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench `sessions/1k_list` in `core/benches/sessions.rs` (`S178`) |
 
 Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5` in a
@@ -44,7 +46,8 @@ harness does not cover it.
 The storage and stream criterion benches are in `task bench`. On a local macOS release build
 (`cargo bench -p servo-agent-core --bench resume --locked`, `--bench stream`, and
 `--bench sessions`) the 1k-event resume estimate was 2.8ms and the 1k-session listing estimate was
-132ms (115–154ms), both inside their targets. Three scenarios have no target and are there to
+132ms (115–154ms), both inside their targets. `--bench connection` gave under 0.1ms at p95 for a piece of a reply and under
+8ms for joining, both ends in one process. Three scenarios have no target and are there to
 compare a change against the run before it: `resume/10k_rows` (55ms), which resumes a
 10,000-message session of about 500 bytes a message the way the CLI wires one, with its event
 fanout, edit policy, redaction, and published context; `stream/1k_deltas` (2.1ms), one turn

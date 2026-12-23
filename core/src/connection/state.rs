@@ -1,0 +1,247 @@
+//! What a surface shows around the conversation, read from the session's host.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use servo_agent_sdk::protocol::connection::{
+    ActivityState, Adornment, GuardState, ModelState, Phase, PromptState, SessionState, SlashState,
+    State, TurnEnd,
+};
+use servo_agent_sdk::{
+    CommandDoc, FrontendHost, Presentation, PromptAdornment, PromptAdornmentEnv, SandboxPosture,
+    SessionHandle, SlashCommandEntry, StatusContribution,
+};
+
+/// How long a branch is believed before it is read again. Nothing tells the host that
+/// one was checked out.
+const BRANCH_TRUSTED: Duration = Duration::from_secs(1);
+
+/// The live objects of the plugins the session loaded, and what they last said.
+#[derive(Default)]
+pub(super) struct Surfaces {
+    live: Mutex<Live>,
+}
+
+struct Live {
+    commands: Vec<Arc<SlashCommandEntry>>,
+    /// How many times `commands` was replaced. They are described when a client has
+    /// not been told of this many, rather than on each reading.
+    replaced: u64,
+    adornments: Vec<Arc<dyn PromptAdornment>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
+    display: Presentation,
+    branch: Option<(Instant, PathBuf, Option<String>)>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            commands: Vec::new(),
+            // Ahead of a client that was told of none, so an empty list is told too.
+            replaced: 1,
+            adornments: Vec::new(),
+            statuses: Vec::new(),
+            display: Presentation::default(),
+            branch: None,
+        }
+    }
+}
+
+/// Which replacement of the commands a client was last told of. A new one has been told
+/// of none.
+#[derive(Default)]
+pub(super) struct Told(u64);
+
+impl Surfaces {
+    /// Take up what the host says the session's plugins are now. What it cannot say is
+    /// left as it was.
+    pub(super) fn refresh(&self, host: &FrontendHost, session: &Arc<dyn SessionHandle>) {
+        let Some(surfaces) = host.surfaces() else {
+            return;
+        };
+        let commands = surfaces.slash_commands(session);
+        let adornments = surfaces.prompt_adornments(session);
+        let statuses = surfaces.statuses(session);
+        let display = session.cwd().map(|cwd| surfaces.presentation(&cwd));
+        let mut live = self.live();
+        if let Some(commands) = commands {
+            live.commands = commands;
+            live.replaced += 1;
+        }
+        if let Some(adornments) = adornments {
+            live.adornments = adornments;
+        }
+        if let Some(statuses) = statuses {
+            live.statuses = statuses;
+        }
+        if let Some(display) = display {
+            live.display = display;
+        }
+    }
+
+    /// The command `name` spells, by its own name or an alias.
+    pub(super) fn command(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
+        let live = self.live();
+        let named = |entry: &&Arc<SlashCommandEntry>| entry.name() == name;
+        let aliased = |entry: &&Arc<SlashCommandEntry>| entry.aliases().contains(&name);
+        live.commands
+            .iter()
+            .find(named)
+            .or_else(|| live.commands.iter().find(aliased))
+            .cloned()
+    }
+
+    pub(super) fn docs(&self) -> Vec<CommandDoc> {
+        let commands = self.live().commands.clone();
+        commands.iter().map(|command| described(command)).collect()
+    }
+
+    /// What a surface shows around the conversation, as it is now. The commands are left
+    /// out unless they were replaced since `told`, which is what the caller has of them.
+    pub(super) fn read(&self, session: &dyn SessionHandle, told: &mut Told) -> State {
+        let activity = session.activity();
+        let jobs = session
+            .background()
+            .map(|background| background.active_ids())
+            .unwrap_or_default();
+        let agents = session.agent_load();
+        let model = ModelState::new(session.model(), session.reasoning());
+        // A path that is not UTF-8 cannot be told, and would keep the rest from being.
+        let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
+        let sandbox = session.sandbox().filter(writable);
+        let phase = match (activity.ended, activity.busy) {
+            (true, _) => Phase::Ended,
+            (false, true) => Phase::Working,
+            (false, false) => Phase::Idle,
+        };
+        let (branch, display, commands, statuses, adornments) = {
+            let mut live = self.live();
+            (
+                cwd.as_deref().and_then(|cwd| live.branch(cwd)),
+                live.display,
+                (live.replaced != told.0).then(|| {
+                    told.0 = live.replaced;
+                    live.commands.clone()
+                }),
+                live.statuses.clone(),
+                live.adornments.clone(),
+            )
+        };
+        // Plugins draw after the lock is let go: one may ask what holds it.
+        let status = statuses
+            .iter()
+            .find_map(|contribution| contribution.status().filter(|status| !status.is_empty()));
+        let shown_cwd = cwd.as_deref().map(|cwd| cwd.display().to_string());
+        let env = PromptAdornmentEnv::new(shown_cwd.as_deref().unwrap_or_default(), &model.name)
+            .with_effort(model.reasoning.effort.as_deref())
+            .with_busy(activity.busy)
+            .with_turn_ms(activity.turn_ms)
+            .with_background_jobs(jobs.len())
+            .with_agents(agents.running + agents.queued);
+        let adornments = adornments
+            .iter()
+            .filter_map(|adornment| {
+                let spans = adornment.render(&env).filter(|spans| !spans.is_empty())?;
+                Some(Adornment::new(
+                    adornment.id(),
+                    adornment.slot(),
+                    adornment.order(),
+                    spans,
+                ))
+            })
+            .collect();
+        State::default()
+            .with_session(Some(
+                SessionState::new(session.id())
+                    .with_cwd(cwd)
+                    .with_title(session.title())
+                    .with_branch(branch),
+            ))
+            .with_activity(Some(ActivityState::new(
+                phase,
+                activity.last.as_deref().map(TurnEnd::from),
+            )))
+            .with_guard(Some(GuardState::new(sandbox, session.approval_report())))
+            .with_model(Some(model))
+            .with_jobs(Some(jobs))
+            .with_display(Some(display))
+            .with_commands(commands.map(|commands| {
+                commands
+                    .iter()
+                    .map(|command| {
+                        SlashState::new(described(command), command.cancellable(), command.echoed())
+                    })
+                    .collect()
+            }))
+            .with_prompt(Some(PromptState::new(status, adornments)))
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Live {
+    fn branch(&mut self, cwd: &Path) -> Option<String> {
+        if let Some((read, at, branch)) = &self.branch
+            && at == cwd
+            && read.elapsed() < BRANCH_TRUSTED
+        {
+            return branch.clone();
+        }
+        let branch = branch_at(cwd);
+        self.branch = Some((Instant::now(), cwd.to_owned(), branch.clone()));
+        branch
+    }
+}
+
+/// Whether every path in `posture` can be written as JSON.
+fn writable(posture: &SandboxPosture) -> bool {
+    posture
+        .workspace
+        .iter()
+        .chain(&posture.writable_paths)
+        .chain(&posture.protected_paths)
+        .all(|path| path.to_str().is_some())
+}
+
+fn described(command: &SlashCommandEntry) -> CommandDoc {
+    CommandDoc::new(command.name(), command.summary())
+        .with_usage(command.usage())
+        .with_kind(command.kind().map(ToOwned::to_owned))
+        .with_details(command.details())
+        .with_aliases(
+            command
+                .aliases()
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+        )
+        .with_subcommands(command.subcommands())
+}
+
+/// The branch the working tree that holds `dir` is on, or `None` outside one and with
+/// a detached head.
+///
+/// Read out of the git directory rather than by running git, since it is read often. A
+/// worktree's `.git` is a file that names the directory its `HEAD` is in.
+fn branch_at(dir: &Path) -> Option<String> {
+    let (root, dot) = dir
+        .ancestors()
+        .map(|at| (at, at.join(".git")))
+        .find(|(_, dot)| dot.exists())?;
+    let git = if dot.is_dir() {
+        dot
+    } else {
+        let pointer = std::fs::read_to_string(&dot).ok()?;
+        root.join(pointer.strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(ToOwned::to_owned)
+}
+
+#[cfg(test)]
+mod tests;

@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
     FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
-    QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage,
+    id_type,
 };
 
 id_type! {
@@ -1048,6 +1049,10 @@ pub enum TransientPayload {
     /// Broadcast only: a command's output as it arrives, already redacted.
     #[serde(rename = "shell.output")]
     ShellOutput { shell_id: CallId, data: String },
+    /// Broadcast only: the messages that wait to be read, whole, each time the list
+    /// changes.
+    #[serde(rename = "queue.changed")]
+    QueueChanged { queue: Vec<QueuedInput> },
 }
 
 impl TransientPayload {
@@ -1059,6 +1064,7 @@ impl TransientPayload {
             Self::ModelDelta { .. } => "model.delta",
             Self::ToolOutput { .. } => "tool.output",
             Self::ShellOutput { .. } => "shell.output",
+            Self::QueueChanged { .. } => "queue.changed",
         }
     }
 }
@@ -1068,6 +1074,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "model.delta",
     "tool.output",
     "shell.output",
+    "queue.changed",
 ];
 
 event_payload! {

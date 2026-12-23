@@ -26,6 +26,9 @@ pub struct ApiError {
     pub param: Option<String>,
 }
 
+/// What an endpoint calls a 429 that waiting does not end.
+const QUOTA: &str = "insufficient_quota";
+
 /// Everything a provider, executor, or session handle can fail with.
 ///
 /// The variants are coarse on purpose: the retry wrapper only needs to know
@@ -199,7 +202,6 @@ impl Error {
     /// rate limit, and the status is what makes the difference between the two
     /// worth reading.
     pub fn is_quota(&self) -> bool {
-        const QUOTA: &str = "insufficient_quota";
         self.status() == Some(429)
             && self.api_error().is_some_and(|api_error| {
                 api_error.code.as_deref() == Some(QUOTA) || api_error.kind.as_deref() == Some(QUOTA)
@@ -285,6 +287,7 @@ impl std::error::Error for Error {}
 /// Unlike the Rust enum it is open to new variants without breaking existing
 /// matches: consumers serialize the code and keep the message for people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ErrorCode {
@@ -364,6 +367,7 @@ impl fmt::Display for ErrorCode {
 /// as a string, so a future classification reads as an unknown string rather
 /// than failing the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ErrorEnvelope {
     /// Stable classification.
@@ -378,6 +382,55 @@ pub struct ErrorEnvelope {
     /// HTTP status, for a provider refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
+}
+
+impl From<ErrorEnvelope> for Error {
+    /// The error on this side of the wire. An envelope keeps the class, the message,
+    /// the hint, and whether to try again, and nothing else an error may have carried.
+    fn from(envelope: ErrorEnvelope) -> Self {
+        let ErrorEnvelope {
+            code,
+            message,
+            hint,
+            retryable,
+            status,
+        } = envelope;
+        // The message is the printed error, which names its class first.
+        let bare = |class: &str| message.strip_prefix(class).unwrap_or(&message).to_owned();
+        let error = match code {
+            ErrorCode::Connect => Self::Connect(bare("Connect: ")),
+            ErrorCode::Timeout => Self::Timeout(bare("Timeout: ")),
+            ErrorCode::Stream => Self::Stream(bare("Stream: ")),
+            ErrorCode::Decode => Self::Decode(bare("Decode: ")),
+            ErrorCode::Process => Self::Process(bare("Process: ")),
+            ErrorCode::Invalid => Self::Invalid(bare("Invalid: ")),
+            ErrorCode::Reentrant => Self::Reentrant(bare("Reentrant: ")),
+            ErrorCode::Locked => Self::Locked(bare("Locked: ")),
+            ErrorCode::Secret => Self::Secret {
+                problem: message.clone(),
+                hint: hint.unwrap_or_default(),
+            },
+            ErrorCode::ProviderStatus if status.is_some() => {
+                let status = status.unwrap_or_default();
+                Self::Status {
+                    status,
+                    message: bare(&format!("HTTP {status}: ")),
+                    retry_after_ms: None,
+                    // The one reason a 429 is not worth another try.
+                    api_error: match status {
+                        429 if !retryable => api_error(None, Some(QUOTA.to_owned()), None),
+                        _ => None,
+                    },
+                }
+            }
+            _ => Self::Other(message.clone()),
+        };
+        // A peer of another version may know that what this one would try again is final.
+        if error.is_retryable() && !retryable {
+            return Self::Other(message);
+        }
+        error
+    }
 }
 
 /// The catalog of provider transport failures.
