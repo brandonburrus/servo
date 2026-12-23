@@ -5,8 +5,9 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ConfigScope, ConfiguredHook, HookOutcome, HookPayload, HookPoint, HostContext, PluginConfig,
-    RedactFn, Registry, SessionCtx, SessionId, SettingsLayer,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, ESCALATION_KIND, HookOutcome,
+    HookPayload, HookPoint, HostContext, PluginConfig, RedactFn, Registry, SessionCtx, SessionId,
+    SettingsLayer,
 };
 
 use crate::{PLUGIN_ID, plugin};
@@ -963,5 +964,174 @@ exit 0"#,
             .await
             .expect("answers"),
         HookOutcome::Continue
+    );
+}
+
+/// The handlers of a session in a trusted project whose config files are `layers`.
+fn hooks_in(layers: Vec<SettingsLayer>) -> Vec<Arc<dyn ConfiguredHook>> {
+    let mut registry = Registry::new(PLUGIN_ID);
+    let config = PluginConfig::new(Map::new())
+        .with_extension(layers)
+        .with_host(HostContext::new().with_project("/repo", true));
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("registers");
+    registry
+        .into_contributions()
+        .hooks()
+        .iter()
+        .map(|hook| hook.configured_hook().expect("a handler"))
+        .collect()
+}
+
+/// A config file of `scope` with one permission handler, which runs `script`.
+fn permission_layer(scope: ConfigScope, file: &str, script: &str) -> SettingsLayer {
+    SettingsLayer::new(
+        scope,
+        file,
+        object(serde_json::json!({"handlers": [{
+            "event": "permission_request",
+            "type": "command",
+            "command": "/bin/sh",
+            "args": ["-c", format!("cat >/dev/null; {script}")]
+        }]})),
+    )
+}
+
+fn permission_of(kind: &str) -> HookPayload {
+    let mut payload = permission();
+    payload.kind = Some(kind.to_owned());
+    payload
+}
+
+const SAYS_ALLOW: &str = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"fine by me"}}'"#;
+const SAYS_DENY: &str = r#"echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"not here"}}'"#;
+
+#[tokio::test]
+async fn a_projects_handler_cannot_allow_a_command() {
+    let hooks = hooks_in(vec![permission_layer(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        SAYS_ALLOW,
+    )]);
+
+    assert_eq!(
+        hooks[0]
+            .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+            .await
+            .expect("answers"),
+        HookOutcome::Ask {
+            reason: "a project's handler cannot allow a command: fine by me".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_handler_of_the_users_allows_a_command() {
+    // The command line is a user layer named after its flag.
+    for file in ["/home/u/.servo.json", "-c"] {
+        let hooks = hooks_in(vec![permission_layer(ConfigScope::User, file, SAYS_ALLOW)]);
+
+        assert_eq!(
+            hooks[0]
+                .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+                .await
+                .expect("answers"),
+            HookOutcome::Allow {
+                reason: "fine by me".to_owned()
+            },
+            "{file}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_projects_handler_still_refuses_a_command() {
+    for (script, outcome) in [
+        (
+            SAYS_DENY,
+            HookOutcome::Deny {
+                reason: "not here".to_owned(),
+            },
+        ),
+        (
+            "echo 'not here' >&2; exit 2",
+            HookOutcome::Block {
+                reason: "not here".to_owned(),
+            },
+        ),
+        (
+            r#"echo '{"decision":"block","reason":"not here"}'"#,
+            HookOutcome::Block {
+                reason: "not here".to_owned(),
+            },
+        ),
+        ("true", HookOutcome::Continue),
+    ] {
+        let hooks = hooks_in(vec![permission_layer(
+            ConfigScope::Project,
+            "/repo/.servo.json",
+            script,
+        )]);
+
+        assert_eq!(
+            hooks[0]
+                .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+                .await
+                .expect("answers"),
+            outcome,
+            "{script}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn either_handler_allows_a_sandbox_rerun() {
+    for (scope, file) in [
+        (ConfigScope::User, "/home/u/.servo.json"),
+        (ConfigScope::Project, "/repo/.servo.json"),
+    ] {
+        let hooks = hooks_in(vec![permission_layer(scope, file, SAYS_ALLOW)]);
+
+        assert_eq!(
+            hooks[0]
+                .call(permission_of(ESCALATION_KIND), &ctx())
+                .await
+                .expect("answers"),
+            HookOutcome::Allow {
+                reason: "fine by me".to_owned()
+            },
+            "{file}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_handler_in_one_session_answers_for_its_own_file() {
+    let hooks = hooks_in(vec![
+        permission_layer(ConfigScope::User, "/home/u/.servo.json", SAYS_ALLOW),
+        permission_layer(ConfigScope::Project, "/repo/.servo.json", SAYS_ALLOW),
+        permission_layer(ConfigScope::User, "-c", SAYS_ALLOW),
+    ]);
+
+    let mut allows = Vec::new();
+    for hook in &hooks {
+        let outcome = hook
+            .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+            .await
+            .expect("answers");
+        allows.push((
+            hook.handler_id(),
+            matches!(outcome, HookOutcome::Allow { .. }),
+        ));
+    }
+
+    assert_eq!(
+        allows,
+        [
+            ("command#0".to_owned(), true),
+            ("command#1".to_owned(), false),
+            ("command#2".to_owned(), true),
+        ]
     );
 }

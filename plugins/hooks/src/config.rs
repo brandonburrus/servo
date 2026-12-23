@@ -17,6 +17,8 @@ const MAX_TIMEOUT_S: u64 = 600;
 /// One active handler entry.
 #[derive(Clone, Debug)]
 pub(crate) struct HandlerEntry {
+    /// Whose config wrote it. The command line is the user's.
+    pub scope: ConfigScope,
     pub event: HookPoint,
     pub matcher: Option<Regex>,
     pub timeout: Duration,
@@ -85,7 +87,7 @@ fn parse_layer(layer: &SettingsLayer, host: &HostContext) -> Result<Vec<HandlerE
         };
         for (index, item) in list.iter().enumerate() {
             let key = format!("handlers[{index}]");
-            handlers.push(parse_handler(item, &file, &key, host)?);
+            handlers.push(parse_handler(item, layer.scope, &file, &key, host)?);
         }
     }
     Ok(handlers)
@@ -102,6 +104,7 @@ fn fail(file: &str, key: &str, problem: &str) -> Error {
 
 fn parse_handler(
     value: &Value,
+    scope: ConfigScope,
     file: &str,
     key: &str,
     _host: &HostContext,
@@ -173,6 +176,7 @@ fn parse_handler(
         }
     };
     Ok(HandlerEntry {
+        scope,
         event,
         matcher,
         timeout: Duration::from_secs(timeout_s),
