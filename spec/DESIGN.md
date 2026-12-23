@@ -1145,7 +1145,8 @@ at the size of the band, so the two read as one kind of object.
 - **`/help` takes a name or a path.** `/help resume` answers for that command
   alone: the spelling it is typed by as a heading, its summary, then the sentences
   a row has no room for — what the arguments do, what it refuses — and the other
-  spellings it answers to. A path reaches a subcommand directly, with or without
+  spellings it answers to. Those sentences are written as one short lead and then
+  a bullet for each fact, never as a paragraph. A path reaches a subcommand directly, with or without
   its slashes (`/help jobs list`, `/help /jobs list`), and each word resolves
   through the command before it, aliases included under that parent. A command
   with subcommands lists them under **Subcommands** after its own details: one

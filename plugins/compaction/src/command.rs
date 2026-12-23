@@ -164,13 +164,12 @@ impl SlashCommand for Compact {
     }
 
     fn details(&self) -> &str {
-        "Summarizes the work the model did between your earlier messages, with the summarizer \
-         model, and keeps your messages and its final replies word for word. When that would \
-         not free enough, or with `compaction.strategy` set to `full_window`, everything before \
-         the last turn becomes one summary instead. The last turn and pinned messages always \
-         stay as they were, and the session log keeps every message. If the summarizer fails \
-         nothing is changed, and a configured pre_compaction hook can block the compaction. \
-         `context usage` lists the edits."
+        "Summarizes the model's older work to free context.\n\n\
+         - Your messages and its final replies are kept word for word\n\
+         - When that would not free enough, or with `compaction.strategy` set to `full_window`, everything before the last turn becomes one summary\n\
+         - The last turn and pinned messages stay, and the session log keeps every message\n\
+         - A failed summarizer changes nothing, and a `pre_compaction` hook can block it\n\
+         - `context usage` lists the edits"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {

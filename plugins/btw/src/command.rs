@@ -36,10 +36,11 @@ impl SlashCommand for SideQuestion {
     }
 
     fn details(&self) -> &str {
-        "Asks the model one question from the conversation so far, from a copy of it: no command \
-         is run to answer, and the answer shows in a box that closes with a key. The \
-         question and the answer are not added to the conversation or to the session log. It works \
-         while a turn is running, answering from what has been committed so far."
+        "Asks the model a side question about the conversation so far.\n\n\
+         - The answer shows in a box that closes with a key\n\
+         - It is answered from a copy of the conversation, and no command is run\n\
+         - The question and answer are not added to the conversation or the session log\n\
+         - Works while a turn is running, from what is committed so far"
     }
 
     async fn run(

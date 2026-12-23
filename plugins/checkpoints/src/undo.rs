@@ -78,14 +78,13 @@ impl SlashCommand for Undo {
     }
 
     fn details(&self) -> &str {
-        "Lists the restore points of this session, newest first: one for each tool call \
-         that changed files, one for changes made outside any call, and one for each \
-         earlier undo. Picking one restores the files to how they were just before it \
-         and says what was changed back, re-created, and removed; your own changes \
-         since the last restore point are saved first, so `/undo` can bring them back. \
-         Files git ignores are never touched. The conversation is not rewound (`/fork` \
-         does that); the model is told at its next message that the files moved. \
-         Refused while a turn is running, and outside a git checkout."
+        "Restores the workspace files to an earlier point.\n\n\
+         - One restore point per tool call that changed files, one for changes outside any call, and one per earlier undo\n\
+         - Picking one puts the files back as they were just before it, and says what changed\n\
+         - Your own changes since the last point are saved first, so `/undo` can bring them back\n\
+         - Files git ignores are never touched\n\
+         - The conversation is not rewound (`/fork` does that); the model hears of the change at its next message\n\
+         - Refused while a turn is running, and outside a git checkout"
     }
 
     async fn run(

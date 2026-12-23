@@ -76,13 +76,11 @@ impl SlashCommand for Help {
     }
 
     fn details(&self) -> &str {
-        "With no argument it lists every command this build has, with the arguments \
-         each one takes, under **Slash Commands**, then the common shortcuts and \
-         their default keys under **Shortcuts**. With a name it says what that \
-         command does, and a command's other spellings reach it too, so `/help q` \
-         answers for `/help quit`. A command with subcommands lists them, and \
-         `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains \
-         one. For a skill it shows its metadata and reference files."
+        "Lists every command this build has, or explains one.\n\n\
+         - `/help` lists the commands, then the shortcuts and their default keys\n\
+         - `/help <command>` or `/<command> --help` explains one, by any of its spellings\n\
+         - `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains a subcommand\n\
+         - A skill shows its metadata and reference files"
     }
 
     async fn run(
@@ -760,11 +758,9 @@ impl SlashCommand for New {
     }
 
     fn details(&self) -> &str {
-        "The session starts in this directory with a log of its own. Nothing is \
-         carried over but the surface: the transcript this one showed stays out of \
-         the new session, and the session it replaces is closed when the switch \
-         finishes. It is kept, and the new screen names it, so `/resume` brings it \
-         back."
+        "Starts a session with a log of its own in this directory.\n\n\
+         - Nothing is carried over: the model starts from an empty conversation\n\
+         - The session you leave is kept and named on the new screen, so `/resume` brings it back"
     }
 
     async fn run(
@@ -812,12 +808,10 @@ impl SlashCommand for Copy {
     }
 
     fn details(&self) -> &str {
-        "Copies what the model said last in its newest turn, as the Markdown it wrote \
-         rather than as it is drawn. With a number it copies the reply that many turns \
-         back, so `/copy 2` is the one before. It uses the machine's own clipboard tool \
-         where the surface runs on the machine the person is at, and asks the terminal \
-         to do it over `ssh` or where there is no tool; a terminal that does not allow \
-         that ignores the request, and nothing says so."
+        "Copies the model's last reply as Markdown.\n\n\
+         - `/copy 2` copies the reply of the turn before, and a higher number goes further back\n\
+         - Uses this machine's clipboard tool, or asks the terminal over `ssh` or without one\n\
+         - A terminal that does not allow that ignores the request without saying so"
     }
 
     async fn run(
@@ -882,10 +876,10 @@ impl SlashCommand for Resume {
     }
 
     fn details(&self) -> &str {
-        "With no argument it lists the sessions this directory has run, newest first, \
-         and opens the one picked. With an id it opens that session directly and \
-         shows no list; a prefix of the id is enough while only one session answers \
-         to it. A session another process is writing is reported rather than opened."
+        "Opens a session this directory has run.\n\n\
+         - With no argument, pick from the list, newest first\n\
+         - With an id, or a prefix only one session has, open it directly\n\
+         - A session another process is writing is reported, not opened"
     }
 
     async fn run(
@@ -935,12 +929,12 @@ impl SlashCommand for Fork {
     }
 
     fn details(&self) -> &str {
-        "With no argument the copy ends on the latest turn that finished; with a number \
-         it ends on that turn, counting from 1 in the order the turns ran. It keeps what \
-         was changed after that turn and before the next message, such as the model or \
-         a compaction, and leaves out the turns after it. This session is not changed, \
-         and `/resume` with its id comes back to it. Refused while a turn is running, \
-         because switching away would interrupt it."
+        "Copies this session up to a finished turn and switches to the copy.\n\n\
+         - With no argument, the copy ends on the latest finished turn\n\
+         - With a number, on that turn, counting from 1\n\
+         - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
+         - This session is unchanged, and `/resume` with its id returns to it\n\
+         - Refused while a turn is running"
     }
 
     async fn run(
@@ -1050,11 +1044,11 @@ impl SlashCommand for Rename {
     }
 
     fn details(&self) -> &str {
-        "The name is what `servo session ls` and `/resume` show for this session in place \
-         of the first line of its first message, and it is kept when the session is \
-         resumed. It is one line, trimmed and cut to 60 characters. Naming it again \
-         replaces the name. It works while a turn is running, and a session that has \
-         not had its first message yet has no log to name."
+        "Names this session for `/resume` and `servo session ls`.\n\n\
+         - Takes the place of the first line of the first message, and survives a resume\n\
+         - One line, trimmed and cut to 60 characters; naming again replaces it\n\
+         - Works while a turn is running\n\
+         - A session with no first message yet has no log to name"
     }
 
     async fn run(
@@ -1092,7 +1086,10 @@ impl SlashCommand for Permissions {
     }
 
     fn details(&self) -> &str {
-        "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; with `ls` or `list` it reports the same."
+        "Reports who is asked when the sandbox refuses a command.\n\n\
+         - Shows the headless policy and every rerun this session was allowed, with what each could reach\n\
+         - Each grant covered one run\n\
+         - Read-only; `ls` and `list` report the same"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -1209,7 +1206,11 @@ impl SlashCommand for Sandbox {
     }
 
     fn details(&self) -> &str {
-        "Reports the executor, whether commands are sandboxed, the network policy, the writable and protected paths, and whether hosted plugin commands run outside containment. It is read-only and takes no arguments."
+        "Reports how commands are contained.\n\n\
+         - The executor, whether commands are sandboxed, and the network policy\n\
+         - The writable and protected paths\n\
+         - Whether hosted plugin commands run outside containment\n\
+         - Read-only, with no arguments"
     }
 
     async fn run(
@@ -1285,7 +1286,10 @@ impl SlashCommand for Inspect {
     }
 
     fn details(&self) -> &str {
-        "Opens a table of every message the session has committed: its id, who said it, its estimated size, the record it was written from, and the commands it ran. Opening a message shows every record about it exactly as the log stores it, with nothing cut. It is read-only, takes no arguments, and does not interrupt a running turn."
+        "Opens a table of every message this session has committed.\n\n\
+         - Each row has its id, author, estimated size, source record, and the commands it ran\n\
+         - Opening a message shows every record about it as the log stores it, with nothing cut\n\
+         - Read-only, with no arguments, and a running turn carries on"
     }
 
     async fn run(
@@ -1707,12 +1711,10 @@ impl SlashCommand for Model {
     }
 
     fn details(&self) -> &str {
-        "With no argument it reports the model this session will ask: the configured \
-         default until the session has run a turn, and the session's own choice after \
-         that. With a name it switches the provider and model the session asks; a \
-         name that does not resolve leaves the session on the model it had. A switch \
-         is applied between turns, so a turn already running has to be interrupted \
-         first."
+        "Shows or switches the provider and model this session asks.\n\n\
+         - With no argument, the configured default until a turn has run, then the session's own choice\n\
+         - With a name, switches; a name that does not resolve changes nothing\n\
+         - Only between turns, so interrupt a running turn first"
     }
 
     async fn run(
@@ -1786,13 +1788,11 @@ impl SlashCommand for Effort {
     }
 
     fn details(&self) -> &str {
-        "With no argument it reports the reasoning effort the next turns ask for and \
-         the levels this model supports. With a level it switches the effort and \
-         remembers it for the current provider and model, so switching models and \
-         back restores it; a level this model does not support is refused and leaves \
-         the session unchanged, and a model that declares no levels refuses every \
-         level. A change is applied between turns, so a turn already running has to \
-         be interrupted first."
+        "Shows or sets the reasoning effort.\n\n\
+         - With no argument, the current level and the levels the model supports\n\
+         - With a level, switches, and remembers it for this provider and model\n\
+         - A level the model does not support, or any level on a model that declares none, changes nothing\n\
+         - Only between turns, so interrupt a running turn first"
     }
 
     async fn run(
@@ -1883,12 +1883,11 @@ impl SlashCommand for Keybinds {
     }
 
     fn details(&self) -> &str {
-        "Opens a screen listing every key the terminal answers, with the place it works \
-         in and the action it runs. Typing narrows the list to the keys, contexts, or \
-         actions that match, and a filter after the name starts it narrowed. Enter on a \
-         row waits for the key to give it; a key another action already runs is named \
-         and asked about before it moves. Ctrl+R puts a row back on its own keys. A \
-         change is written to `keybinds.json` and applies at once; Esc closes the screen."
+        "Opens every key the terminal answers, where it works, and what it does.\n\n\
+         - Type to filter by key, context, or action; `/keybinds <filter>` starts filtered\n\
+         - Enter on a row waits for the new key, and asks before taking one another action uses\n\
+         - Ctrl+R puts a row back on its own keys\n\
+         - A change applies at once and is written to `keybinds.json`; Esc closes"
     }
 
     async fn run(
@@ -1931,9 +1930,9 @@ impl SlashCommand for Changelog {
     }
 
     fn details(&self) -> &str {
-        "With no argument it prints the release notes embedded in this build, headed \
-         with the running version. A build without an embedded changelog, or a host \
-         that supplied no build information, says so instead of showing an empty view."
+        "Prints the release notes built into this version.\n\n\
+         - Headed with the running version\n\
+         - A build without a changelog or build information says so"
     }
 
     async fn run(
@@ -1992,11 +1991,10 @@ impl SlashCommand for Reload {
     }
 
     fn details(&self) -> &str {
-        "Re-reads config and plugin registrations, re-renders the system prompt, and \
-         rebuilds the session's hooks, commands, provider, executor, and context policy \
-         for subsequent turns. It is idle-only: a turn or plugin command still running \
-         is refused rather than interrupted. A failed reload leaves the previous prompt, \
-         plugins, hooks, commands, provider, executor, and policy in place."
+        "Reads config and plugins again and rebuilds the session for the next turn.\n\n\
+         - Rebuilds the system prompt, hooks, commands, provider, executor, and context policy\n\
+         - Refused while a turn or plugin command is running\n\
+         - A failed reload keeps everything as it was"
     }
 
     async fn run(
@@ -2076,13 +2074,11 @@ impl SlashCommand for Plugin {
     }
 
     fn details(&self) -> &str {
-        "With no argument, `ls`, or `list` it lists every installed plugin with its state and \
-         every contribution kind. `enable` and `disable` write the user config for the \
-         named plugin and report its rebuilt contributions. A required plugin, the \
-         active frontend plugin, or a plugin providing the selected provider, executor, \
-         or context policy is refused before the file is touched. A change to a plugin's \
-         own contributions arrives after `/reload`; a plugin that owns a frontend takes \
-         effect in the next session."
+        "Lists plugins, or turns one on or off.\n\n\
+         - No argument, `ls`, or `list`: every installed plugin, its state, and what it contributes\n\
+         - `enable` and `disable` write the user config and report the plugin's contributions\n\
+         - Refused for a required plugin, the active frontend, or one providing the selected provider, executor, or context policy\n\
+         - A change applies after `/reload`, or in the next session for a frontend"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -2313,15 +2309,14 @@ impl SlashCommand for Config {
     }
 
     fn details(&self) -> &str {
-        "It reads and writes the user config file only (`~/.servo/config.json`, or \
-         `$SERVO_CONFIG`), never a project `.servo.json`. With no argument, `ls`, or \
-         `list` it lists every key that file sets. `get` prints one key's value. `set` \
-         takes the rest of the line after the key as the value, read as JSON when it \
-         parses and as text otherwise; `unset` removes the key. A write is validated \
-         first and refused without touching the file. It says when the change applies \
-         (after `/reload`, in the next session, or after a restart) and never applies \
-         it to the running session. A key is one word: a quoted key segment holding a \
-         space is split at the space."
+        "Reads and writes the user config file, never a project `.servo.json`.\n\n\
+         - The file is `~/.servo/config.json`, or `$SERVO_CONFIG`\n\
+         - No argument, `ls`, or `list`: every key the file sets\n\
+         - `get <key>` prints one, and `unset <key>` removes it\n\
+         - `set <key> <value...>` takes the rest of the line, as JSON when it parses and as text otherwise\n\
+         - A write is validated first and refused without touching the file\n\
+         - It says when a change applies, and never applies it to the running session\n\
+         - A key is one word: a quoted key segment holding a space is split"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -2468,14 +2463,11 @@ impl SlashCommand for Themes {
     }
 
     fn details(&self) -> &str {
-        "With a name it switches to that theme and saves it as `theme` in the user \
-         config (`~/.servo/config.json`, or `$SERVO_CONFIG`); a name that is not a \
-         theme is refused and nothing changes. With no argument it opens a list of the \
-         built-in themes and the files in the user themes directory \
-         (`~/.servo/themes`, or `$SERVO_HOME/themes`) that restyles the screen as the \
-         cursor moves: Enter keeps and saves the theme under the cursor, and Esc puts \
-         back the one in use and saves nothing. `SERVO_THEME` or `-c theme=` outranks \
-         the saved theme the next time servo starts."
+        "Switches the theme and saves it as `theme` in the user config.\n\n\
+         - With a name, switches at once; an unknown name changes nothing\n\
+         - With no argument, a list that restyles the screen as you move: Enter saves, Esc restores\n\
+         - Themes are the built-in ones and the files in `~/.servo/themes` (or `$SERVO_HOME/themes`)\n\
+         - `SERVO_THEME` or `-c theme=` outranks the saved theme at the next start"
     }
 
     async fn run(
@@ -2665,8 +2657,7 @@ impl SlashCommand for Quit {
     }
 
     fn details(&self) -> &str {
-        "The session is closed the way a finished turn closes it, so resuming it later \
-         picks up where this surface left off."
+        "Closes the session, so resuming it later picks up where you left off."
     }
 
     async fn run(
