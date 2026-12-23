@@ -241,7 +241,9 @@ fn no_params() -> Box<RawValue> {
 pub(crate) enum Lane {
     /// Written strictly in the order pushed.
     Ordered,
-    /// Written before the next line of an ordered message.
+    /// Written before the next line of an ordered message. One too long for a line of
+    /// its own is ordered whatever it was pushed as: its pieces would hold up the quick
+    /// ones behind it.
     Quick,
 }
 
@@ -328,6 +330,11 @@ impl Outbound {
         if queue.closed {
             return;
         }
+        let lane = if message.len() > PIECE_SIZE {
+            Lane::Ordered
+        } else {
+            lane
+        };
         let number = queue.next_number;
         queue.next_number += 1;
         queue.waiting += message.len();

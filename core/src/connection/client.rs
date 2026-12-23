@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -14,11 +14,12 @@ use servo_agent_sdk::protocol::connection::{
     Interrupt, PROTOCOL, Print, ShowPage, State, Stop, Tell, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
-    AskParams, Error, PickParams, Result, RpcError, StreamItem, SubmitParams, SwitchTo, WarnParams,
+    AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
+    SwitchTo, TransientPayload, WarnParams,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::wire::{self, Lane, Outbound, Reader, encode_call, encode_refusal, encode_reply};
 use crate::socket;
@@ -26,6 +27,8 @@ use crate::socket;
 /// The most one message from a host may hold. A host sends its own log, which it
 /// refuses to read past this size.
 const MESSAGE_MOST: usize = 256 * 1024 * 1024;
+/// How much the host may say before the surface has to take some of it, as JSON.
+const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// How long a host has to answer the greeting.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -43,11 +46,32 @@ struct Inner {
     next: AtomicU64,
     /// Calls the host has not answered, or `None` once the connection is lost.
     waiting: Mutex<Option<HashMap<u64, oneshot::Sender<Answered>>>>,
+    unread: Arc<Unread>,
+}
+
+/// What the host said and the surface has not taken.
+#[derive(Default)]
+struct Unread {
+    bytes: AtomicUsize,
+    /// Told when there is more reason to read on: something was taken, or a call made.
+    read_on: Notify,
+}
+
+impl Unread {
+    fn full(&self) -> bool {
+        self.bytes.load(Ordering::Relaxed) >= UNREAD_MOST
+    }
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
         self.out.close();
+    }
+}
+
+impl fmt::Debug for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Unread").field(&self.bytes).finish()
     }
 }
 
@@ -74,9 +98,14 @@ pub enum Connected {
 }
 
 /// Everything the host says without being asked, in the order it said it.
+///
+/// It is for the surface to take without delay. One that falls 8 MiB behind is sent no
+/// more until it has caught up, and has then missed pieces of a reply or of a command's
+/// output, which [`StreamItem::Lagged`] counts.
 #[derive(Debug)]
 pub struct FromHost {
-    said: mpsc::UnboundedReceiver<HostSaid>,
+    said: mpsc::UnboundedReceiver<(HostSaid, usize)>,
+    unread: Arc<Unread>,
     /// A surface that only listens keeps its connection.
     _open: Client,
 }
@@ -87,7 +116,10 @@ impl FromHost {
     /// A [`State`] whose phase is `ended` before that means the session ended. Without
     /// one, the host is lost.
     pub async fn next(&mut self) -> Option<HostSaid> {
-        self.said.recv().await
+        let (said, size) = self.said.recv().await?;
+        self.unread.bytes.fetch_sub(size, Ordering::Relaxed);
+        self.unread.read_on.notify_waiters();
+        Some(said)
     }
 }
 
@@ -177,16 +209,20 @@ impl Client {
     {
         let (read, write) = tokio::io::split(stream);
         let out = Outbound::new();
+        let unread = Arc::new(Unread::default());
         let inner = Arc::new(Inner {
             out: out.clone(),
             next: AtomicU64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
+            unread: Arc::clone(&unread),
         });
         let (tell, said) = mpsc::unbounded_channel();
         let reading = Reading {
             inner: Arc::downgrade(&inner),
             out: out.clone(),
             tell,
+            unread: Arc::clone(&unread),
+            dropped: 0,
         };
         tokio::spawn(async move {
             let reading = reading.read(Reader::new(Box::pin(read), MESSAGE_MOST));
@@ -207,6 +243,7 @@ impl Client {
             Connected::Ready {
                 from_host: FromHost {
                     said,
+                    unread,
                     _open: client.clone(),
                 },
                 client,
@@ -232,8 +269,10 @@ impl Client {
             Some(waiting) => waiting.insert(id, answer),
             None => return Err(lost()),
         };
+        self.inner.unread.read_on.notify_waiters();
         // What must not wait behind a file that is still going out. It also overtakes a
-        // message long enough to be sent in pieces, and then finds the session without it.
+        // message long enough to be sent in pieces, and then finds the session without
+        // it. An answer that is itself that long keeps its place.
         let lane = match C::METHOD {
             Interrupt::METHOD
             | Answer::METHOD
@@ -268,7 +307,10 @@ struct Reading {
     /// Weak, so that a client nobody holds any more closes its connection.
     inner: Weak<Inner>,
     out: Outbound,
-    tell: mpsc::UnboundedSender<HostSaid>,
+    tell: mpsc::UnboundedSender<(HostSaid, usize)>,
+    unread: Arc<Unread>,
+    /// The pieces dropped since the surface was last told of any.
+    dropped: u64,
 }
 
 impl Drop for Reading {
@@ -282,8 +324,12 @@ impl Drop for Reading {
 }
 
 impl Reading {
-    async fn read<R: AsyncRead + Unpin>(self, mut reader: Reader<R>) {
-        while let Ok(Some(message)) = reader.next().await {
+    async fn read<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) {
+        loop {
+            self.room().await;
+            let Ok(Some(message)) = reader.next().await else {
+                return;
+            };
             match message {
                 wire::Incoming::Reply { id, result } => {
                     let Some(inner) = self.inner.upgrade() else {
@@ -305,9 +351,55 @@ impl Reading {
         }
     }
 
+    /// Wait while the surface is far behind. The host then finds that it is not being
+    /// read, and holds back what only a surface that keeps up is owed.
+    ///
+    /// Not while a call waits for its answer, which comes the same way: whoever made it
+    /// may be the one who would take the rest.
+    async fn room(&self) {
+        loop {
+            // Made before the state is read, so that a change made in between wakes it.
+            let read_on = self.unread.read_on.notified();
+            let asked = self
+                .inner
+                .upgrade()
+                .is_none_or(|inner| inner.waiting().as_ref().is_none_or(|all| !all.is_empty()));
+            if !self.unread.full() || asked {
+                return;
+            }
+            tokio::select! {
+                () = read_on => {}
+                // Nobody will take any of it, so none of it is kept.
+                () = self.tell.closed() => return,
+            }
+        }
+    }
+
+    /// Keep what the host said for the surface. One that is far behind is not given more
+    /// pieces to keep, but told how many there were, as the host does.
+    fn keep(&mut self, said: HostSaid, size: usize) {
+        if self.unread.full() && is_piece(&said) {
+            self.dropped += 1;
+            return;
+        }
+        if self.dropped > 0 {
+            let dropped = std::mem::take(&mut self.dropped);
+            let _ = self
+                .tell
+                .send((HostSaid::Event(StreamItem::Lagged { dropped }), 0));
+        }
+        self.unread.bytes.fetch_add(size, Ordering::Relaxed);
+        // Nobody listens any more: it is dropped, and an answer it waits for with it,
+        // which says so.
+        if let Err(unheard) = self.tell.send((said, size)) {
+            self.unread.bytes.fetch_sub(size, Ordering::Relaxed);
+            drop(unheard);
+        }
+    }
+
     /// Pass on what the host tells. A method this build does not know is skipped: a
     /// later host may tell more.
-    fn told(&self, method: &str, params: &RawValue) {
+    fn told(&mut self, method: &str, params: &RawValue) {
         let said = match method {
             StreamItem::METHOD => read(params).map(HostSaid::Event),
             State::METHOD => read(params).map(|state| HostSaid::State(Box::new(state))),
@@ -318,11 +410,11 @@ impl Reading {
             _ => None,
         };
         if let Some(said) = said {
-            let _ = self.tell.send(said);
+            self.keep(said, params.get().len());
         }
     }
 
-    fn asked(&self, id: u64, method: &str, params: &RawValue) {
+    fn asked(&mut self, id: u64, method: &str, params: &RawValue) {
         let said = match method {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
@@ -334,10 +426,7 @@ impl Reading {
             }
         };
         match said {
-            Some(said) => {
-                // Nobody listens any more: the wait is dropped, which says so.
-                let _ = self.tell.send(said);
-            }
+            Some(said) => self.keep(said, params.get().len()),
             None => self.refuse(id, INVALID_PARAMS, &format!("{method} could not be read")),
         }
     }
@@ -363,6 +452,21 @@ impl Reading {
         let error = RpcError::with_code(code, problem);
         self.out.push(Lane::Quick, encode_refusal(Some(id), &error));
     }
+}
+
+/// Whether `said` is part of something the log will hold whole.
+fn is_piece(said: &HostSaid) -> bool {
+    let HostSaid::Event(StreamItem::Event { event, .. }) = said else {
+        return false;
+    };
+    matches!(
+        event.payload,
+        EventPayload::Transient(
+            TransientPayload::ModelDelta { .. }
+                | TransientPayload::ToolOutput { .. }
+                | TransientPayload::ShellOutput { .. }
+        )
+    )
 }
 
 fn read<T: serde::de::DeserializeOwned>(params: &RawValue) -> Option<T> {

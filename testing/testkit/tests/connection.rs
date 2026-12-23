@@ -37,7 +37,7 @@ use servo_agent_sdk::{
     RegisteredHook, Result, ResumeOpts, Role, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionHandle, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
     StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
-    Warning, WireRequest,
+    Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{FakeSession, MemoryBlobs, RecordingSink, text_reply};
 use tokio::io::{
@@ -84,6 +84,18 @@ impl Model {
 
     fn end(&self, n: usize) {
         self.asked.lock().unwrap()[n].close_channel();
+    }
+
+    /// Stream `pieces` of 16 KiB each into the `n`th reply, which goes on.
+    async fn flood(&self, n: usize, pieces: u64) {
+        let reply = self.reply(n).await;
+        let piece = "x".repeat(16 * 1024);
+        for _ in 0..pieces {
+            reply
+                .unbounded_send(Ok(ModelDelta::Text(TextDelta::new(piece.clone()))))
+                .unwrap();
+            tokio::task::yield_now().await;
+        }
     }
 }
 
@@ -184,6 +196,7 @@ struct Host {
 
 #[derive(Default)]
 struct Contributed {
+    reasoning: servo_agent_core::ReasoningProfile,
     hooks: Vec<RegisteredHook>,
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
@@ -208,6 +221,7 @@ impl Host {
         let sink = RecordingSink::new();
         let model = Arc::new(Model::default());
         let mut settings = settings(&cwd);
+        settings.reasoning = contributed.reasoning;
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
         settings.hook_timeouts = [patient].into();
@@ -871,6 +885,53 @@ async fn a_file_is_kept_until_a_message_takes_it() {
     );
 }
 
+/// A small message could otherwise have the host copy one large file many times over.
+#[tokio::test]
+async fn a_file_goes_with_a_message_once() {
+    let host = Host::start();
+    let surface = host.join().await;
+    let file = surface
+        .client
+        .call(Attach::new("a.png", STANDARD.encode(PNG)))
+        .await
+        .expect("a picture")
+        .attachment_id;
+    let twice = vec![file.clone(), file.clone()];
+    let send = SendInput::new("look").with_attachments(twice.clone());
+    invalid(surface.client.call(send).await, "twice");
+    let steer = SteerInput::new("look").with_attachments(twice);
+    invalid(surface.client.call(steer).await, "twice");
+    assert!(host.logged().is_empty(), "a refused message starts nothing");
+    let once = SendInput::new("look").with_attachments(vec![file]);
+    surface.client.call(once).await.expect("it is still there");
+}
+
+/// The person can take the message somewhere else with the file still attached.
+#[tokio::test]
+async fn a_file_is_kept_when_the_message_it_goes_with_cannot_be_queued() {
+    let host = Host::with(Contributed {
+        reasoning: servo_agent_core::ReasoningProfile {
+            parts: Some(Default::default()),
+            ..Default::default()
+        },
+        ..Contributed::default()
+    });
+    let surface = host.join().await;
+    surface.send("go").await;
+    host.model.reply(0).await;
+    let file = surface
+        .client
+        .call(Attach::new("a.png", STANDARD.encode(PNG)))
+        .await
+        .expect("a picture")
+        .attachment_id;
+    for _ in 0..2 {
+        let look = SendInput::new("look").with_attachments(vec![file.clone()]);
+        invalid(surface.client.call(look).await, "image");
+    }
+    assert!(surface.open().await.queue.is_empty());
+}
+
 #[tokio::test]
 async fn an_interrupt_does_not_wait_behind_a_file() {
     let host = Host::start();
@@ -957,6 +1018,22 @@ impl Raw {
         (!line.is_empty()).then(|| serde_json::from_str(&line).expect("a line is JSON"))
     }
 
+    /// The next message, whole if it came in pieces.
+    async fn message(&mut self) -> Option<serde_json::Value> {
+        let mut parts = String::new();
+        loop {
+            let said = self.read().await?;
+            if said["method"] != "piece" {
+                assert!(parts.is_empty(), "only one is long: {said}");
+                return Some(said);
+            }
+            parts.push_str(said["params"]["data"].as_str().unwrap());
+            if said["params"]["last"] == true {
+                return Some(serde_json::from_str(&parts).expect("a message is JSON"));
+            }
+        }
+    }
+
     /// The answer to call `id`, past what else the host says.
     async fn answer(&mut self, id: u64) -> serde_json::Value {
         loop {
@@ -997,33 +1074,15 @@ async fn a_client_that_does_not_read_holds_nothing_up_and_loses_only_pieces() {
     raw.write(r#"{"jsonrpc":"2.0","id":3,"method":"send","params":{"text":"go"}}"#)
         .await;
     // More than the host keeps for one client: 8 MiB, and 1,024 events behind it.
-    let reply = host.model.reply(0).await;
     const PIECES: u64 = 1_800;
-    let piece = "x".repeat(16 * 1024);
-    for _ in 0..PIECES {
-        reply
-            .unbounded_send(Ok(ModelDelta::Text(TextDelta::new(piece.clone()))))
-            .unwrap();
-        tokio::task::yield_now().await;
-    }
-    for delta in text_reply("") {
-        reply.unbounded_send(Ok(delta)).unwrap();
-    }
-    host.model.end(0);
+    host.model.flood(0, PIECES).await;
+    host.model.say(0, "").await;
     let outcome = soon("the turn ends", host.session.wait_idle()).await;
     assert_eq!(outcome.unwrap().reason, TurnReason::Completed);
 
     let (mut committed, mut arrived, mut lost) = (Vec::new(), 0, 0);
-    let mut parts = String::new();
     loop {
-        let mut said = raw.read().await.expect("the host goes on");
-        if said["method"] == "piece" {
-            parts.push_str(said["params"]["data"].as_str().unwrap());
-            if said["params"]["last"] != true {
-                continue;
-            }
-            said = serde_json::from_str(&std::mem::take(&mut parts)).unwrap();
-        }
+        let said = raw.message().await.expect("the host goes on");
         if said["method"] != "event" {
             continue;
         }
@@ -1047,6 +1106,195 @@ async fn a_client_that_does_not_read_holds_nothing_up_and_loses_only_pieces() {
         arrived > 0 && arrived + lost >= PIECES,
         "{arrived} + {lost}"
     );
+}
+
+/// The list each `queue.changed` told, as the texts on it.
+fn listed(said: &serde_json::Value) -> Option<Vec<String>> {
+    let event = &said["params"]["event"];
+    (event["type"] == "queue.changed").then(|| {
+        let queue = event["queue"].as_array().expect("a list");
+        let text = |waits: &serde_json::Value| waits["text"].as_str().unwrap().to_owned();
+        queue.iter().map(text).collect()
+    })
+}
+
+/// Read up to the answer to call `id`, and give the last list told before it.
+async fn listed_before(raw: &mut Raw, id: u64) -> Option<Vec<String>> {
+    let mut last = None;
+    loop {
+        let said = raw.message().await.expect("the host answers");
+        if said["id"] == id {
+            assert!(said["error"].is_null(), "{said}");
+            return last;
+        }
+        last = listed(&said).or(last);
+    }
+}
+
+/// A client that was told its message is its own again must not read after that that
+/// it still waits.
+#[tokio::test]
+async fn what_a_call_changed_is_told_before_its_answer() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({})).await;
+    raw.call(3, "send", serde_json::json!({"text": "go"})).await;
+    host.model.reply(0).await;
+    for n in 1..=50 {
+        let (send, take) = (10 * n, 10 * n + 1);
+        raw.write(&format!(
+            r#"{{"jsonrpc":"2.0","id":{send},"method":"send","params":{{"text":"later"}}}}"#
+        ))
+        .await;
+        assert_eq!(listed_before(&mut raw, send).await.unwrap(), ["later"]);
+        raw.write(&format!(
+            r#"{{"jsonrpc":"2.0","id":{take},"method":"queue.take","params":{{"queue_id":"queue_{n}"}}}}"#
+        ))
+        .await;
+        let left = listed_before(&mut raw, take).await.expect("it is told");
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+/// The answer waits with the events that go before it, for as long as the client does
+/// not read them.
+#[tokio::test]
+async fn an_answer_does_not_overtake_events_held_back_for_a_slow_client() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({})).await;
+    raw.call(3, "send", serde_json::json!({"text": "go"})).await;
+    raw.call(4, "send", serde_json::json!({"text": "later"}))
+        .await;
+    host.model.flood(0, 1_800).await;
+    raw.write(r#"{"jsonrpc":"2.0","id":5,"method":"queue.take","params":{"queue_id":"queue_1"}}"#)
+        .await;
+    soon("it is taken back", async {
+        while !host
+            .session
+            .watch(WatchFrom::Newest(1))
+            .await
+            .unwrap()
+            .moment
+            .queue
+            .is_empty()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(listed_before(&mut raw, 5).await, Some(Vec::new()));
+}
+
+/// A client stops reading once it is told the session has ended, so that comes last.
+#[tokio::test]
+async fn a_slow_client_is_told_the_ending_after_everything_before_it() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({})).await;
+    raw.call(3, "send", serde_json::json!({"text": "go"})).await;
+    host.model.flood(0, 1_800).await;
+    let stopping = host.join().await;
+    stopping
+        .client
+        .call(Stop::default())
+        .await
+        .expect("it ends");
+    assert!(host.session.activity().ended);
+    // Answered at once, whatever is waiting.
+    raw.write(r#"{"jsonrpc":"2.0","id":4,"method":"interrupt","params":{}}"#)
+        .await;
+    let mut finished = false;
+    loop {
+        let said = raw.message().await.expect("the ending is told");
+        finished |= said["params"]["event"]["type"] == "turn.finished";
+        if said["params"]["activity"]["phase"] == "ended" {
+            break;
+        }
+    }
+    assert!(finished, "the turn's end came before the session's");
+    let after = raw.message().await;
+    assert!(after.is_none(), "{after:?}");
+}
+
+/// What the surface read up to the end of a turn: the committed events, the bytes of
+/// the reply that came as pieces, and how many pieces did not.
+async fn caught_up(surface: &mut Surface) -> (Vec<u64>, usize, u64) {
+    let (mut committed, mut bytes, mut lost) = (Vec::new(), 0, 0);
+    loop {
+        match surface.next().await.expect("the host goes on") {
+            HostSaid::Event(StreamItem::Event { event, .. }) => {
+                committed.extend(event.seq());
+                bytes += pieces(std::slice::from_ref(&*event)).len();
+                if matches!(event.payload, EventPayload::TurnFinished { .. }) {
+                    return (committed, bytes, lost);
+                }
+            }
+            HostSaid::Event(StreamItem::Lagged { dropped }) => lost += dropped,
+            other => panic!("only the turn: {other:?}"),
+        }
+    }
+}
+
+/// A surface that is busy with something else is not given all of it to keep.
+#[tokio::test]
+async fn a_surface_that_falls_behind_loses_only_pieces_and_is_still_answered() {
+    // More than both ends keep, 8 MiB each, and the 1,024 events behind them.
+    const PIECES: u64 = 2_400;
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("go").await;
+    host.model.flood(0, PIECES).await;
+    let page = soon("it is answered", surface.client.call(History::new(100)));
+    assert_eq!(seqs(&page.await.unwrap().events), host.logged());
+    host.model.say(0, "").await;
+    let turn = soon("the turn ends", host.session.wait_idle()).await;
+    assert_eq!(turn.unwrap().reason, TurnReason::Completed);
+
+    let (committed, _, lost) = caught_up(&mut surface).await;
+    assert_eq!(committed, host.logged());
+    assert!(
+        lost > 0,
+        "it was all kept for a surface that was not reading"
+    );
+    // Once it has caught up, it misses nothing.
+    surface.send("again").await;
+    host.model.say(1, "all of it").await;
+    assert_eq!(pieces(&surface.turn().await), "all of it");
+}
+
+/// A call without an answer keeps the connection read, and what comes with it is
+/// still not kept without end.
+#[tokio::test]
+async fn a_surface_that_waits_for_an_answer_keeps_no_more_of_a_reply() {
+    const PIECES: u64 = 1_000;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let go = Arc::clone(&gate);
+    let host = Host::doing(Doing::new(move |_, _| {
+        let go = Arc::clone(&go);
+        Box::pin(async move {
+            go.notified().await;
+            Ok(())
+        })
+    }));
+    let mut surface = host.join().await;
+    surface.open().await;
+    let ended = surface.run();
+    surface.send("go").await;
+    host.model.flood(0, PIECES).await;
+    host.model.say(0, "").await;
+    gate.notify_one();
+    let ended = soon("the command ends", ended).await.unwrap();
+    assert_eq!(ended, Ok(SlashOutcome::Done));
+
+    let (committed, bytes, lost) = caught_up(&mut surface).await;
+    assert_eq!(committed, host.logged());
+    assert!(bytes < 10 * 1024 * 1024, "{bytes} bytes were kept");
+    assert!(lost > 0);
 }
 
 #[tokio::test]

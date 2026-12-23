@@ -567,7 +567,7 @@ impl HookSpan {
 
 /// Now on the wall clock, which is how a stream item says when it was queued: a
 /// reader in another process can compare it with its own.
-fn unix_us() -> u64 {
+pub(crate) fn unix_us() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
@@ -598,6 +598,10 @@ fn is_history_committed(payload: &CommittedPayload) -> bool {
             | CommittedPayload::QuestionResolved { .. }
     )
 }
+
+/// The most the events of a page hold, as JSON, unless one turn alone is longer. A page
+/// is one message to a surface in another process, which takes no more than so much.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// How many events a subscriber may fall behind before it is told it lagged.
 ///
@@ -781,9 +785,60 @@ fn asks_anew(payload: &EventPayload) -> bool {
     matches!(payload, EventPayload::ModelRequest { attempt: 1, .. })
 }
 
-/// The events themselves, copied after the lock on the record is let go.
-fn copied(events: Vec<Arc<Event>>) -> Vec<Event> {
-    events.into_iter().map(|event| (*event).clone()).collect()
+/// A page of the newest of `events` that fit in one, with `more` before them or not.
+/// Made after the lock on the record is let go, since it copies them.
+fn page_of(events: &[Arc<Event>], more: bool) -> HistoryPage {
+    let start = fitting(events);
+    HistoryPage::new(
+        events[start..]
+            .iter()
+            .map(|event| (**event).clone())
+            .collect(),
+        more || start > 0,
+    )
+}
+
+/// Where the newest of `events` that fit in a page start: at a turn if one does, else at
+/// a round. The newest round is given whole, however long it is.
+fn fitting(events: &[Arc<Event>]) -> usize {
+    let mut size = 0;
+    let (mut turn, mut round) = (None, None);
+    for (at, event) in events.iter().enumerate().rev() {
+        size += written(event);
+        if size > PAGE_BYTES
+            && let Some(start) = turn.or(round)
+        {
+            return start;
+        }
+        if opens_work(&event.payload) {
+            turn = Some(at);
+        } else if asks_anew(&event.payload) {
+            round = Some(at);
+        }
+    }
+    0
+}
+
+/// How many bytes `event` is as JSON.
+fn written(event: &Event) -> usize {
+    /// Counts what is written to it.
+    struct Count(usize);
+
+    impl io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut count = Count(0);
+    // What cannot be written is not sent either.
+    let _ = serde_json::to_writer(&mut count, event);
+    count.0
 }
 
 fn shared(recorded: &[Recorded]) -> Vec<Arc<Event>> {
@@ -970,14 +1025,15 @@ impl Fanout {
             )
         };
         let mut moment = moment;
-        moment.page = HistoryPage::new(copied(page), more);
+        moment.page = page_of(&page, more);
         Ok(Watched::new(
             moment,
             stream::unfold(watching, next_watched).boxed(),
         ))
     }
 
-    /// The page of about `limit` committed events that ends just before `before`.
+    /// The page of about `limit` committed events, or fewer that are long, that ends just
+    /// before `before`.
     #[must_use]
     pub fn history(&self, before: u64, limit: usize) -> HistoryPage {
         let (events, more) = {
@@ -986,7 +1042,7 @@ impl Fanout {
             let start = record.page_start(end, limit);
             (shared(&record.committed[start..end]), start > 0)
         };
-        HistoryPage::new(copied(events), more)
+        page_of(&events, more)
     }
 
     /// Let go of the log, and end every watcher's stream.

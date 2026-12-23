@@ -34,7 +34,14 @@ in a host of their own (`F136`), so the tests are the only clients.
 - **Never answer `Malformed { id: None }`.** The other end's own refusal of an unreadable
   line arrives as that, and two ends that answered it would never stop.
 - **A stream that ends without `activity.phase = ended` is a lost host.** `Served::ended`
-  is the one place that says it, after the events have been given. A session is over when
-  its log is let go of, not when it is asked to end: a hook can take minutes in between.
+  is the one place that says it, after the events have been given; `state` reads it as
+  `working` until then. A session is over when its log is let go of, not when it is asked
+  to end: a hook can take minutes in between.
+- **Events wait in the session's stream, not in a lane**, so the ordered lane orders only
+  what was pushed. `tell_events` empties the stream before `state` and before each answer
+  that keeps its place, and such an answer waits in `Served::held` while the client is too
+  far behind for the events.
+- **`Client` stops reading a host only while no call waits**, because the answer comes the
+  same way as what the surface has not taken. With one waiting it drops pieces instead.
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.

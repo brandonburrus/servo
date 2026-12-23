@@ -1,6 +1,6 @@
 //! The host's end: what it answers each client, and what it tells all of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -10,15 +10,15 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
-use futures::stream::FuturesUnordered;
+use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    ActivityState, Answer, Attach, AttachmentId, Call, CancelSlash, CloseAside, Data, DeliveryKind,
-    Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PIECE_SIZE, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell, RunSlash,
-    Running, SendInput, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State,
-    SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    Answer, Attach, AttachmentId, Call, CancelSlash, CloseAside, Data, DeliveryKind, Hello,
+    History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR,
+    PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell, RunSlash, Running, SendInput, Sent,
+    Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
+    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Result,
@@ -27,12 +27,13 @@ use servo_agent_sdk::{
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 use tokio::sync::Semaphore;
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinSet, unconstrained};
 
 use super::link::Link;
 use super::services::Services;
 use super::state::{Surfaces, Told};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
+use crate::events::unix_us;
 use crate::replay::{ReplayError, replay};
 use crate::socket::{self, BindError};
 use crate::store::SessionStore;
@@ -41,8 +42,9 @@ use crate::store::SessionStore;
 const PAGE: usize = 400;
 /// The most a client may ask a page to hold.
 const PAGE_MOST: usize = 4_000;
-/// How much may wait for a client before its events are held back. What it misses then
-/// is only pieces of a reply or of output: the session's stream recovers the rest.
+/// How much may wait for a client before its events are held back, and with them the
+/// answers that come after them. What it misses then is only pieces of a reply or of
+/// output: the session's stream recovers the rest.
 const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// The most one message from a client may hold: the largest file, in base64, and what
 /// goes around it.
@@ -267,8 +269,10 @@ struct Served {
     turnstile: Arc<tokio::sync::Mutex<()>>,
     greeting: Greeting,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
+    /// Answers that keep their place, for which there was no room yet.
+    held: VecDeque<Done>,
     /// The session's events, once the client has asked to be given them.
-    events: Option<EventStream>,
+    events: Option<Fuse<EventStream>>,
     /// What the client knows of what surrounds the conversation.
     told: State,
     told_commands: Told,
@@ -308,6 +312,7 @@ impl Served {
             turnstile: Arc::default(),
             greeting: Greeting::Awaited,
             calls: FuturesUnordered::new(),
+            held: VecDeque::new(),
             events: None,
             told: State::default(),
             told_commands: Told::default(),
@@ -338,7 +343,10 @@ impl Served {
         let mut look = tokio::time::interval(STATE_EVERY);
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            let full = self.out.waiting() >= UNREAD_MOST;
+            if let Some(left) = self.give_held(false) {
+                return Stopped::Left(left);
+            }
+            let full = !self.has_room();
             tokio::select! {
                 message = reader.next() => match message {
                     Ok(Some(message)) => {
@@ -369,11 +377,7 @@ impl Served {
                         }
                         continue;
                     }
-                    // One that is not reading is told once it does: what it knows is
-                    // compared then too.
-                    if !full {
-                        self.tell_state();
-                    }
+                    self.tell_state();
                     // A client that follows the events is given the last of them first.
                     if self.events.is_none() && self.shared.session.activity().ended {
                         return Stopped::Left(self.ended().await);
@@ -393,60 +397,110 @@ impl Served {
             }
         })
         .await;
-        self.tell_state();
-        let told = self.told.activity.take();
-        if self.greeting == Greeting::Given
-            && told.as_ref().is_none_or(|told| told.phase != Phase::Ended)
-        {
-            let last_turn = told.and_then(|told| told.last_turn);
-            self.link.tell(
-                &State::default().with_activity(Some(ActivityState::new(Phase::Ended, last_turn))),
-            );
-        }
+        self.give_held(true);
+        self.tell_what_changed(true);
         Left::Ended
     }
 
-    /// Tell the client what changed around the conversation since it was last told.
+    fn has_room(&self) -> bool {
+        self.out.waiting() < UNREAD_MOST
+    }
+
+    /// Tell the client what changed around the conversation since it was last told. One
+    /// that is not reading is told once it does: what it knows is compared then too.
     fn tell_state(&mut self) {
+        if self.has_room() {
+            self.tell_what_changed(false);
+        }
+    }
+
+    /// Tell the client what changed, after the events that led to it. A client stops at
+    /// the ending, so that is said only when it is `over`, with every event given. Until
+    /// then the session is ending, which is work.
+    fn tell_what_changed(&mut self, over: bool) {
         if self.greeting != Greeting::Given {
             return;
         }
-        let now = self
+        let mut now = self
             .shared
             .surfaces
             .read(&*self.shared.session, &mut self.told_commands);
+        if let Some(activity) = &mut now.activity {
+            activity.phase = match activity.phase {
+                _ if over => Phase::Ended,
+                Phase::Ended => Phase::Working,
+                phase => phase,
+            };
+        }
+        self.tell_events();
         if let Some(change) = now.changes_since(&self.told) {
             self.link.tell(&change);
             self.told.merge(change);
         }
     }
 
+    /// Tell the client every event the session has made by now.
+    fn tell_events(&mut self) {
+        let Some(events) = &mut self.events else {
+            return;
+        };
+        let now = unix_us();
+        // Not held to a task's share of work, which would end it with events left.
+        while let Some(Some(item)) = unconstrained(events.next()).now_or_never() {
+            self.link.tell(&item);
+            // One made since is not owed, and a session that never pauses would keep
+            // this going.
+            if matches!(item, StreamItem::Event { queued_at_unix_us: Some(at), .. } if at > now) {
+                break;
+            }
+        }
+    }
+
     /// Answer a call, and say whether the client is done with.
     fn finish(&mut self, done: Done) -> Option<Left> {
+        if self.slash.as_ref().is_some_and(|slash| slash.id == done.id) {
+            self.slash = None;
+        }
+        if !done.ordered {
+            // Before the answer: a client that was told its message is queued should not
+            // read after it that the session is idle.
+            self.tell_state();
+            return self.give(done);
+        }
+        let leaving = matches!(done.then, Then::Finish);
+        self.held.push_back(done);
+        self.give_held(leaving)
+    }
+
+    /// Give the answers that keep their place, each behind the events and the state that
+    /// come before it. While there is no room for those the answer waits as they do,
+    /// unless `all` of them are due because nothing follows.
+    fn give_held(&mut self, all: bool) -> Option<Left> {
+        while (all || self.has_room())
+            && let Some(done) = self.held.pop_front()
+        {
+            self.tell_what_changed(false);
+            if let Some(left) = self.give(done) {
+                return Some(left);
+            }
+        }
+        None
+    }
+
+    fn give(&mut self, done: Done) -> Option<Left> {
         let Done {
             id,
             ordered,
             answer,
             then,
         } = done;
-        if self.slash.as_ref().is_some_and(|slash| slash.id == id) {
-            self.slash = None;
-        }
-        // Before the answer: a client that was told its message is queued should not
-        // read after it that the session is idle.
-        self.tell_state();
         let answer = answer.unwrap_or_else(|error| encode_refusal(Some(id), &error));
-        // A long answer in the quick lane would hold up the ones behind it.
-        let lane = if ordered || answer.len() > PIECE_SIZE {
-            Lane::Ordered
-        } else {
-            Lane::Quick
-        };
+        let lane = if ordered { Lane::Ordered } else { Lane::Quick };
         self.out.push(lane, answer);
         match then {
             Then::Nothing => None,
             Then::Follow(events) => {
-                self.events = Some(events);
+                self.events = Some(events.fuse());
                 None
             }
             Then::Greeted(greeting) => {
@@ -793,7 +847,7 @@ impl Served {
 }
 
 /// The next item of a stream that may not be there yet.
-async fn next(events: &mut Option<EventStream>) -> Option<StreamItem> {
+async fn next(events: &mut Option<Fuse<EventStream>>) -> Option<StreamItem> {
     match events {
         Some(events) => events.next().await,
         None => std::future::pending().await,
@@ -926,6 +980,12 @@ impl Files {
 
     /// The message `text`, with the files `ids` name.
     fn input(&self, text: String, ids: &[AttachmentId]) -> Result<Input> {
+        // Each is copied, so naming one again and again would be a way past what a
+        // client may upload.
+        let mut named = BTreeSet::new();
+        if let Some(again) = ids.iter().find(|id| !named.insert(*id)) {
+            return Err(Error::Invalid(format!("file {again} is attached twice")));
+        }
         let held = self.held();
         let files = ids
             .iter()

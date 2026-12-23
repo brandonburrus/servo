@@ -1404,3 +1404,93 @@ async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
     }
     assert_eq!(lists, 1);
 }
+
+/// Commit one turn for each of `turns`, of a message of `size` bytes and an end.
+fn commit_long_turns(emitter: &Emitter, turns: std::ops::RangeInclusive<u32>, size: usize) {
+    for turn in turns {
+        emitter.commit(asked(&"x".repeat(size)));
+        emitter.commit(finished(turn));
+    }
+}
+
+fn size_of(page: &HistoryPage) -> usize {
+    page.events.iter().map(written).sum()
+}
+
+#[test]
+fn an_event_is_measured_as_it_is_written() {
+    let event = Event::transient(transient_payload());
+    let json = serde_json::to_string(&event).expect("it is JSON");
+    assert_eq!(written(&event), json.len());
+}
+
+/// A surface away for long enough misses more than one message can carry. It is given
+/// the newest of it, and pages back to where it was.
+#[test]
+fn what_was_missed_is_cut_to_what_one_message_carries() {
+    let fanout = fanout(8);
+    commit_long_turns(&emitter_over(&fanout), 1..=10, PAGE_BYTES * 3 / 10);
+    let watched = fanout.watch(WatchFrom::After(4)).expect("it is live");
+    let page = watched.moment.page;
+    assert_eq!(watched.moment.position, 20);
+    assert_eq!(seqs(&page.events), (15..=20).collect::<Vec<_>>());
+    assert!(page.more);
+    assert!(size_of(&page) <= PAGE_BYTES);
+
+    let mut pages = vec![seqs(&page.events)];
+    while pages.last().expect("one")[0] > 5 {
+        let page = fanout.history(pages.last().expect("one")[0], 4_000);
+        assert!(size_of(&page) <= PAGE_BYTES);
+        pages.push(seqs(&page.events));
+    }
+    pages.reverse();
+    let read: Vec<u64> = pages.concat().into_iter().filter(|seq| *seq > 4).collect();
+    assert_eq!(read, (5..=20).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_newest_page_is_cut_the_same_way() {
+    let fanout = fanout(8);
+    commit_long_turns(&emitter_over(&fanout), 1..=5, PAGE_BYTES * 3 / 10);
+    let page = fanout
+        .watch(WatchFrom::Newest(4_000))
+        .expect("it is live")
+        .moment
+        .page;
+    assert_eq!(seqs(&page.events), (5..=10).collect::<Vec<_>>());
+    assert!(page.more);
+}
+
+/// Cutting it would leave a page nobody can fold, and one of nothing would never end.
+#[test]
+fn a_turn_too_long_for_a_page_is_given_whole() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=1);
+    commit_long_turns(&emitter, 2..=2, PAGE_BYTES + 1);
+    let page = fanout.history(u64::MAX, 400);
+    assert_eq!(seqs(&page.events), [5, 6]);
+    assert!(page.more);
+    assert_eq!(seqs(&fanout.history(5, 400).events), [1, 2, 3, 4]);
+}
+
+/// A turn of many rounds is cut between two of them.
+#[test]
+fn a_turn_of_long_rounds_is_cut_at_a_request() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    emitter.commit(asked("go"));
+    emitter.commit(started(1));
+    for _ in 0..4 {
+        emitter.commit(request());
+        emitter.commit(CommittedPayload::Warning {
+            code: "long".to_owned(),
+            message: "x".repeat(PAGE_BYTES * 3 / 10),
+            hint: None,
+        });
+    }
+    let page = fanout.history(u64::MAX, 400);
+    assert_eq!(seqs(&page.events), (5..=10).collect::<Vec<_>>());
+    assert!(page.more);
+    assert_eq!(seqs(&fanout.history(5, 400).events), [1, 2, 3, 4]);
+}

@@ -107,7 +107,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
 | `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0030](../adr/0030-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
 | `shell.output` | no | `shell_id`, `data` (text chunk, redacted) |
-| `queue.changed` | no | `queue` [{`id`, `turn_id`, `steering`, `text`, `attachments?`}]. The messages a person sent that the model has not read, whole, each time the list changes: input steered into the running turn first, then the turns queued behind it. `text` is redacted and `attachments` are file names. A wake and an `ask` are not messages a person sent and are not listed, nor is one whose turn starts at once. A message leaves the list when its turn has started, when the running turn has read or refused it, or when it is taken back; one the running turn ended without reading stays under the same `id`, with a turn of its own. |
+| `queue.changed` | no | `queue` [{`id`, `turn_id`, `steering`, `text`, `attachments?`}]. The messages a person sent that the model has not read, whole, each time the list changes: input steered into the running turn first, then the turns queued behind it. `text` is redacted and `attachments` are file names. A wake and an `ask` are not messages a person sent and are not listed, nor is one whose turn starts at once. A message leaves the list when its turn comes up, when the running turn reads or refuses it, or when it is taken back, so one that is listed can be taken back. Between a turn coming up and its `user.message` its hooks run, and the message is in neither. One the running turn ended without reading stays under the same `id`, with a turn of its own. |
 | `shell.finished` | yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`. The `tool.finished` fields less `shell_reset` and `cwd`, plus the command and the id of the message it folds to. |
 | `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -250,9 +250,9 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`} |
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
-| `send` | `text`, `attachments?` [id] | `turn_id` |
+| `send` | `text`, `attachments?` [id] | `turn_id`. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
 | `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
-| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Refused once the message is read |
+| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Refused once the message has left the list |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
 | `interrupt` | `jobs?` | `{}` |
 | `shell` | `command` | `shell_id` |
@@ -285,20 +285,30 @@ pieces joined; of a command's output it keeps the last 64 KiB. `waiting` is the 
 starts where no call is open: at a message that opens a turn, at `shell.started`, or in a very long turn at a
 `model.request`.
 
-**Order.** Events, `state`, `ui.*`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`,
-`queue.take`, `shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made, and `state` is brought up
-to date before each answer. Every other answer of up to 256 KiB goes ahead of what is waiting, between two pieces if need
-be. A client does the same with `interrupt`, `answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can
-overtake a message that is itself long enough to go in pieces. Calls are taken in the order they arrive. One that has to
-wait holds up no other, except that a `send` or `steer` waits for the one before it to be taken.
+**A page is one message**, so its events are at most 8 MiB as JSON, and more only where a single turn or round of one is
+longer. That holds for `after` too: a client that missed more than a page is given the newest of it. It sees that by a
+first event past `after` + 1, and asks `history` for those between.
+
+**Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`, `queue.take`,
+`shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The host gives such an answer only
+after every event the session had made by then, and `state` as it is after them. What a slash command says (`ui.*`)
+arrives in its own order and before the command's answer, but may pass an event made just before it. Every other answer of
+up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
+`answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
+go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
+`steer` waits for the one before it to be taken.
 
 **`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
 asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run
-and its log is closed, and then the connection closes. One that closes without `ended` has lost its host.
+and its log is closed. `ended` is the last thing a client is told, after every event, and then the connection closes. One
+that closes without `ended` has lost its host.
 
-**A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client. The session's
-own buffer of 1,024 then runs over: pieces of a reply and of a command's output are dropped and counted in `lagged`.
-Committed events are recovered from the record, and the last `queue.changed` is sent again when it was among the dropped.
+**A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, and holds the
+answers that keep their place behind those events. The session's own buffer of 1,024 then runs over: pieces of a reply and
+of a command's output are dropped and counted in `lagged`. Committed events are recovered from the record, and the last
+`queue.changed` is sent again when it was among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
+that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
+and drops and counts pieces itself.
 
 **A client that leaves** in the middle of a slash command does not stop it. What the command asks is then answered with
 nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it asked for also goes on, for the others.
@@ -307,7 +317,7 @@ nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it
 |---|---|
 | `-32700`, `-32600`, `-32601`, `-32602` | Not JSON (the connection ends), not a call, no such method, wrong parameters |
 | `-32010` | Not greeted, or another protocol |
-| `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?` |
+| `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?`. A client believes `retryable` over what it would make of the rest |
 
 <a id="external-plugin-protocol-m1"></a>
 

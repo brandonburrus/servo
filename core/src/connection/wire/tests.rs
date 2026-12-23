@@ -686,22 +686,33 @@ async fn nothing_is_queued_once_it_is_closed() {
 }
 
 #[tokio::test]
-async fn quick_messages_are_written_whole_before_any_ordered_one() {
+async fn quick_messages_are_written_before_any_ordered_one() {
     let outbound = Outbound::new();
-    let long = encode_call(1, &RunSlash::new("q".repeat(PIECE_SIZE + 1), ""));
     outbound.push(Lane::Ordered, "1".to_owned());
     outbound.push(Lane::Ordered, "2".to_owned());
-    outbound.push(Lane::Quick, "3".to_owned());
-    outbound.push(Lane::Quick, long);
+    outbound.push(Lane::Quick, message_of(PIECE_SIZE));
     outbound.push(Lane::Quick, "4".to_owned());
 
     let lines = lines_of(&outbound).await;
 
-    assert_eq!(lines.len(), 6);
-    assert_eq!(lines[0], "3");
-    assert!(!piece_of(&lines[1]).last);
-    assert!(piece_of(&lines[2]).last);
-    assert_eq!(lines[3..], ["4", "1", "2"]);
+    assert_eq!(lines[1..], ["4", "1", "2"]);
+}
+
+/// A message in pieces at the front of the quick lane would hold up everything that
+/// has to be quick.
+#[tokio::test]
+async fn a_message_too_long_to_be_quick_keeps_its_place() {
+    let outbound = Outbound::new();
+    outbound.push(Lane::Ordered, "1".to_owned());
+    outbound.push(Lane::Quick, message_of(PIECE_SIZE + 1));
+    outbound.push(Lane::Quick, "3".to_owned());
+
+    let lines = lines_of(&outbound).await;
+
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[..2], ["3", "1"]);
+    assert!(!piece_of(&lines[2]).last);
+    assert!(piece_of(&lines[3]).last);
 }
 
 /// An interrupt sent behind a big message is why the two lanes exist.
