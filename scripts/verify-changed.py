@@ -34,8 +34,9 @@ GLOBAL_FILES = (
     "ruff.toml",
 )
 
-# Crates whose change means the real binary the end-to-end suite drives changed.
-E2E_TRIGGERS = {"servo-agent", "servo-agent-e2e"}
+# The suite's own crate. A change to the binary it drives is left to CI's
+# `End-to-end` job; `task test:e2e` runs it by hand.
+E2E_CRATE = "servo-agent-e2e"
 
 
 def run(command: list[str], root: Path, *, capture: bool = False) -> str:
@@ -67,8 +68,16 @@ def resolve_base(root: Path, requested: str | None) -> str:
 
 
 def changed_paths(root: Path, base: str) -> list[Path]:
+    heads = ["HEAD"]
     try:
-        merge_base = run(["git", "merge-base", base, "HEAD"], root, capture=True).strip()
+        # An uncommitted merge leaves HEAD behind what the working tree already
+        # holds, so the other side counts too, or all it brought in reads as changed.
+        run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], root, capture=True)
+        heads.append("MERGE_HEAD")
+    except subprocess.CalledProcessError:
+        pass
+    try:
+        merge_base = run(["git", "merge-base", base, *heads], root, capture=True).strip()
     except subprocess.CalledProcessError:
         merge_base = base
     tracked = run(["git", "diff", "--name-only", merge_base, "--"], root, capture=True)
@@ -136,6 +145,29 @@ def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[
     return everything
 
 
+def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list[str]]:
+    """Return the commands that verify ``selected``, the changed crates and their dependents."""
+    if global_change:
+        return [["task", "verify"]]
+    commands = [["cargo", "fmt", "--all", "--check"]]
+    if not selected:
+        return commands
+    packages = [flag for name in sorted(selected) for flag in ("-p", name)]
+    commands.append(
+        ["cargo", "clippy", *packages, "--all-targets", "--locked", "--", "-D", "warnings"]
+    )
+    unit = [flag for name in sorted(selected - {E2E_CRATE}) for flag in ("-p", name)]
+    if unit:
+        commands.append(
+            ["cargo", "nextest", "run", *unit, "--no-fail-fast", "--no-tests=pass", "--locked"]
+        )
+    if E2E_CRATE in direct:
+        # The task builds each binary on its own: one build of both would unify
+        # the suite's `fixtures` feature into the `servo` it drives.
+        commands.append(["task", "test:e2e", "--", "--no-fail-fast"])
+    return commands
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="git revision to diff against (default: origin/main)")
@@ -150,76 +182,14 @@ def main() -> int:
     dirs, dependents, manifests = workspace(root)
     global_change, direct = select(root, paths, dirs, manifests)
     selected = with_dependents(direct, dependents)
-    # The end-to-end suite drives the real binary, so it only earns its build when
-    # the binary or the suite itself changed. A core edit reaches `servo-agent` as a
-    # reverse dependency, but CI is where that coupling gets exercised.
-    run_e2e = bool(direct & E2E_TRIGGERS)
-
     if global_change:
         print("verify:changed: a build or gate input changed; running the full gate")
-        commands = [["task", "verify"]]
     else:
         print(
             f"verify:changed: {len(selected)} crate(s) affected: "
             f"{', '.join(sorted(selected)) or '(none)'}"
         )
-        commands = [["cargo", "fmt", "--all", "--check"]]
-        if selected:
-            packages = [flag for name in sorted(selected) for flag in ("-p", name)]
-            commands.append(
-                ["cargo", "clippy", *packages, "--all-targets", "--locked", "--", "-D", "warnings"]
-            )
-            unit = [name for name in sorted(selected) if name != "servo-agent-e2e"]
-            if unit:
-                packages = [flag for name in unit for flag in ("-p", name)]
-                commands.append(
-                    [
-                        "cargo",
-                        "nextest",
-                        "run",
-                        *packages,
-                        "--no-fail-fast",
-                        "--no-tests=pass",
-                        "--locked",
-                    ]
-                )
-            if run_e2e:
-                commands.append(
-                    [
-                        "cargo",
-                        "build",
-                        "-p",
-                        "servo-agent",
-                        "-p",
-                        "servo-agent-e2e",
-                        "--bins",
-                        "--locked",
-                    ]
-                )
-                # The MCP end-to-end tests start this example as their MCP server.
-                commands.append(
-                    [
-                        "cargo",
-                        "build",
-                        "-p",
-                        "servo-agent-plugin-mcp",
-                        "--example",
-                        "mcp_fixture",
-                        "--locked",
-                    ]
-                )
-                commands.append(
-                    [
-                        "cargo",
-                        "nextest",
-                        "run",
-                        "-p",
-                        "servo-agent-e2e",
-                        "--no-fail-fast",
-                        "--no-tests=pass",
-                        "--locked",
-                    ]
-                )
+    commands = plan(global_change, direct, selected)
 
     for command in commands:
         print(f"→ {shlex.join(command)}")

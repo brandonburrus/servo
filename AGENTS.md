@@ -115,8 +115,11 @@ task docs:release -- <version>   # advance the current docs version
 ```
 
 Run the minimum the change needs locally; CI runs the whole gate. `task
-verify:changed` takes the crates the working tree touches plus their dependents;
-add `task test:e2e` when process behavior is the thing under test. Reach for the
+verify:changed` takes the crates the working tree touches plus their dependents,
+and runs the end-to-end suite only when `testing/e2e` itself changed; add `task
+test:e2e` when process behavior is the thing under test. During an uncommitted
+merge it diffs from the side being merged in, so what `main` brought does not
+count as changed. Reach for the
 full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not

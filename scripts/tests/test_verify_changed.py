@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,87 @@ class VerifyChangedTest(unittest.TestCase):
             selected,
             {"servo-agent-core", "servo-agent-plugin-context", "servo-agent-plugin-mcp"},
         )
+
+
+class PlanTest(unittest.TestCase):
+    def plan(self, *direct: str, also: tuple[str, ...] = ()) -> list[list[str]]:
+        return checker.plan(False, set(direct), {*direct, *also})
+
+    def test_changed_e2e_crate_runs_the_suite_the_way_ci_does(self) -> None:
+        commands = self.plan("servo-agent-e2e")
+        self.assertEqual(commands[-1], ["task", "test:e2e", "--", "--no-fail-fast"])
+        # One build of both packages would compile the fixtures feature into `servo`.
+        self.assertNotIn("build", [command[1] for command in commands])
+
+    def test_binary_change_leaves_the_suite_to_ci(self) -> None:
+        commands = self.plan("servo-agent", also=("servo-agent-e2e",))
+        self.assertNotIn(["task", "test:e2e", "--", "--no-fail-fast"], commands)
+
+    def test_e2e_crate_alone_has_no_unit_run(self) -> None:
+        commands = self.plan("servo-agent-e2e")
+        self.assertEqual(
+            [command[:2] for command in commands],
+            [["cargo", "fmt"], ["cargo", "clippy"], ["task", "test:e2e"]],
+        )
+
+    def test_no_affected_crate_only_checks_formatting(self) -> None:
+        self.assertEqual(self.plan(), [["cargo", "fmt", "--all", "--check"]])
+
+    def test_gate_input_runs_the_full_gate(self) -> None:
+        self.assertEqual(checker.plan(True, set(), set()), [["task", "verify"]])
+
+
+class ChangedPathsTest(unittest.TestCase):
+    """``feature`` and ``main`` each gain a file after forking."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self._temporary.name).resolve()
+        self.git("init", "-q", "-b", "main")
+        self.commit("shared")
+        self.git("switch", "-qc", "feature")
+        self.commit("mine")
+        self.git("switch", "-q", "main")
+        self.commit("theirs")
+        self.git("switch", "-q", "feature")
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def git(self, *arguments: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(
+            ["git", *identity, *arguments], cwd=self.root, check=True, capture_output=True
+        )
+
+    def commit(self, name: str, text: str = "") -> None:
+        (self.root / name).write_text(text or name)
+        self.git("add", "-A")
+        self.git("commit", "-qm", name)
+
+    def changed(self) -> list[str]:
+        return [path.as_posix() for path in checker.changed_paths(self.root, "main")]
+
+    def test_branch_reports_only_its_own_files(self) -> None:
+        self.assertEqual(self.changed(), ["mine"])
+
+    def test_uncommitted_merge_does_not_report_what_it_brought_in(self) -> None:
+        self.git("merge", "--no-commit", "--no-ff", "main")
+        self.assertEqual(self.changed(), ["mine"])
+
+    def test_conflict_resolution_that_differs_from_the_base_is_reported(self) -> None:
+        self.commit("theirs", "my version")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "--no-commit", "--no-ff", "main")
+        (self.root / "theirs").write_text("resolved")
+        self.assertEqual(self.changed(), ["mine", "theirs"])
+
+    def test_uncommitted_merge_of_an_unlanded_branch_reports_its_files(self) -> None:
+        self.git("switch", "-qc", "side", "main")
+        self.commit("unlanded")
+        self.git("switch", "-q", "feature")
+        self.git("merge", "--no-commit", "--no-ff", "side")
+        self.assertEqual(self.changed(), ["mine", "unlanded"])
 
 
 if __name__ == "__main__":

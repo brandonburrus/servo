@@ -152,7 +152,7 @@ tasks:
       - cargo build -p servo-agent --bin servo --locked
       - cargo build -p servo-agent-e2e --bin servo-fixture --locked
       - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
-      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked
+      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked {{.CLI_ARGS}}
 
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
