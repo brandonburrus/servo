@@ -3089,10 +3089,16 @@ fn session_file_access_refuses_symlinks() {
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
 /// One line per release since 0.11.1, added by the release skill.
-const RECORDED_LOGS: &[(&str, &[u8])] = &[(
-    "0.11.1",
-    include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl"),
-)];
+const RECORDED_LOGS: &[(&str, &[u8])] = &[
+    (
+        "0.11.1",
+        include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl"),
+    ),
+    (
+        "0.11.2",
+        include_bytes!("../../tests/fixtures/logs/0.11.2.jsonl"),
+    ),
+];
 
 /// Seed a session directory with a release's log and the one blob its
 /// `session.created` cites.
