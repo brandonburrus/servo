@@ -74,7 +74,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
+`jobs`, `agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
 and `hooks`.
 
 ## `model`
@@ -775,7 +775,7 @@ reached at that provider's own endpoint and key.
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
-`.servo.json` and `SKILL.md` files, plus an optional sorted `approvals` list of
+`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
 `{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
 with [`servo trust`](/reference/commands/trust/) and
 [`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
@@ -1001,6 +1001,40 @@ supervises background jobs, stops them at session end, and reconciles their
 guards on resume. A project `.servo.json` may set the entry only when the
 project root is trusted.
 
+### `agents`
+
+The [agents plugin](/reference/built-in-plugins/agents/)'s entry: how many agents
+may work and how deep, what each may spend, and where definitions are read from.
+
+```jsonc
+{
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": { "requests": 100, "tokens": 2000000, "cost": 5.0 },
+    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_depth` | integer | `2` | Levels of agents below a session, from 0 through 255. `0` turns agents off. |
+| `caution_at` | integer | `4` | Starting an agent while more than this many are running or queued prints one line about the added cost. |
+| `max_running` | integer | `8` | Agents of one session's tree that work at once, at least 1. The rest wait in a queue. |
+| `limits` | object | none | `requests`, `tokens`, and `cost` in US dollars for each agent that sets none itself. |
+| `models` | object | none | Short model names used in definitions, each with a `provider/model`. |
+| `allow_unenforced_read_only` | boolean | `false` | Whether a read-only agent may start where no sandbox enforces it. User-only. |
+| `global_dirs` | array of strings | `agents/` under each supported tool's home directory | Your definition directories: absolute paths, or paths starting with `~/`. |
+| `project_dirs` | array of strings | `agents/` under each supported tool's project directory | The project's definition directories, relative to its root. |
+
+A trusted project may lower `max_depth`, `caution_at`, and `max_running`, and may
+lower or add a limit. A value of the wrong type or an unknown key stops startup
+with an error naming it. The
+[plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
+the directory lists.
+
 ### `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
@@ -1163,9 +1197,9 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the default-build
-  // plugins with settings of their own; see their own sections above. `skills`
-  // also ships by default, but its `global_dirs`/`project_dirs` defaults are
+  // `agents`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, and `worktree` are the
+  // default-build plugins with settings of their own; see their own sections above. `skills`
+  // also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of `agents`, are
   // computed from the environment (home directory, `SERVO_HOME`) rather than a
   // fixed value; see the skills plugin reference.
   "hooks": {
@@ -1203,6 +1237,14 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "jobs": {
     "max_log_bytes": 52428800
+  },
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": {},
+    "models": {},
+    "allow_unenforced_read_only": false
   }
 }
 ```

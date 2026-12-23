@@ -114,8 +114,8 @@ Context files such as `AGENTS.md` are the exception. They load without a
 trust decision because they are text the model could already read with `cat`.
 Trust gates configuration and code that runs, not content.
 
-Trust covers one project root and the exact contents of its `.servo.json` and
-`SKILL.md` files. Editing, checking out, or pulling a change to any of them ends
+Trust covers one project root and the exact contents of its `.servo.json`,
+`SKILL.md`, and agent definition files. Editing, checking out, or pulling a change to any of them ends
 the grant, and Servo asks again. So a grant never carries over to text you have
 not had the chance to read.
 

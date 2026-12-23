@@ -26,6 +26,7 @@ servo run --worktree=fix-login "fix the failing login test"
 servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 servo run --attach standup.mp3 "list the action items"
+servo run --agent reviewer "review the changes since main"
 ```
 
 ## Options
@@ -37,6 +38,7 @@ servo run --attach standup.mp3 "list the action items"
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
 | `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
@@ -106,8 +108,8 @@ ignores the prefix.
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it
 was branched from; `-q` drops it. The new worktree inherits this directory's
-trust only when its `.servo.json` and `SKILL.md` content matches the source's
-digest, so tracked project config of a trusted project applies there too.
+trust only when the content that [trust covers](/reference/commands/trust/) is the
+same in both, so tracked project config of a trusted project applies there too.
 
 With
 [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
@@ -131,6 +133,39 @@ started with `--worktree` resumes in its worktree and never gets a second one.
   also left out of `servo run --help` there, and `worktree.auto` is ignored, so
   such a run always stays in its directory.
 
+## Run as an agent
+
+`--agent <name>` runs the whole session as an
+[agent definition](/reference/built-in-plugins/agents/#definition-files): its
+instructions, model, effort, commands, limits, and `read_only` or `worktree`. The
+session is an ordinary one and not an agent, so it has no parent and can start
+agents of its own when its commands include `agent`.
+
+Flags given here win over the definition: `--model`, `--effort`, `--worktree`, and
+`--no-worktree`. A definition's `limits` apply beside those in your config, and
+the run exits `4` when one of them stops it. `agents.limits` is for agents only
+and does not apply.
+
+It is a usage error, exit `2` with nothing sent, when:
+
+- no definition has that name; the error lists the ones there are;
+- the definition is read-only and the sandbox cannot enforce that, unless
+  `agents.allow_unenforced_read_only` is `true`;
+- the definition is read-only and `--worktree` is given;
+- the definition has `worktree: true` and the run was started by the agent's `bash`
+  tool (`SERVO_BASH`) without `--no-worktree`;
+- the `agents` plugin is disabled.
+
+A session does not remember its definition. Pass `--agent` again when you resume
+one. The session keeps the directory it was started in.
+
+## Agents the run starts
+
+A run whose model starts [agents](/docs/use/agents/) goes on until none of them is
+working and every answer has been read. A turn that failed, was interrupted, or
+was stopped by a limit ends the run at once: agents still working are stopped, and
+stderr names them.
+
 ## Resuming a killed run
 
 `servo run --resume` first stops any command the killed run left running, and
@@ -153,7 +188,7 @@ Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
 plain answer stream stays empty. The first event is `session.created` for a new
 or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `4`). `model.error` and `command.reaped` also print a
+stream's `schema_version` (currently `5`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
@@ -220,4 +255,5 @@ The complete vocabulary is on the
 - [servo session](/reference/commands/session/)
 - [servo usage](/reference/commands/usage/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)
+- [Agents plugin](/reference/built-in-plugins/agents/)
 - [Configuration reference](/reference/configuration/)

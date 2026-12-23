@@ -1,0 +1,169 @@
+---
+title: Agents
+description: "Let a session hand work to other sessions, follow them, and take what they produce."
+order: 30
+---
+
+An agent is another session that works on one task for yours. The model can start
+several at once, keep working while they run, and read each answer when it is
+ready. Use agents for work that splits into parts, such as reviewing four modules
+or trying two fixes side by side.
+
+Each agent has its own conversation, so what it reads does not fill yours. Only
+its last message comes back.
+
+## Ask for one
+
+Say what you want done and that agents may do it:
+
+```text
+Review the parser and the lexer for bugs. Use one agent for each.
+```
+
+The model starts them with the `agent` command:
+
+```text
+agent start --name parser "Read src/parser.rs and report bugs you can prove."
+agent start --name lexer "Read src/lexer.rs and report bugs you can prove."
+```
+
+A new agent knows its task, your project's instruction files, and nothing of your
+conversation, so a good task says everything the agent needs. The `--fork` option
+gives it a copy of the conversation instead.
+
+When an agent ends, Servo gives its answer to the session. If a turn is running,
+the model reads it before its next step. If the session is idle, the answer starts
+a new turn. Nobody has to ask for it.
+
+## Follow and redirect them
+
+`/agents` opens a list of every agent below the session, with what each one is
+doing, its requests, and its cost. From there you can:
+
+- open one to watch its conversation as it goes;
+- type a message to it, which it reads before its next step;
+- press `x` to stop it and everything it started.
+
+You can also start one yourself. This one works in the background, and its answer
+arrives in your conversation:
+
+```text
+/agents start --name docs Check that every example in README.md runs
+```
+
+The model is told when you start, message, or stop an agent, so it does not work
+from an outdated picture.
+
+A message to an agent that has ended starts it again with everything it already
+knows. Send a follow-up to the agent that did the work and it can fix what you
+found without reading the code again.
+
+## Keep their changes apart
+
+By default an agent works in the same directory as your session and can edit the
+same files. Two agents that change one file will get in each other's way. With
+`--worktree`, an agent works in a [worktree](/docs/use/worktrees/) of its own:
+
+```text
+agent start --name fix --worktree "Fix the off-by-one in the parser."
+```
+
+The agent starts from what you have now, uncommitted and untracked files included.
+Your own checkout is not touched. When the agent ends, Servo commits what is left,
+and the answer comes with the branch and a command that takes only the agent's
+work:
+
+```text
+git cherry-pick 4be1c02..agents/fix
+```
+
+If your checkout had uncommitted changes, the command uses `git apply` instead,
+because git refuses to cherry-pick over them. Servo never merges for you.
+
+An agent that changed nothing leaves nothing behind. Otherwise the worktree is
+removed when your session ends and the branch stays.
+
+## Let one look without touching
+
+A reviewer has no reason to write. `--read-only` removes write access to the
+project for everything the agent runs, and for every agent it starts:
+
+```text
+agent start --name review --read-only "Review the diff on this branch."
+```
+
+The sandbox enforces this, so it holds even if the model tries to write. Where
+no sandbox can, such as on Linux, Servo refuses to start a read-only agent. Set
+`agents.allow_unenforced_read_only` to `true` in your own config to start one that
+is only told not to write. Lists then mark it `read-only (not enforced)`.
+
+MCP tools run outside the sandbox. A read-only agent can call only the tools that
+their server tags as read-only.
+
+## Save a kind of agent
+
+A definition is a Markdown file that sets up an agent you use often. Save this as
+`~/.servo/agents/reviewer.md`:
+
+```markdown title="~/.servo/agents/reviewer.md"
+---
+name: reviewer
+description: Reviews a diff for bugs. Use after a change is complete.
+read_only: true
+limits: { requests: 40 }
+---
+
+Read the diff first. Report only problems you can explain with a failing case.
+```
+
+Start a new session or run `/reload`, and the model sees the name and description.
+It can then start one with `agent start --agent reviewer "Review this branch."`.
+The text under the frontmatter becomes the agent's instructions.
+
+A project can keep definitions in `.servo/agents/`. Servo reads those only after
+you [trust the project](/docs/customize/configuration-and-trust/). Files you wrote
+for Claude Code, Gemini, OpenCode, or Copilot load from their own `agents/`
+folders, and Servo names the fields it does not use.
+
+`servo run` can follow a definition too, which suits a script or a CI job:
+
+```sh
+servo run --agent reviewer "Review the changes since main."
+```
+
+## Limits
+
+Agents spend tokens at the same time as your session, so Servo limits them:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agents.max_depth` | `2` | Your session can start agents, and they can start agents. |
+| `agents.max_running` | `8` | More agents than this wait their turn. |
+| `agents.caution_at` | `4` | Starting more than this tells the model that each one adds cost. |
+
+A [budget](/docs/use/budgets/) on your session covers every agent below it. When
+it runs out, all of them stop at their next request. An agent can have a smaller
+limit of its own, with `--max-requests`, `--max-tokens`, or `--max-cost`.
+
+## If it does not work
+
+| What you see | Why, and what to do |
+|---|---|
+| The model never uses agents | Servo tells it what `agent` does and leaves the choice to the model. Ask for agents in your prompt. |
+| An agent ends with a question | Agents cannot ask you anything while they work. Send the agent a message with the answer. |
+| A server an agent started is gone | Jobs an agent leaves running stop when it ends. Start the server from your own session. |
+| An agent is `interrupted` | Servo exited while it worked. When you [resume](/docs/use/sessions/) the session, nothing starts by itself. Send the agent a message to go on. |
+
+## Recap
+
+- An agent has its own conversation and one task; its last message is its answer.
+- Answers arrive by themselves, and `/agents` shows, messages, and stops agents.
+- `--worktree` keeps an agent's changes on a branch until you take them.
+- `--read-only` removes write access to the project, enforced by the sandbox.
+- A definition file saves a setup under a name, for agents and for `servo run`.
+
+## Next
+
+- [Agents reference](/reference/built-in-plugins/agents/)
+- [Worktrees](/docs/use/worktrees/)
+- [Budgets](/docs/use/budgets/)

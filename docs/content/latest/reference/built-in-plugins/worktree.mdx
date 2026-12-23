@@ -90,7 +90,8 @@ The session stays where it is, with one note saying why, when its directory:
 `worktree.auto` never moves:
 
 - a resumed session, which keeps the directory it was recorded in;
-- a child session a plugin starts;
+- a child session a plugin starts, an [agent](/reference/built-in-plugins/agents/#worktrees)
+  included, which has a worktree only when it is started with one;
 - a `servo run --no-worktree`;
 - a `servo run` started by the agent's `bash` tool (`SERVO_BASH`), which runs in
   place.
@@ -101,8 +102,7 @@ Trust is kept per project root and content digest, and a worktree is a root of
 its own (see [`servo trust`](/reference/commands/trust/)).
 
 When Servo creates a worktree, it gives the new root a grant only when the
-source is trusted and the new worktree's `.servo.json` and `SKILL.md` content
-matches the source's digest; otherwise it revokes any trust entry for that root,
+source is trusted and the content that trust covers is the same in both; otherwise it revokes any trust entry for that root,
 replacing whatever an earlier worktree at the same path left in the store.
 
 A fresh worktree of a trusted project with tracked project config therefore
