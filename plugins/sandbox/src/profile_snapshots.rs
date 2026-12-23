@@ -69,10 +69,12 @@ impl Tree {
         let above = self.root.ancestors().skip(1);
         for folder in above.filter(|folder| folder.parent().is_some()) {
             let folder = folder.to_str().expect("utf-8");
-            let rule =
-                format!("(deny file-write* (literal \"{folder}\") (with message \"{TAG}\"))\n");
-            assert!(out.contains(&rule), "{folder} is not pinned");
-            out = out.replace(&rule, "");
+            for operation in ["file-write*", "file-write-unlink", "file-clone"] {
+                let rule =
+                    format!("(deny {operation} (literal \"{folder}\") (with message \"{TAG}\"))\n");
+                assert!(out.contains(&rule), "{folder} is not pinned");
+                out = out.replace(&rule, "");
+            }
         }
         let root = self.root.to_str().expect("utf-8");
         // A pattern carries the path regex-escaped, and then quoted.

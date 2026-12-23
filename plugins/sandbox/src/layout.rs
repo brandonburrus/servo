@@ -1,6 +1,6 @@
 //! Which paths one session may write, may never write, and may not read.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ExecutorContext, PROJECT_FILE, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
@@ -45,6 +45,41 @@ pub(crate) fn normalized(path: &Path) -> PathBuf {
         resolved.push(part);
     }
     resolved
+}
+
+/// As many symbolic links as the kernel follows in one path.
+const MAX_LINKS: usize = 32;
+
+/// Where `path` leads, as [`normalized`] says it, and every symbolic link on the
+/// way there. A link that leads to nothing yet is followed all the same, since
+/// what is put there later is what the path will read.
+fn followed(path: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let mut rest = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut reached = PathBuf::new();
+    let mut links = Vec::new();
+    loop {
+        let mut parts = rest.components();
+        let Some(part) = parts.next() else { break };
+        let after = parts.as_path().to_path_buf();
+        rest = match part {
+            Component::CurDir => after,
+            Component::ParentDir => {
+                reached.pop();
+                after
+            }
+            part => match std::fs::read_link(reached.join(part)) {
+                Ok(target) if links.len() < MAX_LINKS => {
+                    links.push(normalized(&reached).join(part));
+                    target.join(after)
+                }
+                _ => {
+                    reached.push(part);
+                    after
+                }
+            },
+        };
+    }
+    (normalized(&reached), links)
 }
 
 /// Whether `path` is a shared system temporary directory or below one, which
@@ -302,26 +337,29 @@ fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path) {
 impl Layout {
     pub(crate) fn from_context(context: &ExecutorContext) -> Self {
         let servo_home = resolved_servo_home(context);
+        let mut links = Vec::new();
+        let mut follow = |path: &Path| {
+            let (path, on_the_way) = followed(path);
+            links.extend(on_the_way);
+            path
+        };
         let mut protected = Vec::new();
         if let Some(home) = &context.home {
             for relative in [".ssh", ".gnupg", "Library/Keychains"] {
-                protected.push(normalized(&home.join(relative)));
+                protected.push(follow(&home.join(relative)));
             }
         }
         if let Some(servo_home) = &servo_home {
             for relative in SERVO_HOME_PROTECTED {
-                protected.push(normalized(&servo_home.join(relative)));
+                protected.push(follow(&servo_home.join(relative)));
             }
         }
         if let Some(config) = &context.user_config {
-            protected.push(normalized(config));
+            protected.push(follow(config));
         }
         protected.dedup();
-        let mut read_deny: Vec<PathBuf> = context
-            .read_deny
-            .iter()
-            .map(|path| normalized(path))
-            .collect();
+        let mut read_deny: Vec<PathBuf> =
+            context.read_deny.iter().map(|path| follow(path)).collect();
         read_deny.retain(|path| !protected.contains(path));
         read_deny.sort();
         read_deny.dedup();
@@ -352,6 +390,11 @@ impl Layout {
         }
         for path in &protected {
             push_entry_with_ancestors(&mut write_denied_entries, path);
+        }
+        // The next session follows these again, and one that led elsewhere by
+        // then would leave what it leads to now without a rule.
+        for link in &links {
+            push_entry_with_ancestors(&mut write_denied_entries, link);
         }
         // The whole servo home holds host-owned state, including trust, keybinds,
         // session logs, and the runtime socket directory. Only the session's own

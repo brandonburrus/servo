@@ -5,6 +5,7 @@ struct Fixture {
     writable: Vec<PathBuf>,
     protected: Vec<PathBuf>,
     entries: Vec<PathBuf>,
+    read_deny: Vec<PathBuf>,
     policy: NetworkPolicy,
 }
 
@@ -14,6 +15,7 @@ impl Fixture {
             writable: vec![PathBuf::from("/work"), PathBuf::from("/private/tmp")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             entries: vec![PathBuf::from("/home/me")],
+            read_deny: vec![PathBuf::from("/opt/keys/private")],
             policy: NetworkPolicy::default().with_mode(mode),
         }
     }
@@ -29,6 +31,7 @@ impl Fixture {
                 protected: &self.protected,
                 write_denied: &[],
                 write_denied_entries: &self.entries,
+                read_deny: &self.read_deny,
                 home: Some(Path::new("/home/me")),
                 policy: &self.policy,
             },
@@ -168,6 +171,33 @@ fn the_terminal_is_never_offered() {
 }
 
 #[test]
+fn a_write_that_reaches_what_may_not_be_read_is_never_offered() {
+    let fixture = Fixture::new(NetworkMode::Off);
+
+    for (operation, target) in [
+        ("file-write-create", "/opt/keys/private/a.lock"),
+        ("file-write-data", "/opt/keys/private"),
+        ("file-write-unlink", "/opt/keys/private/a"),
+        ("file-write-unlink", "/opt/keys/private"),
+        ("file-write-unlink", "/opt/keys"),
+    ] {
+        assert_eq!(
+            fixture.grant(&[(operation, target)]),
+            None,
+            "{operation} {target}"
+        );
+    }
+    // What is beside it is ordinary.
+    for operation in ["file-write-create", "file-write-unlink"] {
+        assert_eq!(
+            fixture.grant(&[(operation, "/opt/keys/open")]),
+            write(&["/opt/keys"]),
+            "{operation}"
+        );
+    }
+}
+
+#[test]
 fn a_protection_is_never_granted() {
     let fixture = Fixture::new(NetworkMode::Off);
 
@@ -175,6 +205,8 @@ fn a_protection_is_never_granted() {
         // A protected path, read or written.
         vec![("file-read-data", "/home/me/.ssh/id_rsa")],
         vec![("file-write-create", "/home/me/.ssh/authorized_keys")],
+        // A copy of the folder that holds one.
+        vec![("file-clone", "/home/me")],
         // Inside a writable root, so a protection is what refused it.
         vec![("file-write-create", "/work/.git/hooks/pre-commit")],
         // Renaming or removing what holds a protected path.
@@ -316,6 +348,7 @@ fn a_write_under_the_servo_home_is_never_offered() {
                 protected: &[],
                 write_denied: &[PathBuf::from("/home/me/.servo")],
                 write_denied_entries: &[PathBuf::from("/home/me/.servo")],
+                read_deny: &[],
                 home: Some(Path::new("/home/me")),
                 policy: &NetworkPolicy::default(),
             },
