@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+- CI has a `Spec` job that runs `task spec:check`: spec lint, the roadmap checks, and strict OKF
+  validation. `Lint` still runs them through `task invariants`.
 - Corrected the new designs after a review of the pull request that adds them. `roadmap.py` refuses a
   requirement that names an undefined ID and two files for one epic, and never offers a retired ID.
   A read-only `git` command and a plain `sed` edit cannot run a project's script, a repository's

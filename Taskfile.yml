@@ -257,6 +257,13 @@ tasks:
     cmds:
       - python3 scripts/spec-lint.py spec
 
+  spec:check:
+    desc: Run every spec check, as the Spec CI job does
+    cmds:
+      - task: spec:lint
+      - python3 scripts/roadmap.py --check spec
+      - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
+
   schema:check:
     desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
     cmds:
@@ -266,11 +273,9 @@ tasks:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
       - task: schema:check
-      - task: spec:lint
-      - python3 scripts/roadmap.py --check spec
+      - task: spec:check
       - cargo check -p servo-agent --no-default-features --locked
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
-      - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
       - python3 scripts/check-sdk-non-exhaustive.py
       - python3 -m unittest discover -s scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests

@@ -90,6 +90,31 @@ jobs:
       - name: Check invariants
         run: task invariants
 
+  # The spec bundle under a name of its own, so a spec mistake reads as one. The
+  # checks are Python over Markdown: no Rust toolchain and nothing to restore.
+  # `Lint` runs them too, inside `task invariants`.
+  spec:
+    name: Spec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.14.0"
+          # The cache key does not name the job, so saving this small one could
+          # take the entry `Lint` needs.
+          enable-cache: false
+      - name: Check the spec
+        run: task spec:check
+
   # The advisories, licenses, and sources audit reads the lockfile and the
   # manifests; the plugin dependency rule reads the manifests. Neither compiles a
   # workspace target, so the registry is the only cache worth restoring.
