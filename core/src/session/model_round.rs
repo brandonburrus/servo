@@ -293,6 +293,7 @@ impl<'a> ModelRound<'a> {
             .await?;
         let reply = Reply {
             req_id: req_id.clone(),
+            context_edits: built.context_edits as usize,
             latency_ms: started.elapsed().as_millis() as u64,
             thought_ms,
             ..partial
@@ -668,6 +669,7 @@ impl Session {
         // about the context's size, so the last reading stands.
         if reply.usage.input_tokens > 0 {
             self.last_usage = Some(reply.usage);
+            self.measured_edits = reply.context_edits;
         }
         self.transcript.apply(&applied);
         self.turn.announcing = None;

@@ -252,8 +252,8 @@ A limit on a session covers that session and everything below it.
 - **An agent's own limit** comes from the flag, else the definition, else
   `agents.limits`. It can be larger than what is left above it, but the limit above still
   applies. Nothing is limited by default.
-- **Totals survive a restart.** They are rebuilt from the logs of the whole tree. Children
-  the compaction summarizer starts count too, which closes a gap ADR-0029 names.
+- **Totals survive a restart.** They are rebuilt from the logs of the whole tree. The
+  requests compaction makes to the summarizer are in the session's own log and count too.
 - With `budgeting` disabled, an option or definition that sets a limit is refused, so a
   limit is never ignored.
 

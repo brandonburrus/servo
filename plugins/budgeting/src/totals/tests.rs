@@ -13,7 +13,7 @@ fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
 
 fn record(turn: &str, req: &str, model: &str, used: Option<Usage>) -> RequestRecord {
     RequestRecord {
-        turn_id: TurnId::from(turn),
+        turn_id: Some(TurnId::from(turn)),
         req_id: ReqId::from(req),
         provider: "openai".to_owned(),
         model: model.to_owned(),

@@ -743,7 +743,7 @@ inferred from the words, and the kinds never trade places.
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped, or a legacy warning with no stored hint. True, and not news. |
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
-| `▰` | compaction note | `DIM` | A compaction outcome that needs no action: what was compacted or that there was nothing to do. No label and no hint. |
+| `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
@@ -756,8 +756,10 @@ inferred from the words, and the kinds never trade places.
   it cannot be the quietest thing on screen.
 - **A compaction note has one mark and no label.** `▰` (U+25B0) in `DIM` sits on
   the first row only; the message wraps in the body column and continuation rows
-  align there without repeating `▰`. It is logged and replayable, not sent to the
-  model, and carries no hint.
+  align there without repeating `▰`. One compaction is one line: `Compaction is
+  running...` becomes the outcome in place, and a failure takes it away and shows a
+  warning. An automatic compaction's outcome is logged and replayable; the running
+  line never is. Neither is sent to the model.
 - **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
   that future surface and emitted by nothing today; no note kind or protocol value
   carries it yet.

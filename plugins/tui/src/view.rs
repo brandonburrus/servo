@@ -98,6 +98,8 @@ pub(crate) struct View<'a> {
     pub(crate) status: &'a Status,
     /// The live status a plugin reports, shown above the prompt.
     pub(crate) plugin_status: Option<&'a str>,
+    /// A command that `Esc` cancels is running.
+    pub(crate) cancellable: bool,
     /// The first row of the transcript to show, once it is scrolled up.
     /// While following, it is also the highest row the view has reached, so a
     /// streaming block that grows and then folds does not move the rows above it
@@ -257,6 +259,7 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             plugin_status: app.plugin_status.as_deref(),
+            cancellable: app.cancellable,
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
@@ -838,6 +841,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 vec![piece(&["Enter"], "Move"), piece(&["Esc"], "Keep")]
             }
         };
+    }
+    // While such a command runs it is the only key that does anything, and it is the
+    // surface's own rather than a binding: a moved `Cancel` does not move it.
+    if view.cancellable {
+        return vec![Hint {
+            keys: vec!["Esc".to_owned()],
+            verb: "Cancel",
+        }];
     }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {

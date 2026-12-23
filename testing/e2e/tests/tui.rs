@@ -3066,15 +3066,32 @@ fn turn(surface: &mut Surface, line: &str, answer: &str) {
     finished(surface);
 }
 
+/// Read what the surface writes until the session has logged `count` context edits
+/// and the command that made them has ended. The screen can still hold the line of
+/// an earlier compaction, so the line alone would not say which one ended.
+fn wait_for_edits(surface: &mut Surface, home: &Path, count: usize) {
+    let deadline = Instant::now() + PATIENCE;
+    while session_log(home).matches(r#""context.edit""#).count() < count {
+        assert!(
+            Instant::now() < deadline,
+            "never logged edit {count}; it showed:\n{}",
+            surface.screen.text()
+        );
+        surface.settle(Duration::from_millis(50));
+    }
+    surface.wait_until_gone("Compaction is running");
+    surface.wait_for(SETTLED);
+}
+
 /// With `compaction.auto` on, the turn after the last reply nears the window starts
 /// by summarizing everything before the previous turn, and the model is sent the
-/// summary in its place. The summarizer is a child on the same endpoint here.
+/// summary in its place.
 #[test]
 fn a_session_near_its_window_compacts_before_its_next_turn() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     compaction_config(
         scratch.path(),
-        r#"{"auto": true, "auto_threshold_percent": 50}"#,
+        r#"{"strategy": "full_window", "auto": true, "auto_threshold_percent": 50}"#,
     );
     let mock = Mock::start(vec![
         says("first answer"),
@@ -3109,10 +3126,10 @@ fn a_session_near_its_window_compacts_before_its_next_turn() {
     assert!(log.contains(r#""type":"context.edit""#), "{log}");
     assert!(log.contains(r#""op":"summarize""#), "{log}");
     assert!(
-        log.contains("compacted 2 messages"),
+        log.contains("Compaction complete") && log.contains("across 2 messages."),
         "the person is told: {log}"
     );
-    assert!(log.contains(r#""model_role":"summarizer""#), "{log}");
+    assert!(log.contains(r#""type":"model.side_request""#), "{log}");
     assert!(
         log.contains("first answer"),
         "the log keeps what the model no longer sees"
@@ -3124,7 +3141,7 @@ fn a_session_near_its_window_compacts_before_its_next_turn() {
 #[test]
 fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    compaction_config(scratch.path(), "{}");
+    compaction_config(scratch.path(), r#"{"strategy": "full_window"}"#);
     let mock = Mock::start(vec![
         says("first answer"),
         says("second answer"),
@@ -3156,7 +3173,7 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     turn(&mut surface, "second question", "second answer");
 
     surface.type_at("/compact\r");
-    surface.wait_for("compacted 2 messages");
+    surface.wait_for("Compaction complete");
     surface.type_at("/compact\r");
     surface.wait_for("nothing to compact");
     assert_eq!(mock.received(), 3, "the second /compact asked no model");
@@ -3164,7 +3181,7 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     turn(&mut surface, "third question", "third answer");
     turn(&mut surface, "fourth question", "fourth answer");
     surface.type_at("/compact\r");
-    surface.wait_for("earlier summary)");
+    wait_for_edits(&mut surface, scratch.path(), 2);
     turn(&mut surface, "fifth question", "fifth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -3187,7 +3204,7 @@ fn slow_summary() -> Reply {
 /// and a later `/compact` works.
 fn cancelling_compact_with(cancel: &str) {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    compaction_config(scratch.path(), "{}");
+    compaction_config(scratch.path(), r#"{"strategy": "full_window"}"#);
     let mock = Mock::start(vec![
         says("first answer"),
         says("second answer"),
@@ -3208,7 +3225,7 @@ fn cancelling_compact_with(cancel: &str) {
     turn(&mut surface, "second question", "second answer");
 
     surface.type_at("/compact\r");
-    surface.wait_for("Esc cancels");
+    surface.wait_for("Esc Cancel");
     // Cancel once the summarizer's request is in flight, so what is abandoned is a
     // request being waited on and not a command that has not asked anything yet.
     let deadline = Instant::now() + PATIENCE;
@@ -3220,17 +3237,22 @@ fn cancelling_compact_with(cancel: &str) {
     // in the prompt of the next turn.
     surface.type_at("xyz");
     surface.type_at(cancel);
-    surface.wait_for("/compact was cancelled");
+    surface.wait_for("Compaction cancelled; nothing was changed.");
+    assert!(
+        !surface.screen.text().contains("Compaction is running"),
+        "the running line became the cancelled one"
+    );
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 3, "the summarizer had been asked");
     assert!(
-        !session_log_with_children(scratch.path()).contains("context.edit"),
+        !session_log(scratch.path()).contains("context.edit"),
         "a cancelled compaction commits nothing"
     );
 
     turn(&mut surface, "third question", "third answer");
     surface.type_at("/compact\r");
-    surface.wait_for("compacted 4 messages");
+    wait_for_edits(&mut surface, scratch.path(), 1);
+    surface.wait_for("across 4 messages.");
     turn(&mut surface, "fourth question", "fourth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -3275,7 +3297,7 @@ fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
 #[test]
 fn a_failed_compaction_changes_nothing_and_says_so() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    compaction_config(scratch.path(), "{}");
+    compaction_config(scratch.path(), r#"{"strategy": "full_window"}"#);
     let refused = Reply {
         status: Some(400),
         text: None,
@@ -3294,12 +3316,223 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
 
     surface.type_at("/compact\r");
     surface.wait_for("changed nothing");
+    assert!(
+        !surface.screen.text().contains("Compaction is running"),
+        "the warning took the running line's place"
+    );
 
     turn(&mut surface, "third question", "third answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(!session_log(scratch.path()).contains("context.edit"));
+}
+
+/// A scripted reply that runs a command whose output is long enough to be worth
+/// summarizing: five hundred lines, each starting with `mark`.
+fn works(mark: &str) -> Reply {
+    Reply {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": format!("for i in $(seq 500); do echo {mark}-$i; done"),
+                "description": "Read the files",
+            }),
+        }],
+        ..Reply::default()
+    }
+}
+
+/// What the mock answers for a session of two turns that each ran a command.
+fn two_working_turns() -> Vec<Reply> {
+    vec![
+        works("alpha"),
+        says("first answer"),
+        works("beta"),
+        says("second answer"),
+    ]
+}
+
+/// The summarizer's request for the work of the first turn: the message it followed
+/// and the command's output, and nothing of what came after.
+fn summarizes_the_first_turn() -> Reply {
+    asserting(
+        "the work on alpha",
+        Assert {
+            tools: Some(false),
+            ..body("(?s)first question.*alpha-1", Some("first answer|beta-"))
+        },
+    )
+}
+
+/// What the model is sent once the first turn's work is summarized: that turn's
+/// question and answer word for word around the summary, and the last turn whole.
+const PER_MESSAGE_VIEW: &str =
+    "(?s)first question.*the work on alpha.*first answer.*second question.*beta-1.*second answer";
+
+/// By default `/compact` replaces only the work between a person's messages. One line
+/// says it is running, the status row says `Compacting`, and that same line then says
+/// what it did. No child session is started, and a resumed session sends the same.
+#[test]
+fn compact_keeps_the_conversation_and_summarizes_the_work_between() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), "{}");
+    let mut replies = two_working_turns();
+    replies.extend([
+        Reply {
+            delay_ms: 2_000,
+            ..summarizes_the_first_turn()
+        },
+        asserting("third answer", body(PER_MESSAGE_VIEW, Some("alpha-1"))),
+        asserting("fourth answer", body(PER_MESSAGE_VIEW, Some("alpha-1"))),
+    ]);
+    let mock = Mock::start(replies);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact\r");
+    surface.wait_for("Compaction is running...");
+    surface.wait_for("Compacting");
+    surface.wait_for("Esc Cancel");
+    surface.wait_for("Compaction complete, compacted");
+    surface.wait_for(SETTLED);
+    let shown = surface.screen.text();
+    for gone in ["is running", "Compacting", "started session"] {
+        assert!(!shown.contains(gone), "`{gone}` is still up:\n{shown}");
+    }
+
+    turn(&mut surface, "third question", "third answer");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let sessions: Vec<_> = std::fs::read_dir(scratch.path().join(".servo/sessions"))
+        .expect("the session store")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.join("events.jsonl").is_file())
+        .collect();
+    assert_eq!(sessions.len(), 1, "the summarizer is not a session");
+    let id = sessions[0]
+        .file_name()
+        .expect("a session directory")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        !session_log(scratch.path()).contains("Compaction is running"),
+        "a resume must not find a compaction still running"
+    );
+
+    let mut resumed = Surface::start_in(
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume", &id],
+        &mock,
+    );
+    resumed.wait_for("third answer");
+    turn(&mut resumed, "fourth question", "fourth answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// `/compact messages` and `/compact full` each run one strategy whatever is
+/// configured, and the second folds in what the first left: the model is then sent
+/// one summary in place of the whole older conversation.
+#[test]
+fn compact_messages_then_compact_full_leaves_one_summary() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), r#"{"strategy": "full_window"}"#);
+    let mut replies = two_working_turns();
+    replies.extend([
+        summarizes_the_first_turn(),
+        asserting(
+            "the whole story",
+            body(
+                "(?s)first question.*earlier summary.*the work on alpha.*first answer",
+                Some("alpha-1|beta-"),
+            ),
+        ),
+        asserting(
+            "third answer",
+            body(
+                "(?s)the whole story.*second question.*beta-1",
+                Some("first question|first answer|the work on alpha"),
+            ),
+        ),
+    ]);
+    let mock = Mock::start(replies);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact messages\r");
+    wait_for_edits(&mut surface, scratch.path(), 1);
+    surface.type_at("/compact messages\r");
+    surface.wait_for("nothing to compact");
+    surface.wait_for(SETTLED);
+    surface.type_at("/compact full\r");
+    wait_for_edits(&mut surface, scratch.path(), 2);
+    turn(&mut surface, "third question", "third answer");
+
+    surface.type_at("/compact everything\r");
+    surface.wait_for("usage: /compact");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/compact auto` writes the project's config, or the person's with `-g`, and the
+/// running session compacts before its next turn without a reload.
+#[test]
+fn compact_auto_is_saved_and_applies_from_the_next_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("a project");
+    compaction_config(&home, r#"{"auto_threshold_percent": 50}"#);
+    let mut replies = two_working_turns();
+    replies.extend([
+        summarizes_the_first_turn(),
+        asserting("third answer", body(PER_MESSAGE_VIEW, Some("alpha-1"))),
+    ]);
+    let mock = Mock::start(replies);
+    headless(&project, &home, &mock, &["trust", "grant"], "");
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact auto off -g\r");
+    surface.wait_for("Automatic compaction is set to off");
+    surface.wait_for(SETTLED);
+    let user: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(".servo/config.json")).expect("the user config"),
+    )
+    .expect("the user config is JSON");
+    assert_eq!(user["compaction"]["auto"], false, "{user}");
+    assert!(!project.join(".servo.json").exists());
+
+    surface.type_at("/compact auto\r");
+    surface.wait_for("Automatic compaction is set to on");
+    surface.wait_for(SETTLED);
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(".servo.json")).expect("the project config"),
+    )
+    .expect("the project config is JSON");
+    assert_eq!(
+        saved,
+        serde_json::json!({ "compaction": { "auto": true } }),
+        "only the one key is written"
+    );
+    assert_eq!(mock.received(), 4, "changing the setting asks no model");
+
+    turn(&mut surface, "third question", "third answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(mock.received(), 6);
+    assert!(session_log(&home).contains(r#""op":"summarize""#));
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// A build with the plugin off never compacts, however full the context gets, and

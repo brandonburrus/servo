@@ -1,7 +1,9 @@
 //! The meter: a one-line reading of how full the context is, appended to a tool
 //! result when the context first reaches each 10% step from 50% up, so the model
-//! hears about a filling window without being told on every call. From 90% the
-//! reading is a warning that names the command to reach for. The first result
+//! hears about a filling window without being told on every call. From 85%, a step of
+//! its own, the reading is a warning that names the command to reach for: before
+//! automatic compaction starts, at 90% by default, so the model has a chance to
+//! choose what goes. The first result
 //! after a request the endpoint refused for being too long says so in place of
 //! the percentage, whatever the window's fullness.
 
@@ -15,7 +17,7 @@ use servo_agent_sdk::{
 const FIRST_STEP: u64 = 50;
 const STEP: u64 = 10;
 /// From here the percentage becomes a warning that says what to do about it.
-const WARN_AT: u64 = 90;
+const WARN_AT: u64 = 85;
 
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
@@ -37,10 +39,16 @@ struct Reading {
     refused: bool,
 }
 
-/// The step a percentage sits in: 50 for 50 to 59, 60 for 60 to 69, and so on.
+/// The step a percentage sits in: 50 for 50 to 59, 60 for 60 to 69, and so on, with
+/// one more where the warning starts, so it is not held back until the next ten.
 /// Below the first step there is none.
 fn step_of(percent: u64) -> Option<u64> {
-    (percent >= FIRST_STEP).then(|| percent / STEP * STEP)
+    let ten = percent / STEP * STEP;
+    (percent >= FIRST_STEP).then_some(if percent >= WARN_AT {
+        ten.max(WARN_AT)
+    } else {
+        ten
+    })
 }
 
 /// The line for a window `percent` full.
@@ -79,7 +87,7 @@ impl ModelResponseHook for RefusalNote {
     }
 }
 /// Appends `[context N%]` to a tool result when the window first reaches a new
-/// step of 10% from 50% up, and a warning in its place from 90%.
+/// step of 10% from 50% up, and a warning in its place from 85%.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MeterLine;
 

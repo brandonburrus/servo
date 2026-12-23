@@ -7108,3 +7108,171 @@ fn an_owner_question_is_drawn_without_its_direction_overrides() {
     assert_eq!(asked.title.as_deref(), Some("Confirm"));
     assert_eq!(asked.choices, ["No", "Yes"]);
 }
+
+fn compaction_progress() -> StreamItem {
+    transient(TransientPayload::Progress {
+        kind: servo_agent_sdk::NoticeKind::Compaction,
+        message: "Compaction is running...".to_owned(),
+    })
+}
+
+fn compaction_notice(message: &str) -> StreamItem {
+    event(CommittedPayload::Notice {
+        kind: servo_agent_sdk::NoticeKind::Compaction,
+        message: message.to_owned(),
+    })
+}
+
+/// The text of the compaction note at `at`, and nothing for any other block.
+fn compaction_note(app: &App, at: usize) -> Option<&str> {
+    match &app.blocks[at] {
+        Block::Note {
+            kind: NoteKind::Compaction,
+            text,
+        } => Some(text),
+        _ => None,
+    }
+}
+
+/// One line for one compaction: what it came to stands where the line that said it
+/// was running did, with whatever was said in between still after it.
+#[test]
+fn a_compactions_outcome_takes_the_place_of_its_running_line() {
+    let mut app = app();
+    app.apply(compaction_progress());
+    assert_eq!(app.blocks.len(), 1);
+    assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
+    app.remark("something else");
+    app.dirty = app.blocks.len();
+
+    app.apply(compaction_notice("Compaction complete"));
+
+    assert_eq!(compaction_note(&app, 0), Some("Compaction complete"));
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(app.dirty, 0, "the line and what follows are drawn again");
+
+    app.apply(compaction_notice("Compaction complete again"));
+    assert_eq!(app.blocks.len(), 3, "the next one is its own line");
+}
+
+#[test]
+fn a_failed_compaction_replaces_its_running_line_with_the_warning() {
+    let failure = |code: &str| {
+        event(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: "automatic compaction failed".to_owned(),
+            hint: Some("run /compact later".to_owned()),
+        })
+    };
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.apply(failure("jobs"));
+    assert_eq!(app.blocks.len(), 2, "another plugin's warning is its own");
+    app.apply(failure("compaction"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert!(matches!(app.blocks[0], Block::Warning { .. }));
+}
+
+/// A turn cancelled while it compacts starts and ends with no word from the hook
+/// that was dropped, so the line cannot be left saying that it runs.
+#[test]
+fn a_turn_that_starts_settles_a_compaction_nobody_finished() {
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.apply(event(CommittedPayload::TurnStarted {
+        turn_id: TurnId::from("turn_1"),
+    }));
+
+    assert_eq!(
+        compaction_note(&app, 0),
+        Some("Compaction cancelled; nothing was changed.")
+    );
+}
+
+/// A person can compact while the session does so on its own. Each line ends with
+/// its own outcome, whichever ends first.
+#[test]
+fn two_compactions_at_once_each_settle_their_own_line() {
+    let mut app = app();
+    app.apply(compaction_progress());
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    assert_eq!(app.blocks.len(), 2, "said twice, it is still one line");
+
+    app.compacted(Compactor::Command, "by hand");
+    app.apply(compaction_notice("on its own"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(compaction_note(&app, 0), Some("on its own"));
+    assert_eq!(compaction_note(&app, 1), Some("by hand"));
+}
+
+/// Whatever a command warns about while the session compacts is not how that went.
+#[test]
+fn a_commands_warning_leaves_the_sessions_compaction_running() {
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.compaction_failed(
+        Compactor::Command,
+        "that session is gone".to_owned(),
+        "pick another".to_owned(),
+    );
+
+    assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
+    assert!(matches!(app.blocks[1], Block::Warning { .. }));
+}
+
+#[test]
+fn a_block_removed_above_a_running_compaction_moves_its_line() {
+    let mut app = app();
+    app.remark("a startup remark");
+    app.apply(compaction_progress());
+    app.remark("something else");
+
+    app.remove_block(0);
+    app.apply(compaction_notice("Compaction complete"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(compaction_note(&app, 0), Some("Compaction complete"));
+}
+
+/// A reader who scrolled back reads what was there when they did, rows they had not
+/// reached yet included.
+#[test]
+fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut app = App::new(String::new(), History::at(None));
+    app.apply(compaction_progress());
+    for at in 0..400 {
+        app.remark(format!("line {at}"));
+    }
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("terminal");
+    let mut draw = |app: &mut App| {
+        let mut settled = crate::view::Settled::default();
+        terminal
+            .draw(|frame| {
+                settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+            })
+            .expect("draw");
+        app.settle(settled);
+        terminal.backend().to_string()
+    };
+    draw(&mut app);
+    app.follow = false;
+    app.scroll = app.scroll.saturating_sub(3);
+    let above = draw(&mut app);
+    assert!(app.frozen.is_some() && !above.contains("Compaction"));
+
+    app.apply(compaction_notice("Compaction complete"));
+    app.scroll = 0;
+    let top = draw(&mut app);
+
+    assert!(top.contains("Compaction is running..."), "{top}");
+    assert!(!top.contains("Compaction complete"), "{top}");
+}

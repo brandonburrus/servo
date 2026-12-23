@@ -3,13 +3,14 @@
 # the interactive surface has; those scenarios are in `tests/tui.rs`.
 reply: []
 actions:
-  # By default: the `compaction` policy and `/compact`, and no hook on any turn.
+  # By default: the `compaction` policy, `/compact`, and the hook on turn starts,
+  # which does nothing until `auto` is on. `/compact auto` can turn it on mid-session.
   - run: ["plugin", "ls", "--json"]
-  # With `auto` on it watches turn starts.
-  - run: ["plugin", "ls", "--json"]
+  # A strategy it does not have stops the build naming the ones it does.
+  - run: ["plugin", "ls"]
     write:
       .servo/config.json: |
-        { "compaction": { "auto": true, "auto_threshold_percent": 60 } }
+        { "compaction": { "strategy": "per_word" } }
   # A threshold that is not a percentage stops the build naming the key.
   - run: ["plugin", "ls"]
     write:
@@ -23,11 +24,12 @@ expect:
         - '"id":"compaction"'
         - '"context_policies":["compaction"]'
         - '"slash_commands":["compact"]'
-        - '"hooks":[]'
-    - exit: 0
-      stdout_contains:
-        - '"id":"compaction"'
         - '"point":"turn_start"'
+    - exit: 2
+      stderr_contains:
+        - "strategy"
+        - "per_message"
+        - "full_window"
     - exit: 2
       stderr_contains:
         - "auto_threshold_percent"

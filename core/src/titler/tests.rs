@@ -3,7 +3,9 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{Error, FinishReason, ModelDelta, Provider, Result, Usage, WireRequest};
+use servo_agent_sdk::{
+    CancellationToken, Error, FinishReason, ModelDelta, Provider, Result, Usage, WireRequest,
+};
 
 use super::*;
 use crate::config::ReasoningProfile;

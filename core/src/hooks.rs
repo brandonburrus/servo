@@ -27,8 +27,8 @@ use servo_agent_sdk::{
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
-    UserMessageAnswer, UserMessageInput, Warning,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnStartAnswer,
+    TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -288,6 +288,13 @@ impl HookChain {
         let notices = emitter.clone();
         state.set_noticer(Arc::new(move |kind: NoticeKind, message: &str| {
             notices.commit(CommittedPayload::Notice {
+                kind,
+                message: message.to_owned(),
+            });
+        }));
+        let progress = emitter.clone();
+        state.set_progress(Arc::new(move |kind: NoticeKind, message: &str| {
+            progress.transient(TransientPayload::Progress {
                 kind,
                 message: message.to_owned(),
             });

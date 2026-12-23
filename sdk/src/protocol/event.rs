@@ -1035,6 +1035,11 @@ pub enum TransientPayload {
     /// Broadcast only: a command's output as it arrives, already redacted.
     #[serde(rename = "shell.output")]
     ShellOutput { shell_id: CallId, data: String },
+    /// Broadcast only: something a plugin is busy with now. The `session.notice` or
+    /// warning that says how it went takes its place, so it is never logged: a log
+    /// must not say that something is running which no longer is.
+    #[serde(rename = "session.progress")]
+    Progress { kind: NoticeKind, message: String },
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
     #[serde(rename = "queue.changed")]
@@ -1050,6 +1055,7 @@ impl TransientPayload {
             Self::ModelDelta { .. } => "model.delta",
             Self::ToolOutput { .. } => "tool.output",
             Self::ShellOutput { .. } => "shell.output",
+            Self::Progress { .. } => "session.progress",
             Self::QueueChanged { .. } => "queue.changed",
         }
     }
@@ -1060,6 +1066,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "model.delta",
     "tool.output",
     "shell.output",
+    "session.progress",
     "queue.changed",
 ];
 
@@ -1324,6 +1331,19 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         reply_sha256: Option<Sha256Hex>,
         interrupted: bool,
+    },
+    /// A request the harness sent beside the conversation and got an answer to,
+    /// such as a compaction summary. It belongs to no turn and nothing of it is in
+    /// the transcript; it is recorded so what it used is counted.
+    ModelSideRequest("model.side_request") {
+        req_id: ReqId,
+        /// What it was for, such as `compaction`.
+        purpose: String,
+        provider: String,
+        model: String,
+        finish_reason: FinishReason,
+        usage: Usage,
+        latency_ms: u64,
     },
     ModelError("model.error") {
         req_id: ReqId,
