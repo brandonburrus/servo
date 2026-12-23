@@ -1,0 +1,20 @@
+{
+  "env": {
+    "CARGO_INCREMENTAL": "0"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test ! -f \"$CLAUDE_PROJECT_DIR/scripts/prune-targets.py\" || python3 \"$CLAUDE_PROJECT_DIR/scripts/prune-targets.py\" --root \"$CLAUDE_PROJECT_DIR\" --hook >/dev/null",
+            "async": true,
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

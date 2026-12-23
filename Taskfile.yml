@@ -152,7 +152,7 @@ tasks:
       - cargo build -p servo-agent --bin servo --locked
       - cargo build -p servo-agent-e2e --bin servo-fixture --locked
       - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
-      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked
+      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked {{.CLI_ARGS}}
 
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
@@ -348,6 +348,11 @@ tasks:
     desc: Verify the crates the working tree changed (task verify:changed -- --dry-run)
     cmds:
       - python3 scripts/verify-changed.py {{.CLI_ARGS}}
+
+  clean:stale:
+    desc: 'Delete idle linked worktrees'' target/ (task clean:stale -- --dry-run)'
+    cmds:
+      - python3 scripts/prune-targets.py {{.CLI_ARGS}}
 
   run:
     desc: 'Run the servo binary (task run -- --help)'
