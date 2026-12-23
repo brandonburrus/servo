@@ -9,9 +9,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch makes the previous run pointless.
+# A newer push to a pull request makes the previous run pointless. Every other
+# run gets a group of its own, so each commit on `main` is tested even when the
+# next merge follows right behind it.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -82,6 +84,7 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.14.0"
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint
         run: task lint
       - name: Check invariants
@@ -241,52 +244,6 @@ jobs:
       - name: Run native sandbox tests
         run: task test:native
 
-  # The cheap invariant gate. Most of it also runs inside Lint, which is a
-  # required check, so these invariants block a merge before the ruleset is
-  # updated to require this job too. The musl build is the artifact the eval
-  # harness and release downloads use, so it only needs to run on main and on
-  # manual dispatch instead of every pull request.
-  invariants:
-    name: Invariants
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install Task
-        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
-        with:
-          version: 3.53.1
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
-        with:
-          build-warnings: ""
-          targets: x86_64-unknown-linux-musl
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-        with:
-          version: "0.14.0"
-      - name: Install cargo-zigbuild and zig
-        run: |
-          cargo install --locked cargo-zigbuild@0.25.1
-          uv tool install ziglang==0.17.1
-          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
-      - name: Check invariants
-        run: task invariants
-      - name: Build the Linux musl binary
-        run: task build:musl
-      - name: Upload the Linux musl binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: servo-musl-x86_64
-          path: target/x86_64-unknown-linux-musl/dist/servo
-          if-no-files-found: error
-          retention-days: 14
-
   # Builds and verifies the public docs site. It is fast and needs no Rust
   # toolchain, so it runs beside the code gates rather than behind them. PRs
   # build only the current docs; the selected archives are verified by the
@@ -303,11 +260,23 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: docs/package-lock.json
+      # `setup-node`'s own cache saves from any ref, so restore and save are
+      # separate steps here to keep the `main`-only policy above.
+      - name: Restore the npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: docs-npm-${{ runner.os }}-${{ hashFiles('docs/package-lock.json') }}
       - name: Install docs dependencies
         working-directory: docs
         run: npm ci
+      - name: Save the npm cache
+        if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Check current docs site
         working-directory: docs
         run: npm run check:current

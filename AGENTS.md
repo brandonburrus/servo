@@ -119,15 +119,16 @@ full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
-jobs (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`, `macOS`,
-`Docs`, plus `Invariants` running `task invariants` and `task build:musl` on
-pushes to `main` and manual dispatch). `Lint` runs `task invariants`, so the
+jobs (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`, `macOS`, and
+`Docs`); a newer push cancels only a pull request's earlier run, so every commit
+on `main` is tested. `Lint` runs `task invariants`, so the
 no-default-features check, strict spec validation, script tests/lint, and eval
 tests/lint gate every PR. Actions are SHA-pinned, checkouts keep no
 credentials, cargo commands use `--locked`, and a weekly advisories workflow
-runs `cargo deny check advisories` (`dependabot.yml` groups weekly updates).
+runs `cargo deny check advisories` (`dependabot.yml` updates dependencies weekly).
 The ruleset on `main` requires `Format`, `Lint`,
-`Test`, and `End-to-end`; the other four run but do not block a merge. The coverage job is the test job: the suite
+`Test`, `End-to-end`, `macOS`, and `Docs`; `Dependency audit` runs but does not
+block a merge. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`

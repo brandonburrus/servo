@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- CI no longer runs evals or builds the musl binary: the `evals` workflow and the
+  `Invariants` job are removed until the evaluation suite is built out. `macOS`
+  and `Docs` are now required checks, and runs on `main` are never cancelled.
 - [ADR-0058](adr/0058-shadow-takes-the-checkouts-object-format.md) amends
   ADR-0034: a new checkpoint shadow takes the checkout's object format, so a
   SHA-256 checkout's objects are borrowed instead of copied into every session.

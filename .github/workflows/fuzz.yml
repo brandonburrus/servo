@@ -1,8 +1,10 @@
 name: Fuzz
 
 # Nightly fuzzing only: this workflow never runs on pull requests. Each target
-# gets a bounded run so the whole job stays under the ten-minute CI cap. The
-# fuzz crate lives outside the workspace and is compiled only here.
+# has a job of its own with a bounded run, so a job stays under the ten-minute CI
+# cap, and keeps its corpus in the Actions cache so a night starts where the last
+# one stopped. The fuzz crate lives outside the workspace and is compiled only
+# here.
 on:
   schedule:
     - cron: "0 9 * * *"
@@ -22,9 +24,23 @@ env:
 
 jobs:
   fuzz:
-    name: Fuzz targets
+    name: Fuzz ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      # One target's crash must not stop the others from running.
+      fail-fast: false
+      matrix:
+        # One entry per `[[bin]]` in fuzz/Cargo.toml.
+        target:
+          - sse_parser
+          - shell_sentinel
+          - jsonc_writer
+          - torn_tail_repair
+          - context_files_parser
+          - broker_framing
+          - broker_request
+          - denial_message
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -34,38 +50,42 @@ jobs:
         with:
           toolchain: nightly
           build-warnings: ""
-          cache-on-failure: false
+          # A target cache is keyed on the compiler version, which changes every
+          # night, so it would be saved and never restored.
+          cache: false
+      - name: Cache cargo-fuzz
+        id: cargo-fuzz
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-0.13.2-${{ runner.os }}
       - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-fuzz@0.13.2
-      - name: Fuzz SSE parser
+      - name: Restore the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz
         working-directory: fuzz
-        run: cargo +nightly fuzz run sse_parser -- -max_total_time=45
-      - name: Fuzz shell framing
-        working-directory: fuzz
-        run: cargo +nightly fuzz run shell_sentinel -- -max_total_time=45
-      - name: Fuzz JSONC writer
-        working-directory: fuzz
-        run: cargo +nightly fuzz run jsonc_writer -- -max_total_time=45
-      - name: Fuzz torn-tail repair
-        working-directory: fuzz
-        run: cargo +nightly fuzz run torn_tail_repair -- -max_total_time=45
-      - name: Fuzz context-files parser
-        working-directory: fuzz
-        run: cargo +nightly fuzz run context_files_parser -- -max_total_time=45
-      - name: Fuzz broker request framing
-        working-directory: fuzz
-        run: cargo +nightly fuzz run broker_framing -- -max_total_time=45
-      - name: Fuzz broker request parser
-        working-directory: fuzz
-        run: cargo +nightly fuzz run broker_request -- -max_total_time=45
-      - name: Fuzz denial message parser
-        working-directory: fuzz
-        run: cargo +nightly fuzz run denial_message -- -max_total_time=45
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo +nightly fuzz run "$TARGET" -- -max_total_time=180
+      # Cache entries cannot be overwritten, so each run saves under its own key.
+      # A crashing run keeps what it found too.
+      - name: Save the corpus
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts
           retention-days: 14
           if-no-files-found: ignore
