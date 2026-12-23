@@ -23,6 +23,8 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod thinking;
+
 /// A spill that could not be written leaves `output_path` empty while the text
 /// the hooks are handed is still a shortened view. The flag has to follow the
 /// shell's truncation, or a hook's rewrite would replace the command's own

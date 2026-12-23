@@ -39,6 +39,7 @@ mod owner;
 mod person_shell;
 mod phase;
 mod reasoning;
+pub(crate) mod thinking;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
@@ -46,13 +47,14 @@ use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+use thinking::{Recipient, ThinkingMemory};
 use turn_state::TurnState;
 
 use crate::Attachment;
 use crate::aside::{AsideSeed, Seed};
 use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
-use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
+use crate::config::{CacheMode, MESSAGES_API, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
@@ -743,6 +745,8 @@ pub struct Session {
     selector: Option<ModelSelector>,
     /// Per-model reasoning effort memory and the selector a surface reads it through.
     reasoning: ReasoningMemory,
+    /// The replies whose thinking can be sent back.
+    thinking: Arc<Mutex<ThinkingMemory>>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -894,6 +898,7 @@ impl Session {
             cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning: ReasoningMemory::new(),
+            thinking: Arc::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
             context_policy: Arc::new(IdentityContextPolicy),
@@ -1023,6 +1028,7 @@ impl Session {
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
         session.reasoning = reasoning;
+        session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured;
         session.transcript = transcript;
