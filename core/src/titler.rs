@@ -69,9 +69,11 @@ async fn generate_within(
         false,
         servo_agent_sdk::Media::default(),
     );
-    // Only the role the summarizer's endpoint wants for instructions: a title
-    // has no reasoning to echo, no knob to send, and no tool to make strict.
+    // Only the role the summarizer's endpoint wants for instructions, and the output
+    // limit its API may require: a title has no reasoning to echo, no knob to send,
+    // and no tool to make strict.
     request.dialect.system_role = profile.dialect.system_role;
+    request.max_output_tokens = profile.max_output_tokens;
     let cancel = CancellationToken::new();
     // The token is cancelled when the wait ends, so a request that is still
     // running does not outlive the title it was for.
