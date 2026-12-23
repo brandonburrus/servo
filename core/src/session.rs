@@ -126,6 +126,57 @@ impl BlobStore for crate::OpenSession {
     }
 }
 
+/// Check each attachment against the model `settings` names, then write it to
+/// `blobs`, and hand back each one's part, address, and bytes.
+///
+/// All are checked before any is stored: a message with one bad file is refused
+/// whole rather than sent short.
+pub(crate) async fn keep_attachments(
+    settings: &SessionSettings,
+    blobs: Option<Arc<dyn BlobStore>>,
+    attachments: Vec<Attachment>,
+) -> Result<Vec<(ContentPart, BlobRef, Vec<u8>)>> {
+    if attachments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut kinds = Vec::with_capacity(attachments.len());
+    for attachment in &attachments {
+        let kind = attachment
+            .kind()
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        if !settings.reasoning.accepts(crate::attachment::part(kind)) {
+            return Err(Error::Invalid(settings.reasoning.part_refusal(
+                &settings.provider,
+                &settings.model,
+                crate::attachment::part(kind),
+            )));
+        }
+        kinds.push(kind);
+    }
+    let Some(store) = blobs else {
+        return Err(Error::Invalid(
+            "this session has no blob store, so it cannot keep an attachment".to_owned(),
+        ));
+    };
+    blocking(move || {
+        attachments
+            .into_iter()
+            .zip(kinds)
+            .map(|(attachment, kind)| {
+                let blob = store.write(attachment.bytes()).map_err(|error| {
+                    Error::Other(format!(
+                        "attachment `{}` could not be stored: {error}",
+                        attachment.name()
+                    ))
+                })?;
+                let part = kind.content_part(blob.clone(), attachment.name());
+                Ok((part, blob, attachment.into_bytes()))
+            })
+            .collect()
+    })
+    .await
+}
+
 /// The three names a model is addressed by.
 ///
 /// All three are recorded whenever the model changes, because a model id alone
@@ -2688,55 +2739,11 @@ impl Session {
         text
     }
 
-    /// Check each attachment, then store it and keep its bytes for the requests
-    /// that will cite it.
-    ///
-    /// All are checked before any is stored: a message with one bad file is
-    /// refused whole rather than sent short.
+    /// [`keep_attachments`] for a message this session is about to record,
+    /// holding the bytes for the requests that will cite them.
     async fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
-        if attachments.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut kinds = Vec::with_capacity(attachments.len());
-        for attachment in &attachments {
-            let kind = attachment
-                .kind()
-                .map_err(|error| Error::Invalid(error.to_string()))?;
-            if !self
-                .settings
-                .reasoning
-                .accepts(crate::attachment::part(kind))
-            {
-                return Err(Error::Invalid(self.settings.reasoning.part_refusal(
-                    &self.settings.provider,
-                    &self.settings.model,
-                    crate::attachment::part(kind),
-                )));
-            }
-            kinds.push(kind);
-        }
-        let Some(store) = self.settings.blobs.clone() else {
-            return Err(Error::Invalid(
-                "this session has no blob store, so it cannot keep an attachment".to_owned(),
-            ));
-        };
-        let stored = blocking(move || {
-            attachments
-                .into_iter()
-                .zip(kinds)
-                .map(|(attachment, kind)| {
-                    let blob = store.write(attachment.bytes()).map_err(|error| {
-                        Error::Other(format!(
-                            "attachment `{}` could not be stored: {error}",
-                            attachment.name()
-                        ))
-                    })?;
-                    let part = kind.content_part(blob.clone(), attachment.name());
-                    Ok((part, blob, attachment.into_bytes()))
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .await?;
+        let stored =
+            keep_attachments(&self.settings, self.settings.blobs.clone(), attachments).await?;
         let mut held = self
             .media
             .lock()
@@ -2845,9 +2852,9 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Option<Verdict> {
         while !cancel.is_cancelled() {
-            let mut text = self.turn.steering.pop()?;
+            let steered = self.turn.steering.pop()?;
+            let mut text = steered.input.text.clone();
             if self.hooks.has(HookPoint::UserMessage) {
-                let typed = text.clone();
                 let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
@@ -2855,7 +2862,7 @@ impl Session {
                 // for the task that drives the session to run as a turn of its own,
                 // hooks and all.
                 if cancel.is_cancelled() {
-                    self.turn.steering.restore(typed);
+                    self.turn.steering.restore(steered);
                     return None;
                 }
                 if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
@@ -2866,7 +2873,7 @@ impl Session {
                     return Some(verdict);
                 }
             }
-            self.record_user_message(text, Vec::new(), true);
+            self.record_user_message(text, steered.files, true);
         }
         None
     }

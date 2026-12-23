@@ -1648,11 +1648,11 @@ impl SessionDriver for Taking {
         Ok(TurnId::new("turn"))
     }
 
-    async fn steer(&self, input: &str) -> Result<Delivery> {
+    async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
         self.steered
             .lock()
             .expect("the record is not poisoned")
-            .push(input.to_owned());
+            .push(input.text);
         Ok(self
             .delivery
             .lock()

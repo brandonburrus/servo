@@ -357,7 +357,7 @@ pub trait SessionOps: SessionRef {
 pub trait SessionDriver: SessionOps {
     async fn ask(&self, task: &str) -> Result<String>;
     async fn send(&self, input: Input) -> Result<TurnId>;
-    async fn steer(&self, input: &str) -> Result<Delivery>;
+    async fn steer(&self, input: Input) -> Result<Delivery>;
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>>;
     async fn resolve_approval(
         &self,
@@ -438,6 +438,10 @@ rounds, so the model reads it on its next request without the turn restarting; a
 turn that ends without reading it runs it next as a turn of its own. The default
 queues, so a handle that cannot steer reports `Queued` rather than claiming a
 delivery it did not make.
+
+`steer` takes the same `Input` as `send`, so files can go with it. They are
+checked and stored before it answers: a file the model does not take, or one the
+session cannot keep, is an error, and nothing of the input is delivered.
 
 The handle for the session a command runs inside refuses `steer` with
 `Error::Reentrant`, like `send`. `subscribe(None)` is the live stream;

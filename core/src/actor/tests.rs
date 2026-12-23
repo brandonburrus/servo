@@ -20,7 +20,7 @@ use super::{
 use crate::aside::AsideSeed;
 use crate::events::DiscardEvents;
 use crate::session::Ids;
-use crate::steer::Steering;
+use crate::steer::{Steered, Steering};
 
 /// A command that waits on the session it runs inside waits forever, so the
 /// call is refused rather than left to hang.
@@ -993,10 +993,14 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         idle: Arc::clone(&idle),
     };
     let refused = crate::child::EXECUTING
-        .scope(hosted, async { driven.steer("hello").await })
+        .scope(hosted, async { driven.steer(Input::new("hello")).await })
         .await;
     assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     assert_eq!(idle.busy(), 0, "a refused steer is not counted as a turn");
+}
+
+fn said(text: &str) -> Steered {
+    Steered::plain(Input::new(text))
 }
 
 /// An input the running turn takes is released from the count `steer` made
@@ -1013,7 +1017,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: "use the v2 api".to_owned(),
+            input: said("use the v2 api"),
             reply,
         },
         &CancellationToken::new(),
@@ -1030,7 +1034,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
         servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
     );
     assert_eq!(idle.busy(), 1, "only the running turn is still counted");
-    assert_eq!(steering.pop().as_deref(), Some("use the v2 api"));
+    assert_eq!(steering.pop(), Some(said("use the v2 api")));
 }
 
 /// Once the running turn has decided its last reply, an input has nowhere to
@@ -1047,7 +1051,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: "one more thing".to_owned(),
+            input: said("one more thing"),
             reply,
         },
         &CancellationToken::new(),

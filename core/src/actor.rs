@@ -32,8 +32,8 @@ use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::session::Approvals;
-use crate::session::{Ids, Session};
-use crate::steer::Steering;
+use crate::session::{Ids, Session, keep_attachments};
+use crate::steer::{Steered, Steering};
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -44,7 +44,7 @@ enum Call {
     },
     /// Input for the turn that is running, or a turn of its own when none can read it.
     Steer {
-        input: String,
+        input: Steered,
         reply: oneshot::Sender<Result<Delivery>>,
     },
     /// A turn whose answer the caller wants, rather than its name.
@@ -344,6 +344,30 @@ pub(crate) struct Answered {
 }
 
 impl Driven {
+    /// Check and store a steered input's files, here rather than in the task that
+    /// owns the session: the turn that is running holds it, and the caller is
+    /// owed a refusal before it hears the input was delivered.
+    ///
+    /// The session publishes what the check reads whenever it changes, and a model
+    /// switch or a reload waits for the running turn, so the turn that reads the
+    /// input asks the model it was checked against.
+    async fn accept(&self, input: Input) -> Result<Steered> {
+        if input.attachments.is_empty() {
+            return Ok(Steered::plain(input));
+        }
+        let seed = self.aside.get().ok_or_else(|| gone(&self.hosted.id()))?;
+        let blobs = seed
+            .blobs
+            .map(|store| store.upgrade().ok_or_else(|| gone(&self.hosted.id())))
+            .transpose()?;
+        let files = keep_attachments(&seed.settings, blobs, input.attachments.clone())
+            .await?
+            .into_iter()
+            .map(|(part, ..)| part)
+            .collect();
+        Ok(Steered { input, files })
+    }
+
     /// Ask, keeping how the answer ended: a child's opening turn reports
     /// truncation and interruption differently from a plain complete reply.
     pub(crate) async fn ask_detailed(&self, task: &str) -> Result<Answered> {
@@ -447,21 +471,15 @@ impl SessionDriver for Driven {
         }
     }
 
-    async fn steer(&self, input: &str) -> Result<Delivery> {
+    async fn steer(&self, input: Input) -> Result<Delivery> {
         // Refused and counted for the reasons a send is. The count is released
         // again by the task that owns the session when the input is steered, because
         // the turn it joins is already holding the one that keeps the session busy.
         reached_itself(&self.hosted.id())?;
+        let input = self.accept(input).await?;
         self.idle.begin();
         let (reply, answer) = oneshot::channel();
-        if self
-            .calls
-            .send(Call::Steer {
-                input: input.to_owned(),
-                reply,
-            })
-            .is_err()
-        {
+        if self.calls.send(Call::Steer { input, reply }).is_err() {
             self.idle.finish(None);
             return Err(gone(&"the session"));
         }
@@ -707,12 +725,12 @@ fn enqueue_next(
 /// Queue steered input as a turn of its own, because no running turn can read it:
 /// the session is idle, or the turn has already decided its last reply.
 fn enqueue_steered(
-    input: String,
+    input: Input,
     ids: &Ids,
     queue: &mut VecDeque<Pending>,
     reply: oneshot::Sender<Result<Delivery>>,
 ) {
-    let turn = queued(Input::new(input), ids, queue, TurnSource::User);
+    let turn = queued(input, ids, queue, TurnSource::User);
     let _ = reply.send(Ok(Delivery::Queued(turn)));
 }
 
@@ -1271,7 +1289,7 @@ async fn run(
     } else {
         steering.close()
     };
-    for input in steered.into_iter().rev() {
+    for Steered { input, .. } in steered.into_iter().rev() {
         let turn_id = TurnId::from(ids.next("turn"));
         session
             .emitter()
@@ -1282,7 +1300,7 @@ async fn run(
         idle.begin();
         queue.push_front(Pending {
             turn: turn_id,
-            input: Input::new(input),
+            input,
             source: TurnSource::User,
             answer: None,
             start: None,
@@ -1423,7 +1441,7 @@ fn serve_while_running(
                 }
                 // The turn has decided its last reply, so this is a turn of its own
                 // and keeps the count `steer` took for it.
-                Err(input) => enqueue_steered(input, ids, queue, reply),
+                Err(steered) => enqueue_steered(steered.input, ids, queue, reply),
             }
             None
         }
@@ -1697,7 +1715,7 @@ async fn serve(
         }
         // Nothing is running to steer, so the input is a turn of its own.
         Call::Steer { input, reply } => {
-            enqueue_steered(input, ids, queue, reply);
+            enqueue_steered(input.input, ids, queue, reply);
             Served::Continue
         }
         Call::Ask { task, reply } => {

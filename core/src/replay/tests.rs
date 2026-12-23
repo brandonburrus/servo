@@ -1659,7 +1659,9 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer("use the v2 api".to_owned())
+                .offer(crate::steer::Steered::plain(servo_agent_sdk::Input::new(
+                    "use the v2 api",
+                )))
                 .expect("the turn is running, so its inbox is open");
         }
         Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())

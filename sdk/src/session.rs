@@ -354,12 +354,14 @@ pub trait SessionDriver: SessionOps {
     /// to steer and the input is queued as a turn of its own. The answer says which
     /// happened, because a surface shows the two differently.
     ///
+    /// Attached files are checked before this answers, whichever way the input
+    /// is delivered: a refused file is an error and nothing of the input is
+    /// delivered.
+    ///
     /// The default queues, which is honest for a handle that cannot steer: it
     /// reports [`Delivery::Queued`] rather than claiming a delivery it did not make.
-    async fn steer(&self, input: &str) -> Result<Delivery> {
-        self.send(crate::Input::new(input))
-            .await
-            .map(Delivery::Queued)
+    async fn steer(&self, input: crate::Input) -> Result<Delivery> {
+        self.send(input).await.map(Delivery::Queued)
     }
     /// A copy of this session as it has committed, kept in memory only.
     ///

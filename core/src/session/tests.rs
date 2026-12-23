@@ -11445,6 +11445,21 @@ struct Steered {
     answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>>,
 }
 
+/// Input as a person types it into a running turn.
+fn typed(text: &str) -> crate::steer::Steered {
+    crate::steer::Steered::plain(servo_agent_sdk::Input::new(text))
+}
+
+/// Close the session's inbox and give the words of what no turn read.
+fn unread(session: &Session) -> Vec<String> {
+    session
+        .steering()
+        .close()
+        .into_iter()
+        .map(|steered| steered.input.text)
+        .collect()
+}
+
 fn steered_at(
     cwd: &Path,
     keeps: &Keeps,
@@ -11462,7 +11477,7 @@ fn steered_at(
             && let Some(steering) = seat.get()
         {
             for input in inputs {
-                let answer = steering.offer((*input).to_owned()).ok();
+                let answer = steering.offer(typed(input)).ok();
                 told.lock().expect("no test poisons the lock").push(answer);
             }
         }
@@ -11799,7 +11814,7 @@ async fn a_hook_that_refuses_steered_input_stops_the_turn_and_leaves_the_rest() 
         ))
     );
     assert_eq!(
-        session.steering().close(),
+        unread(&session),
         ["after"],
         "what waited behind the refused input is still there to be queued"
     );
@@ -11886,7 +11901,7 @@ async fn steered_input_whose_hook_was_cancelled_is_restored_not_committed() {
     assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
     assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
     assert_eq!(
-        session.steering().close(),
+        unread(&session),
         ["steer me"],
         "the words as they were typed, not as the unfinished hook left them"
     );
@@ -12045,7 +12060,7 @@ async fn input_a_cancelled_turn_never_read_stays_in_the_inbox() {
 
     assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
     assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
-    assert_eq!(session.steering().close(), ["left unread"]);
+    assert_eq!(unread(&session), ["left unread"]);
 }
 
 /// What an edit of a message removes is what it counts: an assistant message

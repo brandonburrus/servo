@@ -1,5 +1,9 @@
 use super::*;
 
+fn said(text: &str) -> Steered {
+    Steered::plain(Input::new(text))
+}
+
 fn turn(id: &str) -> TurnId {
     TurnId::from(id)
 }
@@ -8,10 +12,10 @@ fn turn(id: &str) -> TurnId {
 fn an_offer_to_an_open_inbox_names_the_turn_and_is_read_in_order() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    assert_eq!(steering.offer("first".to_owned()), Ok(turn("turn_1")));
-    assert_eq!(steering.offer("second".to_owned()), Ok(turn("turn_1")));
-    assert_eq!(steering.pop().as_deref(), Some("first"));
-    assert_eq!(steering.pop().as_deref(), Some("second"));
+    assert_eq!(steering.offer(said("first")), Ok(turn("turn_1")));
+    assert_eq!(steering.offer(said("second")), Ok(turn("turn_1")));
+    assert_eq!(steering.pop(), Some(said("first")));
+    assert_eq!(steering.pop(), Some(said("second")));
     assert_eq!(steering.pop(), None);
 }
 
@@ -19,13 +23,13 @@ fn an_offer_to_an_open_inbox_names_the_turn_and_is_read_in_order() {
 fn a_closed_inbox_refuses_an_offer_so_the_caller_queues_it() {
     let steering = Steering::default();
     assert_eq!(
-        steering.offer("early".to_owned()),
-        Err("early".to_owned()),
+        steering.offer(said("early")),
+        Err(said("early")),
         "an inbox no turn has opened takes nothing and gives the input back"
     );
     steering.open(turn("turn_1"));
     assert!(steering.close_if_empty());
-    assert_eq!(steering.offer("late".to_owned()), Err("late".to_owned()));
+    assert_eq!(steering.offer(said("late")), Err(said("late")));
     assert_eq!(steering.pop(), None, "a refused offer left nothing behind");
 }
 
@@ -33,20 +37,18 @@ fn a_closed_inbox_refuses_an_offer_so_the_caller_queues_it() {
 fn closing_for_a_final_reply_waits_for_what_is_already_pending() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering
-        .offer("pending".to_owned())
-        .expect("the inbox is open");
+    steering.offer(said("pending")).expect("the inbox is open");
     assert!(
         !steering.close_if_empty(),
         "an input already accepted is read before the turn may finish"
     );
     assert_eq!(
-        steering.offer("still open".to_owned()),
+        steering.offer(said("still open")),
         Ok(turn("turn_1")),
         "a failed close leaves the inbox open"
     );
-    assert_eq!(steering.pop().as_deref(), Some("pending"));
-    assert_eq!(steering.pop().as_deref(), Some("still open"));
+    assert_eq!(steering.pop(), Some(said("pending")));
+    assert_eq!(steering.pop(), Some(said("still open")));
     assert!(steering.close_if_empty());
 }
 
@@ -54,17 +56,17 @@ fn closing_for_a_final_reply_waits_for_what_is_already_pending() {
 fn closing_hands_back_what_was_never_read_oldest_first() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering.offer("one".to_owned()).expect("the inbox is open");
-    steering.offer("two".to_owned()).expect("the inbox is open");
-    assert_eq!(steering.close(), vec!["one", "two"]);
-    assert_eq!(steering.offer("after".to_owned()), Err("after".to_owned()));
+    steering.offer(said("one")).expect("the inbox is open");
+    steering.offer(said("two")).expect("the inbox is open");
+    assert_eq!(steering.close(), vec![said("one"), said("two")]);
+    assert_eq!(steering.offer(said("after")), Err(said("after")));
 }
 
 #[test]
 fn closing_twice_finds_nothing_the_second_time() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering.offer("one".to_owned()).expect("the inbox is open");
+    steering.offer(said("one")).expect("the inbox is open");
     assert_eq!(steering.close().len(), 1);
     assert!(steering.close().is_empty());
     assert!(
@@ -77,25 +79,21 @@ fn closing_twice_finds_nothing_the_second_time() {
 fn opening_for_a_new_turn_drops_what_the_last_one_left() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering
-        .offer("stale".to_owned())
-        .expect("the inbox is open");
+    steering.offer(said("stale")).expect("the inbox is open");
     steering.open(turn("turn_2"));
     assert_eq!(steering.pop(), None);
-    assert_eq!(steering.offer("fresh".to_owned()), Ok(turn("turn_2")));
+    assert_eq!(steering.offer(said("fresh")), Ok(turn("turn_2")));
 }
 
 #[test]
 fn opening_again_for_the_turn_already_open_keeps_what_it_holds() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering
-        .offer("accepted".to_owned())
-        .expect("the inbox is open");
+    steering.offer(said("accepted")).expect("the inbox is open");
     steering.open(turn("turn_1"));
     assert_eq!(
-        steering.pop().as_deref(),
-        Some("accepted"),
+        steering.pop(),
+        Some(said("accepted")),
         "the second opener must not discard what the first accepted"
     );
 }
@@ -104,15 +102,11 @@ fn opening_again_for_the_turn_already_open_keeps_what_it_holds() {
 fn a_restored_input_is_read_before_the_ones_behind_it() {
     let steering = Steering::default();
     steering.open(turn("turn_1"));
-    steering
-        .offer("first".to_owned())
-        .expect("the inbox is open");
-    steering
-        .offer("second".to_owned())
-        .expect("the inbox is open");
+    steering.offer(said("first")).expect("the inbox is open");
+    steering.offer(said("second")).expect("the inbox is open");
     let popped = steering.pop().expect("something is waiting");
     steering.restore(popped);
-    assert_eq!(steering.close(), vec!["first", "second"]);
+    assert_eq!(steering.close(), vec![said("first"), said("second")]);
 }
 
 #[test]
@@ -125,5 +119,5 @@ fn a_poisoned_lock_does_not_stop_a_session_taking_input() {
         panic!("a turn unwound holding the inbox");
     })
     .join();
-    assert_eq!(steering.offer("after".to_owned()), Ok(turn("turn_1")));
+    assert_eq!(steering.offer(said("after")), Ok(turn("turn_1")));
 }

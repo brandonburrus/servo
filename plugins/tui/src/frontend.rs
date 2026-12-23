@@ -624,7 +624,7 @@ impl Attended<'_> {
                 // waits in, because a turn that had already decided
                 // its last reply cannot take it.
                 let wire = self.shared.app().wire(&line);
-                match self.session.steer(&wire).await {
+                match self.session.steer(servo_agent_sdk::Input::new(wire)).await {
                     Ok(delivery) => {
                         self.shared.app().delivered(line, &delivery);
                         self.monitor.watch(Arc::clone(self.session));
@@ -1290,7 +1290,7 @@ async fn send_inline_skill_turn(
         }
     };
     if steer {
-        match session.steer(&turn).await {
+        match session.steer(servo_agent_sdk::Input::new(turn)).await {
             Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
             Err(error) => {
                 shared.app().discard_mention_notes(line);

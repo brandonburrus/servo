@@ -830,7 +830,8 @@ pub trait SessionDriver: SessionOps {
     /// One more turn on a session that was already started.
     async fn ask(&self, task: &str) -> Result<String>;
     async fn send(&self, input: Input) -> Result<TurnId>;          // Input { text, attachments }
-    async fn steer(&self, input: &str) -> Result<Delivery>;       // default: send, reported Queued
+    /// Attached files are checked before it answers, however it is delivered.
+    async fn steer(&self, input: Input) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;

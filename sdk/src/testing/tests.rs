@@ -94,7 +94,7 @@ async fn a_scripted_turn_answers_with_its_id() {
 #[tokio::test]
 async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("use v2", "ok")]);
-    let delivery = session.steer("use v2").await.unwrap();
+    let delivery = session.steer(crate::Input::new("use v2")).await.unwrap();
     let outcome = session.finish_turn();
     assert_eq!(delivery, crate::Delivery::Queued(outcome.turn_id));
     assert_eq!(session.sent(), ["use v2"]);
