@@ -397,3 +397,41 @@ fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
         "its branch went with it"
     );
 }
+
+/// Worktrees default to a directory under the Servo home, which the sandbox
+/// keeps commands from writing to. The worktree a session works in is the
+/// exception, and the rest of the Servo home stays closed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_session_can_write_its_worktree_and_not_the_servo_home_around_it() {
+    let tree = Tree::new();
+    std::fs::write(
+        tree.home.join("config.json"),
+        r#"{"sandbox": {"mode": "macos"}}"#,
+    )
+    .expect("a config");
+    let command = "echo made > made.txt; git add made.txt; \
+                   git -c user.name=T -c user.email=t@example.invalid commit -qm made; \
+                   echo out > ../beside.txt; echo out > ../../../trusted.txt";
+    let call = Reply {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "description": "Write" }),
+        }],
+        ..Reply::default()
+    };
+    let mock = Mock::start(vec![call, answer("done")]);
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=fix", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+
+    let printed = mock.requests()[1]["messages"][3]["content"].to_string();
+    let path = tree.worktree("fix");
+    assert!(path.join("made.txt").is_file(), "{printed}");
+    assert_eq!(
+        git(&tree.repo, &["log", "-1", "--format=%s", "servo/fix"]),
+        "made\n",
+        "{printed}"
+    );
+    assert!(!path.with_file_name("beside.txt").exists());
+    assert!(!tree.home.join("trusted.txt").exists());
+}

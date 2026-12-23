@@ -101,6 +101,16 @@ impl Profile {
                 ));
             }
         }
+        // Lifts the deny on the whole home for the worktree alone. What git and
+        // Servo trust inside it is denied again just below.
+        if let Some(text) = self
+            .layout
+            .worktree_in_home
+            .as_ref()
+            .and_then(|path| path.to_str())
+        {
+            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+        }
         for path in &self.layout.write_denied_entries {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!(

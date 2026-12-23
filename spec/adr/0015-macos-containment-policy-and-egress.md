@@ -73,11 +73,13 @@ temp directory only when it overlaps nothing protected or writable, and only
 cannot reach the frontend terminal; `/dev/random` and `/dev/urandom` are
 readable). Shared temporary directories such as `/private/tmp` are never
 writable. The whole Servo home is write-denied except the session's `tmp/`
-carve-out, and the session's other entries stay write-denied and are never
-grantable. Profile order emits broad writable allows, grant writes, `/dev/null`,
-protected read/write denies, an own-session read allow, write-only subpath
-denies, literal entry denies, scratch write allows, regex denies, read denies,
-and dispatcher socket denies. Subpath write-deny covers the own session's
+carve-out and, when the workspace is a linked worktree kept there, that worktree;
+the session's other entries stay write-denied and are never grantable. A worktree
+counts when its repository points back at it, as below, and it does not overlap a
+protected path. Profile order emits broad writable allows, grant writes,
+`/dev/null`, protected read/write denies, an own-session read allow, write-only
+subpath denies, the worktree's allow, literal entry denies, scratch write allows,
+regex denies, read denies, and dispatcher socket denies. Subpath write-deny covers the own session's
 host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata (`config`,

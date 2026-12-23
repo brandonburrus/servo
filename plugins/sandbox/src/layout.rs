@@ -12,6 +12,9 @@ use servo_agent_sdk::{
 pub(crate) struct Layout {
     pub(crate) writable: Vec<PathBuf>,
     pub(crate) scratch: Vec<PathBuf>,
+    /// The workspace, when it is a linked worktree Servo keeps under its own home:
+    /// writable again after that home is closed.
+    pub(crate) worktree_in_home: Option<PathBuf>,
     pub(crate) protected: Vec<PathBuf>,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
@@ -250,6 +253,18 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     patterns
 }
 
+/// Whether `workspace` is, or is inside, a linked worktree kept below
+/// `servo_home`, which is where worktrees go unless configured otherwise. The
+/// repository has to point back at it, so a folder a command could arrange does
+/// not count, and neither does one that overlaps what the home protects.
+fn is_worktree_in_home(workspace: &Path, servo_home: &Path, protected: &[PathBuf]) -> bool {
+    workspace
+        .ancestors()
+        .take_while(|dir| *dir != servo_home && dir.starts_with(servo_home))
+        .any(|dir| !linked_worktree_writes(dir).is_empty())
+        && !protected.iter().any(|path| overlaps(workspace, path))
+}
+
 /// `path` and every folder above it, none of which may be renamed or removed: a
 /// rule names a path, so moving what holds it would take it out from under the
 /// rule. A grant can make any of those folders writable.
@@ -313,9 +328,13 @@ impl Layout {
         }
         // The whole servo home holds host-owned state, including trust, keybinds,
         // session logs, and the runtime socket directory. Only the session's own
-        // scratch directory is writable, and nothing under it is ever granted.
+        // scratch directory and a worktree it works in are writable, and nothing
+        // under it is ever granted.
+        let mut worktree_in_home = None;
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
+            worktree_in_home =
+                is_worktree_in_home(&workspace, &servo_home, &protected).then(|| workspace.clone());
             write_denied.push(servo_home.clone());
             push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
         }
@@ -386,6 +405,7 @@ impl Layout {
         Self {
             writable,
             scratch,
+            worktree_in_home,
             protected,
             read_deny,
             own_session,
