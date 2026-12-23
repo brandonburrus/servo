@@ -314,8 +314,10 @@ attempt is a configuration error naming the file and key.
   The executor's confinement and the OS keychain's access controls are the
   boundary.
 - On macOS a sandboxed command can read the environment of your other programs.
-  While a `!` command runs, a model that goes looking there for its session token
-  can pass as you.
+  A model that searches it while one of your `!` commands is running can copy
+  what marks that command as yours. It could then make requests to Servo as you,
+  including testing guesses at a stored secret. [Servo
+  Protocol](/reference/servo-protocol/) describes the mechanism.
 
 ## Recap
 

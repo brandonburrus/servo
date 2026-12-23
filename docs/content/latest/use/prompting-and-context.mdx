@@ -66,7 +66,8 @@ turns only. While a turn runs, the line stays in the prompt with a warning.
 
 A command you run is yours, so nothing is refused to it: `!servo secret get` can
 pipe a key into another program. Secrets in the output still show as
-`[redacted]`, on your screen and to the model.
+`[redacted]`, on your screen and to the model. A secret shorter than eight
+characters is only recognized in a [known format](/docs/customize/secrets/).
 
 Commands run without a terminal, so interactive programs do not work. To send
 text that begins with `!` to the model, put a space before it.
