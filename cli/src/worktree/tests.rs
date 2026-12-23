@@ -85,12 +85,34 @@ fn a_worktree_of_a_trusted_project_is_trusted() {
     assert!(fixture.trusted(&made.created.path));
 }
 
-/// Only identical project content inherits trust: an untracked config in the
-/// source is absent from the fresh checkout, so the target stays untrusted.
+/// A worktree takes the trust of its checkout while every trust file it has is
+/// that checkout's, whatever the checkout has besides, such as a skill inside an
+/// ignored dependency.
 #[test]
-fn a_worktree_with_different_project_content_does_not_inherit_trust() {
+fn a_worktree_that_lacks_a_file_of_the_trusted_checkout_is_trusted() {
     let fixture = Fixture::new(false);
-    fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("config");
+    let ignored = fixture.repo.join("node_modules/dependency");
+    fs::create_dir_all(&ignored).expect("dirs");
+    fs::write(ignored.join("SKILL.md"), "from a dependency").expect("skill");
+    fixture
+        .trust
+        .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
+        .expect("grant");
+    let made = fixture
+        .worktrees(false)
+        .create(&fixture.repo, Some("fix"))
+        .expect("created");
+    assert!(fixture.trusted(&made.created.path));
+    assert_eq!(made.untrusted, None);
+}
+
+/// The committed config is what the worktree gets, and the person trusted the
+/// edited one in the checkout, so they are told which file differs.
+#[test]
+fn a_worktree_whose_trust_file_differs_is_not_trusted_and_says_why() {
+    let fixture = Fixture::new(false);
+    commit(&fixture.repo, ".servo.json", "{}");
+    fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("edit");
     fixture
         .trust
         .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
@@ -101,6 +123,32 @@ fn a_worktree_with_different_project_content_does_not_inherit_trust() {
         .expect("created");
     assert!(fixture.trusted(&fixture.repo));
     assert!(!fixture.trusted(&made.created.path));
+    let warning = made.untrusted.expect("a warning");
+    assert!(
+        warning.message.contains(".servo.json differs there"),
+        "{warning:?}"
+    );
+    assert!(warning.hint.contains("servo trust grant"), "{warning:?}");
+}
+
+/// Inheritance reaches only from the main checkout, so a worktree made from a
+/// worktree the person trusted gets a grant of its own.
+#[test]
+fn a_worktree_of_a_trusted_worktree_is_trusted_when_the_main_checkout_is_not() {
+    let fixture = Fixture::new(false);
+    let worktrees = fixture.worktrees(false);
+    let source = worktrees
+        .create(&fixture.repo, Some("first"))
+        .expect("created")
+        .created
+        .path;
+    fixture
+        .trust
+        .grant(&ProjectContent::resolve(&source).expect("content"))
+        .expect("grant");
+    let made = worktrees.create(&source, Some("second")).expect("created");
+    assert!(fixture.trusted(&made.created.path));
+    assert!(!fixture.trusted(&fixture.repo));
 }
 
 /// A grant an earlier worktree at the same path left behind is not inherited

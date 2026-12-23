@@ -957,3 +957,224 @@ fn a_working_directory_that_does_not_exist_has_no_root_to_trust() {
         "{error}"
     );
 }
+
+/// A trusted main checkout holding `.servo.json`, a skill, and a skill no other
+/// checkout has, as a gitignored dependency is, with a linked worktree that has
+/// copies of the first two.
+struct Checkouts {
+    home: tempfile::TempDir,
+    main: tempfile::TempDir,
+    parent: tempfile::TempDir,
+    store: TrustStore,
+}
+
+impl Checkouts {
+    fn new() -> Self {
+        let checkouts = Self::untrusted();
+        checkouts.grant(checkouts.main.path());
+        checkouts
+    }
+
+    fn untrusted() -> Self {
+        let home = tempfile::tempdir().expect("temp dir");
+        let main = repo();
+        let parent = tempfile::tempdir().expect("temp dir");
+        let checkouts = Self {
+            store: store(home.path()),
+            home,
+            main,
+            parent,
+        };
+        linked_worktree(
+            &checkouts.main.path().join(".git"),
+            &checkouts.worktree(),
+            "wt",
+        );
+        for root in [checkouts.main.path().to_path_buf(), checkouts.worktree()] {
+            fs::write(root.join(".servo.json"), "{}").expect("config");
+            fs::write(root.join("SKILL.md"), "a skill").expect("skill");
+        }
+        let ignored = checkouts.main.path().join("node_modules/dependency");
+        fs::create_dir_all(&ignored).expect("dirs");
+        fs::write(ignored.join("SKILL.md"), "from a dependency").expect("skill");
+        checkouts
+    }
+
+    fn worktree(&self) -> std::path::PathBuf {
+        self.parent.path().join("wt")
+    }
+
+    fn grant(&self, root: &std::path::Path) {
+        self.store.grant(&content(root)).expect("grant");
+    }
+
+    fn standing(&self) -> Standing {
+        self.store
+            .standing(&content(&self.worktree()))
+            .expect("standing")
+    }
+
+    /// The reason the worktree is untrusted.
+    fn why(&self) -> String {
+        match self.standing() {
+            Standing::Untrusted(Some(why)) => why,
+            other => panic!("expected a reason, found {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_worktree_inherits_trust_when_each_of_its_trust_files_is_in_the_main_checkout() {
+    let checkouts = Checkouts::new();
+    assert_eq!(
+        checkouts.standing(),
+        Standing::Inherited(canonical(checkouts.main.path()))
+    );
+    assert!(
+        checkouts
+            .store
+            .status(&content(&checkouts.worktree()))
+            .expect("status")
+    );
+    assert_eq!(
+        checkouts.store.roots().expect("roots"),
+        vec![canonical(checkouts.main.path())],
+        "nothing is written for the worktree"
+    );
+}
+
+#[test]
+fn a_worktree_with_no_trust_files_inherits_trust() {
+    let checkouts = Checkouts::new();
+    fs::remove_file(checkouts.worktree().join(".servo.json")).expect("remove");
+    fs::remove_file(checkouts.worktree().join("SKILL.md")).expect("remove");
+    assert!(matches!(checkouts.standing(), Standing::Inherited(_)));
+}
+
+#[test]
+fn a_changed_trust_file_keeps_a_worktree_untrusted_and_names_the_file() {
+    let checkouts = Checkouts::new();
+    fs::write(checkouts.worktree().join("SKILL.md"), "another skill").expect("write");
+    let why = checkouts.why();
+    assert!(why.contains("SKILL.md differs there"), "{why}");
+    assert!(
+        why.contains(&canonical(checkouts.main.path()).to_string()),
+        "{why}"
+    );
+    let trust = ProjectTrust::resolve(&checkouts.worktree(), &checkouts.store).expect("trust");
+    assert!(!trust.is_trusted());
+    assert_eq!(trust.why(), Some(why.as_str()));
+}
+
+#[test]
+fn a_trust_file_the_main_checkout_lacks_keeps_a_worktree_untrusted() {
+    let checkouts = Checkouts::new();
+    let added = checkouts.worktree().join("added");
+    fs::create_dir(&added).expect("dir");
+    fs::write(added.join("SKILL.md"), "a skill").expect("skill");
+    let why = checkouts.why();
+    assert!(why.contains("added/SKILL.md is not there"), "{why}");
+}
+
+/// A file the main checkout's digest leaves out was never reviewed there.
+#[test]
+fn a_copy_the_main_checkout_does_not_fingerprint_does_not_count() {
+    let checkouts = Checkouts::untrusted();
+    let hidden = checkouts.main.path().join("worktrees/other");
+    linked_worktree(&checkouts.main.path().join(".git"), &hidden, "other");
+    checkouts.grant(checkouts.main.path());
+    let same = checkouts.worktree().join("worktrees/other");
+    fs::create_dir_all(&same).expect("dirs");
+    fs::write(same.join("SKILL.md"), "from a worktree").expect("skill");
+    let why = checkouts.why();
+    assert!(
+        why.contains("worktrees/other/SKILL.md is not there"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_main_checkout_that_changed_passes_no_trust_on() {
+    let checkouts = Checkouts::new();
+    fs::write(checkouts.main.path().join("SKILL.md"), "edited").expect("write");
+    let why = checkouts.why();
+    assert!(why.contains("changed since it was trusted"), "{why}");
+}
+
+#[test]
+fn a_main_checkout_never_trusted_passes_nothing_on_and_says_nothing() {
+    let checkouts = Checkouts::untrusted();
+    assert_eq!(checkouts.standing(), Standing::Untrusted(None));
+}
+
+#[test]
+fn revoking_the_main_checkout_ends_inherited_trust() {
+    let checkouts = Checkouts::new();
+    checkouts
+        .store
+        .revoke(&canonical(checkouts.main.path()))
+        .expect("revoke");
+    assert_eq!(checkouts.standing(), Standing::Untrusted(None));
+}
+
+#[test]
+fn a_worktree_granted_for_itself_needs_no_inheritance() {
+    let checkouts = Checkouts::new();
+    fs::write(checkouts.worktree().join("SKILL.md"), "another skill").expect("write");
+    checkouts.grant(&checkouts.worktree());
+    assert_eq!(checkouts.standing(), Standing::Granted);
+}
+
+/// A `.git` file alone claims nothing: the repository must list the directory.
+#[test]
+fn a_directory_the_repository_does_not_list_inherits_nothing() {
+    let checkouts = Checkouts::new();
+    let elsewhere = checkouts.home.path().join("elsewhere/.git");
+    fs::write(
+        checkouts.main.path().join(".git/worktrees/wt/gitdir"),
+        format!("{}\n", elsewhere.display()),
+    )
+    .expect("back pointer");
+    assert_eq!(checkouts.standing(), Standing::Untrusted(None));
+}
+
+/// The main checkout's grant is for its own root, not for a clone or a submodule
+/// that happens to hold the same files.
+#[test]
+fn a_separate_repository_with_the_same_files_inherits_nothing() {
+    let checkouts = Checkouts::new();
+    let clone = repo();
+    fs::write(clone.path().join("SKILL.md"), "a skill").expect("skill");
+    let standing = checkouts
+        .store
+        .standing(&content(clone.path()))
+        .expect("standing");
+    assert_eq!(standing, Standing::Untrusted(None));
+}
+
+#[test]
+fn approving_in_an_inheriting_worktree_grants_it_for_itself() {
+    let checkouts = Checkouts::new();
+    let worktree = content(&checkouts.worktree());
+    let definition = Sha256Hex::new("a".repeat(64));
+    assert!(
+        checkouts
+            .store
+            .approvals(&worktree)
+            .expect("approvals")
+            .is_empty()
+    );
+    checkouts
+        .store
+        .approve(&worktree, "mcp", "server", &definition)
+        .expect("approve");
+    assert_eq!(checkouts.standing(), Standing::Granted);
+    assert_eq!(
+        checkouts
+            .store
+            .approvals(&worktree)
+            .expect("approvals")
+            .len(),
+        1
+    );
+}

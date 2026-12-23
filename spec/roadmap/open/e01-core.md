@@ -16,6 +16,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out.
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
+- [ ] **F148 — Worktree and feedback fixes** (P1) (after `F101`) ([ADR-0072](../../adr/0072-linked-worktrees-inherit-trust.md), [spec](../../tech/config.md))
+  - [x] **S640** — Trust a registered linked worktree of a trusted checkout when every `.servo.json` and `SKILL.md` it has is byte-identical there, and say which file differs when it is not; MCP approvals stay with the root they were given for until the owner decides. ([trust.rs](../../../core/src/trust.rs), [worktree.rs](../../../cli/src/worktree.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
+  - [ ] **S641** — Name a worktree's branch with `worktree.default_prefix` alone, for a typed name too, and mark it in git config so removal still deletes only Servo's own branches, `servo/*` ones included.
+  - [ ] **S642** — Show activity while `/new`, `/resume`, `/reload`, any slow command, and a new worktree are being opened, including the first prompt's.
+  - [ ] **S643** — Start `/new` in the session's directory rather than the one `servo` was launched in.
 - [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
   - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
   - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.

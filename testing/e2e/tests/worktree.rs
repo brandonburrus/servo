@@ -348,25 +348,54 @@ fn a_worktree_takes_the_trust_decision_of_its_source() {
     );
 }
 
-/// Trust is copied only when the checked-out project content matches the
-/// source: an untracked config in the source is absent from the worktree, so
-/// the worktree does not inherit the grant.
+/// A worktree the person made with git takes the trust of the checkout while
+/// every trust file it has is that checkout's, a skill only the checkout has
+/// notwithstanding, and says which file differs once one does.
 #[test]
-fn a_worktree_with_different_content_does_not_inherit_trust() {
+fn a_linked_worktree_inherits_trust_while_its_trust_files_match() {
     let tree = Tree::new();
     std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
-    let mock = Mock::start(vec![answer("different")]);
+    git(&tree.repo, &["add", ".servo.json"]);
+    git(&tree.repo, &["commit", "--quiet", "-m", "config"]);
+    let ignored = tree.repo.join("node_modules/dependency");
+    std::fs::create_dir_all(&ignored).expect("directories");
+    std::fs::write(ignored.join("SKILL.md"), "a dependency's skill").expect("a skill");
+    let mock = Mock::start(Vec::new());
     let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
     assert_eq!(grant.status.code(), Some(0), "{grant:?}");
-    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=diff", "hi"]);
-    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
-    let status = tree.servo(
-        &tree.worktree("diff"),
-        &mock,
-        &["trust", "status", "--json"],
+
+    let by_hand = tree.repo.parent().expect("a parent").join("by-hand");
+    let target = by_hand.to_string_lossy();
+    git(
+        &tree.repo,
+        &["worktree", "add", "--quiet", "-b", "other", &target],
     );
-    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
-    assert_eq!(value["trusted"], false, "{value}");
+    let status = |args: &[&str]| {
+        let out = tree.servo(&by_hand, &mock, args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let inherited = format!("Trusted: yes, inherited from {}", tree.repo.display());
+    assert!(
+        status(&["trust", "status"]).contains(&inherited),
+        "{inherited}"
+    );
+    assert!(
+        status(&["trust", "revoke"]).contains("is still trusted"),
+        "a revoke here cannot end what the checkout grants"
+    );
+
+    std::fs::write(
+        by_hand.join(".servo.json"),
+        r#"{"secrets": {}, "context": {}}"#,
+    )
+    .expect("an edit");
+    let after = status(&["trust", "status"]);
+    assert!(
+        after.contains("Trusted: no (it is a worktree of")
+            && after.contains(".servo.json differs there"),
+        "{after}"
+    );
 }
 
 /// A worktree is discarded, branch included, when the step after it is made

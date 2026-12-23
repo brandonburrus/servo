@@ -12,6 +12,21 @@ excluding `.git`, so editing the project's config or skills requires a new
 grant. It is stored outside config in `$SERVO_HOME/trust.json`
 (`~/.servo/trust.json` when `SERVO_HOME` is unset).
 
+## Worktrees
+
+A linked worktree with no grant of its own is trusted when:
+
+- its repository's main checkout is trusted for its current files;
+- every `.servo.json` and `SKILL.md` in the worktree is at the same path in that
+  checkout, with the same contents.
+
+Files only the main checkout has, such as a skill inside an ignored dependency,
+do not matter. Settings that exist only there do not apply in the worktree.
+
+The worktree takes the answer from the main checkout every time, so revoking or
+changing the checkout ends it. MCP server approvals are not shared: approve a
+project server again in the worktree.
+
 ## Synopsis
 
 ```text
@@ -27,6 +42,13 @@ Prints the canonical project root and whether it is trusted:
 ```text
 Project: /path/to/project
 Trusted: yes
+```
+
+In a worktree the second line can also read `Trusted: yes, inherited from
+/path/to/project`, or name what keeps it untrusted:
+
+```text
+Trusted: no (it is a worktree of /path/to/project, but .servo.json differs there)
 ```
 
 `--json` prints one object: `{"root":"/path/to/project","trusted":true}`.
@@ -56,7 +78,8 @@ startup trust question.
 ## `servo trust revoke`
 
 Removes the current project root and its approvals from the store, whatever content it
-was granted for. Revoking a root that was not trusted says so and exits 0.
+was granted for. Revoking a root that was not trusted says so and exits 0. In a
+worktree that inherits trust it says so and names the checkout to revoke.
 
 ## Prompts and denial
 

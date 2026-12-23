@@ -608,7 +608,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     let auto = crate::assemble::tests::CONFIG.replacen('{', r#"{"worktree": {"auto": true},"#, 1);
     let mut automatic = crate::assemble::tests::prepared_with(&dir, &auto);
     automatic.cwd = dir.clone();
-    let (prepared, deferred, notes) = arranged(
+    let (prepared, deferred, notes, _) = arranged(
         automatic,
         WorktreeChoice::Auto,
         false,
@@ -620,7 +620,7 @@ fn auto_is_deferred_to_the_first_send_and_off_is_not() {
     assert_eq!(deferred.expect("deferred").source, dir);
     assert_eq!(notes, Vec::<String>::new());
 
-    let (prepared, deferred, notes) = arranged(
+    let (prepared, deferred, notes, _) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Off,
         false,
@@ -644,7 +644,7 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
     let config = dir.join("config");
     std::fs::create_dir_all(&config).expect("config dir");
 
-    let (prepared, deferred, notes) = arranged(
+    let (prepared, deferred, notes, _) = arranged(
         prepared_in(&config, &repo),
         WorktreeChoice::New(Some("fix".to_owned())),
         false,
@@ -1640,7 +1640,7 @@ fn auto_with_the_setting_off_defers_nothing() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
 
-    let (_, deferred, _) = arranged(
+    let (_, deferred, _, _) = arranged(
         prepared_in(&dir, &dir),
         WorktreeChoice::Auto,
         false,

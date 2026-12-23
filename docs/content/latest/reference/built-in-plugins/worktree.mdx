@@ -7,8 +7,8 @@ order: 25
 `worktree` gives a session its own linked git worktree on its own branch, so two
 sessions in one repository stop editing the same files and sharing one branch.
 Servo creates and removes these worktrees itself rather than through the agent's
-`bash` tool, and a new checkout takes the trust decision of the checkout it came
-from. The default build links the plugin. Setting `worktree.disabled: true` in
+`bash` tool, and a new checkout of a trusted project is trusted while its project
+files match. The default build links the plugin. Setting `worktree.disabled: true` in
 user config removes it.
 
 ## Contributions
@@ -97,21 +97,15 @@ The session stays where it is, with one note saying why, when its directory:
 
 ## Trust
 
-Trust is kept per project root and content digest, and a worktree is a root of
-its own (see [`servo trust`](/reference/commands/trust/)).
+A linked worktree is trusted when the repository's main checkout is trusted and
+every `.servo.json` and `SKILL.md` in the worktree matches the file at the same
+path there. This holds for a worktree Servo creates and for one you add with
+`git worktree add` (see [`servo trust`](/reference/commands/trust/#worktrees)).
 
-When Servo creates a worktree, it gives the new root a grant only when the
-source is trusted and the new worktree's `.servo.json` and `SKILL.md` content
-matches the source's digest; otherwise it revokes any trust entry for that root,
-replacing whatever an earlier worktree at the same path left in the store.
-
-A fresh worktree of a trusted project with tracked project config therefore
-loads that config without the terminal interface asking again, while an
-untracked `.servo.json` in the source leaves the worktree untrusted and asks.
-
-Removing a worktree with `/worktree rm` revokes its root. A worktree you create
-yourself with `git worktree add` gets no decision from Servo; trust it with
-`servo trust grant` like any other project.
+When one of those files differs, the worktree starts untrusted and Servo names
+the file. A branch that changes `.servo.json`, or an uncommitted edit to it in
+the main checkout, are the usual causes. Removing a worktree with `/worktree rm`
+drops any grant of its own.
 
 ## Seeing which checkout a session edits
 

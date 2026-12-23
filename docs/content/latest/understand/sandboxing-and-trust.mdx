@@ -120,16 +120,19 @@ the grant, and Servo asks again. So a grant never carries over to text you have
 not had the chance to read.
 
 A linked worktree kept inside the repository under a `worktrees` or `.worktrees`
-directory, such as `.claude/worktrees/`, is a project of its own, so its files
-are not part of the parent's grant. Worktrees anywhere else in the repository
-still are. If you point `skills.project_dirs` at a `worktrees` directory, changes
-inside its worktrees do not end the grant.
+directory, such as `.claude/worktrees/`, has its files checked on their own, so
+they are not part of the parent's grant. Worktrees anywhere else in the
+repository still are. If you point `skills.project_dirs` at a `worktrees`
+directory, changes inside its worktrees do not end the grant.
+
+A linked worktree is trusted without a grant of its own while the main checkout
+is trusted and each `.servo.json` and `SKILL.md` it has matches that checkout's.
+You already reviewed those files, so there is nothing new to ask about.
 
 The decision is stored in `$SERVO_HOME/trust.json`, outside the repository, and
 a missing file trusts nothing. `servo trust status`, `grant`, and `revoke`
 manage it, and only a person can run them: the command is hidden from agent help
-and refused inside bash tool calls. A worktree Servo creates copies the decision
-only when its files match the source's.
+and refused inside bash tool calls.
 
 A headless run never prompts. On an untrusted project with gated keys it exits
 with status 2 and names what to run. Bare `servo` asks before opening the

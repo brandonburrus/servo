@@ -1,0 +1,86 @@
+---
+type: Architecture Decision Record
+title: "ADR-0072: A linked worktree inherits its trusted checkout's trust"
+description: A registered linked worktree of a trusted main checkout is trusted while every trust file it has is byte-identical there, so files only the checkout has no longer leave a fresh worktree untrusted.
+tags: [spec, adr, config, security]
+status: stable
+generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
+---
+
+# ADR-0072: A linked worktree inherits its trusted checkout's trust
+
+**Status**: Accepted
+**Date**: 2026-12-23
+**Deciders**: @brandonburrus
+**Amends**: [ADR-0017](0017-project-trust-store.md) · [ADR-0028](0028-worktree-plugin.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
+
+## Context
+
+Trust is bound to a root and a digest of every `.servo.json` and `SKILL.md`
+below it ([ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)).
+A linked worktree was a project of its own, and Servo copied the source's grant
+to a worktree it created only when the two digests were equal.
+
+A checkout usually holds trust files git does not: a skill inside an installed
+dependency is enough. A fresh worktree never has them, so its digest differs and
+it starts untrusted. In Servo's own repository this was every worktree. A
+worktree made with `git worktree add` got no decision at all.
+
+## Decision
+
+A directory with no matching grant of its own is trusted when all of these hold:
+
+- it is a linked worktree that its repository lists, not only a directory with a
+  `.git` file that points there;
+- the repository's main checkout is trusted for its current content;
+- every `.servo.json` and `SKILL.md` below the worktree is, at the same path, one
+  of the files in the main checkout's digest, with the same bytes.
+
+The answer is worked out each time trust is asked about and is never stored, so
+revoking the checkout, or changing a trust file in either place, ends it at once.
+`servo trust revoke` in such a worktree says where the trust comes from, because
+it has no grant of its own to remove.
+
+When a worktree of a trusted checkout does not qualify, Servo says why, naming
+the file: in the terminal's trust question, in the refusal of a headless run, in
+`servo trust status`, and as a warning on a session in a worktree it has just
+made.
+
+Servo still grants a new worktree the source's trust when the digests are equal
+and inheritance does not reach it, which is the case of a worktree made from a
+trusted worktree of an untrusted checkout.
+
+Restrictions that exist only in the main checkout do not apply in a worktree that
+lacks the file. A worktree holds what its branch holds, and that is accepted.
+
+Whether an inheriting worktree also uses the checkout's approvals of project MCP
+servers is not decided. Until it is, approvals stay with the root they were given
+for, and approving in an inheriting worktree grants it for itself.
+
+## Alternatives Considered
+
+### Leave ignored files out of the fingerprint
+- **Pros**: fixes the common cause and keeps worktrees separate.
+- **Why rejected**: an ignored `.servo.json` or `SKILL.md` still loads
+  ([ADR-0065](0065-trust-walk-skips-linked-worktrees.md)).
+
+### Require equal digests and ask for each worktree
+- **Why rejected**: the person already reviewed every file the worktree would
+  load.
+
+### Store a grant when a worktree qualifies
+- **Why rejected**: it would outlive a revoke of the checkout it came from.
+
+## Consequences
+
+- **Easier**: a fresh worktree of a trusted project is trusted, whoever made it.
+- **Unchanged**: a worktree that installs a dependency shipping a `SKILL.md` the
+  main checkout lacks is untrusted until granted, as its content changed.
+- **Harder**: a trust decision in a worktree of a granted checkout walks that
+  checkout too.
+- A script that a project file names, such as a hook, runs as the worktree's
+  branch has it, as it does after a branch switch in the main checkout.
+
+## Related
+
+[Tech spec: Configuration](../tech/config.md) · [ADR-0065](0065-trust-walk-skips-linked-worktrees.md)

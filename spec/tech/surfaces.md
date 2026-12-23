@@ -329,7 +329,8 @@ created.
   checkout is reported as one.
 - `/worktree new [name]` creates a worktree at `<worktree.root>/<repo>/<name>` on
   branch `servo/<name>`, branched from the session's HEAD, opens a fresh session in
-  it, and switches to it. The new root takes the source's trust decision. The name
+  it, and switches to it. The new root inherits trust as any linked worktree does
+  ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)). The name
   follows `servo run --worktree`'s rules and is random when omitted.
 - `/worktree ls` (alias `list`) is one row per worktree of the repository: path,
   branch, whether Servo created it (it sits under `worktree.root`), the live
