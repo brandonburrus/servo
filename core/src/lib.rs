@@ -19,6 +19,11 @@ mod background;
 mod child;
 mod clock;
 mod config;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the connection's ends, which come next")
+)]
+mod connection;
 mod dispatch;
 mod durable;
 mod env;
