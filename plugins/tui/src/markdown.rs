@@ -186,6 +186,10 @@ enum Block {
         text: String,
     },
     Table(TableBlock),
+    Footnote {
+        label: String,
+        blocks: Vec<Block>,
+    },
     Html(String),
     Rule,
 }
@@ -213,6 +217,7 @@ enum Token {
     TaskMarker(bool),
     Code { code: String, em: Modifier },
     Html { html: String, em: Modifier },
+    Footnote { label: String, em: Modifier },
     Link { url: String, children: Vec<Token> },
     Image { url: String, alt: Vec<Token> },
     Break { em: Modifier },
@@ -224,8 +229,10 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
     fn new(text: &'a str) -> Self {
-        let options =
-            Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+        let options = Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TABLES
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_FOOTNOTES;
         Self {
             events: Parser::new_ext(text, options).collect(),
         }
@@ -275,8 +282,8 @@ fn parse_blocks(cur: &mut Cursor<'_>) -> Vec<Block> {
                     let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
                     blocks.push(Block::Heading { level, tokens });
                 }
-                Tag::BlockQuote(_) => {
-                    let inner = parse_blocks_until(cur);
+                Tag::BlockQuote(kind) => {
+                    let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
                     blocks.push(Block::Quote(inner));
                 }
                 Tag::CodeBlock(kind) => {
@@ -296,6 +303,9 @@ fn parse_blocks(cur: &mut Cursor<'_>) -> Vec<Block> {
                 Tag::Table(align) => {
                     blocks.push(Block::Table(parse_table(cur, align)));
                 }
+                Tag::FootnoteDefinition(label) => {
+                    blocks.push(parse_footnote(cur, &label));
+                }
                 _ => {}
             },
             Event::Rule => blocks.push(Block::Rule),
@@ -306,7 +316,8 @@ fn parse_blocks(cur: &mut Cursor<'_>) -> Vec<Block> {
     blocks
 }
 
-fn parse_blocks_until(cur: &mut Cursor<'_>) -> Vec<Block> {
+/// The blocks of a quote or a footnote definition, up to the event that closes it.
+fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
     let mut blocks = Vec::new();
     while let Some(event) = cur.next() {
         match event {
@@ -319,8 +330,8 @@ fn parse_blocks_until(cur: &mut Cursor<'_>) -> Vec<Block> {
                     let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
                     blocks.push(Block::Heading { level, tokens });
                 }
-                Tag::BlockQuote(_) => {
-                    let inner = parse_blocks_until(cur);
+                Tag::BlockQuote(kind) => {
+                    let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
                     blocks.push(Block::Quote(inner));
                 }
                 Tag::CodeBlock(kind) => {
@@ -340,14 +351,24 @@ fn parse_blocks_until(cur: &mut Cursor<'_>) -> Vec<Block> {
                 Tag::Table(align) => {
                     blocks.push(Block::Table(parse_table(cur, align)));
                 }
+                Tag::FootnoteDefinition(label) => {
+                    blocks.push(parse_footnote(cur, &label));
+                }
                 _ => {}
             },
             Event::Rule => blocks.push(Block::Rule),
-            Event::End(TagEnd::BlockQuote(_)) => break,
+            Event::End(closed) if closed == end => break,
             _ => {}
         }
     }
     blocks
+}
+
+fn parse_footnote(cur: &mut Cursor<'_>, label: &str) -> Block {
+    Block::Footnote {
+        label: sanitize(label),
+        blocks: parse_blocks_until(cur, TagEnd::FootnoteDefinition),
+    }
 }
 
 fn parse_code_text(cur: &mut Cursor<'_>) -> String {
@@ -422,9 +443,9 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
                 let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
                 blocks.push(Block::Heading { level, tokens });
             }
-            Event::Start(Tag::BlockQuote(_)) => {
+            Event::Start(Tag::BlockQuote(kind)) => {
                 cur.next();
-                let inner = parse_blocks_until(cur);
+                let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
                 blocks.push(Block::Quote(inner));
             }
             Event::Start(Tag::CodeBlock(kind)) => {
@@ -447,6 +468,10 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
             Event::Start(Tag::Table(align)) => {
                 cur.next();
                 blocks.push(Block::Table(parse_table(cur, align)));
+            }
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                cur.next();
+                blocks.push(parse_footnote(cur, &label));
             }
             Event::Rule => {
                 cur.next();
@@ -592,10 +617,10 @@ fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> 
                     em: modifiers,
                 });
             }
-            Event::FootnoteReference(name) => {
+            Event::FootnoteReference(label) => {
                 cur.next();
-                tokens.push(Token::Text {
-                    text: format!("[{name}]"),
+                tokens.push(Token::Footnote {
+                    label: sanitize(&label),
                     em: modifiers,
                 });
             }
@@ -683,6 +708,10 @@ fn normalize_blocks(blocks: Vec<Block>) -> Vec<Block> {
                 let inner = normalize_blocks(inner);
                 (!inner.is_empty()).then_some(Block::Quote(inner))
             }
+            Block::Footnote { label, blocks } => Some(Block::Footnote {
+                label,
+                blocks: normalize_blocks(blocks),
+            }),
             other => Some(other),
         })
         .collect()
@@ -709,6 +738,7 @@ fn render_blocks(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let mut out = Vec::new();
+    let mut footnoted = false;
     for block in blocks {
         let lines = match block {
             Block::Paragraph(tokens) => render_paragraph(
@@ -740,6 +770,11 @@ fn render_blocks(
             Block::Quote(inner) => render_quote(inner, width, chrome, ctx),
             Block::List(list) => render_list(list, width, chrome, ctx),
             Block::Table(table) => render_table(table, width, chrome, ctx),
+            Block::Footnote { label, blocks } => {
+                let mut marker = Vec::new();
+                append_styled(&mut marker, &format!("[{label}] "), chrome.dim);
+                render_item(blocks, &marker, false, width, chrome, ctx)
+            }
             Block::Html(html) => render_paragraph(
                 &[Token::Html {
                     html: html.clone(),
@@ -757,6 +792,11 @@ fn render_blocks(
             ),
         };
         if !lines.is_empty() {
+            // Footnotes read as one list, so none of them stands apart.
+            if footnoted && matches!(block, Block::Footnote { .. }) {
+                out.pop();
+            }
+            footnoted = matches!(block, Block::Footnote { .. });
             out.extend(lines);
             out.push(Logical {
                 indent: 0,
@@ -924,6 +964,11 @@ fn tokens_plain_text(tokens: &[Token]) -> String {
             Token::TaskMarker(_) => {}
             Token::Code { code, .. } => text.push_str(code),
             Token::Html { html, .. } => text.push_str(html.trim()),
+            Token::Footnote { label, .. } => {
+                text.push('[');
+                text.push_str(label);
+                text.push(']');
+            }
             Token::Link { children, .. } => text.push_str(&tokens_plain_text(children)),
             Token::Image { alt, .. } => text.push_str(&tokens_plain_text(alt)),
             Token::Break { .. } => text.push(' '),
@@ -980,6 +1025,10 @@ fn inline_spans(
                     let style = decorate(base_style.patch(chrome.dim), *em, underline, false);
                     append_styled(&mut out, trimmed, style);
                 }
+            }
+            Token::Footnote { label, em } => {
+                let style = decorate(base_style.patch(chrome.dim), *em, underline, false);
+                append_styled(&mut out, &format!("[{label}]"), style);
             }
             Token::Link { url, children } => {
                 let label = tokens_plain_text(children);
@@ -1404,48 +1453,34 @@ fn render_quote(
 }
 
 fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContext) -> Vec<Logical> {
-    let base = clamp_indent(ctx.indent);
     let mut number = list.start.unwrap_or(1);
     let mut items_out = Vec::new();
     for item in &list.items {
         let marker = build_list_marker(list, item, number, chrome);
         number += 1;
-        let marker_width = spans_width(&marker);
-        let content_indent = clamp_indent(base + marker_width);
-        let mut item_parts: Vec<Vec<Logical>> = Vec::new();
-        let mut first_block = true;
-        for block in item {
-            match block {
-                Block::Paragraph(tokens) => {
-                    if first_block {
-                        item_parts.push(render_paragraph(
-                            tokens,
-                            width,
-                            chrome,
-                            ParagraphOptions {
-                                indent: base,
-                                hang: content_indent,
-                                base_style: Style::new(),
-                                marker: Some(&marker),
-                                italic_prose: ctx.italic_prose,
-                            },
-                        ));
-                    } else {
-                        item_parts.push(render_paragraph(
-                            tokens,
-                            width,
-                            chrome,
-                            ParagraphOptions {
-                                indent: content_indent,
-                                hang: content_indent,
-                                base_style: Style::new(),
-                                marker: None,
-                                italic_prose: ctx.italic_prose,
-                            },
-                        ));
-                    }
-                }
-                Block::Heading { level, tokens } if first_block => {
+        items_out.push(render_item(item, &marker, list.loose, width, chrome, ctx));
+    }
+    join_parts(items_out, list.loose)
+}
+
+/// The blocks of one item after its marker, every row under the first starting
+/// where the marker ends.
+fn render_item(
+    item: &[Block],
+    marker: &[Span<'static>],
+    loose: bool,
+    width: usize,
+    chrome: Chrome,
+    ctx: RenderContext,
+) -> Vec<Logical> {
+    let base = clamp_indent(ctx.indent);
+    let content_indent = clamp_indent(base + spans_width(marker));
+    let mut item_parts: Vec<Vec<Logical>> = Vec::new();
+    let mut first_block = true;
+    for block in item {
+        match block {
+            Block::Paragraph(tokens) => {
+                if first_block {
                     item_parts.push(render_paragraph(
                         tokens,
                         width,
@@ -1453,58 +1488,84 @@ fn render_list(list: &ListBlock, width: usize, chrome: Chrome, ctx: RenderContex
                         ParagraphOptions {
                             indent: base,
                             hang: content_indent,
-                            base_style: style_of(*level, chrome),
-                            marker: Some(&marker),
-                            italic_prose: false,
+                            base_style: Style::new(),
+                            marker: Some(marker),
+                            italic_prose: ctx.italic_prose,
                         },
                     ));
-                }
-                Block::List(nested) => {
-                    let mut rendered = if first_block && !marker.is_empty() {
-                        marker_lines(base, &marker, width)
-                    } else {
-                        Vec::new()
-                    };
-                    rendered.extend(render_list(
-                        nested,
+                } else {
+                    item_parts.push(render_paragraph(
+                        tokens,
                         width,
                         chrome,
-                        RenderContext {
+                        ParagraphOptions {
                             indent: content_indent,
+                            hang: content_indent,
+                            base_style: Style::new(),
+                            marker: None,
                             italic_prose: ctx.italic_prose,
-                            right_margin: ctx.right_margin,
                         },
                     ));
-                    item_parts.push(rendered);
-                }
-                other => {
-                    let mut rendered = if first_block && !marker.is_empty() {
-                        marker_lines(base, &marker, width)
-                    } else {
-                        Vec::new()
-                    };
-                    rendered.extend(render_blocks(
-                        std::slice::from_ref(other),
-                        width,
-                        chrome,
-                        RenderContext {
-                            indent: content_indent,
-                            italic_prose: ctx.italic_prose,
-                            right_margin: ctx.right_margin,
-                        },
-                    ));
-                    item_parts.push(rendered);
                 }
             }
-            first_block = false;
+            Block::Heading { level, tokens } if first_block => {
+                item_parts.push(render_paragraph(
+                    tokens,
+                    width,
+                    chrome,
+                    ParagraphOptions {
+                        indent: base,
+                        hang: content_indent,
+                        base_style: style_of(*level, chrome),
+                        marker: Some(marker),
+                        italic_prose: false,
+                    },
+                ));
+            }
+            Block::List(nested) => {
+                let mut rendered = if first_block && !marker.is_empty() {
+                    marker_lines(base, marker, width)
+                } else {
+                    Vec::new()
+                };
+                rendered.extend(render_list(
+                    nested,
+                    width,
+                    chrome,
+                    RenderContext {
+                        indent: content_indent,
+                        italic_prose: ctx.italic_prose,
+                        right_margin: ctx.right_margin,
+                    },
+                ));
+                item_parts.push(rendered);
+            }
+            other => {
+                let mut rendered = if first_block && !marker.is_empty() {
+                    marker_lines(base, marker, width)
+                } else {
+                    Vec::new()
+                };
+                rendered.extend(render_blocks(
+                    std::slice::from_ref(other),
+                    width,
+                    chrome,
+                    RenderContext {
+                        indent: content_indent,
+                        italic_prose: ctx.italic_prose,
+                        right_margin: ctx.right_margin,
+                    },
+                ));
+                item_parts.push(rendered);
+            }
         }
-        let mut item_lines = join_parts(item_parts, list.loose);
-        if item_lines.is_empty() && !marker.is_empty() {
-            item_lines = marker_lines(base, &marker, width);
-        }
-        items_out.push(item_lines);
+        first_block = false;
     }
-    join_parts(items_out, list.loose)
+    let mut item_lines = join_parts(item_parts, loose);
+    if item_lines.is_empty() && !marker.is_empty() {
+        item_lines = marker_lines(base, marker, width);
+    }
+    item_lines
 }
 
 fn marker_lines(base: usize, marker: &[Span<'static>], width: usize) -> Vec<Logical> {

@@ -1475,6 +1475,10 @@ at the size of the band, so the two read as one kind of object.
   underlined and its target follows as ` (url)` in `DIM` when the url is not the
   text; an image shows its alt text and its target the same way, with no `[image]`
   marker.
+- **Footnotes:** a reference is its label in brackets, `[1]`, in `DIM`, and a
+  definition is that label in the margin with its text hanging beside it, where
+  the reply put it. Definitions that follow one another have no blank row between
+  them. A reference with no definition stays as written.
 - **Rules:** `─` × 40 in `FAINT`.
 - **Fenced code:** a rounded outline in the field's characters at half its
   weight (`DIM` plus the dim attribute), spanning the available width. The
