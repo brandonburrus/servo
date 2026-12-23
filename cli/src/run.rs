@@ -17,7 +17,7 @@ use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
-use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{EndReason, Error, TurnId, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -180,11 +180,22 @@ pub(crate) async fn run(
         .hold(
             Input::new(task).with_attachments(attachments),
             &mut wake_rx,
-            || background.as_ref().is_some_and(|b| b.has_pending_wake()),
+            || background.as_ref().is_some_and(|b| b.has_more_to_say()),
         )
         .await;
     if let Some(background) = &background {
         background.set_wake_listener(None);
+    }
+    for agent in session.agents().await.unwrap_or_default() {
+        if agent.state.is_live() && !agent.id.contains('.') {
+            eprintln!(
+                "{}",
+                style::stderr(format_args!(
+                    "servo: agent {} ({}) was still working and is stopped",
+                    agent.id, agent.label
+                ))
+            );
+        }
     }
     // The session is over either way, so `session.end` hooks run on both paths: a
     // plugin that wrote a file at `session.start` cleans it up here, and only the
@@ -245,8 +256,9 @@ const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
 
 impl Conversation<'_> {
     /// Hold the task's turn, then a developer turn for each settled job `wakes`
-    /// brings, until a turn does not finish of its own accord or no job is
-    /// `waiting` to wake the run.
+    /// brings and each one the session takes to read what its agents answered, until
+    /// a turn does not finish of its own accord or nothing the session started is
+    /// `waiting` to be heard.
     async fn hold(
         &self,
         task: Input,
@@ -259,29 +271,35 @@ impl Conversation<'_> {
             reason: EndReason::Completed,
             named: false,
         };
+        // The last turn that was printed.
+        let mut seen = None;
         loop {
-            let sent = match next.take() {
-                Some(input) => self.interrupting(self.session.send(input)).await.map(drop),
-                None => match next_wake(wakes, waiting(), self.cancel).await {
-                    Wake::Event(event) => {
+            let held = match next.take() {
+                Some(input) => {
+                    let sent = self.interrupting(self.session.send(input)).await;
+                    self.settled(sent.map(drop)).await
+                }
+                None => match self.next(wakes, seen.as_ref(), &waiting).await {
+                    Next::Wake(event) => {
                         self.manager.wake(self.session, &event);
-                        Ok(())
+                        self.settled(Ok(())).await
                     }
-                    Wake::Cancelled => {
+                    Next::Turn(turn) => Ok(turn),
+                    Next::Cancelled => {
                         return Finished {
                             code: 3,
                             reason: EndReason::Interrupted,
                             named: false,
                         };
                     }
-                    Wake::Closed => return finished,
+                    Next::Nothing => return finished,
                 },
             };
-            let waited = self.interrupting(self.session.wait_idle()).await;
-            let turn = match (sent, waited) {
-                (Ok(()), Ok(turn)) if turn.reason != TurnReason::Error => turn,
-                (sent, waited) => return self.failed(sent.and(waited.map(drop)).err()),
+            let turn = match held {
+                Ok(turn) if turn.reason != TurnReason::Error => turn,
+                held => return self.failed(held.err()),
             };
+            seen = Some(turn.turn_id.clone());
             if !self.json {
                 print_answer(&turn.text, self.sink);
             }
@@ -298,6 +316,41 @@ impl Conversation<'_> {
             // the outcome that turn earned.
             if turn.reason != TurnReason::Completed || self.cancel.is_cancelled() {
                 return finished;
+            }
+        }
+    }
+
+    /// The turn that ends the wait for an idle session, when `sent` started one.
+    async fn settled(&self, sent: Result<(), Error>) -> Result<TurnOutcome, Error> {
+        let waited = self.interrupting(self.session.wait_idle()).await;
+        sent.and(waited)
+    }
+
+    /// Wait for the next thing to hear. What is already there is heard before an
+    /// interrupt, and a wait for something still to come ends on one instead of
+    /// hanging Ctrl-C.
+    async fn next(
+        &self,
+        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        seen: Option<&TurnId>,
+        waiting: impl Fn() -> bool,
+    ) -> Next {
+        if let Ok(event) = wakes.try_recv() {
+            return Next::Wake(event);
+        }
+        tokio::select! {
+            biased;
+            turn = self.manager.next_turn(self.session, seen, waiting) => {
+                turn.map_or(Next::Nothing, Next::Turn)
+            }
+            Some(event) = wakes.recv() => Next::Wake(event),
+            () = self.cancel.cancelled() => {
+                // A turn the session was in the middle of is interrupted like any
+                // other, and says so itself.
+                match self.settled(Ok(())).await {
+                    Ok(turn) if Some(&turn.turn_id) != seen => Next::Turn(turn),
+                    _ => Next::Cancelled,
+                }
             }
         }
     }
@@ -867,31 +920,15 @@ impl Drop for WakeListenerGuard {
     }
 }
 
-enum Wake {
-    Event(servo_agent_sdk::BackgroundWakeEvent),
+/// What a run that holds its session open hears next.
+enum Next {
+    /// Jobs it asked to be woken for settled.
+    Wake(BackgroundWakeEvent),
+    /// The session took a turn by itself.
+    Turn(TurnOutcome),
     Cancelled,
-    Closed,
-}
-
-/// Wait for the next settled background job, racing an interrupt against the
-/// idle wait. A wake buffered before cancellation wins; a wait that would park
-/// with nothing to deliver ends as cancelled instead of hanging Ctrl-C.
-async fn next_wake(
-    wake_rx: &mut tokio::sync::mpsc::UnboundedReceiver<servo_agent_sdk::BackgroundWakeEvent>,
-    waiting: bool,
-    cancel: &CancellationToken,
-) -> Wake {
-    match wake_rx.try_recv() {
-        Ok(event) => Wake::Event(event),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) if waiting => {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Wake::Cancelled,
-                event = wake_rx.recv() => event.map_or(Wake::Closed, Wake::Event),
-            }
-        }
-        Err(_) => Wake::Closed,
-    }
+    /// Nothing more is coming.
+    Nothing,
 }
 
 /// How a turn's reason is recorded on the session when it ends the run.

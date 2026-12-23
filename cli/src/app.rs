@@ -15,10 +15,10 @@ use crate::plugins;
 use crate::verbs::{Load, Needs, Owner, Verb};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
-    Emitter, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
+    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
     ProjectConfigPolicy, ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell,
     ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config, load_tui_config, render,
-    render_with, today,
+    render_with_blocks, today,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
@@ -443,18 +443,20 @@ fn render_for(
     plugins: &PluginSet,
     owner: bool,
 ) -> Prompt {
+    let index = plugins.index_for(owner);
     block_on(render(
-        &env_for(cwd),
+        &env_for(cwd, &index),
         plugins.contributions(),
-        &plugins.index_for(owner),
+        &index,
         system_prompt_warn_limit,
     ))
 }
 
-/// What a prompt is filled in with: the machine it renders on, and the directory
-/// the session it belongs to runs in.
-fn env_for(cwd: &str) -> PromptEnv {
+/// What a prompt is filled in with: the machine it renders on, the directory the
+/// session it belongs to runs in, and the commands that session offers.
+fn env_for(cwd: &str, index: &[IndexEntry]) -> PromptEnv {
     PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today())
+        .with_commands(index.iter().map(|entry| entry.name.clone()).collect())
 }
 
 impl Prepared {
@@ -477,7 +479,15 @@ impl Prepared {
     /// The index is filtered here rather than after rendering because the index is
     /// also the list of shims the child's dispatcher installs: a command the child
     /// cannot run is not one it should be told about.
-    pub(crate) fn child_prompt(&self, cwd: &str, hosted: &[String], base: Option<&str>) -> Prompt {
+    ///
+    /// `added` is what the host says to a child besides, such as what an agent is.
+    pub(crate) fn child_prompt(
+        &self,
+        cwd: &str,
+        hosted: &[String],
+        base: Option<&str>,
+        added: &[HostBlock],
+    ) -> Prompt {
         // What the index lists is what the child's socket hosts, not what it asked
         // for: a command the index advertises but the dispatcher did not install is
         // an invitation to a failure the child cannot see coming.
@@ -487,12 +497,13 @@ impl Prepared {
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
-        block_on(render_with(
-            &env_for(cwd),
+        block_on(render_with_blocks(
+            &env_for(cwd, &index),
             self.plugins.contributions(),
             &index,
             self.config.budgets.system_prompt_warn_limit,
             base,
+            added,
         ))
     }
 
@@ -604,7 +615,7 @@ impl Prepared {
     ) -> Result<Shell, Fail> {
         let boundary = self.redaction();
         let executor =
-            self.create_executor_with_redaction(workspace, session, emitter, &boundary)?;
+            self.create_executor_with_redaction(workspace, session, emitter, &boundary, false)?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
     }
 
@@ -632,6 +643,7 @@ impl Prepared {
 
     /// Every command name this plugin set offers the model: contributed commands
     /// and plugin-registered external executables, in registration order.
+    #[cfg(test)]
     pub(crate) fn command_names(&self, owner: bool) -> Vec<String> {
         self.plugins
             .commands()
@@ -688,6 +700,7 @@ impl Prepared {
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
         boundary: &servo_agent_core::RedactionBoundary,
+        read_only: bool,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
         let mode = self.config.sandbox.mode.as_str();
         let Some(registered) = self.plugins.executor(mode) else {
@@ -712,13 +725,23 @@ impl Prepared {
                 ),
             ));
         }
-        let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
+        let context = self
+            .executor_context_with_redaction(workspace, session, emitter, boundary)
+            .with_read_only(read_only);
         registered.item().create(&context).map_err(|error| {
             Fail::new(
                 format!("the {mode} sandbox executor could not start: {error}"),
                 "check the sandbox settings and the session directory",
             )
         })
+    }
+
+    /// Whether the executor `sandbox.mode` names can keep a session from writing to
+    /// its project.
+    pub(crate) fn enforces_read_only(&self) -> bool {
+        self.plugins
+            .executor(self.config.sandbox.mode.as_str())
+            .is_some_and(|registered| registered.item().enforces_read_only())
     }
 
     /// The context an executor is created with for a workspace and session.

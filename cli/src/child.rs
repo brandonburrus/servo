@@ -14,14 +14,15 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    ChildHost, ChildRequest, Children, ConfigOverride, DiscardEvents, Emitter,
-    LOGGING_WARNING_CODE, NewSession, PluginSet, ProjectConfigPolicy, RedactionBoundary, Session,
-    SessionStore, TELEMETRY_WARNING_CODE, commands_from, granted_from,
+    AgentOpen, AgentSetup, ChildHost, ChildRequest, Children, ConfigOverride, DiscardEvents,
+    Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, PluginSet, ProjectConfigPolicy,
+    RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
-use servo_agent_sdk::ApprovalReport;
+use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
+use crate::agent::RunSandbox;
 use crate::app;
 use crate::args::Fail;
 use crate::logging::LoggingCell;
@@ -36,29 +37,31 @@ use crate::version::VERSION as SERVO_VERSION;
 /// workspace's settings. Everything that differs between one child and the next
 /// comes in the request, so one factory serves every depth of them.
 pub(crate) struct ChildSessions {
-    store: SessionStore,
+    pub(crate) store: SessionStore,
     /// The children of this process, which outlive the handles on them so that
     /// their `session.end` hooks run before `servo` exits.
-    children: Children,
+    pub(crate) children: Children,
     /// What every request this process makes carries besides its prompt, such as
     /// `--no-stream`. A child asks the same endpoint its parent asks, so a knob
     /// that governs how the parent asks has to reach the children too: a delegated
     /// request that streamed under `--no-stream` would answer in a shape the run
     /// was told not to expect.
-    params: Map<String, Value>,
+    pub(crate) params: Map<String, Value>,
     /// The process's one OTLP handle, shared by every descendant.
-    telemetry: TelemetryCell,
+    pub(crate) telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every descendant.
-    logging: LoggingCell,
+    pub(crate) logging: LoggingCell,
     /// How the parent treated project config, so a child in the same untrusted
     /// workspace skips it too instead of demanding a second trust decision.
-    policy: ProjectConfigPolicy,
+    pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a child's config is read under
     /// as its parent's was.
-    overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Vec<ConfigOverride>,
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
-    headless: HeadlessPolicy,
+    pub(crate) headless: HeadlessPolicy,
+    /// The run's sandbox settings, which its agents run under wherever they work.
+    pub(crate) sandbox: RunSandbox,
 }
 
 /// The approval policy and scope of the run, shared with whatever reloads its
@@ -79,6 +82,7 @@ impl ChildSessions {
         policy: ProjectConfigPolicy,
         overrides: Vec<ConfigOverride>,
         headless: HeadlessPolicy,
+        sandbox: RunSandbox,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -89,6 +93,7 @@ impl ChildSessions {
             policy,
             overrides,
             headless,
+            sandbox,
         })
     }
 }
@@ -103,9 +108,82 @@ impl ChildHost for ChildSessions {
             .await
             .map_err(|fail| Error::Other(fail.message()))
     }
+
+    async fn prepare_agent(&self, request: &ChildRequest<'_>) -> PluginResult<AgentSetup> {
+        self.check_agent(request)
+            .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    async fn open_agent(self: Arc<Self>, open: AgentOpen<'_>) -> PluginResult<OpenedAgent> {
+        self.open_agent_inner(open)
+            .await
+            .map_err(|fail| Error::Other(fail.message()))
+    }
+
+    async fn can_continue(&self, session: &SessionId, spec: &ChildSpawnSpec) -> PluginResult<()> {
+        self.check_continue(session, spec)
+            .await
+            .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    fn stored(&self, session: &SessionId) -> PluginResult<Vec<Event>> {
+        self.store
+            .committed(session)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
 }
 
 impl ChildSessions {
+    /// The config, model and plugins of a child that works in `dir`.
+    pub(crate) fn prepare_child(
+        &self,
+        request: &ChildRequest<'_>,
+        dir: &Path,
+    ) -> Result<app::Prepared, Fail> {
+        let spec = request.spec;
+        // The child's own config layers: its directory is its workspace, and a
+        // model override is resolved the way `run -m` resolves one. A child that
+        // names no model asks the one its parent asked.
+        let loaded = app::read_at(Some(dir), self.policy, &self.overrides)?;
+        let mut prepared = app::prepare_from(
+            &loaded,
+            spec.model.as_deref(),
+            Some(request.parent_model),
+            None,
+        )?;
+        // A spec that names a role and no model asks that role's model, from the
+        // child's own config. A role that resolves to the model it already has
+        // needs no second selection.
+        if spec.model.is_none() {
+            let role = prepared.config.role_selector(spec.model_role);
+            if role != prepared.config.model_selector() {
+                // On the provider the child already runs on, the endpoint is the
+                // one the parent's overrides gave it. On another provider the
+                // overrides are not its own, and neither is the parent's key.
+                let same_provider = role.split_once('/').map(|(provider, _)| provider)
+                    == Some(prepared.config.model.provider.as_str());
+                let loaded = if same_provider {
+                    loaded
+                } else {
+                    loaded.without_default_overrides()
+                };
+                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
+            }
+        }
+        Ok(prepared)
+    }
+
+    /// The run's approval policy, for a session with nobody to ask.
+    pub(crate) fn unattended(&self) -> ApprovalReport {
+        let mut approval = self
+            .headless
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        approval.asks = false;
+        approval
+    }
+
     async fn build_inner(
         &self,
         request: ChildRequest<'_>,
@@ -136,41 +214,7 @@ impl ChildSessions {
                 )
             })?
             .to_owned();
-        // The child's own config layers: its directory is its workspace, and a
-        // model override is resolved the way `run -m` resolves one. A child that
-        // names no model asks the one its parent asked.
-        let loaded = app::read_at(Some(&dir), self.policy, &self.overrides)?;
-        let mut prepared = app::prepare_from(
-            &loaded,
-            spec.model.as_deref(),
-            Some(request.parent_model),
-            None,
-        )?;
-        // A spec that names a role and no model asks that role's model, from the
-        // child's own config. A role that resolves to the model it already has
-        // needs no second selection.
-        if spec.model.is_none() {
-            let role = prepared.config.role_selector(spec.model_role);
-            if role != prepared.config.model_selector() {
-                // On the provider the child already runs on, the endpoint is the
-                // one the parent's overrides gave it. On another provider the
-                // overrides are not its own, and neither is the parent's key.
-                let same_provider = role.split_once('/').map(|(provider, _)| provider)
-                    == Some(prepared.config.model.provider.as_str());
-                let loaded = if same_provider {
-                    loaded
-                } else {
-                    loaded.without_default_overrides()
-                };
-                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
-            }
-        }
-        let mut warnings: Vec<(&'static str, Warning)> = prepared
-            .plugins
-            .warnings()
-            .iter()
-            .map(|warning| ("plugin", warning.clone()))
-            .collect();
+        let prepared = self.prepare_child(&request, &dir)?;
 
         let open = Arc::new(
             self.store
@@ -188,45 +232,18 @@ impl ChildSessions {
                 .map_err(sessions::fail)?,
         );
         let id = open.meta().id;
-        let sensitive = prepared.sensitive_values();
         // Redact before storing and hashing, the same way the top-level session
         // does, so a secret in the spawned prompt never reaches the child log.
         // The parent's redactor comes too when this child's set has none, as
         // after a reload that disabled its plugin.
         prepared.redaction.inherit_from(request.parent_redaction);
-        let (telemetry, telemetry_warning) = self.telemetry.resolve_with_boundary(
-            &prepared.config.telemetry,
-            &sensitive,
-            Some(&prepared.redaction),
-        );
-        if let Some(warning) = telemetry_warning {
-            warnings.push((TELEMETRY_WARNING_CODE, warning));
-        }
-        let (local_log, logging_warning) = self.logging.resolve_with_boundary(
-            prepared.home.as_deref(),
-            &prepared.config.logging,
-            &sensitive,
-            Some(&prepared.redaction),
-        );
-        let logging_acknowledged = logging_warning.is_some();
-        if let Some(warning) = logging_warning {
-            warnings.push((LOGGING_WARNING_CODE, warning));
-        }
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
-        if let Some(telemetry) = &telemetry {
-            emitter.attach_telemetry_with_warning(telemetry, &id, false);
-        }
-        if let Some(local_log) = &local_log {
-            emitter.attach_logging_with_warning(local_log, &id, false);
-        }
-        let mut approval = self
-            .headless
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        approval.asks = false;
+        let mut warnings = self.attach(&prepared, &emitter, &id);
+        let logging_acknowledged = warnings
+            .iter()
+            .any(|(code, _)| *code == LOGGING_WARNING_CODE);
         let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
             open: Arc::clone(&open),
             prepared: &prepared,
@@ -238,12 +255,13 @@ impl ChildSessions {
                     parent: request.parent_commands.to_vec(),
                 },
                 no_tools: spec.no_tools,
+                agent: None,
             },
             params: self.params.clone(),
             effort: None,
             parent_id: Some(request.parent.clone()),
             depth: request.depth,
-            approval: Some(approval),
+            approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
             approve: None,
@@ -253,6 +271,8 @@ impl ChildSessions {
             children: self.children.clone(),
             policy: self.policy,
             headless: Arc::clone(&self.headless),
+            sandbox: Arc::clone(&self.sandbox),
+            place: request.place.clone(),
         })?;
         let redaction = plan.redaction.clone();
         for warning in &plan.warnings {
@@ -278,6 +298,9 @@ pub(crate) struct Resumed {
     pub(crate) base: Option<String>,
     /// Whether its spawn offered it no tool.
     pub(crate) no_tools: bool,
+    /// Whether it, or a session above it, was started without write access to the
+    /// project. An agent someone opens directly is held to that as well.
+    pub(crate) read_only: bool,
 }
 
 /// What a resumed session was spawned with, when a plugin spawned it.
@@ -314,6 +337,7 @@ pub(crate) fn resumed_child(
     let mut claims: Vec<Claim> = Vec::new();
     let mut base = None;
     let mut no_tools = false;
+    let mut read_only = false;
     let mut child = meta.id.clone();
     let mut parent = meta.parent_id.clone();
     while let Some(parent_id) = parent {
@@ -348,6 +372,7 @@ pub(crate) fn resumed_child(
                 )
             })?),
         };
+        read_only |= spec.read_only && !spec.unenforced;
         if child == meta.id {
             base = spec.system_prompt.clone();
             no_tools = spec.no_tools;
@@ -379,6 +404,7 @@ pub(crate) fn resumed_child(
         allowed,
         base,
         no_tools,
+        read_only,
     }))
 }
 
@@ -418,7 +444,7 @@ fn spawned_by(events: &[Event]) -> Option<SessionId> {
 /// most of this is lexical. The exception is a `..` written after a symlink: that
 /// names the parent of the directory the link points at, not the one the link is
 /// written in, and only the filesystem can say which. Nothing else is canonicalized.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -452,7 +478,7 @@ fn is_symlink(path: &Path) -> bool {
 /// Put warnings from building a child into that child's own log, redacted the
 /// same way as everything else stored in it. A child has no surface of its own,
 /// so printing them would draw over the parent's.
-fn commit_startup_warnings(
+pub(crate) fn commit_startup_warnings(
     emitter: &Emitter,
     redaction: &RedactionBoundary,
     warnings: Vec<(&'static str, Warning)>,

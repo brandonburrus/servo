@@ -8,7 +8,9 @@
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{Background, SinkError, TuiConfig};
-use servo_agent_sdk::{BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning};
+use servo_agent_sdk::{
+    BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, TurnId, TurnOutcome, Warning,
+};
 use tokio::task::JoinHandle;
 
 use super::{Manager, Registered, failed, refusal};
@@ -100,6 +102,19 @@ impl Manager {
     /// The background service of `session`, whose wakes its owner may take over.
     pub(crate) fn background(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<Background>> {
         self.registered(session, |registered| registered.background.upgrade())?
+    }
+
+    /// Wait for a turn `session` takes by itself, as [`Closer::next_turn`] does.
+    ///
+    /// [`Closer::next_turn`]: servo_agent_core::Closer::next_turn
+    pub(crate) async fn next_turn(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        seen: Option<&TurnId>,
+        waiting: impl Fn() -> bool,
+    ) -> Option<TurnOutcome> {
+        let closer = self.registered(session, |registered| registered.closer.clone())?;
+        closer.next_turn(seen, waiting).await
     }
 
     /// Run a settled job's wake as a developer turn of `session`.

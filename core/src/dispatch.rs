@@ -31,7 +31,10 @@ use servo_agent_sdk::{
     QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
     Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION, Warning,
 };
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps};
+use servo_agent_sdk::{
+    CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
+    TimeoutPaused,
+};
 use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -43,7 +46,7 @@ use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::session::{Ids, OwnerRequests};
-use crate::shell::{BASH_ENV, CallClocks};
+use crate::shell::{BASH_ENV, CallClock, CallClocks};
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -119,7 +122,19 @@ struct ActiveCall {
     cancel: CancellationToken,
     /// Only a live model bash call on an owner-capable surface may ask questions.
     questions: bool,
+    /// What the call is timed out by, which a command that waits may pause. A
+    /// person's own command has no timeout.
+    clock: Option<Arc<CallClock>>,
     live: Arc<AtomicBool>,
+}
+
+/// A call's clock as a command may use it.
+struct Timeout(Arc<CallClock>);
+
+impl CallTimeout for Timeout {
+    fn pause(&self) -> Option<TimeoutPaused> {
+        self.0.pause().map(TimeoutPaused::new)
+    }
 }
 
 impl CallScope {
@@ -129,16 +144,18 @@ impl CallScope {
         call_id: &CallId,
         cancel: &CancellationToken,
     ) -> Self {
-        Self::start(dispatcher, call_id, cancel, false)
+        Self::start(dispatcher, call_id, cancel, false, None)
     }
 
-    /// A model bash call, which can ask questions when an owner is attached.
+    /// A model bash call, which can ask questions when an owner is attached and is
+    /// timed out by `clock`.
     pub(crate) fn for_model(
         dispatcher: Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
+        clock: Arc<CallClock>,
     ) -> Self {
-        Self::start(dispatcher, call_id, cancel, true)
+        Self::start(dispatcher, call_id, cancel, true, Some(clock))
     }
 
     fn start(
@@ -146,12 +163,14 @@ impl CallScope {
         call_id: &CallId,
         cancel: &CancellationToken,
         questions: bool,
+        clock: Option<Arc<CallClock>>,
     ) -> Self {
         let active = Arc::clone(&dispatcher.active);
         *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActiveCall {
             call_id: call_id.clone(),
             cancel: cancel.clone(),
             questions,
+            clock,
             live: Arc::new(AtomicBool::new(true)),
         });
         Self { active }
@@ -1613,7 +1632,12 @@ impl Server {
             let wants_help = wants_help(&params.argv);
             let invocation =
                 match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
-                    Ok(invocation) => invocation.with_cancel(tracked.cancel.clone()),
+                    Ok(mut invocation) => {
+                        if let Some(clock) = active.as_ref().and_then(|call| call.clock.clone()) {
+                            invocation = invocation.with_timeout(Arc::new(Timeout(clock)));
+                        }
+                        invocation.with_cancel(tracked.cancel.clone())
+                    }
                     Err(error) => {
                         self.finish(&invocation_id, 1, started, tracked);
                         reply(frames, refuse(id, Refusal::Failed, error));
@@ -2241,7 +2265,9 @@ fn invocation_for(
         invocation = invocation.with_stdin(stdin);
     }
     if let Some(session) = session {
-        invocation = invocation.with_session(session);
+        invocation = invocation
+            .with_read_only(session.read_only())
+            .with_session(session);
     }
     Ok(invocation)
 }

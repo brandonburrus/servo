@@ -207,9 +207,15 @@ impl AgentTable {
     }
 
     /// A number nothing in this session has had, above `floor`.
-    pub(crate) fn next_number(&self, floor: u64) -> u64 {
+    pub(crate) fn next_number(&self, floor: u64) -> Result<u64> {
         self.saw(floor);
-        self.0.highest.fetch_add(1, Ordering::SeqCst) + 1
+        self.0
+            .highest
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |highest| {
+                highest.checked_add(1)
+            })
+            .map(|highest| highest + 1)
+            .map_err(|_| Error::Other("this session has no job ids left".to_owned()))
     }
 
     /// Keep `number` from being given out again.
@@ -579,7 +585,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
             .await?
             .parse()
             .map_err(|error| Error::Other(format!("the agent has no number: {error}")))?,
-        None => place.agents.next_number(0),
+        None => place.agents.next_number(0)?,
     };
     let label = spec.label.clone().unwrap_or_else(|| {
         spec.definition.as_ref().map_or_else(

@@ -19,8 +19,8 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Pending, StoreError, Wake, check_declared_parts, command_level,
-    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake, on_ctrl_c,
+    Conversation, CtrlC, Finished, Pending, StoreError, check_declared_parts, command_level,
+    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, on_ctrl_c,
     pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
     report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
     worktree_choice,
@@ -934,17 +934,6 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
         1,
         "the record the pass never reached is left for the next resume"
     );
-}
-
-#[tokio::test]
-async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
-    let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let cancel = tokio_util::sync::CancellationToken::new();
-    cancel.cancel();
-    assert!(matches!(
-        next_wake(&mut rx, true, &cancel).await,
-        Wake::Cancelled
-    ));
 }
 
 #[test]

@@ -108,7 +108,15 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
     for (id, state) in &event.agents {
         input.push_str(&format!("- agent {id}: {state}\n"));
     }
-    input.push_str("Use job list or job logs <id> for details, then continue.");
+    // An agent has no log, so `job logs` would refuse the id this names.
+    input.push_str(match (event.jobs.is_empty(), event.agents.is_empty()) {
+        (_, true) => "Use job list or job logs <id> for details, then continue.",
+        (true, false) => "Use job list or agent transcript <id> for details, then continue.",
+        (false, false) => {
+            "Use job list for details, job logs <id> for a command, or agent transcript <id> \
+             for an agent, then continue."
+        }
+    });
     input
 }
 
@@ -875,6 +883,14 @@ impl Background {
         }
     }
 
+    /// Whether something the session started will still have it take a turn: a wake it
+    /// armed, an agent that works, or an answer it has not read.
+    #[must_use]
+    pub fn has_more_to_say(&self) -> bool {
+        let agents = self.agents();
+        self.has_pending_wake() || agents.live() > 0 || agents.has_unread()
+    }
+
     /// Whether a wake this session armed is still waiting for its jobs.
     #[must_use]
     pub fn has_pending_wake(&self) -> bool {
@@ -1015,7 +1031,9 @@ impl BackgroundProcesses for Background {
 
     async fn next_id(&self, above: u64) -> Result<String> {
         let floor = above.max(self.highest_id());
-        Ok(self.agents().next_number(floor).to_string())
+        self.agents()
+            .next_number(floor)
+            .map(|number| number.to_string())
     }
 
     fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {

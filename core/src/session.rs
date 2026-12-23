@@ -3503,12 +3503,10 @@ impl Session {
         // A plugin command invoked from inside this call is recorded against it.
         // The scope clears on every way out of the call, including the ones that
         // never reach an exit code.
-        let _scope = self
-            .settings
-            .dispatcher
-            .as_ref()
-            .map(|dispatcher| CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel));
         let clock = self.call_clocks.register(&call_id);
+        let _scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
+            CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel, clock.shared())
+        });
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
             call_id: call_id.clone(),

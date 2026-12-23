@@ -111,6 +111,11 @@ impl ClockRegistration {
     pub(crate) fn clock(&self) -> &CallClock {
         &self.clock
     }
+
+    /// The same clock, for a command that may pause it.
+    pub(crate) fn shared(&self) -> Arc<CallClock> {
+        Arc::clone(&self.clock)
+    }
 }
 
 impl Drop for ClockRegistration {

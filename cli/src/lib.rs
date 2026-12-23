@@ -3,6 +3,7 @@
 //! The `servo` binary is a thin shell around [`run`]. The same entry point lets a
 //! test build link additional plugins without shipping them in the published CLI.
 
+mod agent;
 mod app;
 mod args;
 mod assemble;

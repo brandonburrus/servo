@@ -12,15 +12,16 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt,
-    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
-    Shell, StoredLog,
+    HookFaults, HostBlock, Hosting, Identity, ModelSelector, OpenSession, Place,
+    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
+    SessionSettings, SharedContext, Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
     ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps, Warning,
 };
 
+use crate::agent::{ABOUT_ORDER, AgentPrompt, INSTRUCTIONS_ORDER, RunSandbox, Withheld};
 use crate::app;
 use crate::args::Fail;
 use crate::assemble::{
@@ -41,6 +42,8 @@ pub(crate) enum Role {
         base: Option<String>,
         scope: Scope,
         no_tools: bool,
+        /// What the prompt of an agent has besides, when it is one.
+        agent: Option<AgentPrompt>,
     },
 }
 
@@ -86,8 +89,64 @@ impl Role {
     fn prompt(&self, prepared: &app::Prepared, workspace: &str, hosted: &[String]) -> Prompt {
         match self {
             Self::Top { owner } => prepared.prompt_for(workspace, *owner),
-            Self::Child { base, .. } => prepared.child_prompt(workspace, hosted, base.as_deref()),
+            Self::Child { base, agent, .. } => {
+                let agent = agent.as_ref();
+                let added: Vec<HostBlock> = [
+                    (
+                        "agent.instructions",
+                        INSTRUCTIONS_ORDER,
+                        agent.and_then(|agent| agent.instructions.clone()),
+                    ),
+                    (
+                        "agent.about",
+                        ABOUT_ORDER,
+                        agent.and_then(|agent| agent.about.clone()),
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(id, order, text)| {
+                    text.map(|text| HostBlock {
+                        id: id.to_owned(),
+                        order,
+                        text,
+                    })
+                })
+                .collect();
+                let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
+                match agent.and_then(|agent| agent.verbatim.as_ref()) {
+                    // Already scrubbed by the session that sent it.
+                    Some(text) => prompt.with_text(text),
+                    None => prompt,
+                }
+            }
         }
+    }
+
+    /// Whether the prompt lists commands this session may not use.
+    fn copied(&self) -> bool {
+        matches!(self, Self::Child { agent: Some(agent), .. } if agent.verbatim.is_some())
+    }
+
+    /// The commands of `offered` this role hosts. A read-only session gets only the
+    /// ones that keep to that, and one whose prompt was copied gets the others as
+    /// refusals, because its prompt lists them.
+    fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
+        offered
+            .into_iter()
+            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter_map(|registered| {
+                if !read_only || registered.command().honors_read_only() {
+                    Some(registered)
+                } else if self.copied() {
+                    Some(Withheld::replace(
+                        &registered,
+                        "refused, because this session has no write access to the project",
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 }
 
@@ -119,6 +178,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) children: Children,
     pub(crate) policy: ProjectConfigPolicy,
     pub(crate) headless: HeadlessPolicy,
+    pub(crate) sandbox: RunSandbox,
+    pub(crate) place: Place,
 }
 
 /// The settings, prompt, commands and handles one session is built from.
@@ -135,6 +196,8 @@ pub(crate) struct SessionPlan {
     pub(crate) policy: ProjectConfigPolicy,
     overrides: Vec<ConfigOverride>,
     pub(crate) headless: HeadlessPolicy,
+    sandbox: RunSandbox,
+    place: Place,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -174,6 +237,8 @@ impl SessionPlan {
             children,
             policy,
             headless,
+            sandbox,
+            place,
         } = input;
 
         let selector = ModelSelector::new(prepared.config.model_selector());
@@ -217,17 +282,13 @@ impl SessionPlan {
             Some(open.as_ref()),
             Some(&emitter),
             &redaction,
+            place.read_only,
         )?;
-        let hosted: Vec<String> = prepared
-            .command_names(role.owner())
-            .into_iter()
-            .filter(|name| role.keeps(name))
-            .collect();
-        let commands: Vec<RegisteredCommand> = prepared
-            .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
-            .into_iter()
-            .filter(|registered| role.keeps(&registered.spec().name))
-            .collect();
+        let commands = role.commands(
+            prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner()),
+            place.read_only,
+        );
+        let hosted = names_of(&commands);
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
@@ -256,7 +317,8 @@ impl SessionPlan {
             .with_identity(identity.clone())
             .with_context(context.clone())
             .with_redaction(redaction.clone())
-            .with_posture(Arc::clone(&posture));
+            .with_posture(Arc::clone(&posture))
+            .with_place(place.clone());
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             hosting.clone(),
             host.clone(),
@@ -326,6 +388,8 @@ impl SessionPlan {
             policy,
             overrides: prepared.overrides.clone(),
             headless,
+            sandbox,
+            place,
             prompt,
             redaction,
             warnings,
@@ -378,6 +442,7 @@ impl SessionPlan {
     }
 
     pub(crate) fn install(&self, session: &mut Session) {
+        session.join(self.place.clone());
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -409,6 +474,8 @@ impl SessionPlan {
             asks: self.asks,
             approve: self.approve,
             headless: Arc::clone(&self.headless),
+            sandbox: Arc::clone(&self.sandbox),
+            read_only: self.place.read_only,
         }));
         if matches!(self.role, Role::Child { .. }) {
             self.identity.ensure_created(&self.emitter);
@@ -443,6 +510,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) asks: bool,
     pub(crate) approve: Option<ApprovalPolicy>,
     pub(crate) headless: &'a HeadlessPolicy,
+    pub(crate) read_only: bool,
 }
 
 /// Recompute what a session with `role` would be wired with from `prepared`.
@@ -458,22 +526,24 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         asks,
         approve,
         headless,
+        read_only,
     } = input;
     let providers = prepared.providers();
     let redaction = providers.redaction();
     let executor = prepared
-        .create_executor_with_redaction(Path::new(workspace), Some(open), Some(emitter), &redaction)
+        .create_executor_with_redaction(
+            Path::new(workspace),
+            Some(open),
+            Some(emitter),
+            &redaction,
+            read_only,
+        )
         .map_err(|fail| Error::Other(fail.message()))?;
-    let hosted: Vec<String> = prepared
-        .command_names(role.owner())
-        .into_iter()
-        .filter(|name| role.keeps(name))
-        .collect();
-    let commands: Vec<RegisteredCommand> = prepared
-        .hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner())
-        .into_iter()
-        .filter(|registered| role.keeps(&registered.spec().name))
-        .collect();
+    let commands = role.commands(
+        prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner()),
+        read_only,
+    );
+    let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
@@ -524,6 +594,14 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         approval,
         providers,
     })
+}
+
+/// The names of `commands`, which is what the prompt lists and a child may be given.
+fn names_of(commands: &[RegisteredCommand]) -> Vec<String> {
+    commands
+        .iter()
+        .map(|registered| registered.spec().name.clone())
+        .collect()
 }
 
 fn build_dispatcher(
