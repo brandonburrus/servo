@@ -125,10 +125,15 @@ A short built-in list of commands that only read runs without a question: `ls`,
 `/permissions` prints the whole list.
 
 The list accepts known options only, so `sort` runs and `sort -o out.txt` asks.
-Writing to a file with `>`, setting a variable on the line, or running a program
-of the same name from your project also asks. `git` counts only in the sandbox,
-on a line where every command only reads. It still asks in a repository that has
-submodules or whose configuration names a program `git` would run.
+These also ask:
+
+- Writing to a file with `>`, even with no command in front of it.
+- Setting a variable on the line.
+- Running a program of the same name from your project.
+
+`git` counts only in the sandbox, on a line where every command only reads. It
+still asks in a repository that has submodules or whose configuration names a
+program `git` would run.
 
 Servo's own commands that stay inside the session, such as `context` and
 `job list`, run too. So does an MCP tool that its server marks as read-only.

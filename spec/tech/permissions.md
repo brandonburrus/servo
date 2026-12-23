@@ -101,11 +101,17 @@ question names the others. Beyond what the ADR lists, these make a line unreadab
 - **Arithmetic on a variable** that the line did not set from a number itself. Bash
   evaluates the value as code: `x='a[$(cmd)]'; echo $((x))` runs `cmd`. The same holds for
   array subscripts, `[[ ... -eq ... ]]`, `-v` in `test`, `[[`, and `printf`, and an unquoted
-  unknown word in `[`, which can turn into one of these.
+  unknown word in `[`, which can turn into one of these. Bash evaluates what `OPTIND`, `RANDOM`,
+  `SECONDS`, and a few more are given in the same way, so those take only a number.
 - **A shell reading its script from standard input**, such as `curl ... | bash`. A literal
-  here-document or here-string is parsed instead.
-- **Anything that changes how the rest is read**: an alias definition, `shopt -s extglob`,
-  `set -o posix`, and `bash -i`.
+  here-document or here-string is parsed instead. `/dev/stdin` is that input by every spelling, so
+  a script whose path is not fully known counts too.
+- **Anything that changes how the rest is read**: an alias definition, `shopt -s extglob` and
+  `nullglob`, `set -o posix`, and `bash -i`.
+- **`$'...'` in text for `sh`**, which is a smaller shell on some systems and ends that string
+  elsewhere. The rest of such text is read as both shells would.
+- **A Servo command that starts another**, with an unknown word that could move where it begins, such
+  as `job start $X -- npm install`.
 - **Text for another shell**, such as `zsh -c`, `ksh -c`, or `fish -c`.
 - A function that takes the name of a builtin, a Servo command, or a program on `PATH` that the
   line then uses.
@@ -122,6 +128,10 @@ not seen.
 A refused command never starts. The model is told what was refused, which rule or answer
 did it, and the owner's reason if there is one.
 
+**In `manual`, a file opened with no command is a question of its own**, as writing or reading that
+file: `> notes.txt` empties one, and nothing else on the line stands for it. An entry or an answer
+about the file settles it.
+
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session, such as
@@ -129,7 +139,8 @@ install` is also checked as `npm install`, because a command says where the one 
 tagged read-only and not destructive. `agent start`, `job start`, and every other MCP tool
 are not. In `manual`, a command nothing else settled is asked whether these arguments act
 (`Command::effect`), and one that does not say is treated as acting. An MCP server is connected
-to for its tags then, and only then.
+to for its tags then, and only then. It cannot answer for a file its output goes to, so
+`context usage > notes.txt` is asked about.
 
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
@@ -181,8 +192,9 @@ question. `/permissions` prints it, and `read_only_commands: false` turns it off
     named there is an ordinary one. Filters are not just turned off, because that would show
     wrong differences. Git LFS's own filter entries are allowed, when `git-lfs` is the real
     tool or is not installed, since nothing would run then.
-  - A repository with submodules, a partial clone, and one whose configuration or included files a
-    command can write are asked about.
+  - A repository with submodules, a partial clone, one that names a hook command, and one whose
+    configuration or included files a command can write are asked about. So is a folder inside a
+    `.git`, which git takes for a repository of its own.
 - **Operands count too.** `uniq in out` writes its second operand, so `uniq` takes one.
 - **Any output redirection** other than to `/dev/null` or another descriptor takes a command
   off the list. So does an unknown word where an option could stand. `echo`, `test`, `true`, and
@@ -216,6 +228,8 @@ A file rule is enforced twice, because each way misses something.
 - **A search has limits.** More than 20 guarded matches of one glob are one question about their
   folder. A folder with more than 10,000 files is not searched to the end, and is asked about even
   for a `deny`, since nobody knows that it holds a guarded one.
+- **A path in a function or a `trap` is read from where it is written**, and not from where the shell
+  stands when it runs.
 - A path built from a variable is left to the sandbox, so `rm "$f"` does not raise a question
   each time.
 
@@ -438,7 +452,8 @@ Each is additive. The new events are separate from the approval events for that 
 ## Security
 
 - **This is a guardrail in front of the sandbox.** A script the model wrote, `make`, or a
-  changed `PATH` runs programs no rule sees. File rules still hold for those on macOS.
+  changed `PATH` runs programs no rule sees, and so does a program that starts another and is not one
+  the ADR lists, such as `ssh` or `caffeinate`. File rules still hold for those that run here on macOS.
 - **Without a sandbox, a determined model can get around all of it.** It can write a script
   that edits its own session log or the user config. `none` is the default off macOS.
   `/permissions` says which case applies.

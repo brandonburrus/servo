@@ -265,6 +265,8 @@ fn manual_runs_what_is_allowed_what_only_reads_and_what_stays_in_the_session() {
             ("job list", Runs),
             ("touch b", Refused(MODE)),
             ("cat a.txt > b", Refused(MODE)),
+            ("> a.txt", Refused("writing")),
+            ("context usage > b", Refused(MODE)),
             ("sort -o b a.txt", Refused(MODE)),
             ("find . -delete", Refused(MODE)),
             ("PATH=./bin ls", Refused(MODE)),
