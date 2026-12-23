@@ -160,6 +160,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         usage: Some(Usage::new(1_240, 340, None, None)),
         status,
         plugin_status: None,
+        cancellable: false,
         scroll: 0,
         window: 0,
         follow: true,
@@ -6656,6 +6657,26 @@ fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     assert!(row.contains(&format!("{ALT}+J Newline")), "{row}");
     assert!(!row.contains("Shift+Enter"), "{row}");
     assert!(!row.contains("Expand"), "{row}");
+}
+
+/// While a command that can be cancelled runs, the one key that does anything is the
+/// only one taught, and it is `Esc` wherever a person moved their own cancel key.
+#[test]
+fn a_command_that_can_be_cancelled_teaches_escape_and_nothing_else() {
+    let blocks = vec![turn("/compact")];
+    let status = Status::Idle;
+    let running = View {
+        cancellable: true,
+        plugin_status: Some("Compacting"),
+        ..view(&blocks, &status)
+    };
+
+    let drawn = drawn_at(&running, 80, 16);
+
+    let row = drawn.lines().last().expect("a status row");
+    assert!(row.ends_with("Esc Cancel"), "{row}");
+    assert!(!row.contains("Newline") && !row.contains("Expand"), "{row}");
+    assert!(drawn.contains("Compacting"), "{drawn}");
 }
 
 #[test]

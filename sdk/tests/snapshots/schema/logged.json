@@ -1642,6 +1642,27 @@
         "shell_id",
         "data"
       ]
+    },
+    {
+      "description": "Broadcast only: something a plugin is busy with now. The `session.notice` or\nwarning that says how it went takes its place, so it is never logged: a log\nmust not say that something is running which no longer is.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.progress"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "message"
+      ]
     }
   ],
   "$defs": {

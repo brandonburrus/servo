@@ -1572,9 +1572,7 @@ async fn slash_cancellable(
     signals: &Signals,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, _) = route(line);
-    shared
-        .app()
-        .remark(format!("/{name} is running; Esc cancels it"));
+    shared.app().cancellable = true;
     let _ = shared.draw();
     let before = shared.app().blocks.len();
     let waiting = async {
@@ -1607,7 +1605,10 @@ async fn slash_cancellable(
             }
         }
     };
-    if let Some(ran) = race(slash(shared, session, line), waiting).await {
+    let ran = race(slash(shared, session, line), waiting).await;
+    shared.app().cancellable = false;
+    if let Some(ran) = ran {
+        let _ = shared.draw();
         return ran;
     }
     cancelled(shared, &name, before, signals.shutdown_requested()).await
@@ -1629,9 +1630,12 @@ async fn cancelled(
         (Some(_), false) => "the session it had opened is shown",
         _ => "nothing was changed",
     };
-    shared
-        .app()
-        .remark(format!("/{name} was cancelled; {outcome}"));
+    {
+        let mut app = shared.app();
+        if !app.compaction_cancelled() {
+            app.remark(format!("/{name} was cancelled; {outcome}"));
+        }
+    }
     let moved = match opened {
         Some(unshown) if leaving => {
             shared.discard(unshown).await;

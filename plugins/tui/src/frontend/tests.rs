@@ -3023,3 +3023,75 @@ async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
             .is_empty()
     );
 }
+
+/// A command that compacts, and either finishes or waits to be cancelled.
+struct Compacts {
+    finishes: bool,
+}
+
+#[async_trait]
+impl SlashCommand for Compacts {
+    fn name(&self) -> &str {
+        "compact"
+    }
+
+    fn summary(&self) -> &str {
+        "compacts"
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let kind = servo_agent_sdk::NoticeKind::Compaction;
+        services.progress(kind.clone(), "Compaction is running...");
+        if !self.finishes {
+            std::future::pending::<()>().await;
+        }
+        services.notice(kind, "Compaction complete");
+        Ok(())
+    }
+}
+
+/// Nothing is left on screen but how it went: no line about the command running, and
+/// the key that cancels it is taught only while it does.
+#[tokio::test]
+async fn a_cancellable_command_leaves_only_what_it_came_to() {
+    for (finishes, said) in [
+        (true, "Compaction complete"),
+        (false, "Compaction cancelled; nothing was changed."),
+    ] {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![entry(Compacts { finishes })]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
+
+        let app = shared.app();
+        let [Block::Note { text, .. }] = &app.blocks[..] else {
+            panic!("one line, not {}", app.blocks.len());
+        };
+        assert_eq!(text, said);
+        assert!(!app.cancellable, "the command is over");
+    }
+}
+
+/// A command with nothing of its own to say still says that it was cancelled.
+#[tokio::test]
+async fn a_cancelled_command_that_showed_no_progress_is_named() {
+    let shared = surface(&Arc::new(Where::default()), None);
+
+    cancelled(&shared, "stall", 0, false).await;
+
+    let app = shared.app();
+    let [Block::Note { text, .. }] = &app.blocks[..] else {
+        panic!("one line, not {}", app.blocks.len());
+    };
+    assert_eq!(text, "/stall was cancelled; nothing was changed");
+}

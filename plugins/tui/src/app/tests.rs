@@ -7108,3 +7108,86 @@ fn an_owner_question_is_drawn_without_its_direction_overrides() {
     assert_eq!(asked.title.as_deref(), Some("Confirm"));
     assert_eq!(asked.choices, ["No", "Yes"]);
 }
+
+fn compaction_progress() -> StreamItem {
+    transient(TransientPayload::Progress {
+        kind: servo_agent_sdk::NoticeKind::Compaction,
+        message: "Compaction is running...".to_owned(),
+    })
+}
+
+fn compaction_notice(message: &str) -> StreamItem {
+    event(CommittedPayload::Notice {
+        kind: servo_agent_sdk::NoticeKind::Compaction,
+        message: message.to_owned(),
+    })
+}
+
+/// The text of the compaction note at `at`, and nothing for any other block.
+fn compaction_note(app: &App, at: usize) -> Option<&str> {
+    match &app.blocks[at] {
+        Block::Note {
+            kind: NoteKind::Compaction,
+            text,
+        } => Some(text),
+        _ => None,
+    }
+}
+
+/// One line for one compaction: what it came to stands where the line that said it
+/// was running did, with whatever was said in between still after it.
+#[test]
+fn a_compactions_outcome_takes_the_place_of_its_running_line() {
+    let mut app = app();
+    app.apply(compaction_progress());
+    assert_eq!(app.blocks.len(), 1);
+    assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
+    app.remark("something else");
+    app.dirty = app.blocks.len();
+
+    app.apply(compaction_notice("Compaction complete"));
+
+    assert_eq!(compaction_note(&app, 0), Some("Compaction complete"));
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(app.dirty, 0, "the line and what follows are drawn again");
+
+    app.apply(compaction_notice("Compaction complete again"));
+    assert_eq!(app.blocks.len(), 3, "the next one is its own line");
+}
+
+#[test]
+fn a_failed_compaction_replaces_its_running_line_with_the_warning() {
+    let failure = |code: &str| {
+        event(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: "automatic compaction failed".to_owned(),
+            hint: Some("run /compact later".to_owned()),
+        })
+    };
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.apply(failure("jobs"));
+    assert_eq!(app.blocks.len(), 2, "another plugin's warning is its own");
+    app.apply(failure("compaction"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert!(matches!(app.blocks[0], Block::Warning { .. }));
+}
+
+/// A turn cancelled while it compacts starts and ends with no word from the hook
+/// that was dropped, so the line cannot be left saying that it runs.
+#[test]
+fn a_turn_that_starts_settles_a_compaction_nobody_finished() {
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.apply(event(CommittedPayload::TurnStarted {
+        turn_id: TurnId::from("turn_1"),
+    }));
+
+    assert_eq!(
+        compaction_note(&app, 0),
+        Some("Compaction cancelled; nothing was changed.")
+    );
+}

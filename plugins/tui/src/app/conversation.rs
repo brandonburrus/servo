@@ -48,6 +48,8 @@ pub(crate) struct Conversation {
     /// commits so a line queued behind a turn gets its own.
     pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
+    /// The note that says a compaction is running, until it says how that went.
+    pub(crate) compacting: Option<usize>,
 }
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
@@ -86,6 +88,7 @@ impl Conversation {
             job_starts: HashMap::new(),
             mention_notes: Vec::new(),
             person: None,
+            compacting: None,
         }
     }
 
@@ -609,7 +612,12 @@ impl Conversation {
                 content, trigger, ..
             } => self.developer_message(content, trigger),
             EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
-            EventPayload::TurnStarted { turn_id } => self.turn_started(turn_id),
+            EventPayload::TurnStarted { turn_id } => {
+                // The turn-start hooks are over, so a compaction that never said how
+                // it went was dropped with the turn that was cancelled.
+                self.compaction_cancelled();
+                self.turn_started(turn_id)
+            }
             EventPayload::ModelRetry { attempt, .. } => {
                 // Each attempt starts from nothing, the way the core resets its
                 // own partial reply: what the attempt before this one streamed is
@@ -729,8 +737,15 @@ impl Conversation {
                 self.refused_steer(&turn_id);
                 true
             }
-            EventPayload::Warning { message, hint, .. } => {
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => {
                 match hint {
+                    Some(hint) if code == NoticeKind::Compaction.as_str() => {
+                        self.compaction_failed(message, hint);
+                    }
                     Some(hint) => self.warning(message, hint),
                     None => self.remark(message),
                 }
@@ -740,10 +755,17 @@ impl Conversation {
                 kind: NoticeKind::Compaction,
                 message,
             } => {
-                self.note(NoteKind::Compaction, message);
+                self.compacted(message);
                 true
             }
             EventPayload::Notice { .. } => false,
+            EventPayload::Transient(TransientPayload::Progress {
+                kind: NoticeKind::Compaction,
+                message,
+            }) => {
+                self.compaction_running(message);
+                true
+            }
             EventPayload::ApprovalRequested {
                 approval_id,
                 call_id,
@@ -1795,6 +1817,55 @@ impl Conversation {
     /// command stopped — rather than anything the person has to act on.
     pub(crate) fn remark(&mut self, text: impl Into<String>) {
         self.note(NoteKind::Remark, text);
+    }
+
+    /// A compaction is running: one note, which its outcome takes the place of.
+    pub(crate) fn compaction_running(&mut self, text: impl Into<String>) {
+        self.compacting = Some(self.blocks.len());
+        self.note(NoteKind::Compaction, text);
+    }
+
+    /// What a compaction came to, where the note that said it was running stood.
+    pub(crate) fn compacted(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if !self.settle_compaction(Block::Note {
+            kind: NoteKind::Compaction,
+            text: text.clone(),
+        }) {
+            self.note(NoteKind::Compaction, text);
+        }
+    }
+
+    /// Why a compaction failed, where the note that said it was running stood.
+    pub(crate) fn compaction_failed(&mut self, message: String, hint: String) {
+        if !self.settle_compaction(Block::Warning {
+            message: message.clone(),
+            hint: hint.clone(),
+        }) {
+            self.warning(message, hint);
+        }
+    }
+
+    /// Say that a compaction still running was cancelled. Says whether one was.
+    pub(crate) fn compaction_cancelled(&mut self) -> bool {
+        self.settle_compaction(Block::Note {
+            kind: NoteKind::Compaction,
+            text: "Compaction cancelled; nothing was changed.".to_owned(),
+        })
+    }
+
+    /// Put `block` where the running note stands. `false` when none is.
+    fn settle_compaction(&mut self, block: Block) -> bool {
+        let Some(at) = self.compacting.take() else {
+            return false;
+        };
+        let Some(running) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        *running = block;
+        // A warning takes more rows than the note did, so what follows moves too.
+        self.mark(at);
+        true
     }
 
     /// The surface is waiting on the person, and says so in its own mark.
