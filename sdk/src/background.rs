@@ -321,6 +321,17 @@ pub trait BackgroundProcesses: Send + Sync {
         Ok(report)
     }
 
+    /// Arm a wake exactly as [`wake`](Self::wake) does and report everything the host
+    /// selected, agents included, each as it stood while the host held its wake lock.
+    async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
+        Ok(self
+            .wake_with_outcome(selector)
+            .await?
+            .into_iter()
+            .map(|(id, status)| BackgroundEntry::command(id, status))
+            .collect())
+    }
+
     /// Install the one listener woke requests notify, or clear it.
     ///
     /// Clearing cancels watches that have not fired; a session clears it when

@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod agents;
 mod aside;
 mod ask_user;
 mod attachment;
@@ -50,17 +51,20 @@ mod supervisor;
 mod telemetry;
 mod title;
 mod titler;
+mod tree;
 mod trust;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
 pub use actor::{Closer, Started, start};
+pub use agents::{AgentTable, AgentWork};
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
-    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
-    ReasoningSelector, SharedContext, commands_from, granted_from,
+    AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
+    Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
+    granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
@@ -133,6 +137,7 @@ pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
 pub use title::NameRefusal;
+pub use tree::{Seat, Tree, Used};
 pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION,
     TrustError, TrustStore,

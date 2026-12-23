@@ -11,18 +11,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus,
-    ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec,
+    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses,
+    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
+    BackgroundWakeListener, Error, ExecChild, Executor, ExitStatus, ProcessSignal, Reaped,
+    RedactionStream, Result, Signal, SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 
+use crate::agents::AgentTable;
+use crate::clock::now_ms;
 use crate::plugins::RedactionBoundary;
 use crate::shell::{DRAIN, take_text};
 
@@ -102,6 +105,9 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
     for (id, status) in &event.jobs {
         input.push_str(&format!("- {id}: {}\n", describe_status(status)));
     }
+    for (id, state) in &event.agents {
+        input.push_str(&format!("- agent {id}: {state}\n"));
+    }
     input.push_str("Use job list or job logs <id> for details, then continue.");
     input
 }
@@ -138,6 +144,8 @@ pub struct Background {
     jobs: Mutex<BTreeMap<String, Arc<Job>>>,
     inflight: Mutex<BTreeSet<String>>,
     wake: Arc<Mutex<WakeState>>,
+    /// The session's agents, which share its ids and its wakes with its processes.
+    agents: Mutex<AgentTable>,
 }
 
 impl std::fmt::Debug for Background {
@@ -173,7 +181,52 @@ impl Background {
             jobs: Mutex::new(BTreeMap::new()),
             inflight: Mutex::new(BTreeSet::new()),
             wake: Arc::new(Mutex::new(WakeState::default())),
+            agents: Mutex::default(),
         })
+    }
+
+    /// Hold `agents` beside the processes.
+    pub(crate) fn set_agents(&self, agents: AgentTable) {
+        *self.agents.lock().unwrap_or_else(|e| e.into_inner()) = agents;
+    }
+
+    fn agents(&self) -> AgentTable {
+        self.agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The highest number a job of this session has had, live or not: a log or a
+    /// guard keeps its number taken after the process that wrote it is gone.
+    fn highest_id(&self) -> u64 {
+        let numbered = |dir: &Path, extension: &str| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| {
+                    entry
+                        .file_name()
+                        .to_str()?
+                        .strip_suffix(extension)?
+                        .parse::<u64>()
+                        .ok()
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let held = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .filter_map(|id| id.parse().ok())
+            .max()
+            .unwrap_or(0);
+        numbered(&self.jobs_dir, ".log")
+            .max(numbered(&self.guard_dir, ".guard"))
+            .max(held)
     }
 
     /// The directory holding background logs.
@@ -635,94 +688,176 @@ impl Background {
     }
 }
 
+/// One thing a wake waits for.
+enum Target {
+    Command(String, watch::Receiver<BackgroundStatus>),
+    Agent(String, watch::Receiver<AgentState>),
+}
+
+/// How a target settled.
+enum SettledTarget {
+    Command(String, BackgroundStatus),
+    Agent(String, AgentState),
+}
+
+impl Target {
+    async fn settle(self) -> SettledTarget {
+        match self {
+            Self::Command(id, rx) => SettledTarget::Command(id, wait_settled(rx).await),
+            Self::Agent(id, mut rx) => {
+                let state = rx
+                    .wait_for(|state| !state.is_live())
+                    .await
+                    .map_or(AgentState::Interrupted, |state| *state);
+                SettledTarget::Agent(id, state)
+            }
+        }
+    }
+}
+
+fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
+    let mut jobs = Vec::new();
+    let mut agents = Vec::new();
+    for target in settled {
+        match target {
+            SettledTarget::Command(id, status) => jobs.push((id, status)),
+            SettledTarget::Agent(id, state) => agents.push((id, state)),
+        }
+    }
+    BackgroundWakeEvent::new(jobs).with_agents(agents)
+}
+
 enum WakePlan {
     Settled {
-        deliver: Vec<(String, BackgroundStatus)>,
-        report: Vec<(String, BackgroundStatus)>,
+        deliver: SettledTarget,
+        report: Vec<BackgroundEntry>,
     },
     Watched {
         wait_all: bool,
-        targets: Vec<(String, watch::Receiver<BackgroundStatus>)>,
-        report: Vec<(String, BackgroundStatus)>,
+        targets: Vec<Target>,
+        report: Vec<BackgroundEntry>,
     },
     Nothing {
-        report: Vec<(String, BackgroundStatus)>,
+        report: Vec<BackgroundEntry>,
     },
+}
+
+/// Sort `entries` by number, which is the order they were started in. An id that is
+/// not a number, which a caller of an older plugin chose, goes last.
+fn in_order(entries: &mut [BackgroundEntry]) {
+    entries.sort_by_key(|entry| {
+        (
+            entry.id.parse::<u64>().unwrap_or(u64::MAX),
+            entry.id.clone(),
+        )
+    });
 }
 
 impl Background {
     fn wake_plan(&self, selector: &BackgroundWake) -> Result<WakePlan> {
-        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        match selector {
-            BackgroundWake::Job(id) => {
-                let Some(job) = jobs.get(id) else {
-                    return Err(Error::Invalid(format!("background job {id} is unknown")));
-                };
-                let status = job.status();
-                if let Some(reason) = &status.unverified {
-                    return Err(Error::Process(format!(
-                        "background job {id} is unverified and cannot be woken on: {reason}"
-                    )));
-                }
-                if !status.state.is_running() {
-                    let entry = vec![(id.clone(), status)];
-                    return Ok(WakePlan::Settled {
-                        deliver: entry.clone(),
-                        report: entry,
-                    });
-                }
-                Ok(WakePlan::Watched {
-                    wait_all: true,
-                    targets: vec![(id.clone(), job.status.subscribe())],
-                    report: vec![(id.clone(), status)],
-                })
+        let (kind, wait_all) = match selector {
+            BackgroundWake::Job(id) => return self.wake_plan_for(id),
+            BackgroundWake::All => (None, true),
+            BackgroundWake::Any => (None, false),
+            BackgroundWake::AllOf(kind) => (Some(*kind), true),
+            BackgroundWake::AnyOf(kind) => (Some(*kind), false),
+            _ => {
+                return Err(Error::Invalid(
+                    "unknown background wake selector".to_owned(),
+                ));
             }
-            BackgroundWake::All | BackgroundWake::Any => {
-                let mut targets = Vec::new();
-                let mut report = Vec::new();
-                for (id, job) in jobs.iter() {
-                    let status = job.status();
-                    if status.unverified.is_some() {
-                        // Unverified jobs have no watch to arm, but their status
-                        // is part of the selection so a caller never mistakes an
-                        // all-unverified result for "nothing running".
-                        report.push((id.clone(), status));
-                    } else if status.state.is_running() {
-                        report.push((id.clone(), status));
-                        targets.push((id.clone(), job.status.subscribe()));
-                    }
-                }
-                if targets.is_empty() {
-                    return Ok(WakePlan::Nothing { report });
-                }
-                Ok(WakePlan::Watched {
-                    wait_all: matches!(selector, BackgroundWake::All),
-                    targets,
-                    report,
-                })
+        };
+        let mut targets = Vec::new();
+        let mut report = Vec::new();
+        for entry in self.entries() {
+            if kind.is_some_and(|kind| kind != entry.kind) {
+                continue;
             }
-            _ => Err(Error::Invalid(
-                "unknown background wake selector".to_owned(),
-            )),
+            // An unverified job has no watch to arm, but its status is part of the
+            // selection, so a caller never mistakes an all-unverified result for
+            // "nothing running".
+            let unverified = matches!(
+                &entry.state,
+                BackgroundEntryState::Command(status) if status.unverified.is_some()
+            );
+            if entry.is_running() {
+                targets.extend(self.target(&entry));
+            } else if !unverified {
+                continue;
+            }
+            report.push(entry);
+        }
+        if targets.is_empty() {
+            return Ok(WakePlan::Nothing { report });
+        }
+        Ok(WakePlan::Watched {
+            wait_all,
+            targets,
+            report,
+        })
+    }
+
+    fn wake_plan_for(&self, id: &str) -> Result<WakePlan> {
+        let Some(entry) = self.entries().into_iter().find(|entry| entry.id == id) else {
+            return Err(Error::Invalid(format!("background job {id} is unknown")));
+        };
+        if let BackgroundEntryState::Command(status) = &entry.state
+            && let Some(reason) = &status.unverified
+        {
+            return Err(Error::Process(format!(
+                "background job {id} is unverified and cannot be woken on: {reason}"
+            )));
+        }
+        if !entry.is_running() {
+            let deliver = match &entry.state {
+                BackgroundEntryState::Agent(state) => SettledTarget::Agent(id.to_owned(), *state),
+                BackgroundEntryState::Command(status) => {
+                    SettledTarget::Command(id.to_owned(), status.clone())
+                }
+                _ => return Err(Error::Invalid(format!("job {id} is of an unknown kind"))),
+            };
+            return Ok(WakePlan::Settled {
+                deliver,
+                report: vec![entry],
+            });
+        }
+        Ok(WakePlan::Watched {
+            wait_all: true,
+            targets: self.target(&entry).into_iter().collect(),
+            report: vec![entry],
+        })
+    }
+
+    /// What to wait on for `entry`.
+    fn target(&self, entry: &BackgroundEntry) -> Option<Target> {
+        let id = entry.id.clone();
+        match entry.kind {
+            BackgroundKind::Agent => self
+                .agents()
+                .watch(&id)
+                .map(|state| Target::Agent(id, state)),
+            _ => self
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .map(|job| Target::Command(id, job.status.subscribe())),
         }
     }
 
-    fn wake_plan_locked(
-        &self,
-        selector: BackgroundWake,
-    ) -> Result<Vec<(String, BackgroundStatus)>> {
+    fn wake_plan_locked(&self, selector: &BackgroundWake) -> Result<Vec<BackgroundEntry>> {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         if state.listener.is_none() {
             return Err(Error::Invalid(
                 "no session is listening for background wake-ups".to_owned(),
             ));
         }
-        match self.wake_plan(&selector)? {
+        match self.wake_plan(selector)? {
             // Delivered with the lock held: clearing the listener is the session's
             // teardown, and no wake may land after it returns.
             WakePlan::Settled { deliver, report } => {
                 if let Some(listener) = &state.listener {
-                    listener(BackgroundWakeEvent::new(deliver));
+                    listener(wake_event(vec![deliver]));
                 }
                 Ok(report)
             }
@@ -770,26 +905,17 @@ async fn wait_settled(mut rx: watch::Receiver<BackgroundStatus>) -> BackgroundSt
     }
 }
 
-async fn dispatch_wake(
-    wait_all: bool,
-    targets: Vec<(String, watch::Receiver<BackgroundStatus>)>,
-    wake: Arc<Mutex<WakeState>>,
-) {
-    let jobs = if wait_all {
-        let mut jobs = Vec::with_capacity(targets.len());
-        for (id, rx) in targets {
-            jobs.push((id, wait_settled(rx).await));
+async fn dispatch_wake(wait_all: bool, targets: Vec<Target>, wake: Arc<Mutex<WakeState>>) {
+    let settled = if wait_all {
+        let mut settled = Vec::with_capacity(targets.len());
+        for target in targets {
+            settled.push(target.settle().await);
         }
-        jobs
+        settled
     } else {
         let waiting: Vec<_> = targets
             .into_iter()
-            .map(|(id, rx)| {
-                Box::pin(async move {
-                    let status = wait_settled(rx).await;
-                    (id, status)
-                })
-            })
+            .map(|target| Box::pin(target.settle()))
             .collect();
         vec![futures::future::select_all(waiting).await.0]
     };
@@ -797,7 +923,7 @@ async fn dispatch_wake(
     // session that has cleared its listener is never called after it returned.
     let state = wake.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(listener) = &state.listener {
-        listener(BackgroundWakeEvent::new(jobs));
+        listener(wake_event(settled));
     }
 }
 
@@ -853,14 +979,43 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake(&self, selector: BackgroundWake) -> Result<()> {
-        self.wake_plan_locked(selector).map(|_| ())
+        self.wake_plan_locked(&selector).map(|_| ())
     }
 
     async fn wake_with_outcome(
         &self,
         selector: BackgroundWake,
     ) -> Result<Vec<(String, BackgroundStatus)>> {
-        self.wake_plan_locked(selector)
+        Ok(self
+            .wake_plan_locked(&selector)?
+            .into_iter()
+            .filter_map(|entry| match entry.state {
+                BackgroundEntryState::Command(status) => Some((entry.id, status)),
+                _ => None,
+            })
+            .collect())
+    }
+
+    async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
+        self.wake_plan_locked(&selector)
+    }
+
+    fn entries(&self) -> Vec<BackgroundEntry> {
+        let mut entries: Vec<BackgroundEntry> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, job)| BackgroundEntry::command(id.clone(), job.status()))
+            .collect();
+        entries.extend(self.agents().entries());
+        in_order(&mut entries);
+        entries
+    }
+
+    async fn next_id(&self, above: u64) -> Result<String> {
+        let floor = above.max(self.highest_id());
+        Ok(self.agents().next_number(floor).to_string())
     }
 
     fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
@@ -874,6 +1029,11 @@ impl BackgroundProcesses for Background {
     }
 
     async fn kill(&self, id: &str) -> Result<BackgroundStatus> {
+        if self.agents().watch(id).is_some() {
+            return Err(Error::Invalid(format!(
+                "job {id} is an agent and has no process to kill; stop the agent instead"
+            )));
+        }
         let job = self.lookup(id)?;
         if job.status().unverified.is_some() {
             return self.retry_reap(id).await;
@@ -1276,13 +1436,6 @@ fn safe_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 fn file_mtime_ms(path: &Path) -> Option<u64> {

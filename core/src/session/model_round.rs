@@ -54,7 +54,13 @@ impl<'a> ModelRound<'a> {
     /// `tool_choice` goes on.
     pub(super) async fn run(&self, cancel: &CancellationToken, opening: bool) -> Round {
         match self.build(cancel, opening).await {
-            Ok(built) => self.attempt(built, cancel).await,
+            Ok(built) => {
+                self.session
+                    .place()
+                    .tree
+                    .note_request(&self.session.settings.session_id);
+                self.attempt(built, cancel).await
+            }
             Err(round) => round,
         }
     }
@@ -647,6 +653,10 @@ impl Session {
         // answer for.
         let blocks = reply.blocks();
         self.turn.announcing = Some(calls.clone());
+        // Interrupted or not: what the provider says it used was used.
+        self.place()
+            .tree
+            .note_reply(&self.settings.session_id, reply.usage);
         let payload = CommittedPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id,

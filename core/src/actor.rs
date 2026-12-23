@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
-    EventStream, Input, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, ReplyEnd, Result,
-    SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, TurnOutcome,
-    WakeTrigger,
+    AgentInfo, AgentLoad, BackgroundProcesses, BackgroundWakeEvent, CallId, ChildHandle, ChildSpec,
+    Delivery, EndReason, Error, EventStream, Input, ModelInfo, QuestionId, QuestionReply,
+    ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError, SessionHandle, SessionOps,
+    SessionRef, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 
+use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
@@ -70,6 +71,8 @@ enum Call {
     },
     /// A turn the session woke itself for after a background job settled.
     Wake { input: String, trigger: WakeTrigger },
+    /// Agents this session started ended, and what they answered is in its mail.
+    Mail,
     /// A command for the person, run outside any turn and named once it started.
     Shell {
         command: String,
@@ -162,6 +165,118 @@ impl Started {
     pub(crate) async fn ask_detailed(&self, task: &str) -> Result<Answered> {
         self.driver.ask_detailed(task).await
     }
+
+    /// Give the session `text`, in the turn that is running or as one of its own.
+    /// `false` when it has ended and will read nothing more, which is decided under
+    /// the lock [`end_if_quiet`](Self::end_if_quiet) ends it under.
+    pub(crate) async fn tell(&self, text: &str) -> Result<bool> {
+        let idle = &self.driver.idle;
+        if !idle.begin_if_open() {
+            return Ok(false);
+        }
+        let (reply, answer) = oneshot::channel();
+        let input = Steered::plain(Input::new(text));
+        if self
+            .driver
+            .calls
+            .send(Call::Steer { input, reply })
+            .is_err()
+        {
+            idle.finish(None);
+            return Ok(false);
+        }
+        match answer.await {
+            Ok(answered) => answered.map(|_| true),
+            // Dropped unread by a session that ended first.
+            Err(_) => {
+                idle.finish(None);
+                Ok(false)
+            }
+        }
+    }
+
+    /// Wait until no turn is running or queued, and say how the last one ended.
+    pub(crate) async fn settled(&self) -> Settled {
+        self.driver.idle.settled().await
+    }
+
+    /// Whether a turn is running or queued.
+    pub(crate) fn busy(&self) -> bool {
+        self.driver.idle.busy() > 0
+    }
+
+    /// The turn that ended last.
+    pub(crate) fn last_turn(&self) -> Option<TurnId> {
+        self.driver.idle.last_turn()
+    }
+
+    /// End the session's intake if it has nothing left to do: no turn, none that
+    /// ended after `judged`, and none of what `quiet` looks for. Whoever tells it
+    /// something afterwards is told it has ended.
+    pub(crate) fn end_if_quiet(
+        &self,
+        judged: Option<&TurnId>,
+        quiet: impl FnOnce() -> bool,
+    ) -> bool {
+        self.driver.idle.end_if_quiet(judged, quiet)
+    }
+
+    /// Wait for something about the session to change after `look` found it
+    /// unfinished. `look` runs with the wait already armed, so a change in between
+    /// is not missed.
+    pub(crate) async fn until<T>(&self, mut look: impl FnMut() -> Option<T>) -> T {
+        loop {
+            let notified = self.driver.idle.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            if let Some(found) = look() {
+                return found;
+            }
+            // An armed job wake finishes a moment after the turn it started, and
+            // says nothing when it does.
+            let _ = tokio::time::timeout(RECHECK, notified).await;
+        }
+    }
+}
+
+/// How often a session that waits on its jobs is looked at again.
+const RECHECK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How a session stands once nothing runs in it.
+#[derive(Clone, Debug)]
+pub(crate) struct Settled {
+    /// The turn that ended last.
+    pub(crate) last: Option<TurnOutcome>,
+    /// Why that turn failed, when it did.
+    pub(crate) error: Option<String>,
+    /// The session has ended, whether or not that turn did.
+    pub(crate) ended: bool,
+}
+
+/// Rings a session that has mail by sending it the turn that reads it.
+struct MailBell {
+    calls: mpsc::WeakUnboundedSender<Call>,
+    idle: Arc<Idle>,
+}
+
+impl Doorbell for MailBell {
+    fn hold(&self) -> bool {
+        self.idle.begin_if_open()
+    }
+
+    fn ring(&self) {
+        let sent = self
+            .calls
+            .upgrade()
+            .is_some_and(|calls| calls.send(Call::Mail).is_ok());
+        if !sent {
+            self.idle.finish(None);
+        }
+    }
+
+    fn stir(&self) {
+        self.idle.notify.notify_waiters();
+    }
 }
 
 /// Hand a settled-job event to an idle session as a developer turn.
@@ -225,6 +340,11 @@ pub(crate) fn launch(
             deliver_wake(&calls, &idle, &event);
         })));
     }
+    let mail = session.agents().mail().clone();
+    mail.set_doorbell(Some(Arc::new(MailBell {
+        calls: calls.downgrade(),
+        idle: Arc::clone(&idle),
+    })));
     // On the session's own runtime even when a child is being built from a
     // command, which runs on the invocation runtime: the driver of that child is
     // the session, so it is supervised where the parent's close and the watcher
@@ -424,6 +544,26 @@ impl SessionOps for Driven {
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
+    }
+
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        self.hosted.start_child(spec).await
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        self.hosted.agents().await
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        self.hosted.agent(id).await
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        self.hosted.agent_load()
+    }
+
+    fn read_only(&self) -> bool {
+        self.hosted.read_only()
     }
 
     async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
@@ -693,7 +833,11 @@ struct Pending {
 #[derive(Clone)]
 enum TurnSource {
     User,
-    Developer { trigger: Option<WakeTrigger> },
+    Developer {
+        trigger: Option<WakeTrigger>,
+    },
+    /// What the session's agents answered, read from its mail as the turn starts.
+    Mail,
 }
 
 /// Queue a turn and hand its id back at once.
@@ -762,6 +906,13 @@ fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &mut VecD
     );
 }
 
+/// Queue a turn that reads the session's mail. Its idle count was taken when the
+/// mail arrived. By the time it is its turn the mail may have been read by the turn
+/// before it, and then it is not run.
+fn enqueue_mail(ids: &Ids, queue: &mut VecDeque<Pending>) {
+    let _ = queued(Input::new(String::new()), ids, queue, TurnSource::Mail);
+}
+
 /// Queue a turn whose caller waits for the answer instead of the name.
 fn enqueue_ask(
     task: String,
@@ -786,6 +937,8 @@ struct IdleState {
     busy: u32,
     /// The turn that ended last, which is what a waiting frontend is owed.
     last: Option<TurnOutcome>,
+    /// Why that turn failed, when it did.
+    error: Option<String>,
     /// The session has ended and will run no more turn.
     ended: bool,
     /// The first write the log refused, kept where an owner can still read it
@@ -832,6 +985,47 @@ impl Idle {
     fn end(&self) {
         self.state().ended = true;
         self.notify.notify_waiters();
+    }
+
+    fn note_error(&self, error: Option<String>) {
+        self.state().error = error;
+    }
+
+    /// Nothing more will run if nothing is running and `quiet` agrees, both looked
+    /// at under the one lock that lets anything new in.
+    fn end_if_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
+        let mut state = self.state();
+        let last = state.last.as_ref().map(|last| &last.turn_id);
+        if state.busy > 0 || state.ended || last != judged || !quiet() {
+            return false;
+        }
+        state.ended = true;
+        drop(state);
+        self.notify.notify_waiters();
+        true
+    }
+
+    fn last_turn(&self) -> Option<TurnId> {
+        self.state().last.as_ref().map(|last| last.turn_id.clone())
+    }
+
+    async fn settled(&self) -> Settled {
+        loop {
+            let notified = self.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self.state();
+                if state.ended || state.busy == 0 {
+                    return Settled {
+                        last: state.last.clone(),
+                        error: state.error.clone(),
+                        ended: state.ended,
+                    };
+                }
+            }
+            notified.await;
+        }
     }
 
     fn finish(&self, outcome: Option<TurnOutcome>) {
@@ -886,6 +1080,7 @@ struct LastWords {
     idle: Arc<Idle>,
     fanout: Option<Arc<Fanout>>,
     background: Option<Arc<crate::Background>>,
+    mail: crate::agents::Mail,
 }
 
 impl Drop for LastWords {
@@ -893,6 +1088,7 @@ impl Drop for LastWords {
         if let Some(background) = &self.background {
             background.set_wake_listener(None);
         }
+        self.mail.set_doorbell(None);
         self.idle.end();
         if let Some(fanout) = &self.fanout {
             fanout.release();
@@ -919,6 +1115,7 @@ async fn drive(
         idle: Arc::clone(&idle),
         fanout: fanout.clone(),
         background: session.background(),
+        mail: session.agents().mail().clone(),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
     let seed = session.aside_seed();
@@ -1076,6 +1273,10 @@ async fn turns(
             idle.finish(None);
             continue;
         }
+        if matches!(pending.source, TurnSource::Mail) && !session.agents().mail().waiting() {
+            idle.finish(None);
+            continue;
+        }
         match run(
             session, pending, ids, mailbox, queue, idle, steering, interrupt,
         )
@@ -1195,6 +1396,7 @@ async fn run(
                         .send_developer_as(turn.clone(), &input.text, trigger, &cancel)
                         .await
                 }
+                TurnSource::Mail => session.read_mail_as(turn.clone(), &cancel).await,
             }
         };
         let dropped = async {
@@ -1346,6 +1548,7 @@ async fn run(
     let finished = TurnOutcome::new(turn, reason, said.clone().unwrap_or_default());
     // Before the count is released: an owner woken by it reads this next.
     idle.note_failure(session.log_failure());
+    idle.note_error(outcome.as_ref().err().map(ToString::to_string));
     idle.finish(Some(match stopped_by {
         Some(stopped_by) => finished.with_stopped_by(stopped_by),
         None => finished,
@@ -1487,6 +1690,10 @@ fn serve_while_running(
         // idle count was taken when the wake arrived.
         Call::Wake { input, trigger } => {
             enqueue_wake(input, trigger, ids, queue);
+            None
+        }
+        Call::Mail => {
+            enqueue_mail(ids, queue);
             None
         }
         // Idle-only too: a command's result is committed as a message, and one
@@ -1772,6 +1979,10 @@ async fn serve(
             enqueue_wake(input, trigger, ids, queue);
             Served::Continue
         }
+        Call::Mail => {
+            enqueue_mail(ids, queue);
+            Served::Continue
+        }
         // Run by `serve_idle`, which holds what a command needs, and never reaches
         // this for one; refused rather than dropped should that change.
         Call::Shell { reply, .. } => {
@@ -1814,6 +2025,7 @@ async fn end(
     if let Some(background) = session.background() {
         background.set_wake_listener(None);
     }
+    session.agents().mail().set_doorbell(None);
     // The session is marked over before the queued counts are released: a waiter
     // woken by the last count would otherwise be handed the turn that ended
     // before it, rather than told that the turn it waited for was discarded.
@@ -1852,7 +2064,17 @@ async fn teardown(
     children: &Children,
     shutdown_children: bool,
 ) -> Result<()> {
-    // Children first: a child is the parent's to clean up, and a driver left
+    // Agents first of all: ending one writes to this session's log and may commit
+    // the work it left behind, which takes both of them still being whole.
+    session
+        .agents()
+        .stop_all(if shutdown_children || children.is_stopping() {
+            Stop::Exiting
+        } else {
+            Stop::ParentEnded
+        })
+        .await;
+    // Children next: a child is the parent's to clean up, and a driver left
     // behind is a `session.end` hook that never ran. A child does not own the
     // process's other children, so it ends only itself.
     let mut failure = if shutdown_children {

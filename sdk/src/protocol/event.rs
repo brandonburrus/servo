@@ -1718,6 +1718,9 @@ pub struct ChildSpawnSpec {
     pub fork: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
+    /// Whether nothing held it to `read_only`: the owner allowed that.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unenforced: bool,
     #[serde(
         default,
         skip_serializing_if = "crate::protocol::SpendLimits::is_empty"
@@ -1749,6 +1752,7 @@ impl ChildSpawnSpec {
             definition: None,
             fork: false,
             read_only: false,
+            unenforced: false,
             limits: crate::protocol::SpendLimits::default(),
             worktree: None,
         }
