@@ -2440,6 +2440,10 @@ impl Plugin for CorePlugin {
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 /// One plugin's enabled state and collected problems.

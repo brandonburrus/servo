@@ -148,6 +148,15 @@ fn bad_entries_are_refused_and_name_the_key() {
             serde_json::json!({"handlers": [{"event": "tool_before", "type": "http", "url": "https://example.com", "headers": {"X": {"value": "x"}}}]}),
             "headers.X",
         ),
+        // A key written as `null` holds a wrong value, it is not left out.
+        (
+            serde_json::json!({"handlers": [{"event": "tool_before", "type": "command", "command": "/bin/true", "timeout_s": null}]}),
+            "timeout_s",
+        ),
+        (
+            serde_json::json!({"handlers": [{"event": "tool_before", "type": "command", "command": "/bin/true", "url": null}]}),
+            "only an http handler takes this field",
+        ),
     ] {
         let error = registered(settings, HostContext::new()).unwrap_err();
         assert!(error.to_string().contains(expected), "{expected}: {error}");

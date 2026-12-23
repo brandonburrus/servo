@@ -66,6 +66,10 @@ impl Plugin for Sandbox {
         registry.executor(Arc::new(MacosExecutorFactory));
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 struct MacosExecutorFactory;

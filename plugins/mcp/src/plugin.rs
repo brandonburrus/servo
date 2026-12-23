@@ -76,6 +76,11 @@ impl Plugin for Mcp {
         registry.hook_session_end(lifecycle);
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<crate::config::BlockKeys>())
+    }
 }
 
 /// Remembers the session directory and stops the servers when the session ends.

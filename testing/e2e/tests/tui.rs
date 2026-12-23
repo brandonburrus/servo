@@ -3561,8 +3561,11 @@ fn compact_auto_is_saved_and_applies_from_the_next_turn() {
     .expect("the project config is JSON");
     assert_eq!(
         saved,
-        serde_json::json!({ "compaction": { "auto": true } }),
-        "only the one key is written"
+        serde_json::json!({
+            "$schema": "https://getservo.dev/config.json",
+            "compaction": { "auto": true },
+        }),
+        "only the one key is written beside the schema a new file names"
     );
     assert_eq!(mock.received(), 4, "changing the setting asks no model");
 

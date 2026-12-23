@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde::Deserialize;
 use servo_agent_sdk::{Error, PluginConfig, Result};
 
@@ -22,6 +24,7 @@ fn default_prefix() -> String {
 
 /// The `worktree` block of the config, less the keys the host owns.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Where worktrees are created, as `<root>/<repo>/<name>`: an absolute path

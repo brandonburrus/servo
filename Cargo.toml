@@ -80,6 +80,8 @@ axum = "0.8"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
 base64 = "0.23"
+# Checks sample configs against the published config schema, in tests only.
+boon = "0.6"
 # The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
 # the drawing, and the two are versioned together: `ratatui`'s backend and the
 # event reader must be the same `crossterm` or a resize arrives twice.
