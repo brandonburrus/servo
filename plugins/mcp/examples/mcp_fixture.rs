@@ -4,7 +4,9 @@
 //! Set `FIXTURE_FAIL_START` and it writes a line to stderr and exits with status 3
 //! before it speaks MCP, as a server with a broken setup does. Set `FIXTURE_START_LOG` to a
 //! path and every start appends a line to it first, so a test can count how many times the
-//! program was started without depending on how long that took.
+//! program was started without depending on how long that took. Set `FIXTURE_TAGS` to the
+//! path of a JSON object and each tool is listed with the annotations it has for its name,
+//! as the file reads when the tools are asked for.
 
 use std::sync::Arc;
 
@@ -30,7 +32,8 @@ async fn main() {
         std::process::exit(3);
     }
     // A process that dies takes its pipes with it, which is what `die` is for.
-    let fixture = server::Fixture::new(Arc::new(|| std::process::exit(1)));
+    let fixture = server::Fixture::new(Arc::new(|| std::process::exit(1)))
+        .tagging_from(std::env::var_os("FIXTURE_TAGS").map(Into::into));
     match fixture
         .serve((tokio::io::stdin(), tokio::io::stdout()))
         .await

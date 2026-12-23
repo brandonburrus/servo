@@ -28,6 +28,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -60,6 +61,8 @@ pub(crate) struct Fixture {
     /// Whether `many` has run, so the hundred `bulk-*` tools are listed.
     many: AtomicBool,
     tags: Tags,
+    /// A JSON file with more of them, read again for every `tools/list`.
+    tag_file: Option<PathBuf>,
     die: Die,
 }
 
@@ -77,6 +80,7 @@ impl Fixture {
             stall: Arc::default(),
             many: AtomicBool::new(false),
             tags: Tags::default(),
+            tag_file: None,
             die,
         }
     }
@@ -90,6 +94,13 @@ impl Fixture {
     /// A fixture that lists its tools with `tags`, and announces no change to them.
     pub(crate) fn tagging(mut self, tags: Tags) -> Self {
         self.tags = tags;
+        self
+    }
+
+    /// A fixture that also lists its tools with the tags the JSON object in `file` has
+    /// for them by name, so another process can change one while the server runs.
+    pub(crate) fn tagging_from(mut self, file: Option<PathBuf>) -> Self {
+        self.tag_file = file;
         self
     }
 
@@ -193,11 +204,16 @@ impl Fixture {
                 ));
             }
         }
-        let tags = self.tags.lock().expect("tags");
-        for tool in &mut tools {
-            tool.annotations = tags.get(tool.name.as_ref()).cloned();
+        let mut tags = self.tags.lock().expect("tags").clone();
+        if let Some(file) = &self.tag_file {
+            let text = std::fs::read_to_string(file).expect("the tag file");
+            let more: BTreeMap<String, ToolAnnotations> =
+                serde_json::from_str(&text).expect("tags by tool name");
+            tags.extend(more);
         }
-        drop(tags);
+        for tool in &mut tools {
+            tool.annotations = tags.remove(tool.name.as_ref());
+        }
         tools
     }
 }

@@ -73,7 +73,10 @@ impl Workspace {
     /// If the scratch directory cannot be made.
     #[must_use]
     pub fn new() -> Self {
-        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        Self::at(tempfile::TempDir::new().expect("a scratch directory"))
+    }
+
+    fn at(scratch: tempfile::TempDir) -> Self {
         let base = scratch.path().canonicalize().expect("a canonical scratch");
         let (home, project) = (base.join("home"), base.join("project"));
         for directory in [&home, &project] {
@@ -89,12 +92,26 @@ impl Workspace {
     /// A project that is a git repository with one commit, which holds `README`.
     #[must_use]
     pub fn repo() -> Self {
-        let workspace = Self::new();
-        workspace.git(&["init", "--quiet", "--initial-branch=main"]);
-        workspace.write("README", "hello\n");
-        workspace.git(&["add", "README"]);
-        workspace.git(&["commit", "--quiet", "-m", "first"]);
-        workspace
+        Self::new().committed()
+    }
+
+    /// The same below `parent`. The sandbox grants nothing in the system's temporary
+    /// directories, so a test of what is granted needs its files somewhere else.
+    ///
+    /// # Panics
+    ///
+    /// If the scratch directory cannot be made.
+    #[must_use]
+    pub fn repo_in(parent: &Path) -> Self {
+        Self::at(tempfile::TempDir::new_in(parent).expect("a scratch directory")).committed()
+    }
+
+    fn committed(self) -> Self {
+        self.git(&["init", "--quiet", "--initial-branch=main"]);
+        self.write("README", "hello\n");
+        self.git(&["add", "README"]);
+        self.git(&["commit", "--quiet", "-m", "first"]);
+        self
     }
 
     /// Write `text` to `path` in the project, making its directories.
@@ -139,7 +156,14 @@ impl Workspace {
     /// The `servo` binary in the project, ready for its arguments.
     #[must_use]
     pub fn command(&self, mock: &Mock) -> Command {
-        let mut command = harness::command(&self.project, &mock.base_url());
+        self.command_for("servo", mock)
+    }
+
+    /// The same for another build of it, such as `servo-fixture`, whose plugin has
+    /// commands `servo` does not.
+    #[must_use]
+    pub fn command_for(&self, binary: &str, mock: &Mock) -> Command {
+        let mut command = harness::command_for(binary, &self.project, &mock.base_url());
         command
             .env("HOME", &self.home)
             .env("SERVO_HOME", &self.home)
@@ -253,6 +277,12 @@ pub fn messages(request: &Value) -> &Vec<Value> {
     request["messages"].as_array().expect("messages")
 }
 
+/// Whether the system prompt of `request` lists the command `name`.
+#[must_use]
+pub fn offers(request: &Value, name: &str) -> bool {
+    text(&messages(request)[0]).contains(&format!("\n- {name}: "))
+}
+
 /// The text of a message, whether it was sent as a string or in parts.
 #[must_use]
 pub fn text(message: &Value) -> String {
@@ -285,4 +315,38 @@ pub fn told(request: &Value, role: &str) -> Vec<String> {
 #[must_use]
 pub fn tool_result(request: &Value) -> String {
     told(request, "tool").pop().expect("a tool result")
+}
+
+/// What the first command of the session given `task` printed.
+///
+/// # Panics
+///
+/// If it ran none.
+#[must_use]
+pub fn printed(mock: &Mock, task: &str) -> String {
+    let requests = mock.requests_to(task);
+    let second = requests
+        .get(1)
+        .unwrap_or_else(|| panic!("{task:?} ran no command: {requests:?}"));
+    tool_result(second)
+}
+
+/// The agents `agent list --json` printed somewhere in `output`.
+///
+/// # Panics
+///
+/// If a line that opens like an object is not one.
+#[must_use]
+pub fn listed(output: &str) -> Vec<Value> {
+    output
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).expect("an agent"))
+        .collect()
+}
+
+/// What a process wrote to its standard error.
+#[must_use]
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
