@@ -178,7 +178,9 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
             }
         },
     };
-    let seed = before.clone().unwrap_or_else(|| "{\n}\n".to_owned());
+    let seed = before
+        .clone()
+        .unwrap_or_else(|| servo_agent_core::NEW_CONFIG_FILE.to_owned());
     let draft = draft_path(&path);
     write_draft(&draft, &seed)?;
     let status = open_editor(editor, &draft);

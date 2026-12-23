@@ -177,7 +177,7 @@ fn an_edit_writes_the_file_privately_and_reports_the_change() {
     assert!(edit.changed);
     assert_eq!(
         read(&path).unwrap().1,
-        json!({"tui": {"bash_verbosity": "output"}})
+        json!({"$schema": "https://getservo.dev/config.json", "tui": {"bash_verbosity": "output"}})
     );
     #[cfg(unix)]
     {
@@ -474,4 +474,30 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn a_created_file_names_its_schema_first_and_an_existing_one_gains_none() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let created = dir.path().join("created.json");
+    let existing = dir.path().join("existing.json");
+    fs::write(&existing, "{}\n").expect("write");
+
+    for path in [&created, &existing] {
+        edit_key_if::<ConfigError>(path, &key(&["theme"]), Some(&json!("light")), |_| Ok(()))
+            .expect("the edit is made");
+    }
+
+    assert!(
+        fs::read_to_string(&created)
+            .expect("created")
+            .starts_with(&crate::NEW_CONFIG_FILE[..crate::NEW_CONFIG_FILE.len() - "\n}\n".len()])
+    );
+    assert_eq!(read(&existing).unwrap().1, json!({"theme": "light"}));
+}
+
+#[test]
+fn the_new_file_is_config_that_names_the_published_schema() {
+    let settings = parse(Path::new("new"), crate::NEW_CONFIG_FILE).expect("JSONC");
+    assert_eq!(settings, json!({"$schema": super::super::SCHEMA_URL}));
 }

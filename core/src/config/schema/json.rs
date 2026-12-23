@@ -7,12 +7,10 @@
 
 use serde_json::{Map, Value, json};
 
+use super::super::SCHEMA_URL;
 use super::{
     CORE_ROOTS, Default, Entry, Form, LEGACY_ROOTS, Node, PLUGIN, ROOTS, Scope, WRAPPER_ROOTS,
 };
-
-/// Where the schema is published.
-const URL: &str = "https://getservo.dev/config.json";
 
 /// What one plugin contributes to the schema.
 pub(super) struct Block {
@@ -25,13 +23,6 @@ pub(super) struct Block {
 /// The whole schema, for the plugins given.
 pub(super) fn document(plugins: Vec<Block>) -> Value {
     let mut properties = Map::new();
-    properties.insert(
-        "$schema".to_owned(),
-        json!({
-            "type": "string",
-            "description": "The schema of this file, for an editor to check it against.",
-        }),
-    );
     for entry in ROOTS {
         properties.insert(entry.name.to_owned(), entry_schema(entry));
     }
@@ -49,7 +40,7 @@ pub(super) fn document(plugins: Vec<Block>) -> Value {
     }
     json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
-        "$id": URL,
+        "$id": SCHEMA_URL,
         "title": "Servo configuration",
         "description": "config.json and .servo.json. Each file is one layer, so a key another \
              layer may give is not required here. Servo refuses a user-only key in .servo.json.",

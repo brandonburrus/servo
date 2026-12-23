@@ -71,6 +71,13 @@ pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use schema::{KeyOwner, locate as locate_key};
 pub use theme::{list_themes, load_theme};
 
+/// Where the JSON Schema of a config file is published (ADR-0077).
+const SCHEMA_URL: &str = "https://getservo.dev/config.json";
+
+/// What a config file Servo creates holds before its first setting: the line naming
+/// the schema an editor checks it against.
+pub const NEW_CONFIG_FILE: &str = "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
+
 pub use edit::*;
 pub use load::*;
 use narrow::*;
