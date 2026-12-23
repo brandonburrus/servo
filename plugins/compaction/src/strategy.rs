@@ -38,7 +38,7 @@ const ROOM: (u128, u128) = (7, 8);
 /// The least share of the context, one part in this many, that the conversation
 /// must take up for folding it in to be worth losing it. Below that the last turn
 /// is what fills the window, and no strategy touches that.
-const WORTH_FOLDING: usize = 10;
+const WORTH_FOLDING: u64 = 10;
 
 impl Choice {
     /// The strategy to use on `view`, when `per_message` would replace
@@ -59,9 +59,10 @@ impl Choice {
         let (Some(used), Some(window)) = (view.measured_tokens(), view.info.limit) else {
             return strategy;
         };
-        let shown = view.shown_bytes();
         let folded = view.older_bytes().saturating_sub(work_bytes);
-        if strategy == Strategy::FullWindow || folded * WORTH_FOLDING < shown {
+        // Of the whole context, the system prompt included, not of its messages.
+        let saved = used - view.without(used, folded);
+        if strategy == Strategy::FullWindow || saved.saturating_mul(WORTH_FOLDING) < used {
             return strategy;
         }
         let left = view.without(used, work_bytes);

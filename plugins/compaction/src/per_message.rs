@@ -27,7 +27,8 @@ const LEAD: &str = "What you (the assistant) did next, in place of the full reco
 /// as what it stands for. A starting guess, not a measurement.
 pub(crate) const MIN_WORK_BYTES: usize = 2 * 1024;
 
-/// The work between two messages that a summary may replace.
+/// Work between two messages, with nothing in it that stays, that a summary may
+/// replace.
 #[derive(Debug)]
 pub(crate) struct Stretch<'a> {
     /// The message the work followed, when the model is still shown it.
@@ -59,12 +60,16 @@ pub(crate) fn stretches<'a>(view: &View<'a>) -> Vec<Stretch<'a>> {
             Some((last, rest)) if !last.tool_calls => rest,
             _ => run,
         };
-        let stretch = Stretch {
-            asked,
-            work: work.iter().filter(|entry| view.is_fresh(entry)).collect(),
-        };
-        if stretch.bytes() >= MIN_WORK_BYTES {
-            found.push(stretch);
+        // A summary is shown where the first message it stands for was, so one over
+        // work on both sides of something that stays would put the later work first.
+        for part in work.split(|entry| view.holds_place(entry)) {
+            let stretch = Stretch {
+                asked,
+                work: part.iter().filter(|entry| view.is_fresh(entry)).collect(),
+            };
+            if stretch.bytes() >= MIN_WORK_BYTES {
+                found.push(stretch);
+            }
         }
     }
     found

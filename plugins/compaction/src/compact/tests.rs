@@ -31,6 +31,7 @@ pub(crate) fn run(trigger: Trigger, choice: Choice, started: &(dyn Fn() + Send +
         deadline: None,
         activity: &ACTIVITY,
         started,
+        finished: &|_| {},
     }
 }
 
@@ -444,4 +445,67 @@ async fn a_run_says_it_started_only_when_it_will_ask_for_a_summary() {
     let session = Fake::new(conversation(), answers("x"));
     compacted(compact(&*session, run(Trigger::Manual, full, &started)).await);
     assert_eq!(told.load(Ordering::Relaxed), 1);
+}
+
+/// One stretch that stalls holds back none of the others: each is asked for as soon
+/// as there is room, and the ones that were answered are committed in order.
+#[tokio::test(start_paused = true)]
+async fn a_stalled_request_does_not_keep_later_ones_from_being_asked() {
+    let mut info = conversation();
+    info.entries = (0..9)
+        .flat_map(|turn| {
+            [
+                entry(&format!("ask_{turn}"), "user", 10),
+                call(&format!("work_{turn}"), 5_000),
+                entry(&format!("said_{turn}"), "assistant", 10),
+            ]
+        })
+        .collect();
+    let session = Fake::new(
+        info,
+        Summarizer::By(Arc::new(|input| {
+            if input.contains("work_0") {
+                Summarizer::Pending
+            } else {
+                Summarizer::Slowly("done".to_owned())
+            }
+        })),
+    );
+    let run = Run {
+        deadline: Some(Instant::now() + std::time::Duration::from_secs(90)),
+        ..run(Trigger::Auto, Choice::Named(Strategy::PerMessage), &|| {})
+    };
+
+    let done = compacted(compact(&*session, run).await);
+
+    assert_eq!((done.replaced, done.failed), (7, 1));
+    let edits = session.edits.lock().unwrap();
+    let named: Vec<&str> = edits.iter().map(|edit| edit.msg_ids[0].as_str()).collect();
+    let expected: Vec<String> = (1..8).map(|turn| format!("work_{turn}")).collect();
+    assert_eq!(named, expected);
+}
+
+/// The hook is told of something done, so one that never ends costs the wait and not
+/// the outcome, which was reported before it was asked.
+#[tokio::test(start_paused = true)]
+async fn a_post_compaction_hook_that_stalls_is_given_up_on() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut session = Fake::new(conversation(), answers("short"));
+    Arc::get_mut(&mut session).unwrap().post_stalls = true;
+    let reported = AtomicUsize::new(0);
+    let finished = |done: &Compacted| {
+        reported.store(done.replaced, Ordering::Relaxed);
+    };
+    let begun = Instant::now();
+    let run = Run {
+        deadline: Some(begun + std::time::Duration::from_secs(90)),
+        finished: &finished,
+        ..run(Trigger::Auto, Choice::Named(Strategy::FullWindow), &|| {})
+    };
+
+    let done = compacted(compact(&*session, run).await);
+
+    assert_eq!(done.replaced, 4);
+    assert_eq!(reported.load(Ordering::Relaxed), 4);
+    assert!(begun.elapsed() < std::time::Duration::from_secs(120));
 }

@@ -76,6 +76,15 @@ fn a_window_filled_by_the_last_turn_does_not_cost_the_conversation() {
     assert_eq!(settled(&info, DEFAULT), Strategy::PerMessage);
 }
 
+/// What is not a message counts too: the conversation here is nine tenths of what was
+/// said and a fiftieth of the context, so folding it in would free next to nothing.
+#[test]
+fn a_context_filled_by_the_system_prompt_does_not_cost_the_conversation() {
+    let info = filled(3_600, 200, 200, 49_000).with_limit(Some(50_000));
+
+    assert_eq!(settled(&info, DEFAULT), Strategy::PerMessage);
+}
+
 /// A count from before the last edit describes a context that is gone. Acting on it
 /// would fold in what the last compaction had just made room for.
 #[tokio::test]

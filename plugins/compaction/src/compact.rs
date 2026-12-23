@@ -1,6 +1,8 @@
 //! Compacting a session: ask the summarizer for what is to stand in for older
 //! messages, and commit a `context.edit` for each answer.
 
+use std::time::Duration;
+
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd, SessionOps,
@@ -46,7 +48,15 @@ pub(crate) struct Run<'a> {
     /// Called once there is something to do and nothing has refused it, before the
     /// first summary is asked for.
     pub(crate) started: &'a (dyn Fn() + Send + Sync),
+    /// Called with what was done as soon as it is, before the `post_compaction` hook
+    /// runs: from here on a wait that is given up on has changed something.
+    pub(crate) finished: &'a (dyn Fn(&Compacted) + Send + Sync),
 }
+
+/// How long past the deadline the `post_compaction` hook may take. It is told of
+/// something already done, so giving up on it loses nothing, and with the summaries'
+/// 90 seconds it stays inside the time the plugin asks the host for.
+const POST_HOOK_GRACE: Duration = Duration::from_secs(20);
 
 /// One summary to ask for, and the messages it will stand in for.
 #[derive(Debug)]
@@ -78,7 +88,7 @@ pub(crate) enum Outcome {
         /// Why, as the hook stated it.
         reason: String,
     },
-    /// Older messages were replaced by summaries.
+    /// Older messages were replaced by summaries, as `Run::finished` was told.
     Compacted(Compacted),
 }
 
@@ -123,7 +133,7 @@ impl Outcome {
 }
 
 impl Compacted {
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let (before, measured) = self.before;
         let about = if measured { "" } else { "~" };
         let mut said = format!(
@@ -213,7 +223,7 @@ pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Ou
     if let HookOutcome::Block { reason } = session.fire_hook(pre).await {
         return Ok(Outcome::Blocked { reason });
     }
-    let _running = run.activity.begin();
+    let running = run.activity.begin();
     (run.started)();
 
     let (jobs, left) = match strategy {
@@ -225,16 +235,19 @@ pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Ou
     };
     let asking: Vec<_> = jobs
         .iter()
-        .map(|job| ask(session, job, run.deadline))
+        .enumerate()
+        .map(|(at, job)| async move { (at, ask(session, job, run.deadline).await) })
         .collect();
-    let answers: Vec<Result<String, String>> = futures::stream::iter(asking)
-        .buffered(AT_ONCE)
+    // As each is answered the next is asked, so one that stalls holds up no other.
+    let mut answers: Vec<(usize, Result<String, String>)> = futures::stream::iter(asking)
+        .buffer_unordered(AT_ONCE)
         .collect()
         .await;
+    answers.sort_unstable_by_key(|(at, _)| *at);
 
     let (mut replaced, mut merged, mut removed_bytes, mut summary_bytes) = (0, 0, 0, 0);
     let mut failures = Vec::new();
-    for (job, answer) in jobs.iter().zip(answers) {
+    for (job, (_, answer)) in jobs.iter().zip(answers) {
         let applied = match answer {
             Ok(summary) => {
                 let bytes = summary.len();
@@ -261,6 +274,16 @@ pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Ou
     }
 
     let before = view.tokens();
+    let done = Compacted {
+        replaced,
+        left,
+        failed: failures.len(),
+        folded: strategy != asked_for,
+        before,
+        after: view.without(before.0, removed_bytes.saturating_sub(summary_bytes)),
+    };
+    drop(running);
+    (run.finished)(&done);
     let mut post = HookPayload::new(HookPoint::PostCompaction);
     post.trigger = Some(run.trigger.as_str().to_owned());
     post.replaced = Some(replaced as u64);
@@ -269,15 +292,17 @@ pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Ou
     post.summary_bytes = Some(summary_bytes as u64);
     post.tokens_before = info.last_input_tokens;
     post.prompt_cache = Some(info.prompt_cache);
-    session.fire_hook(post).await;
-    Ok(Outcome::Compacted(Compacted {
-        replaced,
-        left,
-        failed: failures.len(),
-        folded: strategy != asked_for,
-        before,
-        after: view.without(before.0, removed_bytes.saturating_sub(summary_bytes)),
-    }))
+    let told = session.fire_hook(post);
+    match run.deadline {
+        // It only observes, so what it would have answered is not missed.
+        Some(deadline) => {
+            let _ = tokio::time::timeout_at(deadline + POST_HOOK_GRACE, told).await;
+        }
+        None => {
+            told.await;
+        }
+    }
+    Ok(Outcome::Compacted(done))
 }
 
 /// Ask for one summary, and refuse anything that is not one.

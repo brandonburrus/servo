@@ -24,14 +24,18 @@ pub(crate) struct AutoSetting {
     on: AtomicBool,
     /// Lowest precedence first, as the config is read.
     files: Mutex<Vec<Said>>,
-    /// Set for this run by something above every file, such as `-c`.
+    /// Set for this run with `-c`, which is above every file.
     forced: bool,
 }
+
+/// What the host names the layer of `-c` overrides, which it reads last and calls
+/// the user's.
+const COMMAND_LINE: &str = "-c";
 
 impl AutoSetting {
     /// `on` is what the merged config came to; `config` says which file said what.
     pub(crate) fn new(on: bool, config: &PluginConfig) -> Self {
-        let files: Vec<Said> = config
+        let mut files: Vec<Said> = config
             .extension::<Vec<SettingsLayer>>()
             .into_iter()
             .flatten()
@@ -41,10 +45,11 @@ impl AutoSetting {
                 auto: layer.settings.get("auto").and_then(|auto| auto.as_bool()),
             })
             .collect();
+        // Not a file, so nothing written to one goes above it.
+        let command_line = files.pop_if(|said| said.file == Path::new(COMMAND_LINE));
         Self {
             on: AtomicBool::new(on),
-            forced: deciding(&files).is_some_and(|said| said.auto != Some(on))
-                || (on && deciding(&files).is_none()),
+            forced: command_line.is_some_and(|said| said.auto.is_some()),
             files: Mutex::new(files),
         }
     }

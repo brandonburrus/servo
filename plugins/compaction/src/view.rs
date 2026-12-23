@@ -85,6 +85,16 @@ impl<'a> View<'a> {
         self.shows(entry) && !self.pinned.contains(&entry.id)
     }
 
+    /// Whether something stands where `entry` was that a compaction of the work
+    /// around it leaves there: the entry itself, pinned, or a summary over it.
+    pub(crate) fn holds_place(&self, entry: &ContextEntry) -> bool {
+        (self.shows(entry) && self.pinned.contains(&entry.id))
+            || self
+                .priors
+                .iter()
+                .any(|prior| prior.ids.contains(&entry.id))
+    }
+
     /// The input tokens of the last request, when no edit has changed the context
     /// since. A later edit makes the count one of a context that is gone.
     pub(crate) fn measured_tokens(&self) -> Option<u64> {

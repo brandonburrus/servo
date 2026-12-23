@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 
 use crate::activity::{Activity, RUNNING};
 use crate::auto_setting::AutoSetting;
-use crate::compact::{Run, Trigger, compact};
+use crate::compact::{Outcome, Run, Trigger, compact};
 use crate::settings::Settings;
 use crate::strategy::{Choice, Strategy};
 
@@ -82,8 +82,10 @@ impl Compact {
             deadline: None,
             activity: &self.activity,
             started: &|| services.progress(NoticeKind::Compaction, RUNNING),
+            finished: &|done| services.notice(NoticeKind::Compaction, &done.describe()),
         };
         match compact(session, run).await {
+            Ok(Outcome::Compacted(_)) => {}
             Ok(outcome) => services.notice(NoticeKind::Compaction, &outcome.describe()),
             Err(reason) => services.warn(&Warning::new(
                 format!("compaction failed and changed nothing: {reason}"),

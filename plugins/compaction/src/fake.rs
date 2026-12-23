@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
-    HookPayload, ModelInfo, MsgId, ReplyEnd, Result, SessionDriver, SessionId, SessionOps,
-    SessionRef, SessionSnapshot, Spawned, SummarizerReply, SummarizerRequest, TurnId, TurnOutcome,
-    Usage,
+    HookPayload, HookPoint, ModelInfo, MsgId, ReplyEnd, Result, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, SummarizerReply, SummarizerRequest, TurnId,
+    TurnOutcome, Usage,
 };
 
 /// What the summarizer does when it is asked.
@@ -33,6 +33,8 @@ pub(crate) struct Fake {
     pub refuses_edit: Option<String>,
     /// What `fire_hook` answers at `pre_compaction`; other points continue.
     pub pre_verdict: HookOutcome,
+    /// The `post_compaction` hook never ends.
+    pub post_stalls: bool,
     pub asked: Mutex<Vec<SummarizerRequest>>,
     /// How many requests are out now, and the most that ever were.
     pub out: Mutex<(usize, usize)>,
@@ -49,6 +51,7 @@ impl Fake {
             summarizer: Mutex::new(summarizer),
             refuses_edit: None,
             pre_verdict: HookOutcome::Continue,
+            post_stalls: false,
             asked: Mutex::new(Vec::new()),
             out: Mutex::new((0, 0)),
             edits: Mutex::new(Vec::new()),
@@ -204,7 +207,11 @@ impl SessionOps for Fake {
             }
             _ => HookOutcome::Continue,
         };
+        let stalls = self.post_stalls && payload.point == HookPoint::PostCompaction;
         self.hooks.lock().unwrap().push(payload);
+        if stalls {
+            std::future::pending::<()>().await;
+        }
         verdict
     }
 }

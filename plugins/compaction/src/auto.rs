@@ -166,18 +166,15 @@ impl TurnStartHook for AutoCompact {
             deadline: Some(Instant::now() + ATTEMPT_TIMEOUT),
             activity: &self.activity,
             started: &|| ctx.progress(NoticeKind::Compaction, RUNNING),
+            finished: &|done| ctx.notice(NoticeKind::Compaction, &done.describe()),
         };
         match compact(&*session, run).await {
-            Ok(Outcome::Nothing(_)) => {
+            Ok(Outcome::Nothing(_) | Outcome::Compacted(_)) => {
                 ctx.with_state(|reading: &mut Reading| reading.failure = None);
             }
             // A hook declined before anything was read or committed: the context
             // is exactly as it was, so the reading still describes it.
             Ok(Outcome::Blocked { .. }) => {}
-            Ok(compacted) => {
-                ctx.with_state(|reading: &mut Reading| reading.failure = None);
-                ctx.notice(NoticeKind::Compaction, &compacted.describe());
-            }
             Err(reason) => {
                 let skip = ctx.with_state(|reading: &mut Reading| {
                     let attempts = reading

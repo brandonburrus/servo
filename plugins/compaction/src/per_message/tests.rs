@@ -110,6 +110,35 @@ fn pinned_and_already_replaced_work_is_left_alone() {
     assert_eq!(found(&info), [["msg_2"]]);
 }
 
+/// One summary over both sides would be shown before what stays between them.
+#[test]
+fn work_on_both_sides_of_something_that_stays_is_summarized_apart() {
+    let around = |edits| {
+        conversation()
+            .with_entries(vec![
+                entry("msg_1", "user", 10),
+                call("msg_2", 5_000),
+                call("msg_3", 5_000),
+                call("msg_4", 5_000),
+                entry("msg_5", "assistant", 10),
+                entry("msg_6", "user", 10),
+            ])
+            .with_edits(edits)
+    };
+
+    for stays in [
+        ContextEdit::pin(ids(&["msg_3"])),
+        ContextEdit::summarize(ids(&["msg_3"]), "done before"),
+    ] {
+        assert_eq!(found(&around(vec![stays])), [["msg_2"], ["msg_4"]]);
+    }
+    assert_eq!(
+        found(&around(vec![ContextEdit::drop_messages(ids(&["msg_3"]))])),
+        [["msg_2", "msg_4"]],
+        "nothing is shown where a dropped message was"
+    );
+}
+
 #[test]
 fn work_too_small_to_be_worth_a_request_is_left_as_it_is() {
     let turn = |bytes| {

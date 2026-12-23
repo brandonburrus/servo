@@ -83,10 +83,29 @@ fn a_file_that_says_nothing_about_it_outranks_nothing() {
 
 #[test]
 fn the_command_line_outranks_every_file_for_this_run() {
-    let setting = AutoSetting::new(true, &config(&[(ConfigScope::User, USER, auto(false))]));
+    let with = |on: bool, said: serde_json::Value| {
+        AutoSetting::new(
+            on,
+            &config(&[
+                (ConfigScope::User, USER, auto(false)),
+                (ConfigScope::User, "-c", said),
+            ]),
+        )
+    };
+    for on in [true, false] {
+        let setting = with(on, auto(on));
 
-    let winner = setting.wrote(ConfigScope::Project, Path::new(ROOT), false);
+        let winner = setting.wrote(ConfigScope::Project, Path::new(ROOT), !on);
 
-    assert_eq!(winner.as_deref(), Some("the command line"));
-    assert!(setting.is_on());
+        assert_eq!(winner.as_deref(), Some("the command line"));
+        assert_eq!(setting.is_on(), on);
+    }
+
+    let quiet = with(false, serde_json::json!({ "strategy": "full_window" }));
+    assert_eq!(
+        quiet.wrote(ConfigScope::Project, Path::new(ROOT), true),
+        None,
+        "it says nothing about this setting"
+    );
+    assert!(quiet.is_on());
 }

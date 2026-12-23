@@ -69,7 +69,8 @@ so a message you steered into it does not move the boundary.
 
 A stretch is everything the model did between two messages: its tool calls,
 their results, and what it said along the way. A message steered into a turn
-ends one stretch and starts another. The last reply of a stretch stays when it
+ends one stretch and starts another, and so does a pinned message or an earlier
+summary in the middle of the work. The last reply of a stretch stays when it
 made no tool call, because that is the answer you read.
 
 - A stretch smaller than 2 KiB is left alone.
@@ -99,8 +100,8 @@ of these hold:
 - Removing all the work that could be summarized would still leave the context
   above seven eighths of `auto_threshold_percent`. With the default of 90, that
   is about 79% of the window.
-- The older messages and replies that would be folded in are at least a tenth of
-  what the model is sent.
+- Folding the older messages and replies in would free at least a tenth of
+  everything the model is sent, the system prompt included.
 
 The choice is made before anything is summarized, and the report says your
 earlier messages were folded in. It needs a known context window and a token
