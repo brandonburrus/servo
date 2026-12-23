@@ -1164,6 +1164,10 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
             };
             format!("Servo activated from {count} {jobs} completing")
         }
+        WakeTrigger::Agents { count } => {
+            let agents = if *count == 1 { "agent" } else { "agents" };
+            format!("Servo activated from {count} {agents} ending")
+        }
         _ => "Servo activated".to_owned(),
     }
 }

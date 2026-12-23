@@ -2755,10 +2755,13 @@ impl Session {
     /// Commit `text` as a developer message: words the harness put in the
     /// conversation, such as a settled job's wake-up. Redacted and recorded like
     /// any other message, but not steered and with no attachments of its own.
+    ///
+    /// `steered` says it reached a turn that was already running.
     fn record_developer_message(
         &mut self,
         mut text: String,
         trigger: Option<WakeTrigger>,
+        steered: bool,
     ) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
@@ -2768,6 +2771,7 @@ impl Session {
             msg_id,
             content: text.clone(),
             trigger,
+            steered,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -3061,7 +3065,7 @@ impl Session {
                 }
             }
             TurnOrigin::Developer { trigger } => {
-                self.record_developer_message(text, trigger);
+                self.record_developer_message(text, trigger, false);
             }
         }
     }

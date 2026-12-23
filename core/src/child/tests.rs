@@ -725,6 +725,7 @@ async fn starting_a_child_is_committed_to_the_parent() {
             child_id,
             kind,
             spec,
+            ..
         } => {
             assert_eq!(child_id.as_str(), spawned.session.id().as_str());
             assert_eq!(*kind, servo_agent_sdk::ChildKind::Child);

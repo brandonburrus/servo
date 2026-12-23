@@ -402,6 +402,7 @@ fn lineage(
                 child_id: id.clone(),
                 kind: servo_agent_sdk::ChildKind::Child,
                 spec,
+                agent_id: None,
             });
         }
         spawner = Emitter::new(Arc::new(child).sink(Arc::new(DiscardEvents)));

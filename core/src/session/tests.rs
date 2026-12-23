@@ -1928,6 +1928,7 @@ fn an_owner_that_did_not_write_the_record_waits_for_the_one_that_did() {
                     child_id: "sess_child".into(),
                     kind: servo_agent_sdk::ChildKind::Child,
                     spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
+                    agent_id: None,
                 });
             }
             let _ = done.send(());

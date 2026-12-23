@@ -420,6 +420,37 @@ async fn user_message_and_model_request_are_scrubbed() {
 }
 
 #[tokio::test]
+async fn the_model_request_hook_redacts_what_the_harness_and_agents_said() {
+    let (_dir, store) = test_store();
+    store
+        .set(
+            "provider/openai",
+            &servo_agent_sdk::SecretValue::new("stored-secret-value"),
+        )
+        .unwrap();
+    let hook = RedactionHook::new(store);
+    let (_state, ctx) = context();
+    let mut request = ModelRequest::new(
+        String::new(),
+        vec![
+            Message::developer("a job printed stored-secret-value"),
+            Message::report("an agent found stored-secret-value"),
+        ],
+        Vec::new(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
+    run_model_request(&hook, &mut request, &ctx).await;
+
+    for message in &request.messages {
+        let text = message.text();
+        assert!(!text.contains("stored-secret-value"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn the_model_request_hook_redacts_the_speaker_names() {
     let (_dir, store) = test_store();
     store

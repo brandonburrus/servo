@@ -38,6 +38,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agents;
+#[cfg(feature = "plugin")]
 mod attachment;
 #[cfg(feature = "plugin")]
 mod background;
@@ -116,16 +118,21 @@ pub use admin::{
     ThemeList,
 };
 #[cfg(feature = "plugin")]
+pub use agents::{AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle};
+#[cfg(feature = "plugin")]
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundState,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
+    BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
-pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
+pub use command::{
+    CallTimeout, Command, CommandIo, CommandSpec, Invocation, QuestionHost, TimeoutPaused,
+};
 #[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,

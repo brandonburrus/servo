@@ -409,6 +409,7 @@ fn a_developer_message_folds_to_a_developer_message() {
             msg_id: MsgId::from("msg_5"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            steered: false,
         },
     )]);
     assert_eq!(

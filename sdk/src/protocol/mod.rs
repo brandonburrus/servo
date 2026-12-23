@@ -16,6 +16,7 @@
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
+mod agent;
 mod approval;
 mod context;
 mod dispatch;
@@ -33,6 +34,7 @@ mod text;
 mod tool;
 mod transcript;
 
+pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,

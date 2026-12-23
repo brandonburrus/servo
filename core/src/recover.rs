@@ -801,6 +801,7 @@ fn counter_of(event: &Event) -> u64 {
     let id = match &event.payload {
         EventPayload::UserMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
+        | EventPayload::AgentReport { msg_id, .. }
         | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),
         EventPayload::TurnStarted { turn_id } | EventPayload::TurnFinished { turn_id, .. } => {
             turn_id.as_str()

@@ -338,6 +338,7 @@ fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
             child_id: child.clone(),
             kind: servo_agent_sdk::ChildKind::Child,
             spec: servo_agent_sdk::ChildSpawnSpec::new("go"),
+            agent_id: None,
         }],
     );
 }

@@ -1456,6 +1456,19 @@ fn a_developer_message_is_redacted_by_the_host_boundary() {
     assert!(!text.contains("pattern-secret"), "{text}");
 }
 
+/// An answer an agent gave is text from elsewhere like any other, so a secret in
+/// it is scrubbed before it is stored or sent.
+#[test]
+fn what_agents_answered_is_redacted_by_the_host_boundary() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut message = Message::report("the key was pattern-secret");
+    assert!(pass.message(&mut message));
+    let text = message.text();
+    assert!(text.contains("the key was [redacted]"), "{text}");
+    assert!(!text.contains("pattern-secret"), "{text}");
+}
+
 #[test]
 fn two_plugins_cannot_install_one_secret_store() {
     let plugins = arced(vec![

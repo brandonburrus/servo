@@ -52,6 +52,9 @@
         },
         "6": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -148,6 +151,9 @@
         },
         "6": {
           "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         }
       }
     },
@@ -209,6 +215,9 @@
         },
         "6": {
           "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -250,6 +259,9 @@
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         },
         "6": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        },
+        "7": {
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         }
       }
@@ -298,6 +310,9 @@
         },
         "6": {
           "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "7": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
         }
       }
     },
@@ -338,6 +353,9 @@
           "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         },
         "6": {
+          "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
+        },
+        "7": {
           "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         }
       }
@@ -403,6 +421,9 @@
           "error": "Invalid: this encoder version writes a tool result as one text part"
         },
         "6": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
           "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
@@ -476,6 +497,59 @@
         },
         "6": {
           "error": "Invalid: this encoder writes a tool result's text parts only"
+        },
+        "7": {
+          "error": "Invalid: this encoder writes a tool result's text parts only"
+        }
+      }
+    },
+    {
+      "name": "what agents answered goes out in the user role",
+      "request": {
+        "system_prompt": "You are servo.",
+        "tools": [],
+        "params": {},
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "split this up"
+              }
+            ]
+          },
+          {
+            "role": "developer",
+            "content": "Agent 1 finished."
+          },
+          {
+            "role": "report",
+            "content": "<answer>done</answer>"
+          }
+        ]
+      },
+      "expected": {
+        "1": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "2": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "3": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "4": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "5": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "6": {
+          "error": "Invalid: this kind of message is not supported by this encoder"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"split this up\",\"role\":\"user\"},{\"content\":\"Agent 1 finished.\",\"role\":\"developer\"},{\"content\":\"<answer>done</answer>\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     }

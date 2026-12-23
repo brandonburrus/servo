@@ -27,6 +27,7 @@ fn log(shape: &str) -> Vec<Event> {
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: "wake".to_owned(),
                     trigger: None,
+                    steered: false,
                 },
                 's' => {
                     turn += 1;

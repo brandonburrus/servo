@@ -1723,7 +1723,7 @@ impl RedactionPass {
                 changed |= self.run_together(words);
                 changed
             }
-            Message::Developer { content } => self.text(content),
+            Message::Developer { content } | Message::Report { content } => self.text(content),
             Message::Tool { content, .. } => {
                 let mut changed = false;
                 for part in content {

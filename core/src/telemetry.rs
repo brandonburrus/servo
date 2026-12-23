@@ -901,7 +901,7 @@ pub struct SessionTrace {
     tools: HashMap<String, Active>,
     commands: HashMap<String, Active>,
     pending_user: Vec<KeyValue>,
-    pending_developer: Vec<KeyValue>,
+    pending_developer: Vec<(&'static str, KeyValue)>,
     order: u64,
 }
 
@@ -1081,10 +1081,16 @@ impl SessionTrace {
                     }
                 }
             }
-            // Developer input is always the message that opens its turn, so
-            // it waits for that turn's span like a user message does.
-            EventPayload::DeveloperMessage { .. } => {
-                self.pending_developer.extend(words(attrs));
+            // One that reaches a running turn belongs to it; one that opens a turn
+            // is written before that turn's start, so it waits for its span like a
+            // user message does.
+            EventPayload::DeveloperMessage { .. } | EventPayload::AgentReport { .. } => {
+                if let Some(words) = words(attrs) {
+                    match &self.turn {
+                        Some(turn) => turn.active.span.add_event(observed.name, vec![words]),
+                        None => self.pending_developer.push((observed.name, words)),
+                    }
+                }
             }
             EventPayload::TurnStarted { turn_id } => {
                 let parent = self.session.as_ref().map_or_else(
@@ -1103,8 +1109,8 @@ impl SessionTrace {
                 for words in self.pending_user.drain(..) {
                     span.add_event("user.message", vec![words]);
                 }
-                for words in self.pending_developer.drain(..) {
-                    span.add_event("developer.message", vec![words]);
+                for (name, words) in self.pending_developer.drain(..) {
+                    span.add_event(name, vec![words]);
                 }
                 let order = self.next_order();
                 self.turn = Some(TurnActive {

@@ -143,6 +143,17 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether this command keeps to read-only in a session that has no write
+    /// access to its project.
+    ///
+    /// A command runs in the host, outside the sandbox, so nothing else can hold it
+    /// to that. One that answers `false` is not offered to a read-only session. One
+    /// that answers `true` reads [`Invocation::read_only`] and refuses what would
+    /// change the project.
+    fn honors_read_only(&self) -> bool {
+        false
+    }
+
     /// Run the command. The return value is the process exit code.
     ///
     /// The host cancels [`invocation.cancel`](Invocation::cancel) when the call
@@ -186,6 +197,35 @@ pub struct Invocation {
     /// command goes away. A command with child processes stops them itself (or
     /// through its executor) when it observes this.
     pub cancel: CancellationToken,
+    /// Whether the session has no write access to its project.
+    pub read_only: bool,
+    /// The clock of the `bash` call that is waiting for this command, when there is
+    /// one. Read through [`pause_timeout`](Invocation::pause_timeout).
+    timeout: Option<Arc<dyn CallTimeout>>,
+}
+
+/// The clock a `bash` call is timed out by.
+pub trait CallTimeout: Send + Sync {
+    /// Stop the clock until what this returns is dropped. `None` when the call is no
+    /// longer running.
+    fn pause(&self) -> Option<TimeoutPaused>;
+}
+
+/// Holds a call's timeout off for as long as it is kept.
+#[must_use = "the timeout runs again as soon as this is dropped"]
+pub struct TimeoutPaused(#[allow(dead_code)] Box<dyn std::any::Any + Send + Sync>);
+
+impl TimeoutPaused {
+    /// Wrap whatever keeps the clock stopped until it is dropped.
+    pub fn new(guard: impl Send + Sync + 'static) -> Self {
+        Self(Box::new(guard))
+    }
+}
+
+impl fmt::Debug for TimeoutPaused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TimeoutPaused")
+    }
 }
 
 impl Invocation {
@@ -200,7 +240,32 @@ impl Invocation {
             stdin: None,
             session: None,
             cancel: CancellationToken::new(),
+            read_only: false,
+            timeout: None,
         }
+    }
+
+    /// Hold off the timeout of the `bash` call that is waiting for this command, for
+    /// a command that waits on something with a pace of its own.
+    ///
+    /// `None` when no call is waiting, which is also when there is no timeout to
+    /// hold off.
+    pub fn pause_timeout(&self) -> Option<TimeoutPaused> {
+        self.timeout.as_ref().and_then(|timeout| timeout.pause())
+    }
+
+    /// The clock of the call that is waiting.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Arc<dyn CallTimeout>) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Whether the session has no write access to its project.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// The caller's environment: what a shim on `PATH` would have inherited, plus
@@ -242,6 +307,7 @@ impl fmt::Debug for Invocation {
             .field("stdin", &self.stdin)
             .field("session", &self.session.as_deref())
             .field("cancelled", &self.cancel.is_cancelled())
+            .field("read_only", &self.read_only)
             .finish()
     }
 }
@@ -254,6 +320,7 @@ impl PartialEq for Invocation {
             && self.cwd == other.cwd
             && self.env == other.env
             && self.stdin == other.stdin
+            && self.read_only == other.read_only
             && self.session.as_ref().map(|session| session.id())
                 == other.session.as_ref().map(|session| session.id())
     }

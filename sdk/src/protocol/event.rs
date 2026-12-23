@@ -600,6 +600,11 @@ pub enum WakeTrigger {
         /// How many jobs settled in this wake.
         count: usize,
     },
+    /// Agents this session started ended.
+    Agents {
+        /// How many ended.
+        count: usize,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -619,6 +624,12 @@ impl Serialize for WakeTrigger {
             Self::BackgroundJobs { count } => {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "background_jobs")?;
+                map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::Agents { count } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "agents")?;
                 map.serialize_entry("count", count)?;
                 map.end()
             }
@@ -649,12 +660,15 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             .as_str()
             .ok_or_else(|| D::Error::custom("wake trigger kind must be a string"))?
             .to_owned();
-        if kind == "background_jobs" {
+        if matches!(kind.as_str(), "background_jobs" | "agents") {
             let count = map
                 .remove("count")
                 .ok_or_else(|| D::Error::missing_field("count"))?;
             let count = serde_json::from_value::<usize>(count).map_err(D::Error::custom)?;
-            return Ok(Self::BackgroundJobs { count });
+            return Ok(match kind.as_str() {
+                "agents" => Self::Agents { count },
+                _ => Self::BackgroundJobs { count },
+            });
         }
         Ok(Self::Unknown {
             kind,
@@ -705,7 +719,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 4;
+pub const EVENT_SCHEMA_VERSION: u32 = 5;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1202,6 +1216,19 @@ event_payload! {
         content: String,
         @serde(default, skip_serializing_if = "Option::is_none")
         trigger: Option<WakeTrigger>,
+        /// Whether it reached a turn that was already running, rather than
+        /// opening one.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steered: bool,
+    },
+    /// What agents answered, read by the model right after the developer message
+    /// that says they ended. It is not the owner speaking: it runs no
+    /// `UserMessage` hooks and names no session title. An agent's answer has been
+    /// delivered exactly when a record like this names it.
+    AgentReport("agent.report") {
+        msg_id: MsgId,
+        content: String,
+        agents: Vec<crate::protocol::ReportedAgent>,
     },
     TurnStarted("turn.started") {
         turn_id: TurnId,
@@ -1423,6 +1450,33 @@ event_payload! {
         /// The spec it was started with, typed so readers do not parse an
         /// unvalidated JSON value.
         spec: ChildSpawnSpec,
+        /// The id of the agent this session belongs to, when it is one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        agent_id: Option<String>,
+    },
+    /// An agent was started, or one that had ended was continued: `spec.task` is
+    /// what it was told. The last one before an `agent.ended` holds what the agent
+    /// may do, so a definition edited later cannot widen a stored agent.
+    AgentQueued("agent.queued") {
+        id: String,
+        label: String,
+        spec: ChildSpawnSpec,
+    },
+    /// An agent stopped working. One whose last `agent.queued` has no such record
+    /// after it was cut off by a crash.
+    AgentEnded("agent.ended") {
+        id: String,
+        state: crate::protocol::AgentState,
+        /// Its session. Absent for an agent that never got one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        child_id: Option<SessionId>,
+        /// The turn that ended. Absent when none ran.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        turn: Option<TurnId>,
+        /// Whether nothing is owed to this session about it: the call that started
+        /// it printed the answer, or this session stopped it itself. Otherwise an
+        /// `agent.report` that names it has to follow.
+        reported: bool,
     },
     /// A change to the model's view of the transcript, applied by the context
     /// policy both live and when the log is read back.
@@ -1652,6 +1706,25 @@ pub struct ChildSpawnSpec {
     pub cwd: Option<String>,
     #[serde(default = "default_max_depth")]
     pub max_depth: u8,
+    /// Instructions added after the base prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::protocol::AgentDefinition>,
+    /// Whether it started with a copy of this session's conversation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fork: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::protocol::SpendLimits::is_empty"
+    )]
+    pub limits: crate::protocol::SpendLimits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<crate::protocol::AgentWorktree>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1671,6 +1744,13 @@ impl ChildSpawnSpec {
             granted: None,
             cwd: None,
             max_depth: crate::DEFAULT_MAX_DEPTH,
+            instructions: None,
+            effort: None,
+            definition: None,
+            fork: false,
+            read_only: false,
+            limits: crate::protocol::SpendLimits::default(),
+            worktree: None,
         }
     }
 

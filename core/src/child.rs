@@ -454,7 +454,10 @@ impl SharedContext {
                         let _ = writeln!(text, "result: {}", shortened(&message.text()));
                     }
                 }
-                Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
+                Message::User { .. }
+                | Message::Developer { .. }
+                | Message::Report { .. }
+                | Message::Assistant { .. } => {
                     let Some(id) = id else {
                         reading = false;
                         continue;
@@ -473,6 +476,9 @@ impl SharedContext {
                         Message::Developer { .. } => {
                             let _ =
                                 writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
+                        }
+                        Message::Report { .. } => {
+                            let _ = writeln!(text, "[{id} report]\n{}", shortened(&message.text()));
                         }
                         Message::Assistant { .. } => {
                             let _ =
@@ -1278,6 +1284,7 @@ async fn link_child(
         child_id: id.clone(),
         kind: ChildKind::Child,
         spec: spec_json(spec, commands, &lineage.hosting.redaction()),
+        agent_id: None,
     });
     if let Some(error) = lineage.emitter.failure() {
         let _ = session.end(EndReason::Interrupted).await;
@@ -1453,7 +1460,7 @@ pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option
     let asked = entries.get(before..)?.iter().rposition(|entry| {
         matches!(
             entry.message,
-            Message::User { .. } | Message::Developer { .. }
+            Message::User { .. } | Message::Developer { .. } | Message::Report { .. }
         )
     })?;
     entries[before + asked + 1..]

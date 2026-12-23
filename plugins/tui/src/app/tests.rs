@@ -2250,6 +2250,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
             msg_id: MsgId::from("m_wake".to_owned()),
             content: "Background jobs you asked to wake on settled: - build".to_owned(),
             trigger: Some(WakeTrigger::BackgroundJobs { count }),
+            steered: false,
         })));
         assert_eq!(notes(&app), [caption]);
         assert!(matches!(
@@ -2275,6 +2276,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
             kind: "future_trigger".to_owned(),
             fields: std::collections::BTreeMap::new(),
         }),
+        steered: false,
     })));
     assert_eq!(notes(&app), ["Servo activated"]);
     assert!(matches!(
