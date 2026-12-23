@@ -108,8 +108,9 @@ code you have not otherwise run.
 
 Other tasks worth knowing: `task setup`, `task run -- ...`, `task snap` (review
 `insta` snapshots), `task docs:dev`, and `task docs:config` (rewrites the config
-reference tables from `core/src/config/schema.rs`). What CI requires and why is in
-[quality](spec/tech/quality.md).
+reference tables from `core/src/config/schema.rs` and the published schema,
+`docs/public/config.json`; run it after any config key changes). What CI requires
+and why is in [quality](spec/tech/quality.md).
 
 ## Layout
 

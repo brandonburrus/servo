@@ -91,6 +91,9 @@ pub trait Plugin: Send + Sync + 'static {
     // Called one plugin at a time, in list order. A host may run it on a runtime
     // that ends with the load.
     async fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
+    // The JSON Schema of this plugin's config block, without the host's `disabled`
+    // and `hook_timeout_s`. `None` takes any key.
+    fn config_schema(&self) -> Option<serde_json::Value> { None }
 }
 
 /// Top-level `<id>` object, deserializable into the plugin's own config type, with
@@ -1179,7 +1182,11 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 - `process`: the Unix host-process `ProcessExecutor` (adds `nix` and tokio process/network support). Implies `plugin`.
 - `pricing`: `Pricing`, `PriceTable`, and catalog types. Implies `plugin`.
 - `palette`: resolves a `Theme` for the terminal, including `NO_COLOR` and colour depth. Implies `plugin`; pure theme tables are part of `plugin`.
-- `schema`: derives `schemars::JsonSchema` for protocol types. Implies `protocol`.
+- `schema`: derives `schemars::JsonSchema` for protocol types, and offers
+  `settings_schema::<T>()`, which a plugin's `config_schema` returns for the type
+  that reads its settings (draft-07, every subschema inline). Implies `protocol`.
+  A built-in with settings has a `schema` feature of its own that turns this one
+  on, and only the CLI's tests enable it.
 - `testing`: the SDK plugin test harness. Implies `plugin`.
 
 ## Compatibility rules

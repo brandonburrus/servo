@@ -11,6 +11,9 @@
   field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
   can ask for both, and a session resumed on a later day sent a different prefix for the date
   alone.
+- The config files have a JSON Schema at `getservo.dev/config.json` (`F152`,
+  [ADR-0077](adr/0077-generated-config-schema.md)), generated from core's key tree and from
+  `Plugin::config_schema`. [Configuration](tech/config.md#json-schema) says what it checks.
 - Small terminal fixes (`F145`). `--help` or `-h` right after a slash command prints its help page
   instead of running it, every box takes the mouse wheel, `diff` fences and footnotes are drawn, and
   a config file may name a `$schema` without asking a project for trust.

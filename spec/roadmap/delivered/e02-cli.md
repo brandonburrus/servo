@@ -57,3 +57,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
   - [x] **S326** — Add `/changelog` showing the running version’s changelog or reporting a missing file.
   - [x] **S372** — Print version and build target from `servo --version` and `-V` without resolving config.
+- [x] **F152 — Config JSON Schema** (after `F89`) ([generator](../../../core/src/config/schema/json.rs), [published file](../../../docs/public/config.json), [test](../../../cli/src/plugins/config_schema_tests.rs), [ADR-0077](../../adr/0077-generated-config-schema.md))
+  - [x] **S700** — Publish a JSON Schema of `config.json` and `.servo.json` at getservo.dev/config.json, written from core's key tree, with a test that fails when the committed file drifts and `task docs:config` to rewrite it.
+  - [x] **S701** — Let each plugin describe its config block with `Plugin::config_schema`, derived for the built-ins from the types that read their settings, with no `schemars` in a release binary.
+  - [x] **S702** — Start a config file Servo creates with the `$schema` line, so an editor checks it from the first edit.

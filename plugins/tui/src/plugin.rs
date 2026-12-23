@@ -30,6 +30,10 @@ impl Plugin for Tui {
         }
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 /// The plugin, ready to be linked into a build.

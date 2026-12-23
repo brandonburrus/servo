@@ -1,5 +1,7 @@
 //! What `compaction` is configured with.
 
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use servo_agent_sdk::{Error, PluginConfig, Result};
@@ -12,17 +14,27 @@ pub(crate) const DEFAULT_THRESHOLD_PERCENT: u8 = 90;
 
 /// The `compaction` block of the config, less the keys the host owns.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// Compact on its own when the context nears the window. Off by default: a
     /// build that never asked for it never compacts without being told to.
+    #[cfg_attr(feature = "schema", schemars(extend("default" = false)))]
     pub auto: bool,
     /// How full the window may get, as a percentage, before an automatic
     /// compaction. A `/compact` reads it too, to tell whether summarizing the work
     /// alone would free enough.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            range(min = 1, max = 100),
+            extend("default" = DEFAULT_THRESHOLD_PERCENT)
+        )
+    )]
     pub auto_threshold_percent: u8,
     /// What a compaction replaces when nobody names a strategy.
     #[serde(deserialize_with = "strategy")]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = "per_message")))]
     pub strategy: Strategy,
 }
 

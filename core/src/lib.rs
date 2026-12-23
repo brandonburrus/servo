@@ -85,8 +85,8 @@ pub use config::{
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
-    changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
-    locate_key as locate_config_key, parse_key as parse_config_key,
+    changed_keys as changed_config_keys, check_user_settings, config_json_schema,
+    key_text as config_key_text, locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, replace_user_config_if,
     set_user_key_if as set_user_config_key_if, unset_user_key_if as unset_user_config_key_if,
 };
