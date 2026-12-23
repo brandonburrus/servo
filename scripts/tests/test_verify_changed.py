@@ -58,10 +58,22 @@ class VerifyChangedTest(unittest.TestCase):
 
     def test_non_workspace_paths_are_ignored(self) -> None:
         global_change, selected = checker.select(
-            self.root, [Path("docs/content/latest/index.md")], self.dirs, self.manifests
+            self.root, [Path("docs/src/lib/nav.ts")], self.dirs, self.manifests
         )
         self.assertFalse(global_change)
         self.assertEqual(selected, set())
+
+    def test_embedded_docs_select_the_crate_that_embeds_them(self) -> None:
+        for path in (
+            Path("docs/content/latest/use/sessions.mdx"),
+            Path("testing/docs-markdown/components.md"),
+        ):
+            with self.subTest(path=path):
+                global_change, selected = checker.select(
+                    self.root, [path], self.dirs, self.manifests
+                )
+                self.assertFalse(global_change)
+                self.assertEqual(selected, {"servo-agent"})
 
     def test_dependents_are_transitive(self) -> None:
         dependents = {

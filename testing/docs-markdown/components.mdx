@@ -1,0 +1,80 @@
+---
+title: Components
+description: "Every component a page may use, and a \"quoted\" word."
+order: 3
+---
+
+Prose with `<Callout>` in code, a key <Kbd>↑</Kbd> or <Kbd keys="Ctrl+C" />, and more.
+{/* a comment
+    the reader never sees */}
+
+```mdx
+<Callout type="note">
+  left as written
+</Callout>
+```
+
+<Blocks>
+  <Block title="servo-agent-core" mono>
+Loop and sessions.
+  </Block>
+  <Block title="servo-agent-sdk" mono>
+Wire types.
+  </Block>
+</Blocks>
+
+<Callout type="note" label="Release profile">
+Build it once.
+
+Then run it.
+</Callout>
+
+<Callout type="warning">
+  Careful.
+</Callout>
+
+<Prompt>
+  /effort high
+</Prompt>
+
+<Steps>
+
+1. First.
+2. Second.
+
+</Steps>
+
+<FileTree title="release-notes">
+  <File name="SKILL.md" note="required" highlight />
+  <Folder name="references">
+    <File name="style.md" />
+  </Folder>
+  <Folder name="empty" />
+</FileTree>
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  label="A completed turn"
+  caption="The transcript shows each command."
+  queued={['one', 'two']}
+>
+  <TuiTurn>
+    Run the tests.
+  </TuiTurn>
+  <TuiCommand
+    description="Run the todo test suite"
+    command='npm test -- "todo"'
+    result="0.9s"
+  />
+  <TuiCommand description="Stop the server" status="failed" />
+  <TuiReply>
+    They pass.
+  </TuiReply>
+</TuiMock>
+
+<TuiOutput>
+
+    | Executor | `macos` |
+    | - | - |
+
+</TuiOutput>

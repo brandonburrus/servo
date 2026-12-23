@@ -58,6 +58,7 @@ pub(crate) enum Command {
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
+    Docs(DocsArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -235,6 +236,14 @@ pub(crate) enum SessionArgs {
     Inspect(InspectArgs),
 }
 
+/// `servo docs`: the manual built into this binary.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DocsArgs {
+    List,
+    Page(String),
+    Grep(String),
+}
+
 /// `servo secret`: manage keychain-backed secrets.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SecretArgs {
@@ -374,6 +383,7 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Docs,
     Config,
     ConfigGet,
     ConfigSet,
@@ -1190,6 +1200,34 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Doctor(mode))
 }
 
+pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut named = None;
+    while let Some(arg) = parser.next()? {
+        let asked = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Docs)),
+            Long("grep") => DocsArgs::Grep(docs_text(parser.value()?)?),
+            Value(value) => DocsArgs::Page(docs_text(value)?),
+            other => return Err(other.unexpected().into()),
+        };
+        if named.replace(asked).is_some() {
+            return Err(Fail::new(
+                "servo docs takes one page or one --grep",
+                "quote a search of several words; see servo docs --help",
+            ));
+        }
+    }
+    Ok(Command::Docs(named.unwrap_or(DocsArgs::List)))
+}
+
+fn docs_text(value: std::ffi::OsString) -> Result<String, Fail> {
+    value
+        .into_string()
+        .ok()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| Fail::new("servo docs needs text", "see servo docs --help"))
+}
+
 pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut name = None;
@@ -1617,6 +1655,7 @@ Commands:
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
   doctor [options]       Diagnose the installation and environment
+  docs [page]            Read or search the manual built into servo
   help [command]         Show this text, or one command's
 
 Options:
@@ -1625,6 +1664,25 @@ Options:
   -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
+";
+
+pub(crate) const DOCS_HELP: &str = "\
+Usage: servo docs [<page>]
+       servo docs --grep <text>
+
+Read the manual built into this servo, which needs no network and describes this
+version. With no argument, list the pages.
+
+Arguments:
+  <page>         A page as the list names it (use/sessions), its address on the
+                 site (/docs/use/sessions/), or its last part when only one page
+                 has it
+
+Options:
+  --grep <text>  Print the lines of any page that hold the text, ignoring case,
+                 as page:line: words; at most 100 lines
+
+A page or a search that finds nothing exits 1.
 ";
 
 pub(crate) const USAGE_HELP: &str = "\

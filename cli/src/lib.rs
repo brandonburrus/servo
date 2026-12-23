@@ -10,6 +10,7 @@ mod blocking;
 mod changelog;
 mod child;
 mod config;
+mod docs;
 mod doctor;
 mod hint;
 mod inspect;
@@ -107,6 +108,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
+        Command::Docs(docs_args) => match docs::run(docs_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Run(run_args) => match runtime(needs) {
             Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
                 Ok(code) => ExitCode::from(code),

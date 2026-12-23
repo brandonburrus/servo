@@ -1,0 +1,65 @@
+---
+title: servo docs
+description: "Read and search the manual built into servo, offline and for exactly the version you run."
+order: 43
+---
+
+`servo docs` prints this site's pages as plain Markdown from inside the binary.
+It needs no network, no config, and no session, and it never describes another
+version than the one you run.
+
+## Synopsis
+
+```text
+servo docs
+servo docs <page>
+servo docs --grep <text>
+```
+
+## `servo docs`
+
+Lists every page by name and title, in reading order:
+
+```text
+PAGE                        TITLE
+start/what-is-servo         What is Servo
+```
+
+## `servo docs <page>`
+
+Prints one page: its title, its description, and its body. A page can be named
+the way the list names it (`use/sessions`), by its address on this site
+(`/docs/use/sessions/`, with or without a `#section`), or by the last part of its
+name when only one page has it (`install`). When several pages share that last
+part, the command lists them and asks for one.
+
+## `servo docs --grep <text>`
+
+Prints the lines of any page that hold the text, ignoring case, as
+`page:line: words`. The line number is the one in that page's printed form. It
+prints at most 100 matching lines, each cut at 200 characters, then says how
+many are left.
+
+```bash
+servo docs --grep sandbox
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Printed |
+| `1` | There is no such page, several share the name, or no page holds the text |
+| `2` | A usage error |
+
+## Agent access
+
+The agent may run every form. A session's system prompt lists `servo` so the
+model knows it can read the manual.
+
+## On the web
+
+Each page of the current version also exists as Markdown: add `.md` to its
+address without the trailing slash, as in
+`https://getservo.dev/docs/use/sessions.md`.
+[`llms.txt`](https://getservo.dev/llms.txt) indexes them.
