@@ -126,7 +126,7 @@ components:
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
 > neither is restated or overruled here. The role table and the five built-in
 > themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
-> [`sdk/src/palette/themes.rs`](../sdk/src/theme/themes.rs), and the drawing from
+> [`sdk/src/theme/themes.rs`](../sdk/src/theme/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
 > [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
@@ -138,6 +138,10 @@ components:
 > (`$SERVO_HOME/themes/<name>.json` when set), as
 > [configuration](tech/config.md#themes) specifies and
 > [ADR-0033](adr/0033-themes.md) records.
+>
+> The Impeccable skill looks for `DESIGN.md` only at a project or repository root,
+> so run it with `IMPECCABLE_CONTEXT_DIR=spec`. It then reports `NO_PRODUCT_MD`,
+> which is expected: `spec/PRD.md` takes the place of a `PRODUCT.md` here.
 
 ## Overview
 

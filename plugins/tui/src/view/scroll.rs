@@ -4,6 +4,9 @@
 //! position over its neighbours. The row numbers handed back to the surface
 //! count a unit not yet laid out as [`UNLAID`] rows: a page key counts them up
 //! and down, and nobody is shown them.
+//!
+//! Nothing here may need the total number of rows: a long session would lay all of
+//! itself out to answer on its first frame.
 
 use std::sync::Arc;
 

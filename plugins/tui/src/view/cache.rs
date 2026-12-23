@@ -16,6 +16,7 @@ use super::*;
 
 /// A transcript of up to this many units is laid out whole, which keeps its row
 /// numbers exact and costs about a millisecond.
+/// A test of the windowed path needs more units than this.
 #[derive(Clone, Copy)]
 struct Whole(usize);
 
@@ -78,6 +79,8 @@ impl Changed<'_> {
 ///
 /// A unit names only what it reads, so a change that does not reach it leaves
 /// its rows standing.
+/// Anything else its rows depend on has to be here, or they are served stale;
+/// `view/journey.rs` holds the cache to a fresh render.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Key {
     unit: Unit,
@@ -192,6 +195,9 @@ struct Built {
 }
 
 /// The rows of the unit `job` names.
+///
+/// Coloured or not, they are the same rows of the same words: a unit is measured
+/// before it is coloured, and a difference would move the scroll position.
 fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) -> Built {
     let Job {
         key,
@@ -361,6 +367,7 @@ fn last_shown(blocks: &[Block], settings: &Settings, unit: Unit) -> Option<usize
 
 /// Whether the block at `at` draws any rows of its own, told without laying it
 /// out: this is asked on every frame.
+/// It mirrors what `reply_lines` draws, so change the two together.
 pub(super) fn draws(blocks: &[Block], at: usize, expanded: bool) -> bool {
     match blocks.get(at) {
         None => false,
@@ -723,6 +730,7 @@ impl Rendered {
     }
 
     /// The rows the unit at `index` takes, laying it out if it has not been.
+    /// That renumbers the rows under it, so find a position before measuring above it.
     pub(super) fn measure(&mut self, blocks: &[Block], index: usize) -> usize {
         if !self.laid[index] {
             let coloured = !colourable(blocks, self.keys[index].unit);
