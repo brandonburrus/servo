@@ -1,0 +1,219 @@
+---
+type: Technical Spec
+title: Session library
+description: "The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree."
+tags: [spec, tech, sessions, tui]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# Session library
+
+**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+
+Sessions pile up, and today they can only be listed by folder and opened. This spec adds finding one by
+what was said in it, writing one to a file, hiding it, and deleting it. Limits on space are in
+[storage](storage.md).
+
+Every command, flag, and key below is a proposal until the owner approves this spec.
+
+## Commands
+
+```
+servo session search <text> [--here] [--since DATE] [--limit N] [--json]
+servo session export <id> [--out FILE] [--json] [--thinking]
+servo session archive <id>...
+servo session unarchive <id>...
+servo session delete <id>... [--yes]
+```
+
+`/session search|export|archive|unarchive|delete` does the same in the terminal, beside `/session keep`.
+`rm` and `remove` also mean `delete`, as everywhere. From a `bash` call all of them are refused. Letting
+the model read earlier sessions waits for the decision on memory (`F131`).
+
+**A session and its agents are one unit.** Lists show the agents under it, and archiving or deleting it
+takes them along. Neither works on one agent alone, and the message names its parent.
+
+## Finding a session
+
+**`/resume` is the one place to look.** It becomes a screen of its own with a field to type in, as
+`/keybinds` is, since the ordinary list box uses letters as keys:
+
+```
+Resume                                             All projects
+
+ > token bucket
+
+ Titles
+ > Rate limiter for the API          2 days ago    working
+ In the conversation
+   Fix flaky login test              last week     ~/api
+     "...swap the token bucket for a sliding window..."
+   Billing spike                     Nov 3         ~/billing    archived
+     $ rg "token bucket" src/
+
+ Enter open   Tab this folder only   Esc close
+```
+
+- **Titles match at once**, and the conversations follow as they are found. `/session search <text>`
+  opens the same screen with the text filled in. With nothing typed it lists sessions as today.
+- **What is searched**: titles, what the owner typed, the model's replies, and commands with their
+  descriptions, in every project. Command output and thinking are not, since they are long and mostly
+  noise, and neither are the contents of files and skills that a prompt brought in. `user.message`
+  [records the typed text by itself](auto-permissions.md#what-the-reviewer-sees) for this. In older
+  logs, the blocks that a mention or a skill added are left out by their markers.
+- **How it matches**: every word has to be in the same message, in any order and also inside a longer
+  word, ignoring case in every language. `"two words"` keeps words together, across a line break too,
+  and `\"` is a quote mark. There are no patterns.
+- **Order**: sessions of this folder first, then the most recently used. Each shows up to three
+  matching lines, and the list at most 50 sessions, or `--limit`.
+- **A fork repeats nothing.** It holds a copy of its source's messages, and those count only when the
+  source is gone.
+- **`Enter` opens the session at the match.** A running one is attached to, and a match in an agent
+  opens the agent's page.
+- Archived sessions are found too, and marked.
+- **What is shown is redacted again** and has control characters removed, as is everything exported.
+  Servo uses the secrets it can know without unlocking the keychain: variables, patterns, and any it
+  has already read.
+- `--json` prints one object for each match: the session's ID, title, folder, and state, and the event's
+  number, kind, time, and line. Finding nothing is not an error.
+
+**There is no index.** A search reads the logs, so nothing can be out of date and nothing more is
+stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seconds with every core and
+up to 3 with one, with the files already in memory. Lines are checked as bytes first, for the words as
+they are written in JSON, and only those that can match are read as events. A word with letters
+outside ASCII skips that check. A search never loads a whole log into memory, and a new letter
+cancels the one before.
+
+### Recalling a prompt
+
+`Ctrl+R` in the prompt field searches the prompts typed before, in every session, newest first. `Enter`
+puts one in the field to edit. It is never sent by that key. The up and down keys work as today, and so
+do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older Servo can share it.
+
+## Exporting
+
+**Markdown** is for reading and sharing:
+
+- The title, dates, model, and number of turns, then each message in order.
+- What the owner typed, and the names of files and skills that came with it, without their contents.
+- Each command with its description, the command, and the output as the model saw it, already
+  shortened. A refused command and an interrupted reply say so, and so does the place where the
+  conversation was compacted or forked. Agents' answers appear where the model read them.
+- Thinking only with `--thinking`. The home folder is written as `~`.
+- **Text cannot pose as something else.** A code fence is longer than any inside it, and a heading
+  within a message is escaped, so output that looks like a turn does not read as one.
+
+**`--json`** is the session's log, event by event, in Servo's
+[event schema](protocols.md#event-schema). Its first event gives the schema version. Thinking is in it,
+and so is the text of files and skills that a prompt brought in. Attached files, saved outputs, and
+the logs of its agents are not. An agent's session can be exported by
+its own ID.
+
+- `servo session export` writes to standard output, or to `--out`. `/session export [file]` writes to
+  `exports/` in Servo's home, readable only by the owner, and prints the path. It does not write to the
+  project, where the next snapshot or commit would pick it up. Neither overwrites a file.
+- A running session is exported up to its last recorded event. The source is never changed.
+- **Secrets Servo knows are removed**, as they are from the log. The output says that others may
+  still be in it.
+
+## Archiving
+
+An archived session is hidden from `servo session ls` and from `/resume` until something is typed.
+`servo session attach` and `servo run --resume` pass over it when they are given no ID. `servo
+session ls --archived` lists them.
+
+- Nothing is deleted. [Trimming](storage.md#when-it-happens) treats it like any other.
+- **Using it brings it back.** `storage.json` holds the time it was archived, and it is hidden only
+  while its log has nothing later. So an older Servo that opens one brings it back too.
+- A running session cannot be archived.
+
+## Deleting
+
+```
+Delete "Rate limiter for the API"?
+
+  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost leaves servo usage.
+  Stays: its worktree, with uncommitted work   ~/.servo/worktrees/api/rate-limiter
+  Stays: the branch agents/parser, not merged
+
+ > No
+   Yes, delete it for good
+```
+
+**It is gone at once**, and cannot be brought back. "No" is selected first.
+
+| Goes | Stays, and is named |
+|---|---|
+| The session and its agents' sessions, with everything stored in them | Forks of it, which are copies |
+| Its prompts in prompt recall, found by their text in its log | A worktree with unmerged or uncommitted work, with ignored files such as `.env`, that another session works in, or that Servo did not make |
+| Servo's own refs for it, under `refs/servo/forks/` | Branches that are not merged, its agents' included |
+| An empty worktree that Servo made, with its trust entry | |
+
+- **A fork's starting point can be the only copy of uncommitted work.** It is one when no branch,
+  tag, or other ref outside the session's own contains it. The box then says so in its first line.
+  A repository that cannot be read counts as that case.
+- **A running session is refused.** The message names `servo session stop`, or the process when it is a
+  plain `servo run` or an older Servo. The session that is open cannot delete itself.
+- **`--yes` skips the question** for scripts. It refuses a session whose deletion would lose the only
+  copy of some work.
+- Several IDs are shown and confirmed together.
+
+**A crash cannot leave half a session in the lists.** With every lock of the unit held, Servo first
+writes down all that will go: the IDs, refs, worktree, and prompts. From then on no list shows any of
+it, and the next start of Servo finishes what was not done. The folders go in the
+[same way](storage.md#how-it-stays-safe) as when trimming deletes a session.
+
+## Failure modes
+
+| Failure | What happens |
+|---|---|
+| A log cannot be read during a search | It is skipped, and named after the results |
+| A session is deleted while a search runs | It is left out |
+| A log from a newer Servo | It is not searched, and named after the results |
+| The export's file exists, or cannot be written | Nothing is written, and the message names it |
+| Part of a deletion fails | The session is gone from every list. What is left is tried again at the next start, and named |
+| The folder of a found session is gone | It opens as `servo session resume` handles it today |
+
+## Performance targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| Titles filtered, 5,000 sessions | At most 50 ms for each letter | In-process test |
+| First result of a search in 1 GB of logs, files in memory, every core | At most 300 ms | Criterion bench |
+| All results of the same | At most 1 s | Criterion bench |
+| Memory added by a search | At most 20 MB | Criterion bench |
+
+From a disk that has not been read yet, a search is as fast as the disk. That was not measured.
+
+## Testing
+
+End-to-end tests must cover every row. They are the acceptance test for `F23`.
+
+| Area | Cases |
+|---|---|
+| Search | A title, a prompt, a reply, and a command; not output, thinking, or a mentioned file; several words, quotes, a quote mark, a backslash, a line break, and capital letters outside ASCII; this folder first; a fork beside its source and without it; an archived, a running, and an agent's session; opens at the match; a broken log; a secret in a result; each flag |
+| Recall | From another session; edited and not sent; a deleted session's prompts are gone; an older Servo reads the file |
+| Export | Markdown with a fence and a heading inside output, a refused command, an agent, a mention, and an attachment; `--thinking`; `--json` read back; a secret learned later; a file that exists; a running session |
+| Archive | Hidden and found; brought back by use, also in an older Servo; passed over without an ID; its agents; refused while running |
+| Delete | Yes and no; one agent alone; each reason a worktree stays; an unmerged branch; a fork's only copy, with `--yes` too, and with the repository gone; running, in each way; several; a crash after each step |
+| Refused | Each command from a `bash` call |
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| One list for titles and conversations | Nobody has to know where the words were |
+| No index | A scan is fast enough, and an index can be wrong |
+| Output is not searched | It would bury what was said |
+| Deleting is final, with a simple question | Owner's choice. The box shows what is lost |
+| A worktree goes only when nothing in it could be missed | It holds work, not history |
+| What will go is written down first | A session with agents is several folders, and a crash can come between them |
+
+## Out of scope
+
+- **The model searching earlier sessions.** It waits for the decision on memory (`F131`).
+- **A trash folder.** Archiving is the way to put a session aside.
+- **Importing an export**, and sharing through a service.
+- **Tags and folders.** Titles and search come first.

@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- Designed the session library (`F23`): the planned [session library](tech/session-library.md) spec.
+  Search covers every project and needs no index, and deleting is final after a yes or no, which
+  replaces the typed name in `S283`. Added `S580`.
 - The owner approved two designs that were waiting, brought in line with the ones approved since. Model discovery
   ([ADR-0053](adr/0053-discover-models-and-capabilities.md), `F126`) lists models only when the owner
   does something that needs it, and has a rule for each value that sources disagree on. Voice input

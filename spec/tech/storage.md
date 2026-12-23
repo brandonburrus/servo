@@ -120,7 +120,9 @@ says so once a day, naming the largest sessions, and goes on working.
 - **One lock for the whole store** covers the pass. A resume that meets it waits for the session being
   trimmed, for a moment, instead of failing.
 - **A deleted session is moved first**, to a folder beside `sessions/` where nothing lists it, and then
-  removed. After taking a lock, a process checks that the session is still where it was.
+  removed. A session with agents is several folders, so all that will go is
+  [written down first](session-library.md#deleting). After taking a lock, a process checks that the
+  session is still where it was.
 - **What was trimmed is kept beside the log**, in the session's `storage.json`, with its size and
   whether it is kept. Writing it to the log would make the session look used, and the `meta.json`
   is rebuilt from the log. Commands cannot write it.
