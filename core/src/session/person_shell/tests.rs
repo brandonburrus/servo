@@ -791,6 +791,9 @@ fn a_secret_read_is_recognized_by_the_words_of_the_line() {
         "cat list | /usr/local/bin/servo secret get x | wc -c",
         "servo -c sandbox.mode=none secret get x",
         "sh -c 'servo secret get x'",
+        "bash -c \"v=\\\"$(servo secret get x)\\\"; echo\"",
+        "servo -c 'worktree.root=\"/tmp/a b\"' secret get key | wc -c",
+        "echo \"it's\"; servo secret get x",
         "true; servo secret \\\n  get x",
         // Only mentioned, which costs a question.
         "echo servo secret get",

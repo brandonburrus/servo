@@ -1288,16 +1288,21 @@ impl RedactionBoundary {
         let asked = name.to_owned();
         let read = tokio::task::spawn_blocking(move || {
             for store in stores {
-                if store.get(&asked)?.is_some() {
-                    return Ok(true);
+                if let Some(value) = store.get(&asked)? {
+                    return Ok(Some(value));
                 }
             }
-            Ok::<_, Error>(false)
+            Ok::<_, Error>(None)
         })
         .await;
         match read {
-            Ok(Ok(true)) => Ok(()),
-            Ok(Ok(false)) => Err(format!("the session finds no secret named {name}")),
+            // Kept here: a store need not remember what it handed out, and one
+            // that does forgets a value once the secret changes.
+            Ok(Ok(Some(value))) => {
+                self.add_seeds([value.expose_secret()]);
+                Ok(())
+            }
+            Ok(Ok(None)) => Err(format!("the session finds no secret named {name}")),
             Ok(Err(error)) => Err(self.redact_text(&error.to_string())),
             Err(_) => Err("the session's secret store failed".to_owned()),
         }

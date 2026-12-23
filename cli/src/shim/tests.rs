@@ -388,8 +388,8 @@ fn arguments_over_the_request_limit_are_refused_before_anything_is_sent() {
     assert_eq!(error.code(), 2, "{}", error.problem);
 }
 
-/// Only a socket that is gone means there is nobody to ask. One that refuses may
-/// be a live session with a full queue, and a secret must not be printed past it.
+/// A socket that is gone is told apart from one that refuses, which may be a live
+/// session with a full queue.
 #[test]
 fn a_session_request_is_skipped_only_when_the_socket_is_gone() {
     let dir = tempfile::tempdir().expect("temp dir");

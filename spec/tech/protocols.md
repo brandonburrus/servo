@@ -85,7 +85,7 @@ A `servo` process inside a session asks these of it. No command runs, the answer
 {"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
-`secret.resolved` carries a secret's name and never its value: the session reads it from its own secret store, which makes the value one its redactor knows, in streams already open too. Only the running `!` command's token is answered, because a learned value can be tested against: anything else, the session token included, gets `-32003`, as do a name no store holds, a store failure, and a session that redacts nothing. `servo secret get` sends it before it writes a value and writes nothing on an error, a refused connection included; only a socket that is gone, which means the session is over, lets it write without asking.
+`secret.resolved` carries a secret's name and never its value: the session reads it from its own secret store, which makes the value one its redactor knows, in streams already open too. Only the running `!` command's token is answered, because a learned value can be tested against: anything else, the session token included, gets `-32003`, as do a name no store holds, a store failure, and a session that redacts nothing. `servo secret get` sends it before it writes a value and writes nothing on an error, a socket that is gone or refuses the connection included, nor when the secret changed while the session was reading it.
 
 ## Event schema
 

@@ -41,10 +41,12 @@ to be marked. A job a person's command starts keeps the marker: its log is for
 `SERVO_TOKEN`), `servo secret get` sends `secret.resolved {name}` over the
 dispatcher socket. The session reads that secret from its own store, which makes
 its value one the redactor knows, and only then does the command print. The
-message carries the name and never the value. When the session does not learn the
-secret, the command prints nothing and exits 2. Only a socket that is gone, which
-means the session is over, lets it print without asking: macOS refuses a
-connection to a live socket whose queue is full.
+message carries the name and never the value. The session keeps what it read for
+as long as it runs, whatever the store remembers. When the session does not learn
+the secret, the command prints nothing and exits 2, and so it does when the
+session cannot be reached: a live socket can be unlinked, and macOS refuses a
+connection to one whose queue is full. The command reads the secret again after
+the session has, and prints nothing if it changed in between.
 
 **Only a running `!` command names a secret.** A learned value is one that output
 is checked against, so a model that could make the session learn any secret could
@@ -98,8 +100,9 @@ a session holds its own lock and cannot be renamed from outside while it runs.
 - A transformed value (base64, hex, split, reversed) is not matched, and neither is
   a value shorter than 8 characters unless a pattern recognizes it.
 - Learned values live as long as the session process. A value a command wrote to a
-  file is not recognized after a resume, and reading a secret again after it
-  changed forgets the earlier value.
+  file is not recognized after a resume.
+- A process that outlives its session still carries `SERVO_SOCKET`, so
+  `servo secret get` in it prints nothing until the variable is unset.
 - The minted part is in the environment of the person's running processes, which
   a sandboxed command on macOS can read from another process. A model that goes
   looking for it while the command runs can pass as the person. `SERVO_BASH` stays

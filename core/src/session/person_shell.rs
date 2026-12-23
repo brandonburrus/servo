@@ -213,24 +213,60 @@ impl Session {
 /// so a call made from a script, a variable, or an alias is missed, and text that
 /// only mentions one is taken for it, which costs a question.
 fn names_secret_get(command: &str, program: &str) -> bool {
-    command
-        .replace("\\\n", " ")
-        .split(['\n', ';', '|', '&', '(', ')', '<', '>', '`'])
-        .any(|part| {
-            let words: Vec<&str> = part
-                .split_whitespace()
-                .map(|word| word.trim_matches(['"', '\'']))
-                .collect();
-            words.iter().enumerate().any(|(at, word)| {
-                word.rsplit('/').next() == Some(program)
-                    && words[at + 1..]
-                        .iter()
-                        // The program's own settings come before its command.
-                        .skip_while(|word| word.starts_with('-') || word.contains('='))
-                        .take(2)
-                        .eq([&"secret", &"get"])
+    commands_of(command).iter().any(|words| {
+        let named = words.iter().enumerate().any(|(at, word)| {
+            word.rsplit('/').next() == Some(program)
+                && words[at + 1..]
+                    .iter()
+                    // The program's own settings come before its command.
+                    .skip_while(|word| word.starts_with('-') || word.contains('='))
+                    .take(2)
+                    .eq(["secret", "get"])
+        });
+        // A quoted word can hold a command of its own, as with `sh -c`. It is
+        // shorter than the line it came from, so this ends.
+        named
+            || words.iter().any(|word| {
+                word.contains(|c: char| c.is_whitespace() || ENDS_A_COMMAND.contains(&c))
+                    && names_secret_get(word, program)
             })
-        })
+    })
+}
+
+/// The characters that end one command and start another.
+const ENDS_A_COMMAND: [char; 9] = ['\n', ';', '|', '&', '(', ')', '<', '>', '`'];
+
+/// The words of each command on `line`, their quotes taken off.
+fn commands_of(line: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut characters = line.chars();
+    while let Some(next) = characters.next() {
+        match (quote, next) {
+            (Some(open), _) if next == open => quote = None,
+            (None | Some('"'), '\\') => {
+                // A backslash before a new line joins the two.
+                if let Some(escaped) = characters.next().filter(|escaped| *escaped != '\n') {
+                    word.get_or_insert_default().push(escaped);
+                }
+            }
+            (None, '\'' | '"') => {
+                quote = Some(next);
+                word.get_or_insert_default();
+            }
+            (None, _) if ENDS_A_COMMAND.contains(&next) => {
+                words.extend(word.take());
+                commands.push(std::mem::take(&mut words));
+            }
+            (None, _) if next.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(next),
+        }
+    }
+    words.extend(word);
+    commands.push(words);
+    commands
 }
 
 /// What a command ended with, as `shell.finished` records it.

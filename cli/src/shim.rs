@@ -159,8 +159,7 @@ impl Client {
 
     /// Ask the session something about itself and wait for its one answer.
     ///
-    /// `None` is a socket that is gone: the session that set the variables is
-    /// over, so there is nothing to tell. A refused connection is an error,
+    /// `None` is a socket that is gone. A refused connection is an error instead,
     /// because macOS also refuses one when a live session's queue is full.
     pub(crate) fn ask<P, R>(&self, method: &str, params: P) -> Result<Option<R>, ShimError>
     where

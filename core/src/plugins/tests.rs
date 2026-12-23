@@ -3525,3 +3525,46 @@ async fn each_plugin_finishes_registering_before_the_next_starts() {
         ]
     );
 }
+
+/// A store that hands a secret out and remembers nothing, and whose value is
+/// replaced after each read.
+#[derive(Default)]
+struct Forgetful(std::sync::Mutex<usize>);
+
+impl SecretStore for Forgetful {
+    fn id(&self) -> &'static str {
+        "forgetful"
+    }
+
+    fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+        let mut reads = self.0.lock().expect("reads");
+        *reads += 1;
+        Ok(Some(SecretValue::new(format!("plum orchard {reads}"))))
+    }
+
+    fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Result<Vec<SecretEntry>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn a_learned_value_is_scrubbed_whether_or_not_the_store_remembers_it() {
+    let boundary = RedactionBoundary::new(
+        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        Some(Arc::new(Forgetful::default())),
+    );
+
+    boundary.learn_secret("plum").await.expect("read");
+    boundary.learn_secret("plum").await.expect("read again");
+
+    let shown = boundary.redact_text("plum orchard 1, then plum orchard 2");
+    assert!(!shown.contains("orchard"), "{shown}");
+}

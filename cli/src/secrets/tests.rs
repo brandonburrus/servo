@@ -297,8 +297,8 @@ fn set_stores_the_trimmed_value_and_prints_only_the_name() {
 }
 
 /// No session captures a test's output.
-fn unannounced(_: &str) -> Result<(), Fail> {
-    Ok(())
+fn unannounced(_: &str) -> Result<bool, Fail> {
+    Ok(false)
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn the_session_is_told_before_a_byte_is_printed_and_a_refusal_prints_nothing() {
     let mut told = Vec::new();
     let announce = |name: &str| {
         told.push(name.to_owned());
-        Ok(())
+        Ok(true)
     };
     assert_eq!(
         get(&store, "provider/openai", &mut out, announce).unwrap(),
@@ -327,13 +327,32 @@ fn the_session_is_told_before_a_byte_is_printed_and_a_refusal_prints_nothing() {
     let mut told = false;
     let announce = |_: &str| {
         told = true;
-        Ok(())
+        Ok(true)
     };
     assert_eq!(
         get(&store, "missing", &mut Vec::new(), announce).unwrap(),
         1
     );
     assert!(!told, "there is nothing to redact");
+}
+
+/// The session read the value it learned by itself, so one replaced in between
+/// would be printed past its redaction.
+#[test]
+fn a_secret_replaced_while_the_session_read_it_is_not_printed() {
+    let store = MemoryStore::with("provider/openai", "sk-value");
+    let mut out = Vec::new();
+    let replace = |name: &str| {
+        store
+            .set(name, &SecretValue::new("sk-rotated"))
+            .expect("stored");
+        Ok(true)
+    };
+
+    let fail = get(&store, "provider/openai", &mut out, replace).unwrap_err();
+
+    assert!(fail.message().contains("it changed"), "{fail}");
+    assert!(out.is_empty(), "{out:?}");
 }
 
 #[test]
