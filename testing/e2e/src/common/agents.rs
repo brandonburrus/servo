@@ -171,6 +171,12 @@ impl Workspace {
         git(&self.project, args)
     }
 
+    /// Where the worktree of the agent called `label` is, while it has one.
+    #[must_use]
+    pub fn worktree(&self, label: &str) -> PathBuf {
+        self.home.join("worktrees/project/agents").join(label)
+    }
+
     /// The `servo` binary in the project, ready for its arguments.
     #[must_use]
     pub fn command(&self, mock: &Mock) -> Command {
