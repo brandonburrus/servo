@@ -34,6 +34,8 @@ pub(crate) enum Kind {
     File,
     /// A directory: taking it goes on into it rather than finishing the mention.
     Dir,
+    /// What a command offers for the text after its name.
+    Argument,
 }
 
 /// Where a list's rows come from, which its top edge says.
@@ -43,6 +45,7 @@ pub(crate) enum Source {
     Commands,
     Skills,
     Files,
+    Arguments,
 }
 
 impl Source {
@@ -52,6 +55,7 @@ impl Source {
             Self::Commands => "Commands and skills",
             Self::Skills => "Skills",
             Self::Files => "Files",
+            Self::Arguments => "Arguments",
         }
     }
 
@@ -61,6 +65,7 @@ impl Source {
             Self::Commands => "no command matches",
             Self::Skills => "no skill matches",
             Self::Files => "no file matches",
+            Self::Arguments => "nothing matches",
         }
     }
 }
@@ -79,6 +84,25 @@ pub(crate) struct Candidate {
     /// with "no command matches".
     pub(crate) aliases: Vec<String>,
     pub(crate) kind: Kind,
+    /// What the row shows in place of its name, for an argument whose value is
+    /// not what a person reads.
+    pub(crate) label: Option<String>,
+}
+
+/// What a command offered for the text after its name, the newest answer in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offered {
+    /// The command, as the line spelled it.
+    pub(crate) name: String,
+    pub(crate) rows: Vec<Candidate>,
+}
+
+/// The command and what is typed after it, when `text` is one line that names a
+/// command and has started on its arguments.
+pub(crate) fn arguments_of(text: &str) -> Option<(&str, &str)> {
+    let (name, args) = text.strip_prefix('/')?.split_once(' ')?;
+    let args = args.trim_start();
+    (!args.is_empty() && !text.contains('\n')).then_some((name, args))
 }
 
 /// The rows the field is offering, and which of them `Enter` would take.
@@ -281,6 +305,28 @@ impl Menu {
         Self::files(files, text, cursor)
     }
 
+    /// The list of what a command offered for its arguments, or `None` when it
+    /// offered nothing for this line or the line already holds one row whole, so
+    /// that `Enter` runs it.
+    pub(crate) fn arguments(offered: &Offered, text: &str) -> Option<Self> {
+        let (name, typed) = arguments_of(text)?;
+        if name != offered.name
+            || offered.rows.is_empty()
+            || offered.rows.iter().any(|row| row.name == typed)
+        {
+            return None;
+        }
+        Some(Self {
+            rows: offered.rows.clone(),
+            typed: typed.to_ascii_lowercase(),
+            picked: 0,
+            first: 0,
+            source: Source::Arguments,
+            scanning: false,
+            range: 0..text.len(),
+        })
+    }
+
     fn commands(candidates: &[Candidate], text: &str) -> Option<Self> {
         // A command is one word on one line: a line past the name is not naming
         // one any more, and a second line is an argument or a draft.
@@ -375,6 +421,7 @@ impl Menu {
                 summary: String::new(),
                 aliases: Vec::new(),
                 kind: if entry.dir { Kind::Dir } else { Kind::File },
+                label: None,
             })
             .collect();
         Some(Self {
@@ -407,6 +454,13 @@ impl Menu {
                 range: 0..text.len(),
                 text: format!("/{} ", row.name),
             },
+            Source::Arguments => {
+                let (name, _) = arguments_of(text)?;
+                Completion {
+                    range: 0..text.len(),
+                    text: format!("/{name} {}", row.name),
+                }
+            }
             Source::Skills => {
                 let spaced = text
                     .get(self.range.end..)
@@ -547,16 +601,16 @@ fn line(
     // Both ends are fitted here rather than left to the paragraph: a row wider
     // than the box pushes the right edge off the screen, and a box whose edge is
     // missing stops reading as one object.
-    let slash = matches!(row.kind, Kind::Command | Kind::Skill);
-    let mark = if slash { '/' } else { '@' };
     let room = match row.kind {
         Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
         Kind::File | Kind::Dir => inner.saturating_sub(2).max(2),
+        // A title can fill the row, and what it says about itself still shows.
+        Kind::Argument => (inner * 2 / 3).max(2),
     };
-    let whole = format!("{mark}{}", row.name);
     let name = match row.kind {
-        Kind::Command | Kind::Skill => list::fit(&whole, room),
-        Kind::File | Kind::Dir => list::mid(&whole, room),
+        Kind::Command | Kind::Skill => list::fit(&format!("/{}", row.name), room),
+        Kind::File | Kind::Dir => list::mid(&format!("@{}", row.name), room),
+        Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
     };
     // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
@@ -580,9 +634,13 @@ fn line(
                 None => (1, 1),
             }
         }
+        Kind::Argument => name
+            .to_ascii_lowercase()
+            .find(typed)
+            .map_or((0, 0), |at| (at, at + typed.len())),
     };
     let tone = match row.kind {
-        Kind::Command | Kind::Skill => Role::Accent,
+        Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
         Kind::File | Kind::Dir => Role::Steer,
     };
     let role = palette.style(tone);

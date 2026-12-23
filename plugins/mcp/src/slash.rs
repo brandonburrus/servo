@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle,
-    SlashCommand,
+    CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result, SecretsHandle,
+    SessionHandle, SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};
@@ -146,11 +146,14 @@ impl McpSlash {
         })?;
         let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&def.name);
-        services.print(&format!(
-            "Added MCP server {} to {}; it applies after /reload",
-            def.name,
-            report.file.display()
-        ));
+        services.notice(
+            NoticeKind::Feedback,
+            &format!(
+                "Added MCP server {} to {}; it applies after /reload",
+                def.name,
+                report.file.display()
+            ),
+        );
         Ok(())
     }
 
@@ -189,7 +192,7 @@ impl McpSlash {
         if forgot {
             text.push_str("\n\nDeleted its stored login");
         }
-        services.print(&text);
+        services.notice(NoticeKind::Feedback, &text);
         Ok(())
     }
 
@@ -211,7 +214,7 @@ impl McpSlash {
             services.print(text);
         })
         .await?;
-        services.print(&login_report(name, &scopes));
+        services.notice(NoticeKind::Feedback, &login_report(name, &scopes));
         Ok(())
     }
 

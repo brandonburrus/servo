@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::NoteKind;
 use async_trait::async_trait;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
@@ -1278,7 +1279,7 @@ async fn the_note_of_a_move_is_in_the_replacements_transcript() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "working in worktree `fix` on branch `servo/fix`"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "working in worktree `fix` on branch `servo/fix`"
         )),
         "the note is shown"
     );
@@ -1308,7 +1309,7 @@ async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "not a git checkout; working in place"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "not a git checkout; working in place"
         )),
         "the note is shown"
     );
@@ -1689,7 +1690,10 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Output(said) => Some(said.as_str()),
+            Block::Note {
+                kind: NoteKind::Feedback,
+                text,
+            } => Some(text.as_str()),
             _ => None,
         })
         .collect();

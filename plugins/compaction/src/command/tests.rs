@@ -41,10 +41,10 @@ impl Surface {
         self.told.lock().unwrap().clone()
     }
 
-    fn printed(&self) -> String {
+    fn said(&self) -> String {
         match &self.told()[..] {
-            [Told::Printed(text)] => text.clone(),
-            other => panic!("one printed line: {other:?}"),
+            [Told::Notice(text)] => text.clone(),
+            other => panic!("one line said: {other:?}"),
         }
     }
 }
@@ -323,7 +323,7 @@ async fn auto_writes_the_projects_config_and_applies_from_the_next_turn() {
     );
     assert_eq!(edit.change, SettingChange::Set(true.into()));
     assert!(command.auto.is_on(), "with no reload");
-    let said = surface.printed();
+    let said = surface.said();
     assert!(said.contains("set to on in /repo/.servo.json"), "{said}");
     assert!(said.contains("reaches 90%"), "{said}");
     assert!(said.contains("servo trust grant"), "{said}");
@@ -340,7 +340,7 @@ async fn auto_global_writes_the_users_config_and_says_nothing_about_trust() {
     let (_, surface) = typed(&command, "auto off -g", &session, Surface::default()).await;
 
     assert!(!command.auto.is_on());
-    let said = surface.printed();
+    let said = surface.said();
     assert!(
         said.contains("set to off in /home/me/.servo/config.json"),
         "{said}"
@@ -358,7 +358,7 @@ async fn a_file_that_already_says_so_is_reported_as_it_was() {
 
     let (_, surface) = typed(&command(), "auto", &session, surface).await;
 
-    let said = surface.printed();
+    let said = surface.said();
     assert!(said.contains("already on in /repo/.servo.json"), "{said}");
     assert!(!said.contains("trust"), "the file did not change: {said}");
 }
@@ -373,7 +373,7 @@ async fn a_project_that_says_otherwise_wins_over_the_users_config() {
     let (_, surface) = typed(&command, "auto on -g", &session, Surface::default()).await;
 
     assert!(!command.auto.is_on());
-    let said = surface.printed();
+    let said = surface.said();
     assert!(
         said.contains("It stays off in this session, because /repo/.servo.json"),
         "{said}"

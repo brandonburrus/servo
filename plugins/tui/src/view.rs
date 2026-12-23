@@ -26,7 +26,7 @@ use std::time::Duration;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -656,14 +656,6 @@ const COMMAND: char = '↳';
 /// Dimmed, because it is the model's own aside and it sits over its own words.
 const THOUGHT: char = '◌';
 
-/// The mark a passing remark takes: `~` (TILDE, U+007E), the machine talking about
-/// itself — a session started, a leftover command stopped.
-///
-/// ASCII, so it is one cell in every character-width mode. The `·` it replaced was
-/// East Asian **Ambiguous**, and a mark that widens is a mark that moves the words
-/// after it on the one terminal that does.
-const REMARK: char = '~';
-
 /// The mark a harness wake takes: `↵` (DOWNWARDS ARROW WITH CORNER LEFTWARDS,
 /// U+21B5), the harness returning to the conversation after something it was
 /// waiting on settled. Neutral width, so it stays one cell beside the other marks.
@@ -682,8 +674,8 @@ const ASKED: char = '?';
 /// surface; only the mark's own row moves.
 pub(crate) const FAULT: char = '▲';
 
-/// The mark a warning or error's hint takes: `✦` (BLACK FOUR POINTED STAR,
-/// U+2726), dim, in the same column as `▲`.
+/// The mark a warning or error's hint and a feedback message take: `✦` (BLACK
+/// FOUR POINTED STAR, U+2726), dim, in the same column as `▲`.
 pub(crate) const HINT: char = '✦';
 
 /// The mark a compaction outcome takes: `▰` (BLACK PARALLELOGRAM, U+25B0), dim
@@ -1498,11 +1490,16 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
         _ => rows,
     };
     let room = width.saturating_sub(2);
+    // Written over a row of the transcript, so it takes none of that row's link.
+    let unlinked = |style: Style| style.underline_color(Color::Reset);
     let line = Line::from(vec![
-        Span::raw(" "),
-        Span::styled("↓", palette.style(Role::Accent)),
-        Span::raw(" "),
-        Span::styled(clip(&body, room).to_owned(), palette.style(Role::Dim)),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled("↓", unlinked(palette.style(Role::Accent))),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled(
+            clip(&body, room).to_owned(),
+            unlinked(palette.style(Role::Dim)),
+        ),
     ]);
     let row = Rect {
         x: area.x,
@@ -1844,6 +1841,9 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
         how_many(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
     parts.extend(how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    parts.extend(
+        how_many(summary.mcp_calls, "MCP tool", "MCP tools").map(|said| format!("called {said}")),
+    );
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
         first.get_mut(..1).map(str::make_ascii_uppercase);
@@ -1974,7 +1974,9 @@ fn dock_section<S: AsRef<str>>(
     for text in &lines[..shown] {
         drawn.push(turned(
             Some("◆"),
-            &clip(text.as_ref(), width.saturating_sub(2)),
+            vec![Span::raw(
+                clip(text.as_ref(), width.saturating_sub(2)).to_string(),
+            )],
             width,
             Ink::new(palette),
             palette.style(role),
@@ -2906,7 +2908,7 @@ fn clip(text: &str, room: usize) -> String {
 /// the edge so the band is a block rather than a highlighted paragraph.
 fn turned(
     mark: Option<&str>,
-    text: &str,
+    words: Vec<Span<'static>>,
     width: usize,
     ink: Ink,
     mark_style: Style,
@@ -2914,17 +2916,16 @@ fn turned(
     // One cell before the mark, so a turn does not sit against the terminal's own
     // edge. Every row of a turn keeps that cell, whether or not it carries a mark,
     // so a wrapped line stays in the column its first row started in.
-    let mut spans = Vec::with_capacity(5);
+    let drawn: usize = words.iter().map(|span| cells(&span.content)).sum();
+    let mut spans = Vec::with_capacity(words.len() + 4);
     spans.push(Span::raw(" ".repeat(MARK - 2)));
     match mark {
         Some(mark) => spans.push(Span::styled(mark.to_owned(), mark_style)),
         None => spans.push(Span::raw(" ")),
     }
     spans.push(Span::raw(" "));
-    spans.push(Span::raw(text.to_owned()));
-    spans.push(Span::raw(
-        " ".repeat(width.saturating_sub(MARK + cells(text))),
-    ));
+    spans.extend(words);
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(MARK + drawn))));
     Line::from(spans).style(ink.band)
 }
 
@@ -3350,8 +3351,7 @@ fn spaced(
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent =
-        commands == CommandLevel::Description && matches!(block, Block::Tool(_)) && after_tool;
+    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -3362,6 +3362,13 @@ fn spaced(
     }
     out.extend(lines);
     (content, start)
+}
+
+/// Whether `block` is a command the model ran, which at the `description` level
+/// sits against the one before it. A person's command keeps its own room, as
+/// their turns do, so two of their bands never run together.
+fn listed_command(block: &Block) -> bool {
+    matches!(block, Block::Tool(tool) if !tool.person)
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -3430,7 +3437,8 @@ fn block_lines_stream(
             ran,
             files,
             attachments,
-        } => user_lines(out, (text, *ran), files, attachments, width, ink),
+            marks,
+        } => user_lines(out, (text, *ran, marks), files, attachments, width, ink),
         Block::Reply {
             text,
             reasoning,
@@ -3491,7 +3499,7 @@ fn block_lines_stream(
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran): (&str, bool),
+    (text, ran, marks): (&str, bool, &[Range<usize>]),
     files: &[crate::mention::Mentioned],
     attachments: &[Attachment],
     width: usize,
@@ -3511,11 +3519,11 @@ fn user_lines(
         true => ink.mark,
         false => ink.alert,
     };
-    let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
-    let first = rows.remove(0);
-    out.push(turned(Some("◆"), &first, width, ink, mark));
-    for row in rows {
-        out.push(turned(None, &row, width, ink, mark));
+    let room = width.saturating_sub(MARK).max(1);
+    let rows = prompt_lines(text, room);
+    for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
+        let words = marked(row, offset, marks, ink.accent);
+        out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the
     // band is the turn's own words and nothing else, and a file is something
@@ -3762,10 +3770,17 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
-    if kind == NoteKind::Compaction {
+    // A compaction and a feedback message are one remark each, so the mark is
+    // on the first row and the rest hangs in the body column.
+    let once = match kind {
+        NoteKind::Compaction => Some(COMPACTED),
+        NoteKind::Feedback => Some(HINT),
+        NoteKind::Question | NoteKind::Wake => None,
+    };
+    if let Some(mark) = once {
         let mut rows = prompt_lines(&text, body).into_iter();
         if let Some(first) = rows.next() {
-            let mut spans = lead(COMPACTED, ink.dim);
+            let mut spans = lead(mark, ink.dim);
             spans.push(Span::styled(first, ink.dim));
             out.push(Line::from(spans));
         }
@@ -3777,19 +3792,17 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         }
         return;
     }
-    // The mark names the kind and the tone says how much it matters: `~`
-    // for the machine's own working, `?` while the surface waits on an
-    // answer, and `↵` in the primary cyan accent for the harness waking
-    // itself.
+    // The mark names the kind and the tone says how much it matters: `?` while
+    // the surface waits on an answer, and `↵` in the primary cyan accent for
+    // the harness waking itself.
     let (mark, mark_style, style) = match kind {
-        NoteKind::Remark => (REMARK, ink.dim, ink.dim),
         NoteKind::Question => (ASKED, ink.accent, ink.accent),
         NoteKind::Wake => (
             ACTIVATED,
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Compaction => unreachable!("handled above"),
+        NoteKind::Feedback | NoteKind::Compaction => unreachable!("handled above"),
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left
@@ -3975,7 +3988,18 @@ fn tool_title(
     // fit side by side. A clipped exit code is a different fact than the whole
     // one, so it moves to a row of its own rather than losing its last digit.
     let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
-    let mut line = lead(CALL, ink.accent);
+    // A command the person ran is something they said, so its line takes their
+    // green and sits on their band, however it ended. What it printed does not.
+    let mark_style = if tool.person { ink.mark } else { ink.accent };
+    let banded = |mut spans: Vec<Span<'static>>| {
+        if !tool.person {
+            return Line::from(spans);
+        }
+        let drawn: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(width.saturating_sub(drawn))));
+        Line::from(spans).style(ink.band)
+    };
+    let mut line = lead(CALL, mark_style);
     line.push(Span::styled(first.clone(), description_style));
     if beside {
         line.push(Span::raw(
@@ -3990,9 +4014,9 @@ fn tool_title(
             line.push(Span::styled(word.clone(), ink.dim));
         }
     }
-    out.push(Line::from(line));
+    out.push(banded(line));
     for row in rest {
-        out.push(Line::from(vec![
+        out.push(banded(vec![
             Span::raw(" ".repeat(MARK)),
             Span::styled(row, description_style),
         ]));
