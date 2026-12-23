@@ -1461,6 +1461,10 @@ async fn slash_cancellable(
         let mut resized = false;
         loop {
             tokio::select! {
+                // A signal already raised is answered without opening the
+                // keyboard, which there may be none of.
+                biased;
+                _ = signals.shutdown() => return,
                 event = shared.next_key() => match event {
                     Some(input) if cancels(&input) => return,
                     Some(Input::Resize(_, _)) => resized = true,
@@ -1468,7 +1472,6 @@ async fn slash_cancellable(
                     // The terminal is gone: nothing will ever answer, so stop waiting.
                     None => return,
                 },
-                _ = signals.shutdown() => return,
                 _ = tick.tick() => {
                     if shared.app().spin()
                         || resized
