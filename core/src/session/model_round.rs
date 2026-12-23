@@ -394,7 +394,7 @@ impl<'a> ModelRound<'a> {
             // wait before it started: a surface counting a thought it is
             // watching and a log reporting one that already passed are the
             // same clock, and the window is the number a reader wants.
-            match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+            match (&thinking, matches!(delta, ModelDelta::Reasoning(_))) {
                 (None, true) => thinking = Some(Instant::now()),
                 (Some(since), false) if thought_ms.is_none() => {
                     thought_ms = Some(since.elapsed().as_millis() as u64);
@@ -596,14 +596,16 @@ impl Session {
         let mut reply = reply;
         let original_calls = reply.calls();
         if let Some(pass) = self.redaction.pass() {
+            let (mut thoughts, mut words) = (Vec::new(), Vec::new());
             for block in &mut reply.blocks {
                 match block {
-                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text } => {
-                        pass.text(text);
-                    }
+                    ReplyBlock::Reasoning { text, .. } => thoughts.push(text),
+                    ReplyBlock::Text { text, .. } => words.push(text),
                     ReplyBlock::ToolCall { .. } => {}
                 }
             }
+            pass.run_together(thoughts);
+            pass.run_together(words);
             pass.details(&mut reply.reasoning_details);
             // Who served it and why it ended are the endpoint's own strings too.
             if let Some(served) = &mut reply.served {

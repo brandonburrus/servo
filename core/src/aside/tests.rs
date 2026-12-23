@@ -1,3 +1,4 @@
+use servo_agent_sdk::TextDelta;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -192,18 +193,14 @@ fn finishing(reason: &str) -> ModelDelta {
 
 fn saying(text: &str) -> Vec<ModelDelta> {
     vec![
-        ModelDelta::Text {
-            text: text.to_owned(),
-        },
+        ModelDelta::Text(TextDelta::new(text.to_owned())),
         finishing(FinishReason::STOP),
     ]
 }
 
 fn cut_off(text: &str) -> Vec<ModelDelta> {
     vec![
-        ModelDelta::Text {
-            text: text.to_owned(),
-        },
+        ModelDelta::Text(TextDelta::new(text.to_owned())),
         finishing(FinishReason::LENGTH),
     ]
 }

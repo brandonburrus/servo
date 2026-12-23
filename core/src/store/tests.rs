@@ -2347,6 +2347,7 @@ fn a_transient_event_stays_out_of_the_log() {
     events
         .write(Event::transient(TransientPayload::ModelDelta {
             req_id: servo_agent_sdk::ReqId::from("req_1"),
+            block: None,
             reasoning: None,
             text: Some("hi".to_owned()),
             tool_call_delta: None,
@@ -4321,14 +4322,11 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                     if let Some(reasoning) = None::<String>
                         && !reasoning.is_empty()
                     {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
+                        blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                     }
                     let text = String::new();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
                         (calls)

@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -305,8 +306,8 @@ impl FrontendServices for Said {
         Arc::new(NoManager)
     }
 
-    async fn switch_to(&self, _session: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

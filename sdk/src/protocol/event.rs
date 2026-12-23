@@ -1013,6 +1013,10 @@ pub enum TransientPayload {
     #[serde(rename = "model.delta")]
     ModelDelta {
         req_id: ReqId,
+        /// Which block of the reply `reasoning` or `text` belongs to, for an
+        /// endpoint that says: pieces of one kind with the same number join.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<u32>,
         /// What the model is thinking before it answers.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning: Option<String>,

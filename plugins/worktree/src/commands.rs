@@ -5,15 +5,16 @@
 //! the session manager, which owns the trust decision a worktree carries; reading
 //! a checkout and switching its branch are plain git, done here.
 
+use servo_agent_sdk::{NewSession, SwitchTo};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint,
-    HostContext, ListFilter, PickItem, Result, SessionControl, SessionHandle, Sessions,
-    SlashCommand, WorktreeRemoved,
+    CommandDoc, Error, FrontendServices, HookOutcome, HookPayload, HookPoint, HostContext,
+    ListFilter, PickItem, Result, SessionControl, SessionHandle, Sessions, SlashCommand,
+    WorktreeRemoved,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -175,14 +176,12 @@ impl WorktreeCommand {
             services.print(&format!("Worktree creation was blocked: {reason}"));
             return Ok(());
         }
-        let opened = services
-            .sessions()
-            .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
+        let switched = services
+            .switch_to(SwitchTo::New(
+                NewSession::default().with_cwd(dir).with_worktree(name),
+            ))
             .await?;
-        for warning in &opened.warnings {
-            services.print(&format!("Warning: {}", warning.message));
-        }
-        let place = match opened.session.cwd() {
+        let place = match switched.cwd {
             Some(path) => {
                 let branch = blocking({
                     let path = path.clone();
@@ -197,7 +196,7 @@ impl WorktreeCommand {
             None => "a new worktree".to_owned(),
         };
         services.print(&format!("Opened a new session in {place}"));
-        services.switch_to(opened.session).await
+        Ok(())
     }
 
     async fn list(

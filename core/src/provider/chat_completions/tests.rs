@@ -1,3 +1,4 @@
+use servo_agent_sdk::{ReasoningDelta, TextDelta};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -122,14 +123,11 @@ fn an_assistant_turn_with_tool_calls_encodes_as_the_dialect_expects() {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -355,12 +353,7 @@ fn the_reply_decodes_into_text_tool_calls_usage_and_a_finish() {
             "finish_reason":"tool_calls"}],
             "usage":{"prompt_tokens":11,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":3}}}"#;
     let deltas = decode_body(reply).expect("decodes");
-    assert_eq!(
-        deltas[0],
-        ModelDelta::Text {
-            text: "working".into()
-        }
-    );
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("working")));
     assert_eq!(
         deltas[1],
         ModelDelta::ToolCall {
@@ -394,9 +387,7 @@ fn the_deprecated_function_call_decodes_as_one_call() {
     assert_eq!(
         deltas,
         vec![
-            ModelDelta::Text {
-                text: "working".into()
-            },
+            ModelDelta::Text(TextDelta::new("working")),
             ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::new(LEGACY_CALL_ID)),
@@ -580,19 +571,9 @@ fn a_reasoning_content_becomes_a_delta_before_the_text() {
     let deltas = decode_body(reply).expect("decodes");
     assert_eq!(
         deltas[0],
-        ModelDelta::Reasoning {
-            text: "counting".into(),
-            opaque: None,
-            details: None,
-            field: None,
-        }
+        ModelDelta::Reasoning(ReasoningDelta::new("counting"))
     );
-    assert_eq!(
-        deltas[1],
-        ModelDelta::Text {
-            text: "three".into()
-        }
-    );
+    assert_eq!(deltas[1], ModelDelta::Text(TextDelta::new("three")));
 }
 
 /// The streaming path reads the same field out of each chunk, ahead of that
@@ -618,14 +599,9 @@ async fn a_streamed_thought_arrives_before_the_words() {
     server.await.expect("the server finishes");
     assert_eq!(
         deltas[0],
-        ModelDelta::Reasoning {
-            text: "thinking".into(),
-            opaque: None,
-            details: None,
-            field: None,
-        }
+        ModelDelta::Reasoning(ReasoningDelta::new("thinking"))
     );
-    assert_eq!(deltas[1], ModelDelta::Text { text: "hi".into() });
+    assert_eq!(deltas[1], ModelDelta::Text(TextDelta::new("hi")));
 }
 
 #[test]
@@ -869,7 +845,7 @@ async fn a_request_reaches_the_endpoint_and_its_reply_becomes_deltas() {
         deltas.push(delta.expect("a delta"));
     }
     assert_eq!(deltas.len(), 2);
-    assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("hi")));
     assert!(
         matches!(&deltas[1], ModelDelta::Finish { finish_reason, usage } if finish_reason.as_str() == "stop"
                 && usage.input_tokens == 3 && usage.output_tokens == 1),
@@ -950,7 +926,7 @@ async fn a_reply_whose_events_end_with_carriage_returns_still_streams() {
         deltas.push(delta.expect("a delta"));
     }
     server.await.expect("the server finishes");
-    assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("hi")));
     assert!(
         matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. } if finish_reason.as_str() == "stop"),
         "{:?}",
@@ -1048,12 +1024,7 @@ async fn a_delta_arrives_before_the_reply_ends() {
     .expect("the first delta arrives while the reply is still open")
     .expect("a delta")
     .expect("a delta");
-    assert_eq!(
-        first,
-        ModelDelta::Text {
-            text: "first".into()
-        }
-    );
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("first")));
     release.send(()).expect("the server is waiting");
     server.await.expect("the server finishes");
 }
@@ -1274,7 +1245,7 @@ async fn an_empty_function_call_chunk_is_not_a_call() {
     assert_eq!(
         deltas,
         vec![
-            ModelDelta::Text { text: "hi".into() },
+            ModelDelta::Text(TextDelta::new("hi")),
             ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: Usage::default(),
@@ -1304,12 +1275,7 @@ async fn a_stream_that_breaks_after_the_first_delta_is_not_retryable() {
         .await
         .expect("a delta")
         .expect("a delta");
-    assert_eq!(
-        first,
-        ModelDelta::Text {
-            text: "half".into()
-        }
-    );
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("half")));
     let error = futures::StreamExt::next(&mut stream)
         .await
         .expect("an error")
@@ -1339,12 +1305,7 @@ async fn a_stream_that_closes_without_a_completion_signal_fails() {
         .await
         .expect("a delta")
         .expect("a delta");
-    assert_eq!(
-        first,
-        ModelDelta::Text {
-            text: "half".into()
-        }
-    );
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("half")));
     let error = futures::StreamExt::next(&mut stream)
         .await
         .expect("an error")
@@ -1372,7 +1333,7 @@ async fn a_done_without_a_blank_line_after_it_ends_the_reply_once() {
     let wire = provider.encode(&request()).expect("encodes");
     let deltas = collect(provider, wire).await;
     assert_eq!(deltas.len(), 2, "{deltas:?}");
-    assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("hi")));
     assert!(
         matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
                 if finish_reason.as_str() == "stop"),
@@ -1399,7 +1360,7 @@ async fn a_done_without_a_finish_reason_fails_instead_of_inventing_stop() {
         .await
         .expect("a delta")
         .expect("a delta");
-    assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("hi")));
     let error = futures::StreamExt::next(&mut stream)
         .await
         .expect("an error")
@@ -1463,9 +1424,7 @@ async fn a_byte_order_mark_ahead_of_the_first_event_is_not_part_of_it() {
     let deltas = collect(provider, wire).await;
     assert_eq!(
         deltas[0],
-        ModelDelta::Text {
-            text: "first".into()
-        },
+        ModelDelta::Text(TextDelta::new("first")),
         "the event behind the mark was read: {deltas:?}"
     );
     assert!(
@@ -1549,7 +1508,7 @@ async fn only_the_first_of_several_answers_is_decoded() {
     let wire = provider.encode(&request()).expect("encodes");
     let deltas = collect(provider, wire).await;
     assert_eq!(deltas.len(), 2, "{deltas:?}");
-    assert_eq!(deltas[0], ModelDelta::Text { text: "a".into() });
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("a")));
     assert!(
         matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
                 if finish_reason.as_str() == "length"),
@@ -1579,7 +1538,7 @@ async fn a_reply_that_breaks_after_text_is_not_retryable() {
         .await
         .expect("a delta")
         .expect("the text is read");
-    assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("hi")));
     let error = futures::StreamExt::next(&mut stream)
         .await
         .expect("an error")
@@ -1623,7 +1582,7 @@ async fn a_whole_reply_is_read_when_the_stream_is_turned_off() {
     request.params.insert("stream".to_owned(), json!(false));
     let wire = provider.encode(&request).expect("encodes");
     let deltas = collect(provider, wire).await;
-    assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("hi")));
     let captured = server.await.expect("the server finishes");
     assert!(captured.contains("accept: application/json"), "{captured}");
 }
@@ -2467,7 +2426,7 @@ async fn a_stream_that_goes_idle_between_chunks_times_out_retryably() {
             .await
             .expect("a delta")
             .expect("a delta"),
-        ModelDelta::Text { text: "hi".into() }
+        ModelDelta::Text(TextDelta::new("hi"))
     );
     let error = futures::StreamExt::next(&mut stream)
         .await
@@ -2690,14 +2649,11 @@ fn an_assistant_turn_echoes_its_reasoning() {
             if let Some(reasoning) = Some("counting".to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "three".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -2725,14 +2681,11 @@ fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "on it".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -2758,14 +2711,11 @@ fn an_assistant_turn_with_text_encodes_that_text() {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "on it".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -2831,7 +2781,7 @@ async fn an_event_with_no_payload_is_skipped() {
         .await
         .expect("a delta")
         .expect("a delta");
-    assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+    assert_eq!(first, ModelDelta::Text(TextDelta::new("hi")));
 }
 
 /// An endpoint that reports a failure mid-stream is reported with what it
@@ -2901,14 +2851,11 @@ fn call(id: &str) -> Message {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -4142,8 +4089,8 @@ mod coverage {
         let mut folded = Folded::default();
         for delta in deltas {
             match delta {
-                ModelDelta::Text { text } => folded.text.push_str(text),
-                ModelDelta::Reasoning { text, details, .. } => {
+                ModelDelta::Text(TextDelta { text, .. }) => folded.text.push_str(text),
+                ModelDelta::Reasoning(ReasoningDelta { text, details, .. }) => {
                     folded.reasoning.push_str(text);
                     if let Some(details) = details {
                         crate::reasoning_details::append(
@@ -4352,9 +4299,7 @@ mod coverage {
         let deltas = decode_body(whole.as_bytes()).expect("decodes");
         assert_eq!(
             deltas[0],
-            ModelDelta::Text {
-                text: "I can't help with that.".into()
-            }
+            ModelDelta::Text(TextDelta::new("I can't help with that."))
         );
         assert_eq!(finish_of(&deltas), "refusal");
 
@@ -4545,7 +4490,7 @@ mod coverage {
         deltas
             .iter()
             .filter_map(|delta| match delta {
-                ModelDelta::Reasoning { text, .. } => Some(text.as_str()),
+                ModelDelta::Reasoning(ReasoningDelta { text, .. }) => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -4589,7 +4534,9 @@ mod coverage {
         deltas
             .iter()
             .filter_map(|delta| match delta {
-                ModelDelta::Reasoning { text, field, .. } if !text.is_empty() => Some(*field),
+                ModelDelta::Reasoning(ReasoningDelta { text, field, .. }) if !text.is_empty() => {
+                    Some(*field)
+                }
                 _ => None,
             })
             .collect()

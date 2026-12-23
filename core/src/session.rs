@@ -5,6 +5,7 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
+use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
@@ -61,6 +62,7 @@ use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::steer::Steering;
+use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
@@ -124,6 +126,67 @@ impl BlobStore for crate::OpenSession {
         self.read_blob(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
+}
+
+/// The kind of each attachment, refusing one that is not a file a model can be
+/// sent or that the model `settings` names does not take.
+pub(crate) fn check_attachments(
+    settings: &SessionSettings,
+    attachments: &[Attachment],
+) -> Result<Vec<AttachmentKind>> {
+    let mut kinds = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let kind = attachment
+            .kind()
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        if !settings.reasoning.accepts(crate::attachment::part(kind)) {
+            return Err(Error::Invalid(settings.reasoning.part_refusal(
+                &settings.provider,
+                &settings.model,
+                crate::attachment::part(kind),
+            )));
+        }
+        kinds.push(kind);
+    }
+    Ok(kinds)
+}
+
+/// Check each attachment against the model `settings` names, then write it to
+/// `blobs`, and hand back each one's part, address, and bytes.
+///
+/// All are checked before any is stored: a message with one bad file is refused
+/// whole rather than sent short.
+pub(crate) async fn keep_attachments(
+    settings: &SessionSettings,
+    blobs: Option<Arc<dyn BlobStore>>,
+    attachments: Vec<Attachment>,
+) -> Result<Vec<(ContentPart, BlobRef, Vec<u8>)>> {
+    if attachments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let kinds = check_attachments(settings, &attachments)?;
+    let Some(store) = blobs else {
+        return Err(Error::Invalid(
+            "this session has no blob store, so it cannot keep an attachment".to_owned(),
+        ));
+    };
+    blocking(move || {
+        attachments
+            .into_iter()
+            .zip(kinds)
+            .map(|(attachment, kind)| {
+                let blob = store.write(attachment.bytes()).map_err(|error| {
+                    Error::Other(format!(
+                        "attachment {} could not be stored: {error}",
+                        attachment.name()
+                    ))
+                })?;
+                let part = kind.content_part(blob.clone(), attachment.name());
+                Ok((part, blob, attachment.into_bytes()))
+            })
+            .collect()
+    })
+    .await
 }
 
 /// The three names a model is addressed by.
@@ -2711,55 +2774,11 @@ impl Session {
         text
     }
 
-    /// Check each attachment, then store it and keep its bytes for the requests
-    /// that will cite it.
-    ///
-    /// All are checked before any is stored: a message with one bad file is
-    /// refused whole rather than sent short.
+    /// [`keep_attachments`] for a message this session is about to record,
+    /// holding the bytes for the requests that will cite them.
     async fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
-        if attachments.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut kinds = Vec::with_capacity(attachments.len());
-        for attachment in &attachments {
-            let kind = attachment
-                .kind()
-                .map_err(|error| Error::Invalid(error.to_string()))?;
-            if !self
-                .settings
-                .reasoning
-                .accepts(crate::attachment::part(kind))
-            {
-                return Err(Error::Invalid(self.settings.reasoning.part_refusal(
-                    &self.settings.provider,
-                    &self.settings.model,
-                    crate::attachment::part(kind),
-                )));
-            }
-            kinds.push(kind);
-        }
-        let Some(store) = self.settings.blobs.clone() else {
-            return Err(Error::Invalid(
-                "this session has no blob store, so it cannot keep an attachment".to_owned(),
-            ));
-        };
-        let stored = blocking(move || {
-            attachments
-                .into_iter()
-                .zip(kinds)
-                .map(|(attachment, kind)| {
-                    let blob = store.write(attachment.bytes()).map_err(|error| {
-                        Error::Other(format!(
-                            "attachment {} could not be stored: {error}",
-                            attachment.name()
-                        ))
-                    })?;
-                    let part = kind.content_part(blob.clone(), attachment.name());
-                    Ok((part, blob, attachment.into_bytes()))
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .await?;
+        let stored =
+            keep_attachments(&self.settings, self.settings.blobs.clone(), attachments).await?;
         let mut held = self
             .media
             .lock()
@@ -2868,9 +2887,9 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Option<Verdict> {
         while !cancel.is_cancelled() {
-            let mut text = self.turn.steering.pop()?;
+            let steered = self.turn.steering.pop()?;
+            let mut text = steered.input.text.clone();
             if self.hooks.has(HookPoint::UserMessage) {
-                let typed = text.clone();
                 let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
@@ -2878,7 +2897,7 @@ impl Session {
                 // for the task that drives the session to run as a turn of its own,
                 // hooks and all.
                 if cancel.is_cancelled() {
-                    self.turn.steering.restore(typed);
+                    self.turn.steering.restore(steered);
                     return None;
                 }
                 if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
@@ -2889,7 +2908,7 @@ impl Session {
                     return Some(verdict);
                 }
             }
-            self.record_user_message(text, Vec::new(), true);
+            self.record_user_message(text, steered.files, true);
         }
         None
     }
@@ -4411,6 +4430,96 @@ impl StreamedField {
     }
 }
 
+/// One kind of prose on its way through the redactor.
+///
+/// Every block of the kind goes through one field, so a secret split across two
+/// blocks is matched as it would be in one. The price is in the labels: words
+/// held back at the end of a block are shown with the first words of the next,
+/// under its number. The committed reply keeps every block's own words.
+#[derive(Default)]
+struct StreamedProse {
+    field: StreamedField,
+    /// The block the newest piece named.
+    block: Option<u32>,
+    /// Provider data waiting to leave with the next words of that block.
+    opaque: Option<ProviderOpaque>,
+    /// The numbered blocks shown so far.
+    numbered: BTreeSet<u32>,
+}
+
+/// Words and provider data ready to be shown.
+type Shown = Option<(String, Option<ProviderOpaque>)>;
+
+impl StreamedProse {
+    /// Move to `block`, giving the provider data still waiting for the one being
+    /// left: a signature shown under another block's number would be joined to it.
+    /// Whether `block` is one the stream has already moved past.
+    ///
+    /// A consumer joins live pieces by their number, so showing more of an
+    /// earlier block would put together words the redactor never saw side by
+    /// side. The committed record has the rest of it, redacted whole.
+    fn returns(&self, block: Option<u32>) -> bool {
+        block != self.block && block.is_some_and(|number| self.numbered.contains(&number))
+    }
+
+    fn turn_to(&mut self, block: Option<u32>) -> Option<(Option<u32>, ProviderOpaque)> {
+        if block == self.block {
+            return None;
+        }
+        let left = self.opaque.take().map(|opaque| (self.block, opaque));
+        self.block = block;
+        self.numbered.extend(block);
+        left
+    }
+
+    fn push(
+        &mut self,
+        fragment: &str,
+        opaque: Option<&ProviderOpaque>,
+        pass: &RedactionPass,
+    ) -> Shown {
+        if let Some(opaque) = opaque {
+            self.opaque = Some(opaque.clone());
+        }
+        if let Some(text) = self.field.push(fragment, pass) {
+            return Some((text, self.opaque.take()));
+        }
+        if self.field.has_pending() {
+            return None;
+        }
+        self.opaque
+            .take()
+            .map(|opaque| (String::new(), Some(opaque)))
+    }
+
+    /// Take a piece that nothing follows before [`finish`](Self::finish). A
+    /// redactor with no stream of its own redacts the field whole there, so the
+    /// cap on what it may hold mid-stream does not apply.
+    fn push_last(
+        &mut self,
+        fragment: &str,
+        opaque: Option<&ProviderOpaque>,
+        pass: &RedactionPass,
+    ) -> Shown {
+        if self.field.withheld || self.field.stream.is_some() || pass.streamer().is_some() {
+            return self.push(fragment, opaque, pass);
+        }
+        if let Some(opaque) = opaque {
+            self.opaque = Some(opaque.clone());
+        }
+        self.field.pending.push_str(fragment);
+        None
+    }
+
+    fn finish(&mut self, pass: &RedactionPass) -> Shown {
+        let opaque = self.opaque.take();
+        match self.field.finish(pass) {
+            Some(text) => Some((text, opaque)),
+            None => opaque.map(|opaque| (String::new(), Some(opaque))),
+        }
+    }
+}
+
 /// The ordered live stream of a reply when a redactor is active.
 ///
 /// Reasoning precedes answer text, and both precede tool-call metadata. A field
@@ -4418,10 +4527,9 @@ impl StreamedField {
 /// redacting one field never lets a later field overtake it on screen.
 #[derive(Default)]
 struct StreamedReply {
-    reasoning: StreamedField,
-    reasoning_opaque: Option<ProviderOpaque>,
-    text: StreamedField,
-    deferred_text: String,
+    reasoning: StreamedProse,
+    text: StreamedProse,
+    deferred_text: Vec<TextDelta>,
     tool_meta: StreamedToolMeta,
 }
 
@@ -4434,36 +4542,37 @@ impl StreamedReply {
     ) -> Vec<TransientPayload> {
         let mut events = Vec::new();
         match delta {
-            ModelDelta::Reasoning { text, opaque, .. } => {
-                if opaque.is_some() {
-                    self.reasoning_opaque.clone_from(opaque);
-                }
-                if let Some(text) = self.reasoning.push(text, pass) {
-                    let opaque = self.reasoning_opaque.take();
-                    if let Some(event) = delta_event(req_id, &thought(text, opaque)) {
-                        events.push(event);
+            ModelDelta::Reasoning(ReasoningDelta {
+                text,
+                block,
+                opaque,
+                ..
+            }) => {
+                if self.reasoning.returns(*block) {
+                    if let Some(opaque) = opaque.clone() {
+                        show_thought(req_id, *block, (String::new(), Some(opaque)), &mut events);
                     }
-                } else if !self.reasoning.has_pending()
-                    && let Some(opaque) = self.reasoning_opaque.take()
-                    && let Some(event) = delta_event(req_id, &thought(String::new(), Some(opaque)))
-                {
-                    events.push(event);
+                } else {
+                    if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
+                        show_thought(req_id, left, (String::new(), Some(opaque)), &mut events);
+                    }
+                    if let Some(shown) = self.reasoning.push(text, opaque.as_ref(), pass) {
+                        show_thought(req_id, self.reasoning.block, shown, &mut events);
+                    }
                 }
                 self.release_deferred_text(req_id, pass, &mut events);
             }
-            ModelDelta::Text { text } => {
-                if self.reasoning.has_pending() {
-                    self.deferred_text.push_str(text);
-                } else if let Some(text) = self.text.push(text, pass)
-                    && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
-                {
-                    events.push(event);
+            ModelDelta::Text(delta) => {
+                if self.reasoning.field.has_pending() {
+                    self.deferred_text.push(delta.clone());
+                } else {
+                    self.push_text(req_id, delta, pass, &mut events);
                 }
             }
             ModelDelta::ToolCall { .. } => {
-                if !self.reasoning.has_pending()
+                if !self.reasoning.field.has_pending()
                     && self.deferred_text.is_empty()
-                    && !self.text.has_pending()
+                    && !self.text.field.has_pending()
                     && let Some(event) = self.tool_meta.push(req_id, delta, pass)
                 {
                     events.push(event);
@@ -4475,46 +4584,87 @@ impl StreamedReply {
         events
     }
 
+    fn push_text(
+        &mut self,
+        req_id: &ReqId,
+        delta: &TextDelta,
+        pass: &RedactionPass,
+        events: &mut Vec<TransientPayload>,
+    ) {
+        if self.text.returns(delta.block) {
+            if let Some(opaque) = delta.opaque.clone() {
+                show_text(req_id, delta.block, (String::new(), Some(opaque)), events);
+            }
+            return;
+        }
+        if let Some((left, opaque)) = self.text.turn_to(delta.block) {
+            show_text(req_id, left, (String::new(), Some(opaque)), events);
+        }
+        if let Some(shown) = self.text.push(&delta.text, delta.opaque.as_ref(), pass) {
+            show_text(req_id, self.text.block, shown, events);
+        }
+    }
+
     fn release_deferred_text(
         &mut self,
         req_id: &ReqId,
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
     ) {
-        if self.reasoning.has_pending() || self.deferred_text.is_empty() {
+        if self.reasoning.field.has_pending() {
             return;
         }
-        let deferred = std::mem::take(&mut self.deferred_text);
-        if let Some(text) = self.text.push(&deferred, pass)
-            && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
-        {
-            events.push(event);
+        for delta in std::mem::take(&mut self.deferred_text) {
+            self.push_text(req_id, &delta, pass, events);
         }
     }
 
     fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<TransientPayload> {
         let mut events = Vec::new();
-        let opaque = self.reasoning_opaque.take();
-        if let Some(text) = self.reasoning.finish(pass) {
-            if let Some(event) = delta_event(req_id, &thought(text, opaque)) {
-                events.push(event);
+        if let Some(shown) = self.reasoning.finish(pass) {
+            show_thought(req_id, self.reasoning.block, shown, &mut events);
+        }
+        for delta in std::mem::take(&mut self.deferred_text) {
+            if self.text.returns(delta.block) {
+                continue;
             }
-        } else if let Some(opaque) = opaque
-            && let Some(event) = delta_event(req_id, &thought(String::new(), Some(opaque)))
-        {
-            events.push(event);
+            if let Some((left, opaque)) = self.text.turn_to(delta.block) {
+                show_text(req_id, left, (String::new(), Some(opaque)), &mut events);
+            }
+            if let Some(shown) = self
+                .text
+                .push_last(&delta.text, delta.opaque.as_ref(), pass)
+            {
+                show_text(req_id, self.text.block, shown, &mut events);
+            }
         }
-        if !self.deferred_text.is_empty() {
-            let deferred = std::mem::take(&mut self.deferred_text);
-            self.text.pending.push_str(&deferred);
-        }
-        if let Some(text) = self.text.finish(pass)
-            && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
-        {
-            events.push(event);
+        if let Some(shown) = self.text.finish(pass) {
+            show_text(req_id, self.text.block, shown, &mut events);
         }
         events
     }
+}
+
+fn show_thought(
+    req_id: &ReqId,
+    block: Option<u32>,
+    (text, opaque): (String, Option<ProviderOpaque>),
+    events: &mut Vec<TransientPayload>,
+) {
+    let delta = ReasoningDelta::new(text)
+        .with_block(block)
+        .with_opaque(opaque);
+    events.extend(delta_event(req_id, &ModelDelta::Reasoning(delta)));
+}
+
+fn show_text(
+    req_id: &ReqId,
+    block: Option<u32>,
+    (text, opaque): (String, Option<ProviderOpaque>),
+    events: &mut Vec<TransientPayload>,
+) {
+    let delta = TextDelta::new(text).with_block(block).with_opaque(opaque);
+    events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
 }
 
 /// Tool-call metadata that can stream while the redactor holds the arguments.
@@ -4624,31 +4774,28 @@ fn redacted_tool_call_events(
     events
 }
 
-/// A reasoning delta as a surface is shown it: the structured entries and the
-/// wire field are recorded with the reply, never drawn.
-fn thought(text: String, opaque: Option<ProviderOpaque>) -> ModelDelta {
-    ModelDelta::Reasoning {
-        text,
-        opaque,
-        details: None,
-        field: None,
-    }
-}
-
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
-    let (reasoning, text, tool_call_delta, opaque) = match delta {
+    let (block, reasoning, text, tool_call_delta, opaque) = match delta {
         // A delta that carries only structured entries has no thought to draw,
         // and an empty one is a blank row on a surface.
-        ModelDelta::Reasoning {
+        ModelDelta::Reasoning(ReasoningDelta {
             text, opaque: None, ..
-        } if text.is_empty() => return None,
-        ModelDelta::Reasoning { text, opaque, .. } => {
-            (Some(text.clone()), None, None, opaque.clone())
-        }
+        }) if text.is_empty() => return None,
+        ModelDelta::Reasoning(ReasoningDelta {
+            text,
+            block,
+            opaque,
+            ..
+        }) => (*block, Some(text.clone()), None, None, opaque.clone()),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.
         ModelDelta::Served(_) => return None,
-        ModelDelta::Text { text } => (None, Some(text.clone()), None, None),
+        ModelDelta::Text(TextDelta {
+            text,
+            block,
+            opaque,
+            ..
+        }) => (*block, None, Some(text.clone()), None, opaque.clone()),
         ModelDelta::ToolCall {
             index,
             id,
@@ -4656,6 +4803,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
             arguments,
             opaque,
         } => (
+            None,
             None,
             None,
             Some(ToolCallDelta::new(
@@ -4671,6 +4819,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
     };
     Some(TransientPayload::ModelDelta {
         req_id: req_id.clone(),
+        block,
         reasoning,
         text,
         tool_call_delta,
@@ -4727,11 +4876,14 @@ fn store_error(error: SinkError) -> Error {
 #[derive(Clone, Debug)]
 enum ReplyBlock {
     Reasoning {
+        number: Option<u32>,
         text: String,
         opaque: Option<ProviderOpaque>,
     },
     Text {
+        number: Option<u32>,
         text: String,
+        opaque: Option<ProviderOpaque>,
     },
     ToolCall {
         index: u32,
@@ -4877,12 +5029,14 @@ impl ToolCallSlots {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning {
+            ModelDelta::Reasoning(ReasoningDelta {
                 text,
+                block,
                 opaque,
                 details,
                 field,
-            } => {
+                ..
+            }) => {
                 // Marked only when every fragment carried the mark: one fragment
                 // of `reasoning_content` makes the whole thought that.
                 if !text.is_empty() {
@@ -4909,22 +5063,44 @@ impl Reply {
                 if let Some(ReplyBlock::Reasoning {
                     text: last,
                     opaque: last_opaque,
-                }) = self.blocks.last_mut()
+                    ..
+                }) = self.joined(block, true)
                 {
                     last.push_str(&text);
                     if opaque.is_some() {
                         *last_opaque = opaque;
                     }
                 } else {
-                    self.blocks.push(ReplyBlock::Reasoning { text, opaque });
+                    self.blocks.push(ReplyBlock::Reasoning {
+                        number: block,
+                        text,
+                        opaque,
+                    });
                 }
             }
             ModelDelta::Served(served) => self.served = Some(served),
-            ModelDelta::Text { text } => {
-                if let Some(ReplyBlock::Text { text: last }) = self.blocks.last_mut() {
+            ModelDelta::Text(TextDelta {
+                text,
+                block,
+                opaque,
+                ..
+            }) => {
+                if let Some(ReplyBlock::Text {
+                    text: last,
+                    opaque: last_opaque,
+                    ..
+                }) = self.joined(block, false)
+                {
                     last.push_str(&text);
+                    if opaque.is_some() {
+                        *last_opaque = opaque;
+                    }
                 } else {
-                    self.blocks.push(ReplyBlock::Text { text });
+                    self.blocks.push(ReplyBlock::Text {
+                        number: block,
+                        text,
+                        opaque,
+                    });
                 }
             }
             ModelDelta::ToolCall {
@@ -4964,15 +5140,35 @@ impl Reply {
         }
     }
 
+    /// The block a piece joins: the one of its kind with its number, wherever
+    /// that is, or with no number the newest block when it is of that kind.
+    fn joined(&mut self, number: Option<u32>, thought: bool) -> Option<&mut ReplyBlock> {
+        let fits = |block: &ReplyBlock| match block {
+            ReplyBlock::Reasoning { number: own, .. } => {
+                thought && number.is_none_or(|number| *own == Some(number))
+            }
+            ReplyBlock::Text { number: own, .. } => {
+                !thought && number.is_none_or(|number| *own == Some(number))
+            }
+            ReplyBlock::ToolCall { .. } => false,
+        };
+        match number {
+            Some(_) => self.blocks.iter_mut().rev().find(|block| fits(block)),
+            None => self.blocks.last_mut().filter(|block| fits(block)),
+        }
+    }
+
     /// The blocks in the order the model produced them.
     fn blocks(&self) -> Vec<AssistantBlock> {
         self.blocks
             .iter()
             .filter_map(|block| match block {
-                ReplyBlock::Reasoning { text, opaque } => {
+                ReplyBlock::Reasoning { text, opaque, .. } => {
                     Some(AssistantBlock::reasoning(text.clone(), opaque.clone()))
                 }
-                ReplyBlock::Text { text } => Some(AssistantBlock::text(text.clone())),
+                ReplyBlock::Text { text, opaque, .. } => Some(AssistantBlock::Text(
+                    TextBlock::new(text.clone()).with_opaque(opaque.clone()),
+                )),
                 ReplyBlock::ToolCall { index } => self.calls.get(index).map(|call| {
                     AssistantBlock::tool_call(
                         ToolCall::new(
@@ -4994,7 +5190,7 @@ impl Reply {
         self.blocks
             .iter()
             .filter_map(|block| match block {
-                ReplyBlock::Text { text } => Some(text.as_str()),
+                ReplyBlock::Text { text, .. } => Some(text.as_str()),
                 ReplyBlock::Reasoning { .. } | ReplyBlock::ToolCall { .. } => None,
             })
             .collect()

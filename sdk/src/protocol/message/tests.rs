@@ -117,12 +117,7 @@ fn deltas_round_trip() {
 
 #[test]
 fn reasoning_delta_is_its_own_kind() {
-    let delta = ModelDelta::Reasoning {
-        text: "weighing it".to_owned(),
-        opaque: None,
-        details: None,
-        field: None,
-    };
+    let delta = ModelDelta::Reasoning(ReasoningDelta::new("weighing it"));
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(
         json,
@@ -570,12 +565,7 @@ fn a_served_delta_is_its_own_kind() {
 #[test]
 fn a_reasoning_delta_keeps_its_details_only_when_it_has_them() {
     let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a"})];
-    let delta = ModelDelta::Reasoning {
-        text: "a".to_owned(),
-        opaque: None,
-        details: Some(details.clone()),
-        field: None,
-    };
+    let delta = ModelDelta::Reasoning(ReasoningDelta::new("a").with_details(Some(details.clone())));
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(json["details"], serde_json::json!(details));
     assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
@@ -583,12 +573,7 @@ fn a_reasoning_delta_keeps_its_details_only_when_it_has_them() {
     let legacy = serde_json::json!({"type": "reasoning", "text": "a"});
     assert_eq!(
         serde_json::from_value::<ModelDelta>(legacy).unwrap(),
-        ModelDelta::Reasoning {
-            text: "a".to_owned(),
-            opaque: None,
-            details: None,
-            field: None,
-        }
+        ModelDelta::Reasoning(ReasoningDelta::new("a"))
     );
 }
 
@@ -725,4 +710,38 @@ fn a_tool_result_without_annotations_reads_and_writes_none() {
         let message: Message = serde_json::from_value(json).unwrap();
         assert_eq!(serde_json::to_value(&message).unwrap(), plain);
     }
+}
+
+#[test]
+fn unused_block_fields_leave_the_written_form_as_it_was() {
+    assert_eq!(
+        serde_json::to_value(AssistantBlock::text("hi")).unwrap(),
+        serde_json::json!({"type": "text", "text": "hi"})
+    );
+    assert_eq!(
+        serde_json::to_value(ModelDelta::Text(TextDelta::new("hi"))).unwrap(),
+        serde_json::json!({"type": "text", "text": "hi"})
+    );
+    assert_eq!(
+        serde_json::to_value(ModelDelta::Reasoning(ReasoningDelta::new("hm"))).unwrap(),
+        serde_json::json!({"type": "reasoning", "text": "hm"})
+    );
+}
+
+#[test]
+fn text_blocks_and_deltas_keep_their_number_and_provider_data() {
+    let opaque = Some(ProviderOpaque::new(
+        serde_json::json!({"phase": "commentary"}),
+    ));
+    let block = AssistantBlock::Text(TextBlock::new("hi").with_opaque(opaque.clone()));
+    assert_eq!(block.opaque(), opaque.as_ref());
+    let written = serde_json::to_string(&block).unwrap();
+    assert_eq!(
+        serde_json::from_str::<AssistantBlock>(&written).unwrap(),
+        block
+    );
+
+    let delta = ModelDelta::Text(TextDelta::new("hi").with_block(Some(2)).with_opaque(opaque));
+    let written = serde_json::to_string(&delta).unwrap();
+    assert_eq!(serde_json::from_str::<ModelDelta>(&written).unwrap(), delta);
 }

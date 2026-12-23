@@ -333,6 +333,7 @@ fn a_default_child_spec_round_trips() {
 fn streamed() -> Event {
     Event::transient(crate::protocol::TransientPayload::ModelDelta {
         req_id: crate::protocol::ReqId::from("req_1"),
+        block: None,
         reasoning: None,
         text: Some("hi".to_owned()),
         tool_call_delta: None,

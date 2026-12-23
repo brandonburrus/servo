@@ -158,14 +158,11 @@ fn model_response(req: &str, text: &str, reasoning: &str) -> EventPayload {
             if let Some(reasoning) = Some(reasoning.to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(
@@ -969,14 +966,11 @@ async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = "PARTIAL_VISIBLE".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())

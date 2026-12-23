@@ -1,4 +1,5 @@
 use super::*;
+use crate::Error;
 use async_trait::async_trait;
 
 #[test]
@@ -137,8 +138,8 @@ impl FrontendServices for Bare {
         unreachable!("the test never asks for the manager")
     }
 
-    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
@@ -346,5 +347,42 @@ fn a_command_can_answer_to_aliases_it_owns() {
     assert!(
         Plain.aliases().is_empty(),
         "a command has none unless it says"
+    );
+}
+
+#[test]
+fn a_switch_request_and_its_answer_cross_a_wire() {
+    for (to, written) in [
+        (
+            SwitchTo::Stored(StoredSession::new("01J")),
+            serde_json::json!({"type": "stored", "id": "01J"}),
+        ),
+        (
+            SwitchTo::New(NewSession::default()),
+            serde_json::json!({"type": "new", "worktree": "auto"}),
+        ),
+        (
+            SwitchTo::New(
+                NewSession::default()
+                    .with_cwd("/work")
+                    .with_worktree(Some("feature".to_owned())),
+            ),
+            serde_json::json!({"type": "new", "cwd": "/work", "worktree": {"new": "feature"}}),
+        ),
+        (
+            SwitchTo::New(NewSession::default().without_worktree()),
+            serde_json::json!({"type": "new", "worktree": "off"}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&to).unwrap(), written);
+        assert_eq!(serde_json::from_value::<SwitchTo>(written).unwrap(), to);
+    }
+
+    let switched = Switched::new("01J".into()).with_cwd(Some("/work".into()));
+    let written = serde_json::to_value(&switched).unwrap();
+    assert_eq!(written, serde_json::json!({"id": "01J", "cwd": "/work"}));
+    assert_eq!(
+        serde_json::from_value::<Switched>(written).unwrap(),
+        switched
     );
 }

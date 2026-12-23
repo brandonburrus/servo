@@ -490,7 +490,7 @@ async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
         .expect("it starts");
     let delivery = started
         .session
-        .steer("use the v2 api")
+        .steer(servo_agent_sdk::Input::new("use the v2 api"))
         .await
         .expect("the session takes it");
     assert_eq!(delivery, Delivery::Steered(first));

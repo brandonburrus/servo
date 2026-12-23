@@ -42,6 +42,7 @@ fn send(app: &mut App, payload: CommittedPayload) {
 fn delta(app: &mut App, reasoning: Option<&str>, text: Option<&str>, call: Option<ToolCallDelta>) {
     app.apply(item(Event::transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r".to_owned()),
+        block: None,
         reasoning: reasoning.map(ToOwned::to_owned),
         text: text.map(ToOwned::to_owned),
         tool_call_delta: call,
@@ -62,15 +63,10 @@ fn said(n: usize, text: &str) -> CommittedPayload {
 fn answered(n: usize, reasoning: &str, text: &str, thought_ms: Option<u64>) -> CommittedPayload {
     let mut blocks = Vec::new();
     if !reasoning.is_empty() {
-        blocks.push(AssistantBlock::Reasoning {
-            text: reasoning.to_owned(),
-            opaque: None,
-        });
+        blocks.push(AssistantBlock::reasoning(reasoning.to_owned(), None));
     }
     if !text.is_empty() {
-        blocks.push(AssistantBlock::Text {
-            text: text.to_owned(),
-        });
+        blocks.push(AssistantBlock::text(text.to_owned()));
     }
     CommittedPayload::ModelResponse {
         req_id: ReqId::from(format!("r{n}")),

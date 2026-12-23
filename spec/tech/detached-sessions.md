@@ -291,13 +291,14 @@ never waits behind it.
 **Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are already typed
 for external plugins. `ui.edit` and `queue.take` are new, and nothing like them exists today.
 
-**What has to change in the SDK**, each of which breaks plugins that use it:
+**The SDK changes that broke plugins are made**, ahead of the host that needs them:
 
-- `switch_to` takes a session's ID, or the options for a new one. Today it takes a session that the
-  command has already opened, which a host cannot do for another one.
+- `switch_to` takes a stored session's ID, or the options for a new one
+  ([plugin system](plugin-system.md)), since a host cannot take a session that a command opened.
 - `steer` takes the same input as `send`, so a file can go with it.
-- Several types that cross the connection cannot be written as JSON yet, such as `Page`,
-  `Presentation`, `ModelInfo`, and `Input`. Adding that breaks nothing.
+
+Several types that cross the connection cannot be written as JSON yet, such as `Page`,
+`Presentation`, `ModelInfo`, and `Input`. Adding that breaks nothing.
 
 The terminal has to change where it assumes a session in the same process. For example, it reads
 "whatever is ready now" for its first frame, asks whether a turn is running without waiting, and

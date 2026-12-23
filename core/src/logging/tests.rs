@@ -114,14 +114,11 @@ fn model_response(
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = String::new();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 tool_calls
@@ -570,6 +567,7 @@ fn transient_deltas_and_tool_output_are_ignored() {
         &session(),
         &EventPayload::Transient(TransientPayload::ModelDelta {
             req_id: ReqId::from("req_1"),
+            block: None,
             reasoning: Some("think".to_owned()),
             text: Some("hello".to_owned()),
             tool_call_delta: None,
@@ -598,14 +596,11 @@ fn model_response_and_user_message_respect_content_opt_in() {
             if let Some(reasoning) = Some("private thought".to_owned())
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "private answer".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (vec![ToolCall::new(

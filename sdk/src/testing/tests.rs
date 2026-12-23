@@ -94,7 +94,7 @@ async fn a_scripted_turn_answers_with_its_id() {
 #[tokio::test]
 async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
     let session = FakeSession::with_script(test_fold, [FakeTurn::new("use v2", "ok")]);
-    let delivery = session.steer("use v2").await.unwrap();
+    let delivery = session.steer(crate::Input::new("use v2")).await.unwrap();
     let outcome = session.finish_turn();
     assert_eq!(delivery, crate::Delivery::Queued(outcome.turn_id));
     assert_eq!(session.sent(), ["use v2"]);
@@ -631,6 +631,7 @@ async fn a_lag_says_how_much_live_output_is_gone() {
     for turn in 0..60 {
         session.transient(TransientPayload::ModelDelta {
             req_id: ReqId::from(format!("req-{turn}")),
+            block: None,
             reasoning: None,
             text: Some(format!("live-{turn}")),
             tool_call_delta: None,
@@ -677,6 +678,7 @@ async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
     for turn in 0..100 {
         session.transient(TransientPayload::ModelDelta {
             req_id: ReqId::from(format!("req-{turn}")),
+            block: None,
             reasoning: None,
             text: Some(format!("live-{turn}")),
             tool_call_delta: None,
@@ -719,6 +721,7 @@ async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
     for turn in 0..100 {
         session.transient(TransientPayload::ModelDelta {
             req_id: ReqId::from(format!("req-{turn}")),
+            block: None,
             reasoning: None,
             text: Some(format!("live-{turn}")),
             tool_call_delta: None,
@@ -755,6 +758,7 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
     for turn in 0..100 {
         session.transient(TransientPayload::ModelDelta {
             req_id: ReqId::from(format!("req-{turn}")),
+            block: None,
             reasoning: None,
             text: Some(format!("delta-{turn}")),
             tool_call_delta: None,

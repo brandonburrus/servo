@@ -523,9 +523,7 @@ impl FakeSession {
                 self.commit(CommittedPayload::ModelResponse {
                     req_id: ReqId::from(format!("req-{}", turn.id.as_str())),
                     msg_id: MsgId::from(format!("msg-{}", turn.id.as_str())),
-                    blocks: vec![AssistantBlock::Text {
-                        text: turn.reply.clone(),
-                    }],
+                    blocks: vec![AssistantBlock::text(turn.reply.clone())],
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
                     latency_ms: 0,

@@ -1,3 +1,4 @@
+use servo_agent_sdk::TextDelta;
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fs;
@@ -160,14 +161,11 @@ impl Seeded {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = text.to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -1656,7 +1654,9 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer("use the v2 api".to_owned())
+                .offer(crate::steer::Steered::plain(servo_agent_sdk::Input::new(
+                    "use the v2 api",
+                )))
                 .expect("the turn is running, so its inbox is open");
         }
         Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())
@@ -1784,9 +1784,7 @@ fn tool_call(call_id: &str, arguments: &str) -> Vec<ModelDelta> {
 
 fn prose(text: &str) -> Vec<ModelDelta> {
     vec![
-        ModelDelta::Text {
-            text: text.to_owned(),
-        },
+        ModelDelta::Text(TextDelta::new(text.to_owned())),
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),

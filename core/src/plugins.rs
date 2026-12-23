@@ -13,6 +13,7 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
+use servo_agent_sdk::{ReasoningBlock, TextBlock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -1492,6 +1493,25 @@ impl RedactionFamily {
     }
 }
 
+/// `text` without the line the pattern redactor adds to say how much it took
+/// out, which counts per string and so differs between a block and a run of
+/// blocks. Another redactor's notice stays, which only makes two results look
+/// different, and different results are treated as the unsafe case.
+fn without_notices(text: &str) -> String {
+    let mut parts = text.split("\n[redacted ");
+    let mut kept = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once(" secret(s)]") {
+            Some((count, rest)) if count.parse::<usize>().is_ok() => kept.push_str(rest),
+            _ => {
+                kept.push_str("\n[redacted ");
+                kept.push_str(part);
+            }
+        }
+    }
+    kept
+}
+
 /// One redaction pass with the known values read when the boundary was crossed.
 #[derive(Clone)]
 pub(crate) struct RedactionPass {
@@ -1546,6 +1566,57 @@ impl RedactionPass {
                 withheld: false,
             })
         })
+    }
+
+    /// Redact the blocks of one kind of prose, each on its own and as the one
+    /// string a reader sees.
+    ///
+    /// Neither pass covers the other: a provider that numbers its blocks can
+    /// split a secret across two, and joining them can hide a match that a
+    /// block shows alone. Each block keeps its own result when those results,
+    /// run together, say what redacting the run says. A secret found only in
+    /// the run leaves it, redacted, in the first block. When both passes found
+    /// something and they disagree, no rewrite is known to be clean, so the run
+    /// is withheld. Blocks keep their places and their provider data.
+    pub(crate) fn run_together(&self, mut blocks: Vec<&mut String>) -> bool {
+        if blocks.len() < 2 {
+            return blocks.pop().is_some_and(|block| self.text(block));
+        }
+        let mut whole: String = blocks.iter().map(|block| block.as_str()).collect();
+        let joined = self.matches(&mut whole);
+        let mut each: Vec<String> = blocks.iter().map(|block| (**block).clone()).collect();
+        let found: usize = each.iter_mut().map(|block| self.matches(block)).sum();
+        if joined == 0 && found == 0 {
+            return false;
+        }
+        let apart = each.concat();
+        let agreed = joined == 0
+            || (self.matches(&mut apart.clone()) == 0
+                && without_notices(&apart) == without_notices(&whole));
+        if !agreed {
+            each = vec![String::new(); blocks.len()];
+            each[0] = if found == 0 {
+                whole
+            } else {
+                servo_agent_sdk::redaction::MARKER.to_owned()
+            };
+        }
+        for (block, redacted) in blocks.into_iter().zip(each) {
+            *block = redacted;
+        }
+        true
+    }
+
+    /// Redact a string in place, returning how many matches there were.
+    fn matches(&self, text: &mut String) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        let redaction = self.redactor.redact(text, &self.known);
+        if redaction.count > 0 {
+            *text = redaction.text;
+        }
+        redaction.count
     }
 
     /// Redact an optional string in place.
@@ -1637,15 +1708,19 @@ impl RedactionPass {
             } => {
                 let mut changed = self.optional(name);
                 changed |= self.details(reasoning_details);
+                let (mut thoughts, mut words) = (Vec::new(), Vec::new());
                 for block in blocks {
                     match block {
-                        AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {
-                            changed |= self.text(text)
+                        AssistantBlock::Text(TextBlock { text, .. }) => words.push(text),
+                        AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
+                            thoughts.push(text);
                         }
                         AssistantBlock::ToolCall(call) => changed |= self.tool_call(call),
                         _ => {}
                     }
                 }
+                changed |= self.run_together(thoughts);
+                changed |= self.run_together(words);
                 changed
             }
             Message::Developer { content } => self.text(content),

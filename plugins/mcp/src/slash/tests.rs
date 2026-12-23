@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::collections::BTreeMap;
 
 use super::*;
@@ -214,8 +215,8 @@ impl FrontendServices for Said {
         Some(self.manager.clone())
     }
 
-    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

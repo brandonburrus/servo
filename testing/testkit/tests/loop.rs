@@ -13,6 +13,7 @@ use servo_agent_sdk::{Error, Provider};
 use servo_agent_sdk::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
+use servo_agent_sdk::{ReasoningDelta, TextDelta};
 use servo_agent_testkit::{
     DyingSink, FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
 };
@@ -315,9 +316,7 @@ async fn a_truncated_reply_warns_on_its_way_out() {
     let dir = tempdir();
     let sink = RecordingSink::new();
     let truncated = vec![
-        ModelDelta::Text {
-            text: "half a".to_owned(),
-        },
+        ModelDelta::Text(TextDelta::new("half a")),
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::LENGTH),
             usage: Usage::default(),
@@ -517,9 +516,7 @@ async fn a_reply_that_breaks_off_keeps_the_text_it_had() {
     let dir = tempdir();
     let sink = RecordingSink::new();
     let provider = ScriptedProvider::new([Script::DeltasThenFail(
-        vec![ModelDelta::Text {
-            text: "half a thought".to_owned(),
-        }],
+        vec![ModelDelta::Text(TextDelta::new("half a thought"))],
         // What a streamed provider reports once a delta has been handed out:
         // a retry would repeat the text, so this is not retryable.
         Error::Other("the reply broke off: the connection dropped".to_owned()),
@@ -915,15 +912,8 @@ async fn a_model_response_hash_covers_reasoning_and_the_effective_finish() {
     let sink = RecordingSink::new();
     let blobs: Arc<dyn BlobStore> = open.clone();
     let reply = vec![
-        ModelDelta::Reasoning {
-            text: "think first".to_owned(),
-            opaque: None,
-            details: None,
-            field: None,
-        },
-        ModelDelta::Text {
-            text: "answer".to_owned(),
-        },
+        ModelDelta::Reasoning(ReasoningDelta::new("think first")),
+        ModelDelta::Text(TextDelta::new("answer")),
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::new(3, 5, None, None),

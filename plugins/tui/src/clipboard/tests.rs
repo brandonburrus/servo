@@ -94,14 +94,11 @@ fn said_in_turn(text: &str) -> EventPayload {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())

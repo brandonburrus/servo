@@ -6,6 +6,7 @@
 //! locks rather than owned by the loop — a command's `await` points are ones the
 //! loop resumes from inside itself, and the two cannot both hold it.
 
+use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,7 +30,7 @@ use servo_agent_sdk::{
 
 use crate::app::{App, Block, NoteKind};
 use crate::editor::{self, Edited};
-use crate::frontend::TICK;
+use crate::frontend::{TICK, here};
 use crate::history;
 use crate::keybinds::{Editor, Outcome};
 use crate::keymap::{KeyAction, Keymap};
@@ -68,6 +69,23 @@ fn first_status(statuses: &[Arc<dyn StatusContribution>]) -> Option<String> {
         .find_map(|contribution| contribution.status().as_deref().and_then(single_line))
 }
 
+/// Marks the surface as opening a session until it is dropped, however the wait
+/// ends.
+struct Opening<'a>(&'a AtomicBool);
+
+impl<'a> Opening<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The termination signals the process was sent, shared by every wait the surface
 /// owns.
 ///
@@ -87,6 +105,15 @@ impl Signals {
             watcher: tokio::sync::Mutex::new(SignalWatcher::install()),
             shutdown: AtomicBool::new(false),
         })
+    }
+
+    /// A surface already asked to leave, for a test of what that interrupts.
+    #[cfg(test)]
+    pub(crate) fn raised() -> Self {
+        Self {
+            watcher: tokio::sync::Mutex::new(None),
+            shutdown: AtomicBool::new(true),
+        }
     }
 
     /// A surface that owns no signal watcher, for a test with no process signals.
@@ -144,6 +171,8 @@ pub(crate) struct Shared {
     level: CommandLevel,
     host: FrontendHost,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Set while `switch_to` waits for the manager.
+    opening: AtomicBool,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
@@ -181,6 +210,7 @@ impl Shared {
             level,
             host,
             switched: Mutex::new(None),
+            opening: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
@@ -443,6 +473,32 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
+    }
+
+    /// Whether a session is being opened for a command. The manager may be
+    /// creating a worktree off this thread, which dropping the command would not
+    /// stop, so nothing cancels it until the manager answers.
+    pub(crate) fn opening(&self) -> bool {
+        self.opening.load(Ordering::Acquire)
+    }
+
+    /// Close a session a command opened that will never be shown.
+    pub(crate) async fn discard(&self, session: Arc<dyn SessionHandle>) {
+        let closed = self
+            .host
+            .sessions()
+            .close(session, EndReason::Completed)
+            .await;
+        if let Err(error) = closed {
+            let hint = crate::error_hint::hint(
+                &error,
+                "quit Servo to release it, then /resume it if it is needed",
+            );
+            self.app().warning(
+                format!("a session that was opened could not be closed: {error}"),
+                hint,
+            );
+        }
     }
 
     /// The turns the command that just ran asked to send, in the order it asked.
@@ -957,14 +1013,43 @@ impl FrontendServices for Shared {
         self.host.worktrees()
     }
 
-    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
+        let sessions = self.host.sessions();
+        let opening = Opening::new(&self.opening);
+        let opened = match to {
+            SwitchTo::Stored(stored) => {
+                sessions
+                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
+                    .await?
+            }
+            SwitchTo::New(new) => {
+                let mut opts = CreateOpts::none();
+                opts.cwd = new.cwd;
+                opts.worktree = new.worktree;
+                sessions.create(opts).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface cannot open what the command asked for".to_owned(),
+                ));
+            }
+        };
+        drop(opening);
+        for warning in &opened.warnings {
+            self.warn(warning);
+        }
+        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
         // Held until the loop has caught up: the session is open here and shown
         // there, and the loop is the one that can close what it replaces.
-        *self
+        let unshown = self
             .switched
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(session);
-        Ok(())
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(opened.session);
+        if let Some(unshown) = unshown {
+            self.discard(unshown).await;
+        }
+        Ok(switched)
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

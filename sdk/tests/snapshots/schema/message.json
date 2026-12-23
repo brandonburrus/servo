@@ -131,44 +131,27 @@
         {
           "type": "object",
           "properties": {
-            "text": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "text"
             }
           },
+          "$ref": "#/$defs/TextBlock",
           "required": [
-            "type",
-            "text"
+            "type"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "opaque": {
-              "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ProviderOpaque"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "text": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "reasoning"
             }
           },
+          "$ref": "#/$defs/ReasoningBlock",
           "required": [
-            "type",
-            "text"
+            "type"
           ]
         },
         {
@@ -316,11 +299,57 @@
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
     },
+    "ReasoningBlock": {
+      "description": "One thought, as one block of an assistant message.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "ReasoningField": {
       "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
       "type": "string",
       "enum": [
         "reasoning"
+      ]
+    },
+    "TextBlock": {
+      "description": "Answer text, as one block of an assistant message.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for this text, returned untouched.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ]
     },
     "ToolCall": {

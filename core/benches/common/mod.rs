@@ -14,7 +14,7 @@ use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::{
     AssistantBlock, BlobRef, CommittedPayload, ContentPart, Contributions, EditContextPolicy,
     Event, FinishReason, ModelDelta, ModelRequest, MsgId, PromptEnv, Provider, ReqId, Result,
-    SessionId, Sha256Hex, Usage, WireRequest,
+    SessionId, Sha256Hex, TextDelta, Usage, WireRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -61,7 +61,7 @@ pub(crate) fn long_log(id: &SessionId) -> Vec<Event> {
             CommittedPayload::ModelResponse {
                 req_id: ReqId::from(format!("req_{seq}")),
                 msg_id: MsgId::from(format!("msg_{seq}")),
-                blocks: vec![AssistantBlock::Text { text }],
+                blocks: vec![AssistantBlock::text(text)],
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: Usage::default(),
                 latency_ms: 5,
@@ -106,11 +106,7 @@ impl Provider for Scripted {
         _cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let deltas = (0..self.deltas)
-            .map(|_| {
-                Ok(ModelDelta::Text {
-                    text: "word ".to_owned(),
-                })
-            })
+            .map(|_| Ok(ModelDelta::Text(TextDelta::new("word "))))
             .chain([Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: Usage::default(),

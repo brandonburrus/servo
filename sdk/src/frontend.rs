@@ -8,21 +8,113 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
-    Sessions, WorktreeAdmin,
+    Sessions, WorktreeAdmin, WorktreeChoice,
 };
-use crate::protocol::{NoticeKind, PickItem};
+use crate::protocol::{NoticeKind, PickItem, SessionId};
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
 use crate::warning::Warning;
+
+/// The session a slash command asks the surface to show next.
+///
+/// It names the session rather than carrying one, so a command asks the same way
+/// whether the sessions are opened in its own process or by another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SwitchTo {
+    /// A session that is already stored.
+    Stored(StoredSession),
+    /// A session that does not exist yet.
+    New(NewSession),
+}
+
+/// Which stored session a command asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct StoredSession {
+    /// Its id, or a prefix long enough to name it alone, resolved where the
+    /// surface runs.
+    pub id: String,
+}
+
+impl StoredSession {
+    /// The stored session `id` names.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
+}
+
+/// What a command wants a session it asks for to be.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct NewSession {
+    /// The directory it works in; `None` is the manager's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Whether it gets a worktree of its own.
+    #[serde(default)]
+    pub worktree: WorktreeChoice,
+}
+
+impl NewSession {
+    /// The same session, working in `cwd`.
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// The same session, in a new worktree created now, named `name` or at random.
+    #[must_use]
+    pub fn with_worktree(mut self, name: Option<String>) -> Self {
+        self.worktree = WorktreeChoice::New(name);
+        self
+    }
+
+    /// The same session, working in the directory itself.
+    #[must_use]
+    pub fn without_worktree(mut self) -> Self {
+        self.worktree = WorktreeChoice::Off;
+        self
+    }
+}
+
+/// The session [`FrontendServices::switch_to`] opened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Switched {
+    pub id: SessionId,
+    /// Where it works, when the session says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
+
+impl Switched {
+    /// The session `id`, with nothing said about where it works.
+    #[must_use]
+    pub fn new(id: SessionId) -> Self {
+        Self { id, cwd: None }
+    }
+
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: Option<PathBuf>) -> Self {
+        self.cwd = cwd;
+        self
+    }
+}
 
 /// What a frontend is asked to start on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1020,8 +1112,14 @@ pub trait FrontendServices: Send + Sync {
         None
     }
 
-    /// Show a different session from now on.
-    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()>;
+    /// Open the session `to` names and show it from when the command returns.
+    ///
+    /// The session is opened before this answers, so a command hears why it
+    /// could not be, such as [`Error::Locked`](crate::Error::Locked) for one
+    /// another process is writing. The surface says the warnings it was opened
+    /// with, and closes the session it replaces; what the command printed goes
+    /// with it to the new one.
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched>;
 
     /// Every slash command the build has, as `/help` reads them, including the
     /// spellings each one answers to.

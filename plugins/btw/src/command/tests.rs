@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -158,8 +159,8 @@ impl FrontendServices for Surface {
         unreachable!("the command never asks for the sessions")
     }
 
-    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

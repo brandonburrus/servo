@@ -1502,6 +1502,15 @@
       "description": "Broadcast only: the streamed reasoning, text, and tool-call fragments.",
       "type": "object",
       "properties": {
+        "block": {
+          "description": "Which block of the reply `reasoning` or `text` belongs to, for an\nendpoint that says: pieces of one kind with the same number join.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "opaque": {
           "description": "Provider metadata for the chunk that carried this delta.",
           "anyOf": [
@@ -1631,44 +1640,27 @@
         {
           "type": "object",
           "properties": {
-            "text": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "text"
             }
           },
+          "$ref": "#/$defs/TextBlock",
           "required": [
-            "type",
-            "text"
+            "type"
           ]
         },
         {
           "type": "object",
           "properties": {
-            "opaque": {
-              "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ProviderOpaque"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "text": {
-              "type": "string"
-            },
             "type": {
               "type": "string",
               "const": "reasoning"
             }
           },
+          "$ref": "#/$defs/ReasoningBlock",
           "required": [
-            "type",
-            "text"
+            "type"
           ]
         },
         {
@@ -2301,6 +2293,29 @@
         }
       ]
     },
+    "ReasoningBlock": {
+      "description": "One thought, as one block of an assistant message.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "ReasoningEcho": {
       "description": "The shape in which a request echoes a model's earlier reasoning back to it.",
       "oneOf": [
@@ -2428,6 +2443,29 @@
           "type": "string",
           "const": "developer"
         }
+      ]
+    },
+    "TextBlock": {
+      "description": "Answer text, as one block of an assistant message.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for this text, returned untouched.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ]
     },
     "ToolCall": {

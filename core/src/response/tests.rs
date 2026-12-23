@@ -90,14 +90,11 @@ impl Seeded {
                 if let Some(reasoning) = reasoning.map(str::to_owned)
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = text.to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -155,9 +152,7 @@ fn a_stored_response_reads_back_only_after_its_blob_verifies() {
 }
 
 fn inline_blocks(text: &str) -> Vec<AssistantBlock> {
-    vec![AssistantBlock::Text {
-        text: text.to_owned(),
-    }]
+    vec![AssistantBlock::text(text.to_owned())]
 }
 
 fn commit_inline_response(
@@ -277,14 +272,11 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "the answer".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -571,14 +563,11 @@ fn an_old_interrupted_blob_with_a_null_finish_reads_back() {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = "partial".to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())

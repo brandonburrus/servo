@@ -1,3 +1,4 @@
+use servo_agent_sdk::{ReasoningDelta, TextDelta};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -19,9 +20,7 @@ struct Scripted {
 impl Scripted {
     fn saying(text: &str) -> std::sync::Arc<Self> {
         Self::with(vec![
-            Ok(ModelDelta::Text {
-                text: text.to_owned(),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new(text.to_owned()))),
             Ok(finish()),
         ])
     }
@@ -250,9 +249,7 @@ async fn a_reply_with_nothing_in_it_is_not_a_title() {
 #[tokio::test]
 async fn a_stream_that_breaks_is_an_error() {
     let provider = Scripted::with(vec![
-        Ok(ModelDelta::Text {
-            text: "Half a ti".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("Half a ti"))),
         Err(Error::Other("the connection dropped".to_owned())),
     ]);
     let error = generate(&host(&provider), "hello").await.unwrap_err();
@@ -292,9 +289,7 @@ async fn the_title_request_asks_for_no_response_format() {
 #[tokio::test]
 async fn a_refusal_is_not_a_title() {
     let provider = Scripted::with(vec![
-        Ok(ModelDelta::Text {
-            text: "I can't help with that.".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("I can't help with that."))),
         Ok(ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::REFUSAL),
             usage: Usage::default(),
@@ -309,9 +304,7 @@ async fn a_refusal_is_not_a_title() {
 #[tokio::test]
 async fn an_answer_the_content_filter_cut_is_not_a_title() {
     let provider = Scripted::with(vec![
-        Ok(ModelDelta::Text {
-            text: "I can't help with".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("I can't help with"))),
         Ok(ModelDelta::Finish {
             finish_reason: FinishReason::new("content_filter"),
             usage: Usage::default(),
@@ -326,9 +319,7 @@ async fn an_answer_the_content_filter_cut_is_not_a_title() {
 #[tokio::test]
 async fn an_answer_cut_at_the_token_limit_is_still_a_title() {
     let provider = Scripted::with(vec![
-        Ok(ModelDelta::Text {
-            text: "Fix the parser".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("Fix the parser"))),
         Ok(ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::LENGTH),
             usage: Usage::default(),
@@ -343,15 +334,10 @@ async fn an_answer_cut_at_the_token_limit_is_still_a_title() {
 #[tokio::test]
 async fn reasoning_and_tool_calls_are_not_the_title() {
     let provider = Scripted::with(vec![
-        Ok(ModelDelta::Reasoning {
-            text: "thinking about it".to_owned(),
-            opaque: None,
-            details: None,
-            field: None,
-        }),
-        Ok(ModelDelta::Text {
-            text: "The title".to_owned(),
-        }),
+        Ok(ModelDelta::Reasoning(ReasoningDelta::new(
+            "thinking about it",
+        ))),
+        Ok(ModelDelta::Text(TextDelta::new("The title"))),
         Ok(ModelDelta::ToolCall {
             index: 0,
             id: None,

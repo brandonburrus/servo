@@ -15,7 +15,10 @@ use servo_agent_core::{
     RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
     render,
 };
-use servo_agent_sdk::{Delivery, EndReason, Error, Input, SessionHandle, SessionRef};
+use servo_agent_sdk::{
+    Attachment, BlobRef, ContentPart, Delivery, EndReason, Error, Input, Message, SessionHandle,
+    SessionRef,
+};
 use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
 use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
@@ -88,6 +91,15 @@ impl Driven {
         blobs: Option<Arc<dyn BlobStore>>,
         policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
     ) -> Self {
+        Self::configured(script, blobs, policy, Default::default()).await
+    }
+
+    async fn configured(
+        script: Vec<Script>,
+        blobs: Option<Arc<dyn BlobStore>>,
+        policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+        reasoning: servo_agent_core::ReasoningProfile,
+    ) -> Self {
         let dir = tempdir();
         let cwd = dir.clone();
         let sink = RecordingSink::new();
@@ -103,6 +115,7 @@ impl Driven {
         );
         let mut settings = settings(&cwd);
         settings.blobs = blobs;
+        settings.reasoning = reasoning;
         let session = Session::start(
             settings,
             prompt(&cwd),
@@ -528,7 +541,7 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
 
     let delivery = driven
         .session
-        .steer("use the v2 api")
+        .steer(Input::new("use the v2 api"))
         .await
         .expect("the session takes it");
     assert_eq!(delivery, Delivery::Steered(first.clone()));
@@ -606,7 +619,7 @@ async fn input_steered_while_the_last_reply_is_written_keeps_the_turn_going() {
 
     let delivery = driven
         .session
-        .steer("and also this")
+        .steer(Input::new("and also this"))
         .await
         .expect("the session takes it");
     assert_eq!(delivery, Delivery::Steered(first));
@@ -636,7 +649,7 @@ async fn steering_an_idle_session_runs_the_input_as_a_turn_of_its_own() {
 
     let delivery = driven
         .session
-        .steer("hello")
+        .steer(Input::new("hello"))
         .await
         .expect("the session takes it");
     let Delivery::Queued(turn) = delivery else {
@@ -672,7 +685,7 @@ async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
 
     let delivery = driven
         .session
-        .steer("redo it")
+        .steer(Input::new("redo it"))
         .await
         .expect("the session takes it");
     assert_eq!(delivery, Delivery::Steered(first.clone()));
@@ -737,7 +750,7 @@ async fn requeued_steering_runs_ahead_of_turns_queued_after_it() {
         .expect("it queues");
     let delivery = driven
         .session
-        .steer("steered")
+        .steer(Input::new("steered"))
         .await
         .expect("the session takes it");
     assert!(matches!(delivery, Delivery::Steered(_)), "{delivery:?}");
@@ -771,7 +784,7 @@ async fn closing_with_steered_input_unread_drops_it_and_releases_waiters() {
     wait_for(&driven.sink, started_a_command).await;
     driven
         .session
-        .steer("too late")
+        .steer(Input::new("too late"))
         .await
         .expect("the session takes it");
 
@@ -792,4 +805,219 @@ async fn closing_with_steered_input_unread_drops_it_and_releases_waiters() {
     );
     assert_eq!(driven.provider.attempts(), 1, "the unread words never ran");
     assert_eq!(said(&driven.sink), [("start".to_owned(), false)]);
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture";
+
+fn picture() -> Attachment {
+    Attachment::new("shot.png", PNG.to_vec())
+}
+
+/// A blob store in memory, addressed the way the session store addresses one.
+#[derive(Debug, Default)]
+struct Keeps(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
+
+impl BlobStore for Keeps {
+    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<BlobRef> {
+        let hash = servo_agent_core::sha256_hex(bytes);
+        let blob = BlobRef::new(format!("sha256:{}", hash.as_str()));
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .insert(blob.as_str().to_owned(), bytes.to_vec());
+        Ok(blob)
+    }
+
+    fn read(&self, blob: &BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .get(blob.as_str())
+            .cloned()
+            .ok_or_else(|| Error::Other(format!("no blob {blob}")))
+    }
+}
+
+fn with_picture(text: &str) -> Input {
+    Input::new(text).with_attachments(vec![picture()])
+}
+
+/// The content of every user message, with whether it was steered.
+fn contents(sink: &RecordingSink) -> Vec<(Vec<ContentPart>, bool)> {
+    sink.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::UserMessage {
+                content, steered, ..
+            } => Some((content, steered)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text_part(text: &str) -> ContentPart {
+    ContentPart::Text {
+        text: text.to_owned(),
+    }
+}
+
+fn picture_part() -> ContentPart {
+    let blob = Keeps::default().write(PNG).expect("memory has room");
+    ContentPart::Image {
+        media_type: "image/png".to_owned(),
+        blob,
+        name: Some("shot.png".to_owned()),
+    }
+}
+
+/// A session with a blob store and one turn held open on a command, and the gate
+/// that lets it go on.
+async fn held_turn(
+    reasoning: servo_agent_core::ReasoningProfile,
+) -> (Driven, Arc<tokio::sync::Notify>) {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::configured(
+        vec![
+            Script::Gated(call("true"), Arc::clone(&gate)),
+            Script::Deltas(text_reply("done")),
+        ],
+        Some(Arc::new(Keeps::default())),
+        None,
+        reasoning,
+    )
+    .await;
+    driven
+        .session
+        .send(Input::new("build it"))
+        .await
+        .expect("the turn starts");
+    (driven, gate)
+}
+
+#[tokio::test]
+async fn a_file_steered_into_a_running_turn_is_recorded_and_sent() {
+    let (driven, gate) = held_turn(Default::default()).await;
+
+    let delivery = driven
+        .session
+        .steer(with_picture("like this"))
+        .await
+        .expect("the session takes it");
+    assert!(matches!(delivery, Delivery::Steered(_)), "{delivery:?}");
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+
+    let cited = vec![picture_part(), text_part("like this")];
+    assert_eq!(
+        contents(&driven.sink),
+        [(vec![text_part("build it")], false), (cited.clone(), true)]
+    );
+    let requests = driven.provider.requests();
+    assert!(
+        matches!(
+            requests[1].messages.last(),
+            Some(Message::User { content, .. }) if *content == cited
+        ),
+        "the model reads the file on its next request: {:?}",
+        requests[1].messages
+    );
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_refused_file_is_an_error_and_the_running_turn_never_reads_the_input() {
+    let (driven, gate) = held_turn(Default::default()).await;
+
+    let refused = driven
+        .session
+        .steer(Input::new("like this").with_attachments(vec![
+            picture(),
+            Attachment::new("notes.txt", b"just words".to_vec()),
+        ]))
+        .await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+
+    assert_eq!(
+        contents(&driven.sink),
+        [(vec![text_part("build it")], false)],
+        "nothing of the refused input was delivered"
+    );
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_file_the_model_does_not_take_is_refused_before_it_is_delivered() {
+    let text_only = servo_agent_core::ReasoningProfile {
+        parts: Some(Default::default()),
+        ..Default::default()
+    };
+    let (driven, gate) = held_turn(text_only).await;
+
+    let refused = driven.session.steer(with_picture("like this")).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("image")),
+        "{refused:?}"
+    );
+    gate.notify_one();
+    driven.session.wait_idle().await.expect("the turn ends");
+
+    assert_eq!(contents(&driven.sink).len(), 1);
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_file_steered_at_a_session_that_cannot_keep_it_is_refused() {
+    let driven = Driven::open(["ok"]).await;
+
+    let refused = driven.session.steer(with_picture("look")).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("blob store")),
+        "{refused:?}"
+    );
+
+    assert!(
+        driven.sink.types().is_empty(),
+        "no turn ran: {:?}",
+        driven.sink.types()
+    );
+    assert_eq!(driven.provider.attempts(), 0);
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_file_steered_into_an_interrupted_turn_runs_with_the_next_turn() {
+    let driven = Driven::stored(
+        vec![
+            Script::Deltas(call("sleep 60")),
+            Script::Deltas(text_reply("handled")),
+        ],
+        Some(Arc::new(Keeps::default())),
+    )
+    .await;
+    driven
+        .session
+        .send(Input::new("start"))
+        .await
+        .expect("it starts");
+    wait_for(&driven.sink, started_a_command).await;
+    driven
+        .session
+        .steer(with_picture("redo it"))
+        .await
+        .expect("the session takes it");
+
+    driven.session.interrupt().await.expect("the turn is cut");
+    driven
+        .session
+        .wait_idle()
+        .await
+        .expect("the requeued turn ends");
+
+    assert_eq!(
+        contents(&driven.sink).last(),
+        Some(&(vec![picture_part(), text_part("redo it")], false))
+    );
+    driven.close().await;
 }

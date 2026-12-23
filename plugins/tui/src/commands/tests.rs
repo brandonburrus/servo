@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::sync::Mutex;
 
 use futures::StreamExt as _;
@@ -13,6 +14,7 @@ use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReaso
 use super::*;
 use crate::surface::named;
 use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
+use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
 /// A session that is either mid-turn forever or idle the moment it is asked,
 /// and that records the model each switch asked for.
@@ -798,12 +800,28 @@ impl FrontendServices for Said {
         self.plugins.clone()
     }
 
-    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
+        let opened = match to {
+            SwitchTo::Stored(stored) => {
+                let opts = ResumeOpts::new(ResumeTarget::Id(stored.id), here()?);
+                self.manager.resume(opts).await?
+            }
+            SwitchTo::New(new) => {
+                let mut opts = CreateOpts::none();
+                opts.cwd = new.cwd;
+                opts.worktree = new.worktree;
+                self.manager.create(opts).await?
+            }
+            _ => return Err(Error::Invalid("not a session to open".to_owned())),
+        };
+        for warning in &opened.warnings {
+            self.warn(warning);
+        }
         self.switched
             .lock()
             .expect("the record is not poisoned")
-            .push(session.id().to_string());
-        Ok(())
+            .push(opened.session.id().to_string());
+        Ok(Switched::new(opened.session.id()).with_cwd(opened.session.cwd()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
@@ -4532,8 +4550,8 @@ impl FrontendServices for Themed {
         Some(self.manager.clone())
     }
 
-    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

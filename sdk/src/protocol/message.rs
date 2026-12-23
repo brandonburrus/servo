@@ -110,6 +110,61 @@ impl ToolCall {
     }
 }
 
+/// Answer text, as one block of an assistant message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TextBlock {
+    pub text: String,
+    /// Provider metadata for this text, returned untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
+}
+
+impl TextBlock {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            opaque: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+}
+
+/// One thought, as one block of an assistant message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReasoningBlock {
+    pub text: String,
+    /// Provider metadata for this thought, such as a signature or an
+    /// encrypted reasoning item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
+}
+
+impl ReasoningBlock {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            opaque: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+}
+
 /// One ordered piece of an assistant message.
 ///
 /// The order is the provider's: a reasoning block may follow or precede text,
@@ -120,31 +175,20 @@ impl ToolCall {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AssistantBlock {
-    Text {
-        text: String,
-    },
-    Reasoning {
-        text: String,
-        /// Provider metadata for this thought, such as a signature or an
-        /// encrypted reasoning item.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        opaque: Option<ProviderOpaque>,
-    },
+    Text(TextBlock),
+    Reasoning(ReasoningBlock),
     ToolCall(ToolCall),
 }
 
 impl AssistantBlock {
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
-        Self::Text { text: text.into() }
+        Self::Text(TextBlock::new(text))
     }
 
     #[must_use]
     pub fn reasoning(text: impl Into<String>, opaque: Option<ProviderOpaque>) -> Self {
-        Self::Reasoning {
-            text: text.into(),
-            opaque,
-        }
+        Self::Reasoning(ReasoningBlock::new(text).with_opaque(opaque))
     }
 
     #[must_use]
@@ -155,9 +199,9 @@ impl AssistantBlock {
     #[must_use]
     pub fn opaque(&self) -> Option<&ProviderOpaque> {
         match self {
-            Self::Reasoning { opaque, .. } => opaque.as_ref(),
+            Self::Text(block) => block.opaque.as_ref(),
+            Self::Reasoning(block) => block.opaque.as_ref(),
             Self::ToolCall(call) => call.opaque.as_ref(),
-            Self::Text { .. } => None,
         }
     }
 }
@@ -419,8 +463,8 @@ impl Message {
     pub fn reasoning(&self) -> Option<String> {
         let mut text = String::new();
         for block in self.blocks() {
-            if let AssistantBlock::Reasoning { text: part, .. } = block {
-                text.push_str(part);
+            if let AssistantBlock::Reasoning(thought) = block {
+                text.push_str(&thought.text);
             }
         }
         (!text.is_empty()).then_some(text)
@@ -472,8 +516,8 @@ impl Message {
             Self::Assistant { blocks, .. } => blocks
                 .iter()
                 .filter_map(|block| match block {
-                    AssistantBlock::Text { text } => Some(text.as_str()),
-                    AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+                    AssistantBlock::Text(block) => Some(block.text.as_str()),
+                    AssistantBlock::Reasoning(_) | AssistantBlock::ToolCall(_) => None,
                 })
                 .collect(),
         }
@@ -892,8 +936,8 @@ impl ModelReply {
         self.blocks
             .iter()
             .filter_map(|block| match block {
-                AssistantBlock::Text { text } => Some(text.as_str()),
-                AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+                AssistantBlock::Text(block) => Some(block.text.as_str()),
+                AssistantBlock::Reasoning(_) | AssistantBlock::ToolCall(_) => None,
             })
             .collect()
     }
@@ -913,8 +957,8 @@ impl ModelReply {
     pub fn reasoning(&self) -> Option<String> {
         let mut text = String::new();
         for block in &self.blocks {
-            if let AssistantBlock::Reasoning { text: part, .. } = block {
-                text.push_str(part);
+            if let AssistantBlock::Reasoning(thought) = block {
+                text.push_str(&thought.text);
             }
         }
         (!text.is_empty()).then_some(text)
@@ -989,6 +1033,105 @@ impl std::fmt::Debug for WireRequest {
     }
 }
 
+/// A piece of answer text, streamed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TextDelta {
+    pub text: String,
+    /// Which block of the reply this belongs to, for an endpoint that says.
+    /// Pieces of one kind with the same number join, even when they are not
+    /// adjacent, and a new number starts a block. `None` joins the newest block
+    /// when it is the same kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<u32>,
+    /// Provider metadata for this text, returned untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
+}
+
+impl TextDelta {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            block: None,
+            opaque: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_block(mut self, block: Option<u32>) -> Self {
+        self.block = block;
+        self
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+}
+
+/// A piece of what the model is thinking, streamed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReasoningDelta {
+    pub text: String,
+    /// Which block of the reply this belongs to, as on [`TextDelta::block`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<u32>,
+    /// Provider metadata for this thought, such as a signature or an
+    /// encrypted reasoning item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
+    /// The structured entries this fragment carried, verbatim, for an
+    /// endpoint that streams them beside the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Vec<Value>>,
+    /// The field `text` arrived in, when not `reasoning_content`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<ReasoningField>,
+}
+
+impl ReasoningDelta {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            block: None,
+            opaque: None,
+            details: None,
+            field: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_block(mut self, block: Option<u32>) -> Self {
+        self.block = block;
+        self
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+
+    #[must_use]
+    pub fn with_details(mut self, details: Option<Vec<Value>>) -> Self {
+        self.details = details;
+        self
+    }
+
+    #[must_use]
+    pub fn with_field(mut self, field: Option<ReasoningField>) -> Self {
+        self.field = field;
+        self
+    }
+}
+
 /// One piece of a model reply, streamed. A non-streaming reply yields a single
 /// `Text`, one `ToolCall` per call, then `Finish`, with a `Reasoning` ahead of
 /// the text when the provider reasoned first.
@@ -1000,25 +1143,10 @@ pub enum ModelDelta {
     /// What the model is thinking before it answers. It is its own kind rather
     /// than text so a surface can tell a thought from an answer without reading
     /// it, and so a turn's answer is what the transcript's text is.
-    Reasoning {
-        text: String,
-        /// Provider metadata for this thought, such as a signature or an
-        /// encrypted reasoning item.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        opaque: Option<ProviderOpaque>,
-        /// The structured entries this fragment carried, verbatim, for an
-        /// endpoint that streams them beside the text.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        details: Option<Vec<Value>>,
-        /// The field `text` arrived in, when not `reasoning_content`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        field: Option<ReasoningField>,
-    },
+    Reasoning(ReasoningDelta),
     /// Who the endpoint says served the reply. Sent once, before `Finish`.
     Served(ServedBy),
-    Text {
-        text: String,
-    },
+    Text(TextDelta),
     ToolCall {
         index: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]

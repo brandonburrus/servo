@@ -10,6 +10,7 @@
 //! process or a year from now — produces identical bytes, which is what lets a
 //! stored `body_sha256` be re-verified.
 
+use servo_agent_sdk::{ReasoningDelta, TextDelta};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
@@ -801,13 +802,15 @@ impl Events {
                 self.ready.push_back(Ok(thought));
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
-                self.ready.push_back(Ok(ModelDelta::Text { text }));
+                self.ready
+                    .push_back(Ok(ModelDelta::Text(TextDelta::new(text))));
             }
             // A refusal is the reply's text: it is what the model said instead of
             // answering, and a surface shows it the way it shows any answer.
             if let Some(text) = refusal.filter(|text| !text.is_empty()) {
                 self.ending.refused = true;
-                self.ready.push_back(Ok(ModelDelta::Text { text }));
+                self.ready
+                    .push_back(Ok(ModelDelta::Text(TextDelta::new(text))));
             }
             let carries_modern = !tool_calls.is_empty();
             let carries_legacy = function_call.as_ref().is_some_and(carries_call);
@@ -1210,12 +1213,12 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         details_of(choice.message.reasoning_details),
     ));
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
-        deltas.push(ModelDelta::Text { text });
+        deltas.push(ModelDelta::Text(TextDelta::new(text)));
     }
     let refusal = choice.message.refusal.filter(|text| !text.is_empty());
     let refused = refusal.is_some();
     if let Some(text) = refusal {
-        deltas.push(ModelDelta::Text { text });
+        deltas.push(ModelDelta::Text(TextDelta::new(text)));
     }
     let has_modern_calls = !choice.message.tool_calls.is_empty();
     for (index, call) in choice.message.tool_calls.into_iter().enumerate() {
@@ -1321,12 +1324,11 @@ fn reasoning_delta(
 ) -> Option<ModelDelta> {
     (thought.is_some() || details.is_some()).then(|| {
         let (text, field) = thought.unwrap_or_default();
-        ModelDelta::Reasoning {
-            text,
-            opaque: None,
-            details,
-            field,
-        }
+        ModelDelta::Reasoning(
+            ReasoningDelta::new(text)
+                .with_details(details)
+                .with_field(field),
+        )
     })
 }
 

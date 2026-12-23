@@ -1,3 +1,4 @@
+use servo_agent_sdk::TextDelta;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -140,12 +141,7 @@ impl Provider for CallsThenStops {
                 FinishReason::TOOL_CALLS,
             )
         } else {
-            (
-                ModelDelta::Text {
-                    text: "done".to_owned(),
-                },
-                FinishReason::STOP,
-            )
+            (ModelDelta::Text(TextDelta::new("done")), FinishReason::STOP)
         };
         Ok(Box::pin(futures::stream::iter(vec![
             Ok(delta),

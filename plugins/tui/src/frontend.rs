@@ -624,7 +624,7 @@ impl Attended<'_> {
                 // waits in, because a turn that had already decided
                 // its last reply cannot take it.
                 let wire = self.shared.app().wire(&line);
-                match self.session.steer(&wire).await {
+                match self.session.steer(servo_agent_sdk::Input::new(wire)).await {
                     Ok(delivery) => {
                         self.shared.app().delivered(line, &delivery);
                         self.monitor.watch(Arc::clone(self.session));
@@ -1342,7 +1342,7 @@ async fn send_inline_skill_turn(
         }
     };
     if steer {
-        match session.steer(&turn).await {
+        match session.steer(servo_agent_sdk::Input::new(turn)).await {
             Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
             Err(error) => {
                 shared.app().discard_mention_notes(line);
@@ -1519,20 +1519,24 @@ async fn slash_cancellable(
         .app()
         .remark(format!("/{name} is running; Esc cancels it"));
     let _ = shared.draw();
+    let before = shared.app().blocks.len();
     let waiting = async {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut resized = false;
         loop {
             tokio::select! {
+                // A signal already raised is answered without opening the
+                // keyboard, which there may be none of.
+                biased;
+                _ = signals.shutdown() => return,
                 event = shared.next_key() => match event {
-                    Some(input) if cancels(&input) => return,
+                    Some(input) if cancels(&input) && !shared.opening() => return,
                     Some(Input::Resize(_, _)) => resized = true,
                     Some(_) => {}
                     // The terminal is gone: nothing will ever answer, so stop waiting.
                     None => return,
                 },
-                _ = signals.shutdown() => return,
                 _ = tick.tick() => {
                     if shared.app().spin()
                         || resized
@@ -1549,11 +1553,38 @@ async fn slash_cancellable(
     if let Some(ran) = race(slash(shared, session, line), waiting).await {
         return ran;
     }
+    cancelled(shared, &name, before, signals.shutdown_requested()).await
+}
+
+/// Say a command was cancelled, and settle what it had already opened.
+///
+/// A session it opened is shown: it is stored, and may hold a new worktree that
+/// closing it would leave behind with nothing pointing at it. A surface that is
+/// leaving shows nothing, so it closes the session instead.
+async fn cancelled(
+    shared: &Shared,
+    name: &str,
+    before: usize,
+    leaving: bool,
+) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
+    let opened = shared.take_switch();
+    let outcome = match (&opened, leaving) {
+        (Some(_), false) => "the session it had opened is shown",
+        _ => "nothing was changed",
+    };
     shared
         .app()
-        .remark(format!("/{name} was cancelled; nothing was changed"));
+        .remark(format!("/{name} was cancelled; {outcome}"));
+    let moved = match opened {
+        Some(unshown) if leaving => {
+            shared.discard(unshown).await;
+            None
+        }
+        Some(next) => Some((next, shared.take_since(before))),
+        None => None,
+    };
     let _ = shared.draw();
-    None
+    moved
 }
 
 /// A command a plugin supplied, run with a panic caught rather than unwound.

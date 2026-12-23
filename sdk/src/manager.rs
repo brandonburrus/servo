@@ -12,6 +12,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
     ThemeList,
@@ -89,7 +91,8 @@ impl Listing {
 }
 
 /// Whether a new session works in a git worktree of its own.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum WorktreeChoice {
     /// Follow the `worktree.auto` setting: a session in a main checkout may be

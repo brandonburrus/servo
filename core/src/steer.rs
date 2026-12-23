@@ -13,14 +13,46 @@
 //! window in which a steered input is accepted and then never read.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::TurnId;
+use servo_agent_sdk::{ContentPart, Input, Result, TurnId};
+
+/// Input accepted for the running turn.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Steered {
+    /// As it was sent, which is what a turn of its own would be queued with.
+    pub(crate) input: Input,
+    /// The parts citing its files, checked and stored before it was accepted.
+    pub(crate) files: Vec<ContentPart>,
+}
+
+impl Steered {
+    /// Input with nothing attached, which there is nothing to check in.
+    pub(crate) fn plain(input: Input) -> Self {
+        Self {
+            input,
+            files: Vec::new(),
+        }
+    }
+}
 
 /// The hand-off point shared by the session and the task that drives it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Steering {
     inbox: Arc<Mutex<Inbox>>,
+    check: Option<Check>,
+}
+
+/// Whether the session's model, as it is now, takes an input's files.
+type Check = Arc<dyn Fn(&Input) -> Result<()> + Send + Sync>;
+
+impl fmt::Debug for Steering {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Steering")
+            .field("inbox", &self.inbox)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -32,11 +64,23 @@ enum Inbox {
     /// A turn is running and will read what is waiting here.
     Open {
         turn: TurnId,
-        pending: VecDeque<String>,
+        pending: VecDeque<Steered>,
     },
 }
 
 impl Steering {
+    /// The same inbox, refusing an input `check` does not admit.
+    pub(crate) fn checking(mut self, check: Check) -> Self {
+        self.check = Some(check);
+        self
+    }
+
+    /// Check an accepted input once more, in the task that owns the session: its
+    /// files were stored while the session was free to change model.
+    pub(crate) fn admit(&self, input: &Input) -> Result<()> {
+        self.check.as_ref().map_or(Ok(()), |check| check(input))
+    }
+
     /// Start taking input for `turn`, dropping anything a turn before it left.
     ///
     /// Opening for the turn that is already open changes nothing, because both
@@ -59,7 +103,7 @@ impl Steering {
     ///
     /// A shut inbox hands the input back, so the caller can queue it as a turn of
     /// its own without having kept a copy.
-    pub(crate) fn offer(&self, input: String) -> Result<TurnId, String> {
+    pub(crate) fn offer(&self, input: Steered) -> Result<TurnId, Steered> {
         match &mut *self.inbox() {
             Inbox::Open { turn, pending } => {
                 pending.push_back(input);
@@ -70,7 +114,7 @@ impl Steering {
     }
 
     /// The oldest input still waiting, if there is one.
-    pub(crate) fn pop(&self) -> Option<String> {
+    pub(crate) fn pop(&self) -> Option<Steered> {
         match &mut *self.inbox() {
             Inbox::Open { pending, .. } => pending.pop_front(),
             Inbox::Closed => None,
@@ -83,7 +127,7 @@ impl Steering {
     /// Only the turn that popped it calls this, between the pop and the commit,
     /// and nothing shuts the inbox then: the turn closes it itself, and the task
     /// that drives the session closes it after the turn has returned.
-    pub(crate) fn restore(&self, input: String) {
+    pub(crate) fn restore(&self, input: Steered) {
         if let Inbox::Open { pending, .. } = &mut *self.inbox() {
             pending.push_front(input);
         }
@@ -108,7 +152,7 @@ impl Steering {
     ///
     /// Safe to call more than once: a turn that closed its inbox on a final reply
     /// leaves nothing for the actor's close to find.
-    pub(crate) fn close(&self) -> Vec<String> {
+    pub(crate) fn close(&self) -> Vec<Steered> {
         match std::mem::take(&mut *self.inbox()) {
             Inbox::Open { pending, .. } => pending.into(),
             Inbox::Closed => Vec::new(),

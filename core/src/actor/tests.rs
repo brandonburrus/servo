@@ -20,7 +20,7 @@ use super::{
 use crate::aside::AsideSeed;
 use crate::events::DiscardEvents;
 use crate::session::Ids;
-use crate::steer::Steering;
+use crate::steer::{Steered, Steering};
 
 /// A command that waits on the session it runs inside waits forever, so the
 /// call is refused rather than left to hang.
@@ -993,10 +993,14 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         idle: Arc::clone(&idle),
     };
     let refused = crate::child::EXECUTING
-        .scope(hosted, async { driven.steer("hello").await })
+        .scope(hosted, async { driven.steer(Input::new("hello")).await })
         .await;
     assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     assert_eq!(idle.busy(), 0, "a refused steer is not counted as a turn");
+}
+
+fn said(text: &str) -> Steered {
+    Steered::plain(Input::new(text))
 }
 
 /// An input the running turn takes is released from the count `steer` made
@@ -1013,7 +1017,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: "use the v2 api".to_owned(),
+            input: said("use the v2 api"),
             reply,
         },
         &CancellationToken::new(),
@@ -1030,7 +1034,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
         servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
     );
     assert_eq!(idle.busy(), 1, "only the running turn is still counted");
-    assert_eq!(steering.pop().as_deref(), Some("use the v2 api"));
+    assert_eq!(steering.pop(), Some(said("use the v2 api")));
 }
 
 /// Once the running turn has decided its last reply, an input has nowhere to
@@ -1047,7 +1051,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
-            input: "one more thing".to_owned(),
+            input: said("one more thing"),
             reply,
         },
         &CancellationToken::new(),
@@ -1114,6 +1118,8 @@ async fn a_hosted_handle_is_a_name_for_a_session_and_not_a_way_into_it() {
 /// answers, one that never does until it is cancelled, and one that unwinds
 /// the way a plugin bug does.
 mod through_a_driver {
+    use servo_agent_sdk::TextDelta;
+
     use std::collections::VecDeque;
     use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1233,9 +1239,7 @@ mod through_a_driver {
                 Some(Reply::Gated(gate)) => {
                     gate.notified().await;
                     Ok(Box::pin(futures::stream::iter(vec![
-                        Ok(ModelDelta::Text {
-                            text: "ok".to_owned(),
-                        }),
+                        Ok(ModelDelta::Text(TextDelta::new("ok"))),
                         Ok(ModelDelta::Finish {
                             finish_reason: FinishReason::new(FinishReason::STOP),
                             usage: Usage::default(),
@@ -1248,9 +1252,7 @@ mod through_a_driver {
                     "the script ran out".to_owned(),
                 )),
                 Some(Reply::Answers) => Ok(Box::pin(futures::stream::iter(vec![
-                    Ok(ModelDelta::Text {
-                        text: "ok".to_owned(),
-                    }),
+                    Ok(ModelDelta::Text(TextDelta::new("ok"))),
                     Ok(ModelDelta::Finish {
                         finish_reason: FinishReason::new(FinishReason::STOP),
                         usage: Usage::default(),
@@ -1270,9 +1272,7 @@ mod through_a_driver {
                     }),
                 ]))),
                 Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
-                    Ok(ModelDelta::Text {
-                        text: "half an answer".to_owned(),
-                    }),
+                    Ok(ModelDelta::Text(TextDelta::new("half an answer"))),
                     Err(servo_agent_sdk::Error::Other("the stream broke".to_owned())),
                 ]))),
             }
@@ -2706,4 +2706,36 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         matches!(&answer, Err(Error::Invalid(message)) if message.contains("the session is busy")),
         "{answer:?}"
     );
+}
+
+/// A model switch can land while a steer's files are being stored, so the task
+/// that owns the session checks them again before it answers.
+#[test]
+fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
+    let steering = Steering::default().checking(Arc::new(|_: &Input| {
+        Err(Error::Invalid("no image input".to_owned()))
+    }));
+    let idle = Idle::default();
+    idle.begin();
+    idle.begin();
+    let mut queue = std::collections::VecDeque::new();
+    let (reply, mut answered) = oneshot::channel();
+    let held = serve_while_running(
+        Call::Steer {
+            input: said("look"),
+            reply,
+        },
+        &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
+        &Ids::new(),
+        &mut queue,
+        &steering,
+        &idle,
+    );
+
+    assert!(held.is_none(), "a steer is answered at once");
+    assert!(queue.is_empty());
+    let refused = answered.try_recv().expect("answered at once");
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(idle.busy(), 1, "the refused steer is not left counted");
 }

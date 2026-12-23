@@ -47,7 +47,8 @@ A model's thinking comes back signed or encrypted. Servo keeps that data with th
 sends it back unchanged, because a model works better with it and some require it. Sending
 thinking that is not valid can fail the whole request, so each API has a rule for when it goes.
 
-**It belongs to who produced it.** Each block records its API, provider, and model:
+**It belongs to who produced it.** `model.request` records the API, provider, and model, and
+`model.response` names that request by `req_id`, so every block's producer is in the log:
 
 | API | Sent back to |
 |---|---|
@@ -174,16 +175,16 @@ dropping signatures there would fail the next request. Both keep all of their th
 | Change | Why |
 |---|---|
 | `AssistantBlock::Text` can carry provider data | `phase` on `responses` and a signature on `generate_content` arrive on text. Today only reasoning and tool calls can carry it |
-| `ModelDelta::Text` can carry provider data, and text and reasoning deltas name their block | Claude can send several thinking blocks in a row, each with its own signature. Today core joins them into one and keeps only the last signature, which Claude then rejects |
-| Provider data records its API, provider, and model | To know where it can be sent back |
+| `ModelDelta::Text` can carry provider data, and text and reasoning deltas name their block | Claude can send several thinking blocks in a row, each with its own signature. Joined into one, they keep only the last signature, which Claude then rejects |
 | `ModelRequest` marks which thinking to send, and carries the output limit, cache lifetime, and cache key | The encoder reads only the request |
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
 | `ProviderFactory` can list models | ADR-0053 |
 | `caching.ttl` in config | Above |
 
-**The first three change published types.** The SDK contract pass
-([ADR-0052](../adr/0052-sdk-contract-shape.md)) landed without them. They have to land before the SDK's
-API version 3 is released, or they break plugins. The fourth can be added at any time.
+**The first two changed published types** and are made: the text and reasoning variants of
+`AssistantBlock` and `ModelDelta` hold structs, so a later field breaks no plugin. The third can be
+added at any time. Provider data does not record who produced it, because the log already does;
+its field is private, so recording it later would break nothing either.
 
 **Seeing a sent request.** `servo session inspect request` rebuilds these requests too, when the
 encoder version in the log is the one installed, and checks the result against the recorded hash.

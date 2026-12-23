@@ -692,6 +692,7 @@ fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
 fn thought(text: &str) -> StreamItem {
     transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
+        block: None,
         reasoning: Some(text.to_owned()),
         text: None,
         tool_call_delta: None,
@@ -702,6 +703,7 @@ fn thought(text: &str) -> StreamItem {
 fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
     transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
+        block: None,
         reasoning: None,
         text: None,
         tool_call_delta: Some(ToolCallDelta::new(
@@ -717,6 +719,7 @@ fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
 fn delta(text: &str) -> StreamItem {
     transient(TransientPayload::ModelDelta {
         req_id: ReqId::from("r1".to_owned()),
+        block: None,
         reasoning: None,
         text: Some(text.to_owned()),
         tool_call_delta: None,
@@ -2652,14 +2655,11 @@ fn reply_payload(text: &str) -> CommittedPayload {
             if let Some(reasoning) = None::<String>
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -5278,14 +5278,11 @@ fn reply_event_with_tokens(
             if let Some(reasoning) = reasoning.map(ToOwned::to_owned)
                 && !reasoning.is_empty()
             {
-                blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                    text: reasoning,
-                    opaque: None,
-                });
+                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
             }
             let text = text.to_owned();
             if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
             }
             blocks.extend(
                 (Vec::<servo_agent_sdk::ToolCall>::new())

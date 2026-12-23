@@ -33,7 +33,7 @@ Servo when the schema is newer.
 | `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`. A harness-authored message the model reads in the developer role, never as user input. It starts a turn but skips user hooks, attachments, mention and skill parsing, steering markers, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake`, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `turn.started` | Yes | `turn_id` |
 | `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
-| `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
+| `model.delta` | No | `req_id`, `block?` (the block of the reply the text or reasoning belongs to, when the provider numbers them), and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `reasoning_details?`, `reasoning_field?`, `served?`, `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
@@ -63,7 +63,8 @@ Servo when the schema is newer.
 | `session.notice` | Yes | `kind`, `message` (`kind: "compaction"` for a neutral compaction outcome from automatic compaction or `/compact`, including that there was nothing to compact; carries no label, hint, or warning semantics) |
 
 `model.response.blocks` is the ordered assistant reply: `AssistantBlock`
-values of `{"type":"text","text"}`, `{"type":"reasoning","text","opaque?"}`, and
+values of `{"type":"text","text","opaque?"}`,
+`{"type":"reasoning","text","opaque?"}`, and
 `{"type":"tool_call","call_id","name","arguments_raw","opaque?"}`. `opaque`
 carries provider metadata (a signature or encrypted reasoning payload) verbatim
 and is never interpreted by the fold. A pre-v3 `model.response` carrying `text`,

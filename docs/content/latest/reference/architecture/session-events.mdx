@@ -39,18 +39,26 @@ Transient events are broadcast to live subscribers and never written to disk.
 `shell.output` stream command output while it runs.
 
 While redaction is active, reply text and reasoning `model.delta` events still
-stream incrementally: each chunk is emitted with the longest safe prefix the
-redactor can release, holding back only a bounded tail that may still complete a
-secret, so a secret split across chunks cannot be shown. `tool.output` and
-`shell.output` use the same bounded stream redactor, so a secret split across
-output chunks is not shown by the chunk that completes it, and a spilled command
-output file is redacted incrementally as it is written.
+stream incrementally. Each chunk carries the longest safe prefix the redactor can
+release and holds back only a bounded tail that may still complete a secret, so a
+secret split across chunks cannot be shown.
+
+All blocks of one kind share that buffer, so words held at the end of a numbered
+block are shown under the next block's number. A provider that returns to an
+earlier block streams no more of it. A committed reply is redacted block by block
+and as one run, so a secret split across blocks is not recorded either.
+
+`tool.output` and `shell.output` use the same bounded stream redactor, so a
+secret split across output chunks is not shown by the chunk that completes it. A
+spilled command output file is redacted incrementally as it is written.
+
 Tool-call id and name metadata is streamed as it arrives so the live row opens,
 while argument fragments are buffered until the attempt ends and then emitted
-redacted; the committed `model.response` is also redacted. A later committed
-event captures the result: the parsed reply in `model.response` and the bounded
-output in `tool.finished`. Reconnecting to `events.jsonl` never replays token
-deltas or partial command output.
+redacted. The committed `model.response` is redacted too.
+
+A later committed event captures the result: the parsed reply in `model.response`
+and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
+replays token deltas or partial command output.
 
 Records name schema version `4` and carry the fields listed in the reference.
 Servo reads versions 1 through 4, upgrading older records on read.

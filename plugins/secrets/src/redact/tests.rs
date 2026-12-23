@@ -355,14 +355,11 @@ async fn user_message_and_model_request_are_scrubbed() {
                     if let Some(reasoning) = Some("reasoning stored-secret-value".to_owned())
                         && !reasoning.is_empty()
                     {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                            text: reasoning,
-                            opaque: None,
-                        });
+                        blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                     }
                     let text = "assistant stored-secret-value".to_owned();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
                         (vec![])
@@ -676,14 +673,11 @@ async fn model_request_redacts_assistant_tool_call_arguments() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = "running".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend((vec![
                     ToolCall::new(CallId::from("call_secret"), "bash".to_owned(), r#"{"command":"curl -H 'Authorization: Bearer 1234567890abcdef' stored-secret-value","nested":{"token":"password=hunterhunter2","list":["plain","sk-abcdefghijklmnopqrstuvwxyz"]},"count":3,"flag":true}"#.to_owned()),

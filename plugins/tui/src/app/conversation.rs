@@ -1,5 +1,6 @@
 use super::*;
 use servo_agent_sdk::{Change, Message, SessionId, StoppedBy, Transcript};
+use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
 ///
@@ -459,7 +460,8 @@ impl Conversation {
             EventPayload::ModelResponse { blocks, .. } => {
                 for block in blocks {
                     match block {
-                        AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {
+                        AssistantBlock::Text(TextBlock { text, .. })
+                        | AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
                             Self::safe(text)
                         }
                         AssistantBlock::ToolCall(call) => {

@@ -2,6 +2,7 @@
 //! temporary directory, a session directory beside it, and the handle and
 //! surface a session and a frontend would give the plugin.
 
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,11 +12,10 @@ use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
     FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
-    SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionInfo,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer,
-    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId,
-    TurnOutcome, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, Warning,
+    SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps, SessionRef,
+    SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, Warning,
 };
 
 use crate::git::testing::repository;
@@ -143,8 +143,8 @@ impl FrontendServices for Surface {
         unreachable!("/undo never asks for the sessions")
     }
 
-    async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-        Ok(())
+    async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {
+        Err(Error::Invalid("this surface opens no session".to_owned()))
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {

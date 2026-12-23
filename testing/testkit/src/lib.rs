@@ -14,7 +14,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_agent_core::{Emitter, EventSink};
 use servo_agent_sdk::{
-    CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest,
+    CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, TextDelta, Usage,
+    WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio::sync::Notify;
@@ -334,9 +335,7 @@ pub fn event_type(event: &Event) -> String {
 #[must_use]
 pub fn text_reply(text: &str) -> Vec<ModelDelta> {
     vec![
-        ModelDelta::Text {
-            text: text.to_owned(),
-        },
+        ModelDelta::Text(TextDelta::new(text.to_owned())),
         ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
