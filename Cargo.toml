@@ -157,7 +157,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 # describes them. Already in the graph through `cargo deny`.
 regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
-sha2 = "0.10"
+sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Derives JSON Schema for the public protocol types behind the SDK `schema`
