@@ -496,6 +496,7 @@ fn executor_with_broker() -> MacosExecutor {
             policy: network,
             broker_port: Some(port),
         },
+        files: FileRules::default(),
         broker: Some(broker),
         home: None,
         watcher: Arc::new(watcher(None).expect("watcher")),
@@ -1003,7 +1004,7 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// A directory under the home directory, so outside every writable root,
 /// that is removed even when the test fails.
 #[cfg(target_os = "macos")]
-fn home_scratch(name: &str) -> tempfile::TempDir {
+pub(crate) fn home_scratch(name: &str) -> tempfile::TempDir {
     let home = std::env::var_os("HOME").expect("HOME");
     tempfile::Builder::new()
         .prefix(&format!(".servo-macos-{name}-"))
@@ -1030,7 +1031,7 @@ fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
 /// A repository at `main` with one commit, and a linked worktree at each of
 /// `worktrees`, relative to it.
 #[cfg(target_os = "macos")]
-fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
+pub(crate) fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
     let main = root.join("main");
     std::fs::create_dir_all(&main).expect("dir");
     host_git(&main, &["init", "-q", "-b", "main"]);
@@ -1043,7 +1044,11 @@ fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-async fn shell(executor: &Arc<dyn Executor>, cwd: &Path, command: &str) -> (bool, String) {
+pub(crate) async fn shell(
+    executor: &Arc<dyn Executor>,
+    cwd: &Path,
+    command: &str,
+) -> (bool, String) {
     let (status, output) = run(executor, cwd, "/bin/sh", &["-c", command], git_env()).await;
     (status.success(), output)
 }
