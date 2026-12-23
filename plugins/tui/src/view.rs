@@ -26,7 +26,7 @@ use std::time::Duration;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -1498,11 +1498,16 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
         _ => rows,
     };
     let room = width.saturating_sub(2);
+    // Written over a row of the transcript, so it takes none of that row's link.
+    let unlinked = |style: Style| style.underline_color(Color::Reset);
     let line = Line::from(vec![
-        Span::raw(" "),
-        Span::styled("↓", palette.style(Role::Accent)),
-        Span::raw(" "),
-        Span::styled(clip(&body, room).to_owned(), palette.style(Role::Dim)),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled("↓", unlinked(palette.style(Role::Accent))),
+        Span::styled(" ", unlinked(Style::new())),
+        Span::styled(
+            clip(&body, room).to_owned(),
+            unlinked(palette.style(Role::Dim)),
+        ),
     ]);
     let row = Rect {
         x: area.x,

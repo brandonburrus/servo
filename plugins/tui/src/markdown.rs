@@ -1033,18 +1033,18 @@ fn inline_spans(
             Token::Link { url, children } => {
                 let label = tokens_plain_text(children);
                 let label = label.trim();
-                let link_spans = inline_spans(children, base_style, chrome, true, italic_prose);
-                out.extend(link_spans);
+                let mut spans = inline_spans(children, base_style, chrome, true, italic_prose);
                 if !url.is_empty() && label != url {
-                    append_styled(&mut out, &format!(" ({url})"), chrome.dim);
+                    spans.push(Span::styled(format!(" ({url})"), chrome.dim));
                 }
+                out.extend(linked(spans, url));
             }
             Token::Image { url, alt } => {
-                let alt_spans = inline_spans(alt, base_style, chrome, underline, italic_prose);
-                out.extend(alt_spans);
+                let mut spans = inline_spans(alt, base_style, chrome, underline, italic_prose);
                 if !url.is_empty() {
-                    append_styled(&mut out, &format!(" ({url})"), chrome.dim);
+                    spans.push(Span::styled(format!(" ({url})"), chrome.dim));
                 }
+                out.extend(linked(spans, url));
             }
             Token::Break { em } => {
                 let style = decorate(base_style, *em, underline, italic_prose);
@@ -1053,6 +1053,16 @@ fn inline_spans(
         }
     }
     out
+}
+
+/// `spans` tagged to open `url` where it is one a click may open.
+fn linked(mut spans: Vec<Span<'static>>, url: &str) -> Vec<Span<'static>> {
+    if let Some(tag) = crate::links::tag(url) {
+        for span in &mut spans {
+            span.style = span.style.underline_color(tag);
+        }
+    }
+    spans
 }
 
 fn render_paragraph(

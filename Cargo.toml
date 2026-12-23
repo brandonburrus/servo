@@ -125,6 +125,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Drawing the surface: buffers, layout, and the crossterm backend. `crossterm`
 # is chosen over termion/terminw because it is the one that works on both the
 # targets the release builds, and it is pure Rust like the rest of the stack.
+# The surface carries links in underline colours, a feature `ratatui-crossterm`
+# turns on by default.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 # `libc` only for the `O_NOFOLLOW` value, which differs by architecture.
 libc = "0.2"

@@ -24,6 +24,7 @@ mod input;
 mod keybinds;
 mod keymap;
 mod keymap_file;
+mod links;
 mod list;
 mod markdown;
 mod mention;

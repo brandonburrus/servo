@@ -1,0 +1,107 @@
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+
+use super::*;
+
+/// One row holding `text`, every cell of it tagged for `url`.
+fn row(text: &str, url: &str) -> Buffer {
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 1));
+    let tag = tag(url).expect("a clickable target");
+    buffer.set_string(0, 0, text, Style::new().underline_color(tag));
+    buffer
+}
+
+fn symbols(buffer: &Buffer) -> Vec<String> {
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_tagged_cell_is_written_inside_a_link_and_keeps_its_width() {
+    let mut buffer = row("a界", "https://example.com/x");
+    link(&mut buffer);
+
+    let linked = &buffer.content[0];
+    assert!(
+        linked.symbol().starts_with("\u{1b}]8;id="),
+        "{:?}",
+        linked.symbol()
+    );
+    assert!(
+        linked
+            .symbol()
+            .contains(";https://example.com/x\u{1b}\\a\u{1b}]8;;")
+    );
+    assert_eq!(linked.underline_color, Color::Reset);
+    assert_eq!(
+        linked.diff_option,
+        CellDiffOption::ForcedWidth(NonZeroU16::MIN)
+    );
+    assert!(matches!(
+        buffer.content[1].diff_option,
+        CellDiffOption::ForcedWidth(width) if width.get() == 2
+    ));
+    // The cell a wide character covers, and the untouched ones, stay as drawn.
+    assert!(symbols(&buffer)[2..].iter().all(|symbol| symbol == " "));
+}
+
+#[test]
+fn the_cells_of_one_target_share_an_id_and_another_gets_its_own() {
+    let id = |url: &str| {
+        let mut buffer = row("x", url);
+        link(&mut buffer);
+        let symbol = buffer.content[0].symbol().to_owned();
+        symbol.split(';').nth(1).expect("an id").to_owned()
+    };
+    assert_eq!(id("https://one.example"), id("https://one.example"));
+    assert_ne!(id("https://one.example"), id("https://two.example"));
+}
+
+#[test]
+fn only_web_and_mail_targets_are_clickable() {
+    for url in ["https://a", "HTTP://a", "mailto:a@b.c"] {
+        assert!(tag(url).is_some(), "{url}");
+    }
+    for url in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "vscode://x",
+        "relative/path",
+        "#anchor",
+        "https:no-slashes",
+        "",
+    ] {
+        assert_eq!(tag(url), None, "{url}");
+    }
+    let long = format!("https://{}", "a".repeat(MAX_TARGET));
+    assert_eq!(tag(&long), None);
+}
+
+/// Nothing in a target can close the escape early or move the cursor.
+#[test]
+fn a_target_is_written_in_printable_ascii_alone() {
+    let written = target("https://a/\u{1b}\\\u{7}\u{9c} é;b").expect("a target");
+    assert_eq!(written, "https://a/%1B\\%07%C2%9C%20%C3%A9;b");
+}
+
+#[test]
+fn a_colour_that_names_no_target_is_cleared_and_links_nothing() {
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 1));
+    buffer.set_string(
+        0,
+        0,
+        "ab",
+        Style::new().underline_color(Color::Rgb(255, 255, 255)),
+    );
+    link(&mut buffer);
+    assert_eq!(symbols(&buffer), ["a", "b"]);
+    assert!(
+        buffer
+            .content
+            .iter()
+            .all(|cell| cell.underline_color == Color::Reset)
+    );
+}

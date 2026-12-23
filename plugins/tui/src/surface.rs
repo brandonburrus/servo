@@ -398,6 +398,8 @@ impl Shared {
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
+                // Last, so whatever was drawn over a link has taken its place.
+                crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
         if let Some(began) = began {

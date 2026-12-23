@@ -1213,3 +1213,42 @@ fn a_streamed_definition_with_no_newline_after_it_still_marks_its_reference() {
     assert_eq!(last, text(&render(reply, 40)));
     assert_eq!(last[0], "Claim.[1]", "{last:?}");
 }
+
+/// The text of a link and the address beside it are both clickable, on every row
+/// they wrap over, and nothing else is.
+#[test]
+fn a_web_links_words_and_address_are_tagged_across_a_wrap() {
+    let lines = render(
+        "See [the long reference manual](https://example.com/manual) today.",
+        20,
+    );
+    let tagged: Vec<String> = lines
+        .iter()
+        .flat_map(|line| &line.spans)
+        .filter(|span| span.style.underline_color.is_some())
+        .map(|span| span.content.trim().to_owned())
+        .filter(|words| !words.is_empty())
+        .collect();
+    let joined = tagged.concat().replace(' ', "");
+    assert_eq!(joined, "thelongreferencemanual(https://example.com/manual)");
+    assert!(lines.len() > 2, "it wrapped: {:?}", text(&lines));
+}
+
+#[test]
+fn a_link_in_a_table_is_tagged_and_a_local_one_is_not() {
+    let tagged = |markdown: &str| {
+        render(markdown, 60)
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.style.underline_color.is_some())
+    };
+    assert!(tagged("| a |\n| - |\n| <https://example.com> |\n"));
+    assert!(tagged("[mail](mailto:a@example.com)"));
+    for plain in [
+        "[file](file:///etc/hosts)",
+        "[rel](docs/a.md)",
+        "https://bare",
+    ] {
+        assert!(!tagged(plain), "{plain}");
+    }
+}

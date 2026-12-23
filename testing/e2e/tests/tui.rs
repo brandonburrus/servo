@@ -2272,6 +2272,25 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A link in a reply is written as one a terminal can open, and reads as before.
+#[test]
+fn a_link_in_a_reply_is_written_as_a_terminal_link() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("Read [the guide](https://example.com/guide).")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    turn(
+        &mut surface,
+        "where is it",
+        "the guide (https://example.com/guide)",
+    );
+    surface.wait_for_paint(";https://example.com/guide\u{1b}\\t\u{1b}]8;;\u{1b}\\");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// The wheel moves whatever box is up: a page scrolls, and a picker's cursor moves.
 #[test]
 fn the_wheel_moves_a_page_and_a_picker() {

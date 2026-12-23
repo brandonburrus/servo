@@ -1501,7 +1501,12 @@ at the size of the band, so the two read as one kind of object.
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is
   underlined and its target follows as ` (url)` in `DIM` when the url is not the
   text; an image shows its alt text and its target the same way, with no `[image]`
-  marker.
+  marker. An `http`, `https`, or `mailto` target is also written as an OSC 8 link
+  around the text and the address, over every row they wrap to, so a terminal that
+  takes one opens it on a click. Any other scheme is drawn and never linked, so a
+  reply cannot put a `file:` or an application's own link behind words of its
+  choosing. Bytes outside printable ASCII are percent-encoded in the escape, and
+  there is no setting to turn linking off.
 - **Footnotes:** a reference is its label in brackets, `[1]`, in `DIM`, and a
   definition is that label in the margin with its text hanging beside it, where
   the reply put it. Definitions that follow one another have no blank row between
