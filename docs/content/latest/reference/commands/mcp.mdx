@@ -16,8 +16,8 @@ servo mcp [ls] [--json]
 servo mcp tools <name> [--json]
 servo mcp add <name> [--scope user|project] [--description TEXT]
               [--env KEY=VALUE]... [--env-secret KEY=SECRET]... -- <command> [args...]
-servo mcp add <name> --type http|sse --url URL [--scope user|project] [--description TEXT]
-              [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
+servo mcp add <name> --type http|sse --url URL [--insecure] [--scope user|project]
+              [--description TEXT] [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
               [--oauth-client-id ID] [--oauth-client-secret SECRET]
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
 servo mcp rm <name> [--scope user|project]
@@ -116,17 +116,29 @@ validated exactly as it will be read back before anything is written, so a name
 or a flag the plugin would refuse never reaches the file. A name already defined
 at that scope, in any of its files, is refused with a hint to remove it first.
 
-A program after `--` makes a stdio server; the program is resolved on `PATH` and
-its arguments are passed unchanged:
+A program after `--` makes a stdio server. Its arguments are passed unchanged,
+and a bare program name is resolved on `PATH`:
 
 ```sh
 servo mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
 ```
 
+A program given as a relative path, such as `./bin/server`, is written as typed
+and resolves against the directory of the config file it was added to, not the
+directory you ran `add` in. No flag sets `cwd`; add it to the entry by hand. See
+[Working directory and relative paths](/reference/built-in-plugins/mcp/#working-directory-and-relative-paths).
+
 `--url` makes a remote server, `http` unless `--type sse` says otherwise:
 
 ```sh
 servo mcp add linear --url https://mcp.linear.app/mcp
+```
+
+A plain `http://` URL is refused unless `--insecure` is given, even for a
+loopback address, because its headers and tokens travel in cleartext:
+
+```sh
+servo mcp add local --url http://127.0.0.1:8000/mcp --insecure
 ```
 
 | Flag | Applies to | Meaning |
@@ -137,6 +149,7 @@ servo mcp add linear --url https://mcp.linear.app/mcp
 | `--env KEY=VALUE` | stdio | Set an environment variable for the program. Repeatable. |
 | `--env-secret KEY=SECRET` | stdio | Set one from a stored secret. Repeatable. |
 | `--url URL` | `http`, `sse` | The server's address. |
+| `--insecure` | `http`, `sse` | Allow a plain `http` URL. Writes `"insecure": true`. |
 | `--header NAME=VALUE` | `http`, `sse` | Send a header with every request. Repeatable. |
 | `--header-secret NAME=SECRET` | `http`, `sse` | Send a header whose value is a stored secret. Repeatable. |
 | `--oauth-client-id ID` | `http`, `sse` | Use a pre-registered OAuth client. |

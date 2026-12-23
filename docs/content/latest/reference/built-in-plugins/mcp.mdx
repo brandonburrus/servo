@@ -51,6 +51,8 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
       },
       // Streamable HTTP, with OAuth when the server asks for it.
       "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" },
+      // A plain http URL must be opted into.
+      "local": { "type": "http", "url": "http://127.0.0.1:8000/mcp", "insecure": true },
       // Legacy HTTP+SSE (protocol 2024-11-05), with a static header.
       "legacy": {
         "type": "sse",
@@ -65,10 +67,12 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 | Key | Type | Applies to | Meaning |
 |---|---|---|---|
 | `type` | `"stdio"` \| `"http"` \| `"sse"` | all | The transport. Optional; `stdio` when absent. `http` is Streamable HTTP and `sse` is the legacy HTTP+SSE transport. |
-| `command` | string | `stdio`, required | The program to start, resolved on Servo's `PATH`. Not empty. |
-| `args` | array of strings | `stdio` | Its arguments, passed unchanged. Default `[]`. |
+| `command` | string | `stdio`, required | The program to start. A bare name is resolved on Servo's `PATH`, and a relative path with a separator, such as `./bin/server`, against the directory of the config file that names it. Not empty. |
+| `args` | array of strings | `stdio` | Its arguments, passed unchanged. A relative path in one is not rewritten, so it resolves against the server's [working directory](#working-directory-and-relative-paths). Default `[]`. |
 | `env` | object | `stdio` | Variables added to the program's environment. Each name must be a valid environment variable name. |
-| `url` | string | `http`, `sse`, required | An absolute `http` or `https` URL with a host and no user name or password. For `http` it is the MCP endpoint; for `sse` it is the event stream. |
+| `cwd` | string | `stdio` | The directory the program starts in. A relative value resolves against the directory of the config file that names it. The default depends on the entry's scope; see [Working directory](#working-directory-and-relative-paths). Not empty. |
+| `url` | string | `http`, `sse`, required | An absolute `http` or `https` URL with a host and no user name or password. For `http` it is the MCP endpoint; for `sse` it is the event stream. A plain `http` URL is refused unless `insecure` is `true`. |
+| `insecure` | boolean | `http`, `sse` | Allow a plain `http` `url`, whose headers and tokens travel in cleartext. Required even for a loopback address such as `127.0.0.1`. Default `false`. |
 | `headers` | object | `http`, `sse` | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused, because the transport sets them. |
 | `oauth` | object | `http`, `sse` | A pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only, and only beside a `client_id`), `scopes` (array of strings), and `callback_port` (integer from 1024 to 65535). |
 | `description` | string | all | The command's line in the command index, at most sixty words. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
@@ -78,6 +82,22 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 A server name is lower-case words joined by single hyphens, starting with a
 letter: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 28 characters, so `mcp-<name>`
 stays within the 32-character limit on command names.
+
+### Working directory and relative paths
+
+A stdio server with no `cwd` starts in a directory that depends on the scope of
+the entry in effect:
+
+- **User config:** the Servo home (`SERVO_HOME`, else `~/.servo`), whichever
+  directory the session runs in. The directory must exist.
+- **Project config:** the session's working directory. Outside a session, as
+  with `servo mcp ls`, it is the directory the command ran in.
+
+A relative `cwd`, and a `command` that is a relative path with a separator,
+resolve against the directory of the file that defines the entry: the user
+config's directory, or the one holding that `.servo.json`. A `command` with no
+separator is looked up on `PATH`. Neither `args` nor `env` values are
+rewritten.
 
 ### Secret references
 
@@ -104,7 +124,8 @@ are matched exactly).
 
 Unknown keys, a key that does not apply to the server's `type`, a missing
 required key, a URL that is not `http` or `https` or that carries a user name or
-password, and a refused header are configuration errors. They name the file and
+password, a plain `http` URL without `insecure: true`, and a refused header are
+configuration errors. They name the file and
 the key path, such as `mcp.servers.github.command`.
 
 `servo run` and `servo mcp` stop with the standard `Error:` and `Hint:` lines
@@ -270,7 +291,8 @@ The plugin keeps one connection per effective server for a session.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
-- **stdio.** The program runs in the session's working directory with Servo's
+- **stdio.** The program runs in its
+  [working directory](#working-directory-and-relative-paths) with Servo's
   environment plus `env`, as the leader of its own process group, with stdin and
   stdout carrying MCP. Servo reads stderr in bounded chunks: each line keeps at
   most 4096 bytes plus a truncation marker, invalid UTF-8 is replaced, and the
