@@ -47,8 +47,8 @@ fn step_of(percent: u64) -> Option<u64> {
 fn line(percent: u64) -> String {
     if percent >= WARN_AT {
         format!(
-            "[context is at {percent}%, use the `context` command to drop or summarize old \
-             messages; try `context --help`]"
+            "[context is at {percent}%, use the context command to drop or summarize old \
+             messages; try context --help]"
         )
     } else {
         format!("[context {percent}%]")
@@ -59,7 +59,7 @@ fn line(percent: u64) -> String {
 /// and the command, the way the warning does, and no percentage: the refused
 /// request reported none.
 const REFUSED_LINE: &str = "[the endpoint refused the last request as too long for the model, \
-     use the `context` command to drop or summarize old messages; try `context --help`]";
+     use the context command to drop or summarize old messages; try context --help]";
 
 /// Keeps the refusal a reply recovered from until a tool result can carry it.
 #[derive(Clone, Copy, Debug, Default)]

@@ -25,6 +25,7 @@ use servo_agent_sdk::{
     Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
     RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
     RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
+    Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -107,7 +108,7 @@ impl std::error::Error for PluginError {}
 pub struct PluginSet {
     installed: Vec<Installed>,
     contributions: Contributions,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     /// The disabled plugins that own a frontend, learned only by the loads that
     /// administer a config.
     dormant_frontends: Vec<String>,
@@ -241,9 +242,9 @@ impl PluginSet {
                 .await
                 .map_err(|error| {
                     PluginError::new(
-                        format!("the `{}` plugin could not register: {error}", manifest.id),
+                        format!("the {} plugin could not register: {error}", manifest.id),
                         format!(
-                            "check the `{}` entry in the config; if the settings are right, \
+                            "check the {} entry in the config; if the settings are right, \
                          this is a bug in the plugin",
                             manifest.id
                         ),
@@ -277,12 +278,12 @@ impl PluginSet {
         );
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
-        warnings.extend(
-            contributions
-                .warnings()
-                .iter()
-                .map(|warning| format!("the `{}` plugin: {}", warning.plugin, warning.message)),
-        );
+        warnings.extend(contributions.warnings().iter().map(|warning| {
+            Warning::new(
+                format!("{} plugin: {}", warning.plugin, warning.warning.message),
+                &warning.warning.hint,
+            )
+        }));
         warnings.extend(yielded);
 
         Ok(Self {
@@ -438,7 +439,7 @@ impl PluginSet {
                     .map(|registered| registered.item().api())
                     .collect();
                 let hint = if api == "messages" {
-                    "the Anthropic-compatible `messages` encoder is planned with the Anthropic \
+                    "the Anthropic-compatible messages encoder is planned with the Anthropic \
                      provider plugin (F9 / S23); this build implements chat_completions only"
                         .to_owned()
                 } else if known.is_empty() {
@@ -448,7 +449,7 @@ impl PluginSet {
                 };
                 return Err(PluginError::new(
                     format!(
-                        "the `{name}` provider uses api `{api}`, which no enabled plugin implements"
+                        "the {name} provider uses api {api}, which no enabled plugin implements"
                     ),
                     hint,
                 ));
@@ -466,7 +467,7 @@ impl PluginSet {
                 false => format!("registered executors: {}", known.join(", ")),
             };
             return Err(PluginError::new(
-                format!("the configured sandbox mode `{executor}` has no enabled executor"),
+                format!("the configured sandbox mode {executor} has no enabled executor"),
                 hint,
             ));
         }
@@ -532,7 +533,7 @@ impl PluginSet {
     /// Startup prints them, and `session inspect` prints them with the prompt, so
     /// a plugin author sees them without reading the source of the host.
     #[must_use]
-    pub fn warnings(&self) -> &[String] {
+    pub fn warnings(&self) -> &[Warning] {
         &self.warnings
     }
 
@@ -597,7 +598,7 @@ fn check_executors(contributions: &Contributions) -> std::result::Result<(), Plu
         if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
             return Err(PluginError::new(
                 format!(
-                    "the `{first}` and `{}` plugins both register the `{id}` sandbox executor",
+                    "the {first} and {} plugins both register the {id} sandbox executor",
                     registered.plugin()
                 ),
                 "disable one of the plugins that registers it, or remove the duplicate",
@@ -615,7 +616,7 @@ fn check_providers(contributions: &Contributions) -> std::result::Result<(), Plu
         if api.is_empty() {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered a provider with an empty api",
+                    "the {} plugin registered a provider with an empty api",
                     registered.plugin()
                 ),
                 "an api id must be a non-empty string",
@@ -624,7 +625,7 @@ fn check_providers(contributions: &Contributions) -> std::result::Result<(), Plu
         if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
             let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
-                format!("the `{first}` and `{second}` plugins both register provider api `{api}`"),
+                format!("the {first} and {second} plugins both register provider api {api}"),
                 "only one provider factory can serve an api id; rename or disable one",
             ));
         }
@@ -641,7 +642,7 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         if id.is_empty() {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered a context policy with an empty id",
+                    "the {} plugin registered a context policy with an empty id",
                     registered.plugin()
                 ),
                 "a context policy id must be a non-empty string",
@@ -650,7 +651,7 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
             let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
-                format!("the `{first}` and `{second}` plugins both register context policy `{id}`"),
+                format!("the {first} and {second} plugins both register context policy {id}"),
                 "only one context policy can own an id; rename or disable one",
             ));
         }
@@ -671,7 +672,7 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         if id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered a wrapping identity context policy",
+                    "the {} plugin registered a wrapping identity context policy",
                     registered.plugin()
                 ),
                 "identity is the empty view; register a named policy instead",
@@ -680,19 +681,19 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         if target.is_empty() {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered context policy `{id}` wrapping an empty id",
+                    "the {} plugin registered context policy {id} wrapping an empty id",
                     registered.plugin()
                 ),
-                "name the policy this one wraps in `ContextPolicy::wraps`",
+                "name the policy this one wraps in ContextPolicy::wraps",
             ));
         }
         if target == id {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered context policy `{id}` wrapping itself",
+                    "the {} plugin registered context policy {id} wrapping itself",
                     registered.plugin()
                 ),
-                "a context policy cannot wrap itself; remove `wraps` or name another policy",
+                "a context policy cannot wrap itself; remove wraps or name another policy",
             ));
         }
         let builtin = target == servo_agent_sdk::EDIT_CONTEXT_POLICY_ID
@@ -700,10 +701,10 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         if !builtin && !policies.iter().any(|other| other.item().id() == target) {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registered context policy `{id}` wrapping unknown policy `{target}`",
+                    "the {} plugin registered context policy {id} wrapping unknown policy {target}",
                     registered.plugin()
                 ),
-                "name an enabled policy or one of the SDK built-ins in `ContextPolicy::wraps`",
+                "name an enabled policy or one of the SDK built-ins in ContextPolicy::wraps",
             ));
         }
         // A cycle is reachable only through registered policies; the built-ins
@@ -719,10 +720,10 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
             if next == id {
                 return Err(PluginError::new(
                     format!(
-                        "the `{}` plugin registered context policy `{id}` in a wrapping cycle",
+                        "the {} plugin registered context policy {id} in a wrapping cycle",
                         registered.plugin()
                     ),
-                    "remove the cycle from `ContextPolicy::wraps`; the chain must end at a base policy",
+                    "remove the cycle from ContextPolicy::wraps; the chain must end at a base policy",
                 ));
             }
             cursor = next;
@@ -747,13 +748,13 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         let second = roots[1];
         return Err(PluginError::new(
             format!(
-                "the `{}` and `{}` plugins register unrelated context policies `{}` and `{}`",
+                "the {} and {} plugins register unrelated context policies {} and {}",
                 first.plugin(),
                 second.plugin(),
                 first.item().id(),
                 second.item().id()
             ),
-            "only one outermost context policy can be selected; compose them explicitly with `ContextPolicy::wraps` or remove one",
+            "only one outermost context policy can be selected; compose them explicitly with ContextPolicy::wraps or remove one",
         ));
     }
     Ok(())
@@ -770,7 +771,7 @@ fn check_external_commands(
         if !CommandSpec::is_valid_name(&spec.name) {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registers an external command named `{}`, which is not a \
+                    "the {} plugin registers an external command named {}, which is not a \
                      valid command name",
                     registered.plugin(),
                     spec.name
@@ -783,7 +784,7 @@ fn check_external_commands(
             let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
                 format!(
-                    "the `{first}` and `{second}` plugins both register a command named `{}`",
+                    "the {first} and {second} plugins both register a command named {}",
                     spec.name
                 ),
                 "a command name is how the model reaches it, so it has to be unique; rename one",
@@ -795,7 +796,7 @@ fn check_external_commands(
         {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin registers an external command named `{}`, which the \
+                    "the {} plugin registers an external command named {}, which the \
                      harness answers to itself",
                     registered.plugin(),
                     spec.name
@@ -806,12 +807,12 @@ fn check_external_commands(
         if spec.name == program {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin's external command `{}` collides with the harness binary",
+                    "the {} plugin's external command {} collides with the harness binary",
                     registered.plugin(),
                     spec.name
                 ),
                 format!(
-                    "the harness binary is named `{program}`, so a shim with that name would start \
+                    "the harness binary is named {program}, so a shim with that name would start \
                      the CLI instead of the command; rename it"
                 ),
             ));
@@ -823,7 +824,7 @@ fn check_external_commands(
         {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` and `{}` plugins both register a command named `{}`",
+                    "the {} and {} plugins both register a command named {}",
                     existing.plugin(),
                     registered.plugin(),
                     spec.name
@@ -836,7 +837,7 @@ fn check_external_commands(
         if !path.is_absolute() {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin's external command `{}` has a relative program path `{}`",
+                    "the {} plugin's external command {} has a relative program path {}",
                     registered.plugin(),
                     spec.name,
                     path.display()
@@ -850,15 +851,15 @@ fn check_external_commands(
         if runnable && !executable {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin's external command `{}` points at `{}`, which is not an \
+                    "the {} plugin's external command {} points at {}, which is not an \
                      executable file",
                     registered.plugin(),
                     spec.name,
                     path.display()
                 ),
                 format!(
-                    "install an executable there, or turn the plugin off with `{program} plugin \
-                     disable {0}` (`{0}.disabled` in the config)",
+                    "install an executable there, or turn the plugin off with {program} plugin \
+                     disable {0} ({0}.disabled in the config)",
                     registered.plugin()
                 ),
             ));
@@ -896,7 +897,7 @@ fn check_env_allowlist(
     }
     Err(PluginError::new(
         format!(
-            "the `{plugin}` plugin's {kind} `{}` has an invalid env allowlist",
+            "the {plugin} plugin's {kind} {} has an invalid env allowlist",
             spec.name
         ),
         "allowlist entries are unique environment variable names matching \
@@ -931,7 +932,7 @@ fn check_command_names(
         {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs a command named `{}`, which the harness answers to \
+                    "the {} plugin installs a command named {}, which the harness answers to \
                      itself",
                     registered.plugin(),
                     spec.name
@@ -942,13 +943,13 @@ fn check_command_names(
         if spec.name == program {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs a command named `{}`, which the harness answers to \
+                    "the {} plugin installs a command named {}, which the harness answers to \
                      itself",
                     registered.plugin(),
                     spec.name
                 ),
                 format!(
-                    "the harness binary is named `{program}`, so a shim with that name would start \
+                    "the harness binary is named {program}, so a shim with that name would start \
                      the CLI instead of the command; rename it"
                 ),
             ));
@@ -956,7 +957,7 @@ fn check_command_names(
         if !CommandSpec::is_valid_name(&spec.name) {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs a command named `{}`, which is not a shape `PATH` \
+                    "the {} plugin installs a command named {}, which is not a shape PATH \
                      can hold",
                     registered.plugin(),
                     spec.name
@@ -972,7 +973,7 @@ fn check_command_names(
             let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
                 format!(
-                    "the `{first}` and `{second}` plugins both install a command named `{}`",
+                    "the {first} and {second} plugins both install a command named {}",
                     spec.name
                 ),
                 "a command name is how the model reaches it, so it has to be unique; \
@@ -997,7 +998,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
         if !CommandSpec::is_valid_name(id) {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs a frontend identified as `{id}`, which is not a \
+                    "the {} plugin installs a frontend identified as {id}, which is not a \
                      shape the config can name",
                     registered.plugin()
                 ),
@@ -1008,7 +1009,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
         if let Some((_, first)) = seen.iter().find(|(seen, _)| seen == id) {
             let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
-                format!("the `{first}` and `{second}` plugins both install a `{id}` frontend"),
+                format!("the {first} and {second} plugins both install a {id} frontend"),
                 "a frontend id is how the surface is chosen, so it has to be unique; rename one \
                  of them",
             ));
@@ -1030,7 +1031,7 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 /// not yield already holds one of its spellings, the yielding one is dropped here
 /// and reported, so [`check_slash_commands`] only sees real conflicts: two
 /// commands the build itself claimed the same name for, or two that both yield.
-fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String> {
+fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<Warning> {
     let mut held: Vec<(String, String)> = Vec::new();
     for registered in contributions.slash_commands() {
         let command = registered.item();
@@ -1051,10 +1052,13 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String
         let spellings = std::iter::once(command.name()).chain(command.aliases());
         for spelling in spellings {
             if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
-                warnings.push(format!(
-                    "`/{spelling}` from the `{}` plugin yields to the `{owner}` plugin's command \
-                     of that name, so it is not available as a slash command",
-                    registered.plugin()
+                warnings.push(Warning::new(
+                    format!(
+                        "/{spelling} from the {} plugin yields to the {owner} plugin's command \
+                         of that name, so it is not available as a slash command",
+                        registered.plugin()
+                    ),
+                    "rename the conflicting slash command or alias in one of the two plugins",
                 ));
                 return false;
             }
@@ -1076,7 +1080,7 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
             if !CommandSpec::is_valid_spelling(spelling) {
                 return Err(PluginError::new(
                     format!(
-                        "the `{}` plugin installs a slash command spelled `/{spelling}`, which \
+                        "the {} plugin installs a slash command spelled /{spelling}, which \
                          cannot be typed as one",
                         registered.plugin()
                     ),
@@ -1087,9 +1091,7 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
             if let Some((_, first)) = seen.iter().find(|(seen, _)| seen == spelling) {
                 let (first, second) = (*first, registered.plugin());
                 return Err(PluginError::new(
-                    format!(
-                        "`/{spelling}` reaches a command from `{first}` and one from `{second}`"
-                    ),
+                    format!("/{spelling} reaches a command from {first} and one from {second}"),
                     "a name and every alias is one namespace, because that is what a person \
                      types; rename one of them",
                 ));
@@ -1708,7 +1710,7 @@ fn check_statuses(contributions: &Contributions) -> std::result::Result<(), Plug
         if !CommandSpec::is_valid_spelling(id) {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs a status identified as `{id}`, which is not a \
+                    "the {} plugin installs a status identified as {id}, which is not a \
                      shape a status id can take",
                     registered.plugin()
                 ),
@@ -1722,7 +1724,7 @@ fn check_statuses(contributions: &Contributions) -> std::result::Result<(), Plug
         {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin installs the `{id}` status twice",
+                    "the {} plugin installs the {id} status twice",
                     registered.plugin()
                 ),
                 "give each status a unique id inside the plugin",
@@ -1740,7 +1742,7 @@ fn check_secret_stores(contributions: &Contributions) -> std::result::Result<(),
         if let Some(first) = seen {
             return Err(PluginError::new(
                 format!(
-                    "the `{first}` and `{}` plugins both install a secret store",
+                    "the {first} and {} plugins both install a secret store",
                     registered.plugin()
                 ),
                 "a host has one place secrets live; remove one of the plugins",
@@ -1758,7 +1760,7 @@ fn check_redactors(contributions: &Contributions) -> std::result::Result<(), Plu
         if let Some(first) = seen {
             return Err(PluginError::new(
                 format!(
-                    "the `{first}` and `{}` plugins both install a redactor",
+                    "the {first} and {} plugins both install a redactor",
                     registered.plugin()
                 ),
                 "a host has one redaction policy; remove one of the plugins",
@@ -1776,12 +1778,12 @@ fn check_redactors(contributions: &Contributions) -> std::result::Result<(), Plu
 const RESERVED_COMMANDS: &[(&str, &str)] = &[
     (
         "servo",
-        "the shim would sit where the harness binary is, and that binary reads `servo` as \"run \
+        "the shim would sit where the harness binary is, and that binary reads servo as \"run \
          the CLI\"",
     ),
     (
         "bash",
-        "every `bash` call the harness runs is looked up by name on the same `PATH`, so the call \
+        "every bash call the harness runs is looked up by name on the same PATH, so the call \
          would reach a shim instead of a shell",
     ),
 ];
@@ -1861,7 +1863,7 @@ const SHELL_KEYWORDS: &[&str] = &[
 ];
 
 /// Commands whose name the shell answers before it reaches `PATH`.
-fn builtin_warnings(contributions: &Contributions) -> Vec<String> {
+fn builtin_warnings(contributions: &Contributions) -> Vec<Warning> {
     contributions
         .commands()
         .iter()
@@ -1870,17 +1872,23 @@ fn builtin_warnings(contributions: &Contributions) -> Vec<String> {
             let name = spec.name.as_str();
             let tail = "rename it, or reach it from a program that is not the shell";
             if SHELL_BUILTINS.contains(&name) {
-                return Some(format!(
-                    "the `{}` command is named after a shell builtin, so a `bash` call reaches \
-                     the builtin and never its shim; {tail}",
-                    spec.name
+                return Some(Warning::new(
+                    format!(
+                        "the {} command is named after a shell builtin, so a bash call reaches \
+                         the builtin and never its shim; {tail}",
+                        spec.name
+                    ),
+                    "rename the command so bash can reach its shim",
                 ));
             }
             SHELL_KEYWORDS.contains(&name).then(|| {
-                format!(
-                    "the `{}` command is named after a shell keyword, so `bash` parses the call \
-                     as its own syntax and never reaches the shim; {tail}",
-                    spec.name
+                Warning::new(
+                    format!(
+                        "the {} command is named after a shell keyword, so bash parses the call \
+                         as its own syntax and never reaches the shim; {tail}",
+                        spec.name
+                    ),
+                    "rename the command so bash can reach its shim",
                 )
             })
         })
@@ -1889,25 +1897,31 @@ fn builtin_warnings(contributions: &Contributions) -> Vec<String> {
 
 /// Summaries that say nothing, or that spend more than [`SUMMARY_MAX_WORDS`] on the
 /// index.
-fn summary_warnings(contributions: &Contributions) -> Vec<String> {
+fn summary_warnings(contributions: &Contributions) -> Vec<Warning> {
     contributions
         .commands()
         .iter()
         .filter_map(|registered| {
             let spec = registered.spec();
             if spec.one_line_summary().is_empty() {
-                return Some(format!(
-                    "the `{}` command has no summary, so the index lists its name alone; \
-                     say when the model should reach for it",
-                    spec.name
+                return Some(Warning::new(
+                    format!(
+                        "the {} command has no summary, so the index lists its name alone; \
+                         say when the model should reach for it",
+                        spec.name
+                    ),
+                    "add a one-line summary to the command's spec",
                 ));
             }
             let words = spec.summary_words();
             (words > SUMMARY_MAX_WORDS).then(|| {
-                format!(
-                    "the `{}` command's summary is {words} words, over the {SUMMARY_MAX_WORDS} \
-                     it may spend on the index; shorten it",
-                    spec.name
+                Warning::new(
+                    format!(
+                        "the {} command's summary is {words} words, over the {SUMMARY_MAX_WORDS} \
+                         it may spend on the index; shorten it",
+                        spec.name
+                    ),
+                    format!("shorten the command's summary to at most {SUMMARY_MAX_WORDS} words"),
                 )
             })
         })
@@ -1925,7 +1939,7 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
         let manifest = plugin.manifest();
         if !Manifest::is_valid_id(&manifest.id) {
             return Err(PluginError::new(
-                format!("`{}` is not a usable plugin id", manifest.id),
+                format!("{} is not a usable plugin id", manifest.id),
                 "a plugin id is lower case words joined by underscores, 2 to 32 \
                  characters, starting with a letter",
             ));
@@ -1935,16 +1949,16 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
         {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin id collides with a reserved core config key",
+                    "the {} plugin id collides with a reserved core config key",
                     manifest.id
                 ),
-                "core roots own those top-level keys; rename the plugin; `tui` and \
-                 `sandbox` are the documented shared roots",
+                "core roots own those top-level keys; rename the plugin; tui and \
+                 sandbox are the documented shared roots",
             ));
         }
         if manifests.iter().any(|other| other.id == manifest.id) {
             return Err(PluginError::new(
-                format!("two plugins in this build are named `{}`", manifest.id),
+                format!("two plugins in this build are named {}", manifest.id),
                 "a plugin id is how the config and the log name a plugin, so it has to \
                  be unique; this is a bug in the build",
             ));
@@ -1972,7 +1986,7 @@ fn check_configured_ids(
             continue;
         }
         return Err(PluginError::new(
-            format!("no plugin in this build is named `{name}`"),
+            format!("no plugin in this build is named {name}"),
             format!(
                 "check the top-level key; core settings are {}; plugins in this build: {}",
                 crate::config::CORE_ROOTS.join(", "),
@@ -2111,7 +2125,7 @@ fn check_rule(
             .with_source(source))
         }
         _ => Err(PluginError::new(
-            format!("`{full_key}` has an unknown narrow check"),
+            format!("{full_key} has an unknown narrow check"),
             NARROW_HINT,
         )
         .with_source(source)),
@@ -2245,9 +2259,9 @@ fn is_enabled(
     }
     if required.contains(&&*manifest.id) {
         return Err(PluginError::new(
-            format!("the `{}` plugin cannot be disabled", manifest.id),
+            format!("the {} plugin cannot be disabled", manifest.id),
             format!(
-                "remove `{}.disabled`; this build needs that plugin to start a \
+                "remove {}.disabled; this build needs that plugin to start a \
                  session",
                 manifest.id
             ),
@@ -2311,7 +2325,7 @@ pub struct PluginDiagnosis {
     /// Problems that are not tied to one plugin (unknown ids, contribution conflicts).
     pub errors: Vec<PluginError>,
     /// Non-fatal warnings the contributions produced.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
     /// Stable id of the available registered secret store, if any.
     pub secret_store_id: Option<String>,
 }
@@ -2349,7 +2363,7 @@ pub async fn diagnose_plugins(
             issue(
                 &mut diagnosis,
                 PluginError::new(
-                    format!("`{}` is not a usable plugin id", manifest.id),
+                    format!("{} is not a usable plugin id", manifest.id),
                     "a plugin id is lower case words joined by underscores, 2 to 32 \
                      characters, starting with a letter",
                 ),
@@ -2363,11 +2377,11 @@ pub async fn diagnose_plugins(
                 &mut diagnosis,
                 PluginError::new(
                     format!(
-                        "the `{}` plugin id collides with a reserved core config key",
+                        "the {} plugin id collides with a reserved core config key",
                         manifest.id
                     ),
-                    "core roots own those top-level keys; rename the plugin; `tui` and \
-                     `sandbox` are the documented shared roots",
+                    "core roots own those top-level keys; rename the plugin; tui and \
+                     sandbox are the documented shared roots",
                 ),
             );
             continue;
@@ -2376,7 +2390,7 @@ pub async fn diagnose_plugins(
             issue(
                 &mut diagnosis,
                 PluginError::new(
-                    format!("two plugins in this build are named `{}`", manifest.id),
+                    format!("two plugins in this build are named {}", manifest.id),
                     "a plugin id is how the config and the log name a plugin, so it has to \
                      be unique; this is a bug in the build",
                 ),
@@ -2398,7 +2412,7 @@ pub async fn diagnose_plugins(
     for name in settings.keys() {
         if !known.contains(&name.as_str()) {
             diagnosis.errors.push(PluginError::new(
-                format!("no plugin in this build is named `{name}`"),
+                format!("no plugin in this build is named {name}"),
                 format!(
                     "check the top-level key; core settings are {}; plugins in this build: {}",
                     crate::config::CORE_ROOTS.join(", "),
@@ -2434,9 +2448,9 @@ pub async fn diagnose_plugins(
             diagnosis.plugins[entry_index].enabled = false;
             if required.contains(&&*manifest.id) {
                 diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the `{}` plugin cannot be disabled", manifest.id),
+                    format!("the {} plugin cannot be disabled", manifest.id),
                     format!(
-                        "remove `{}.disabled`; this build needs that plugin to start a \
+                        "remove {}.disabled; this build needs that plugin to start a \
                          session",
                         manifest.id
                     ),
@@ -2450,9 +2464,9 @@ pub async fn diagnose_plugins(
             Ok(()) => contributions.add(registry),
             Err(error) => {
                 diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the `{}` plugin could not register: {error}", manifest.id),
+                    format!("the {} plugin could not register: {error}", manifest.id),
                     format!(
-                        "check the `{}` entry in the config; if the settings are right, \
+                        "check the {} entry in the config; if the settings are right, \
                          this is a bug in the plugin",
                         manifest.id
                     ),
@@ -2492,12 +2506,14 @@ pub async fn diagnose_plugins(
     }
     diagnosis.warnings.extend(summary_warnings(&contributions));
     diagnosis.warnings.extend(builtin_warnings(&contributions));
-    diagnosis.warnings.extend(
-        contributions
-            .warnings()
-            .iter()
-            .map(|warning| format!("the `{}` plugin: {}", warning.plugin, warning.message)),
-    );
+    diagnosis
+        .warnings
+        .extend(contributions.warnings().iter().map(|warning| {
+            Warning::new(
+                format!("{} plugin: {}", warning.plugin, warning.warning.message),
+                &warning.warning.hint,
+            )
+        }));
     diagnosis.warnings.extend(yielded);
     diagnosis.secret_store_id = contributions
         .secret_stores()

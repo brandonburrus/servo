@@ -208,7 +208,7 @@ pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> 
     let set = |key: &str| body.get(key).filter(|value| !value.is_null());
     let refuse = |key: &str, why: String| {
         Err(Error::Invalid(format!(
-            "`{key}` {why}; remove `{key}` from the endpoint's extra_body or the request params"
+            "{key} {why}; remove {key} from the endpoint's extra_body or the request params"
         )))
     };
     if let Some(n) = set("n").and_then(Value::as_f64).filter(|n| *n > 1.0) {
@@ -260,7 +260,7 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
     let set = |key: &str| params.get(key).filter(|value| !value.is_null());
     let bad = |key: &str, want: &str| {
         Err(Error::Invalid(format!(
-            "`{key}` must be {want}; fix `{key}` in the model's request settings"
+            "{key} must be {want}; fix {key} in the model's request settings"
         )))
     };
     if let Some(value) = set("tool_choice")
@@ -268,7 +268,7 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
     {
         return bad(
             "tool_choice",
-            "auto, none, required, or an object with a `type` (and `function.name` for a function)",
+            "auto, none, required, or an object with a type (and function.name for a function)",
         );
     }
     if let Some(value) = set("parallel_tool_calls")
@@ -292,8 +292,8 @@ fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Res
     let present = |key: &str| body.get(key).is_some_and(|value| !value.is_null());
     if present("max_tokens") && present("max_completion_tokens") {
         return Err(Error::Invalid(
-            "`max_tokens` and `max_completion_tokens` are both set, and the endpoint rejects a \
-             request that names both; remove `max_tokens` from the endpoint's extra_body or the \
+            "max_tokens and max_completion_tokens are both set, and the endpoint rejects a \
+             request that names both; remove max_tokens from the endpoint's extra_body or the \
              request params"
                 .to_owned(),
         ));
@@ -339,11 +339,11 @@ fn is_tool_choice(value: &Value) -> bool {
 fn validate_response_format(value: &Value) -> Result<()> {
     let bad = |want: &str| {
         Err(Error::Invalid(format!(
-            "`response_format` {want}; fix `response_format` in the model's request settings"
+            "response_format {want}; fix response_format in the model's request settings"
         )))
     };
     let Some(kind) = value.get("type").and_then(Value::as_str) else {
-        return bad("must be an object with a `type` of text, json_object, or json_schema");
+        return bad("must be an object with a type of text, json_object, or json_schema");
     };
     match kind {
         "text" | "json_object" => Ok(()),
@@ -356,11 +356,11 @@ fn validate_response_format(value: &Value) -> Result<()> {
             if named {
                 Ok(())
             } else {
-                bad("of type json_schema needs a `json_schema` object with a `name`")
+                bad("of type json_schema needs a json_schema object with a name")
             }
         }
         other => bad(&format!(
-            "has an unknown type `{other}`; use text, json_object, or json_schema"
+            "has an unknown type {other}; use text, json_object, or json_schema"
         )),
     }
 }

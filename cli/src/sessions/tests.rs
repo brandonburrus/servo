@@ -56,14 +56,14 @@ fn a_resume_with_only_children_is_pointed_at_their_ids() {
     assert_eq!(
         hint,
         "a child session is never the latest; resume one by its id, which \
-             `servo session ls` lists, while the session that started it is still stored"
+             servo session ls lists, while the session that started it is still stored"
     );
 
     let empty = StoreError::NothingToResume {
         cwd: "/work".to_owned(),
         only_children: false,
     };
-    assert_eq!(super::hint(&empty), "start one without `--resume`");
+    assert_eq!(super::hint(&empty), "start one without --resume");
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn a_mistyped_id_points_at_the_listing_that_shows_the_real_ones() {
     );
     assert_eq!(
         error.message(),
-        format!("{error} (session ids come from `servo session ls`)")
+        format!("{error} (session ids come from servo session ls)")
     );
 }
 

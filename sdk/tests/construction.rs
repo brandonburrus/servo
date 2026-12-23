@@ -93,7 +93,7 @@ fn admin_settings_are_built_from_their_required_fields() {
 fn manager_types_are_built_from_their_required_fields() {
     assert!(
         Listing::default()
-            .with_warnings(vec!["w".to_owned()])
+            .with_warnings(vec![servo_agent_sdk::Warning::new("w", "do this")])
             .entries
             .is_empty()
     );
@@ -106,9 +106,12 @@ fn manager_types_are_built_from_their_required_fields() {
     assert_eq!(presentation, Presentation::default());
 
     let answer = StartupAnswer::proceed()
-        .with_warnings(vec!["w".to_owned()])
+        .with_warnings(vec![servo_agent_sdk::Warning::new("w", "do this")])
         .with_presentation(Some(presentation));
-    assert_eq!(answer.warnings, ["w"]);
+    assert_eq!(
+        answer.warnings,
+        [servo_agent_sdk::Warning::new("w", "do this")]
+    );
     assert!(answer.commands.is_none() && answer.presentation.is_some());
 
     let removed = WorktreeRemoved::new("/w");
@@ -216,7 +219,9 @@ fn job_and_failure_records_are_built_from_their_required_fields() {
 fn plugin_inputs_are_built_from_their_required_fields() {
     let layer = SettingsLayer::new(ConfigScope::User, "/h/.servo.json", Default::default());
     assert!(layer.settings.is_empty());
-    assert_eq!(PluginWarning::new("p", "careful").message, "careful");
+    let warning = PluginWarning::new("p", "careful", "watch out");
+    assert_eq!(warning.warning.message, "careful");
+    assert_eq!(warning.warning.hint, "watch out");
     let external = ExternalCommand::new(
         CommandSpec::new("deploy", "ship", "ship help"),
         "/bin/deploy",

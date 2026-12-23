@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::warning::Warning;
 use crate::{
     AssistantBlock, BlobRef, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef,
     QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps,
@@ -890,7 +891,7 @@ pub struct FakeManager {
     /// Scripts waiting for the sessions this manager will open, in order.
     scripts: Mutex<VecDeque<Vec<FakeTurn>>>,
     models: Vec<String>,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     /// The message every session it opens fails its wait with, when a test needs
     /// the surface's wait failure rather than a turn's.
     fails_to_wait: Mutex<Option<String>>,
@@ -942,8 +943,8 @@ impl FakeManager {
 
     /// The same manager, reporting `warnings` with every session it opens.
     #[must_use]
-    pub fn warning(mut self, warning: impl Into<String>) -> Self {
-        self.warnings.push(warning.into());
+    pub fn warning(mut self, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        self.warnings.push(Warning::new(message, hint));
         self
     }
 

@@ -98,11 +98,15 @@ mod tokens;
 pub mod palette;
 #[cfg(feature = "protocol")]
 pub mod protocol;
+#[cfg(feature = "plugin")]
+mod warning;
 
 #[cfg(feature = "plugin")]
 pub use futures::stream::BoxStream;
 #[cfg(feature = "plugin")]
 pub use tokio_util::sync::CancellationToken;
+#[cfg(feature = "plugin")]
+pub use warning::Warning;
 
 #[cfg(feature = "plugin")]
 pub use admin::{
@@ -152,11 +156,11 @@ pub use hooks::{
     BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
     FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
-    ModelResponseInput, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
-    ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
-    ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook, TurnStartInput,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
+    ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

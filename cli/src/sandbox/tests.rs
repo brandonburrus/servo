@@ -188,7 +188,7 @@ fn status_reports_an_unregistered_mode_as_unavailable() {
         value["unavailable_reason"]
             .as_str()
             .expect("a reason")
-            .contains("no executor for `docker`"),
+            .contains("no executor for docker"),
         "{value}"
     );
     assert!(

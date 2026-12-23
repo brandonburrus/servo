@@ -67,13 +67,13 @@ fn resolve_with_env_hint(
     if let Some((provider, id)) = spec.split_once('/') {
         if provider.is_empty() {
             return Err(ConfigError::global(
-                format!("model `{spec}` (from {source}) has no provider before the `/`"),
+                format!("model {spec} (from {source}) has no provider before the /"),
                 "write it as <provider>/<model-id>, or as a bare model id",
             ));
         }
         if id.is_empty() {
             return Err(ConfigError::global(
-                format!("model `{spec}` (from {source}) names no model id after the `/`"),
+                format!("model {spec} (from {source}) names no model id after the /"),
                 "write it as <provider>/<model-id>",
             ));
         }
@@ -88,7 +88,7 @@ fn resolve_with_env_hint(
 
     let Some(provider) = family(spec) else {
         return Err(ConfigError::global(
-            format!("model `{spec}` (from {source}) is a bare id this build cannot place"),
+            format!("model {spec} (from {source}) is a bare id this build cannot place"),
             format!(
                 "write it as <provider>/<model-id>, choosing from: {}",
                 names(defined)
@@ -124,7 +124,7 @@ fn undefined(
     };
     ConfigError::global(
         format!(
-            "model (from {source}) needs provider `{provider}`, which is not defined; defined: {}",
+            "model (from {source}) needs provider {provider}, which is not defined; defined: {}",
             names(defined)
         ),
         hint,

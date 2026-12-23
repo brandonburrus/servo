@@ -178,11 +178,11 @@ pub async fn tools(
 pub(crate) fn unknown_server(resolved: &Resolved, name: &str) -> McpError {
     let known: Vec<&str> = resolved.servers.keys().map(String::as_str).collect();
     let hint = if known.is_empty() {
-        "no mcp servers are configured; add one with `servo mcp add`".to_owned()
+        "no mcp servers are configured; add one with servo mcp add".to_owned()
     } else {
         format!("the configured servers are {}", known.join(", "))
     };
-    McpError::usage(format!("there is no mcp server called `{name}`"), hint)
+    McpError::usage(format!("there is no mcp server called {name}"), hint)
 }
 
 /// The config edit that adds `def` to a file of `scope`.
@@ -214,12 +214,9 @@ pub fn add_edit(
             file.display().to_string()
         };
         return Err(McpError::usage(
+            format!("the mcp server {} is already defined in {place}", def.name),
             format!(
-                "the mcp server `{}` is already defined in {place}",
-                def.name
-            ),
-            format!(
-                "remove it first with `servo mcp rm {} --scope {}`",
+                "remove it first with servo mcp rm {} --scope {}",
                 def.name,
                 scope.as_str()
             ),
@@ -263,7 +260,7 @@ pub fn remove_edit(
     let Some(file) = found else {
         let hint = match defined.first() {
             Some((other, file)) => format!(
-                "it is defined in the {} config{}; use `--scope {}`",
+                "it is defined in the {} config{}; use --scope {}",
                 other.as_str(),
                 if file.as_os_str().is_empty() {
                     String::new()
@@ -272,11 +269,11 @@ pub fn remove_edit(
                 },
                 other.as_str()
             ),
-            None => "run `servo mcp ls` to see the configured servers".to_owned(),
+            None => "run servo mcp ls to see the configured servers".to_owned(),
         };
         return Err(McpError::usage(
             format!(
-                "the mcp server `{name}` is not defined in the {} config",
+                "the mcp server {name} is not defined in the {} config",
                 scope.as_str()
             ),
             hint,
@@ -314,8 +311,8 @@ pub async fn login(
         }
         Transport::Stdio { .. } => {
             return Err(McpError::usage(
-                format!("the mcp server `{name}` is a stdio server, which has no login"),
-                "login applies to `http` and `sse` servers; a stdio server gets its credentials from `env`",
+                format!("the mcp server {name} is a stdio server, which has no login"),
+                "login applies to http and sse servers; a stdio server gets its credentials from env",
             ));
         }
     };

@@ -46,7 +46,7 @@ fn a_failure_and_a_warning_are_painted_from_one_palette() {
     );
     assert!(ink.hint("pass -m").starts_with(&palette.ansi(Role::Dim)));
     assert!(
-        ink.paint_inline(Role::Warn, "warning: slow")
+        ink.feedback(Role::Warn, "warning: slow")
             .starts_with(&palette.ansi(Role::Warn))
     );
     assert!(ink.values("run `x`").contains(&palette.ansi(Role::Accent)));
@@ -69,18 +69,18 @@ fn inline_values_are_accented_without_backticks() {
 }
 
 #[test]
-fn an_inline_value_inside_an_outer_tone_restores_the_tone() {
+fn failures_and_hints_are_plain_without_parsing_backticks_as_markup() {
     assert_eq!(
         sixteen().error("no `secrets` plugin"),
-        "\x1b[91mError: no \x1b[0m\x1b[36msecrets\x1b[0m\x1b[91m plugin\x1b[0m"
+        "\x1b[91mError: no secrets plugin\x1b[0m"
     );
     assert_eq!(
         sixteen().hint("run `servo --help`"),
-        "\x1b[37mHint: run \x1b[0m\x1b[36mservo --help\x1b[0m"
+        "\x1b[37mHint: run servo --help\x1b[0m"
     );
     assert_eq!(
-        sixteen().error("`a` then `b`"),
-        "\x1b[91mError: \x1b[0m\x1b[36ma\x1b[0m\x1b[91m then \x1b[0m\x1b[36mb\x1b[0m"
+        sixteen().feedback(Role::Warn, "warning: `a` then `b`"),
+        "\x1b[93mwarning: a then b\x1b[0m"
     );
     assert_eq!(
         plain().error("no `secrets` plugin"),

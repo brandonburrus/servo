@@ -1,8 +1,13 @@
 use super::*;
 use async_trait::async_trait;
 use servo_agent_sdk::StoredSession;
+use servo_agent_sdk::Warning;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
 use servo_agent_sdk::{NewSession, SwitchTo, WorktreeChoice};
+
+fn note(text: &str) -> Warning {
+    Warning::new(text, "check the mentioned path and retry the message")
+}
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
 /// The row and files of an inline-skill line, in order, with the files it named.
@@ -44,7 +49,7 @@ async fn an_inline_skill_turn_moved_to_a_new_session_keeps_its_row_files_and_not
     shared.app().slashed_with(line, files.clone());
     shared
         .app()
-        .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        .restore_mention_notes(line, vec![note("read as text")]);
     let mut monitor = Monitor::default();
 
     let next = send_inline_skill_turn(
@@ -76,7 +81,7 @@ async fn an_inline_skill_turn_moved_to_a_new_session_keeps_its_row_files_and_not
     );
     assert_eq!(
         shared.app().take_mention_notes(line),
-        ["read as text"],
+        [note("read as text")],
         "what was said about the line's mentions follows it"
     );
 }
@@ -99,7 +104,7 @@ async fn a_kept_inline_skill_turn_keeps_its_row_once_and_its_notes() {
         shared.app().slashed_with(line, files.clone());
         shared
             .app()
-            .restore_mention_notes(line, vec!["read as text".to_owned()]);
+            .restore_mention_notes(line, vec![note("read as text")]);
         let mut monitor = Monitor::default();
 
         send_inline_skill_turn(
@@ -129,7 +134,7 @@ async fn a_kept_inline_skill_turn_keeps_its_row_once_and_its_notes() {
         );
         assert_eq!(
             shared.app().take_mention_notes(line),
-            ["read as text"],
+            [note("read as text")],
             "already placed: {already_placed}"
         );
     }
@@ -147,7 +152,7 @@ async fn a_held_inline_skill_turn_discards_its_notes_and_sends_nothing() {
     shared.app().slashed_with(line, Vec::new());
     shared
         .app()
-        .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        .restore_mention_notes(line, vec![note("read as text")]);
     let mut monitor = Monitor::default();
 
     let next = send_inline_skill_turn(
@@ -193,7 +198,7 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
     shared.app().slashed_with(line, Vec::new());
     shared
         .app()
-        .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        .restore_mention_notes(line, vec![note("read as text")]);
     let mut monitor = Monitor::default();
 
     send_inline_skill_turn(
@@ -216,7 +221,10 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
     assert_eq!(shared.app().steering.len(), 1);
     assert_eq!(shared.app().steering[0].text, line);
     assert_eq!(shared.app().steering[0].turn, turn);
-    assert_eq!(shared.app().take_mention_notes(line), ["read as text"]);
+    assert_eq!(
+        shared.app().take_mention_notes(line),
+        [note("read as text")]
+    );
 
     let queued = Taking::delivering("queued", Delivery::Queued(TurnId::new("t2")));
     let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
@@ -225,7 +233,7 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
     shared.app().slashed_with(line, Vec::new());
     shared
         .app()
-        .restore_mention_notes(line, vec!["read as text".to_owned()]);
+        .restore_mention_notes(line, vec![note("read as text")]);
 
     send_inline_skill_turn(
         &shared,
@@ -249,7 +257,10 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
     );
     assert_eq!(shared.app().queued, [line], "the line waits in the dock");
     assert!(shared.app().steering.is_empty());
-    assert_eq!(shared.app().take_mention_notes(line), ["read as text"]);
+    assert_eq!(
+        shared.app().take_mention_notes(line),
+        [note("read as text")]
+    );
 }
 
 /// A command that panics is a line in the transcript, not an unwind through
@@ -257,13 +268,21 @@ async fn a_steered_inline_skill_turn_uses_steer_and_shows_where_it_was_delivered
 #[tokio::test]
 async fn a_command_that_panics_is_said_rather_than_unwound() {
     let said = caught("boom", async { panic!("it fell over") }).await;
+    let said = said.expect("the panic is reported");
     assert_eq!(
-        said.as_deref(),
-        Some("`/boom` panicked: it fell over"),
+        said.problem, "/boom panicked: it fell over",
         "the surface says what the command did"
     );
+    assert!(
+        said.hint.contains("disable or update the boom plugin"),
+        "the refusal says how to resolve the panic: {}",
+        said.hint
+    );
     let said = caught("quiet", async { Ok(()) }).await;
-    assert_eq!(said, None, "a command that worked says nothing of its own");
+    assert!(
+        said.is_none(),
+        "a command that worked says nothing of its own"
+    );
 }
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> Input {
@@ -764,19 +783,27 @@ async fn a_command_that_fails_says_what_it_failed_with() {
         Err(Error::Other("no model is named `x/y`".to_owned()))
     })
     .await;
+    let said = said.expect("the command failure is reported");
     assert_eq!(
-        said.as_deref(),
-        Some("no model is named `x/y`"),
+        said.problem, "no model is named `x/y`",
         "the command's own words reach the transcript"
     );
     assert_eq!(
-        caught("model", async {
-            Err(Error::Invalid("the name is empty".to_owned()))
-        })
-        .await
-        .as_deref(),
-        Some("Invalid: the name is empty"),
+        said.hint, "reload the plugin or try the command again",
+        "the refusal says how to resolve the failure"
+    );
+    let said = caught("model", async {
+        Err(Error::Invalid("the name is empty".to_owned()))
+    })
+    .await
+    .expect("the invalid argument is reported");
+    assert_eq!(
+        said.problem, "Invalid: the name is empty",
         "the kind of failure is part of what it says"
+    );
+    assert_eq!(
+        said.hint, "reload the plugin or try the command again",
+        "the refusal names the next step"
     );
 }
 
@@ -953,8 +980,12 @@ impl Sessions for Where {
             .lock()
             .expect("the record is not poisoned")
             .push(opts);
-        Ok(Opened::new(Arc::new(Finished::quiet()))
-            .with_warnings(vec!["the session was started by a newer build".to_owned()]))
+        Ok(
+            Opened::new(Arc::new(Finished::quiet())).with_warnings(vec![Warning::new(
+                "the session was started by a newer build",
+                "restart Servo with the newer build before resuming it",
+            )]),
+        )
     }
 
     async fn list(&self, _filter: ListFilter) -> Result<Listing> {
@@ -1124,8 +1155,12 @@ fn an_opened_session_replaces_the_handoff_surface_data() {
 /// worktree, with `note` to show and `warnings` to say.
 fn moved(session: Arc<Taking>, note: &str, warnings: &[&str]) -> Result<Placed> {
     Ok(Placed::Moved {
-        opened: Opened::new(session)
-            .with_warnings(warnings.iter().map(|said| (*said).to_owned()).collect()),
+        opened: Opened::new(session).with_warnings(
+            warnings
+                .iter()
+                .map(|said| Warning::new(*said, "resolve the reported condition and reopen"))
+                .collect(),
+        ),
         note: note.to_owned(),
     })
 }
@@ -1458,22 +1493,21 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
         .await
         .expect("the prompt is delivered");
 
-    let said: Vec<String> = shared
-        .app()
+    let app = shared.app();
+    let said: Vec<&str> = app
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Output(said) => Some(said.clone()),
+            Block::Output(said) => Some(said.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        said,
-        [
-            "working in a new worktree",
-            "the sandbox executor changed from `macos` to `none`"
-        ]
-    );
+    assert_eq!(said, ["working in a new worktree"]);
+    assert!(app.blocks.iter().any(|block| matches!(
+        block,
+        Block::Warning { message, .. }
+            if message == "the sandbox executor changed from `macos` to `none`"
+    )));
 }
 
 /// A start with nothing asked of it opens a new session in the directory the
@@ -1509,7 +1543,10 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
         .expect("the named session resumes");
     assert_eq!(
         opened.warnings,
-        vec!["the session was started by a newer build".to_owned()],
+        vec![Warning::new(
+            "the session was started by a newer build",
+            "restart Servo with the newer build before resuming it",
+        )],
         "what the manager said about the resume is kept for the surface to show"
     );
     let resumed = manager.resumed();
@@ -2089,7 +2126,7 @@ async fn an_inline_unknown_skill_sends_nothing() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Failure { problem, .. } if problem == "there is no `/missing`"
+            Block::Failure { problem, .. } if problem == "there is no /missing"
         )),
         "the missing skill is named"
     );
@@ -2110,7 +2147,7 @@ async fn an_inline_skill_that_submits_nothing_is_refused() {
         shared.app().blocks.iter().any(|block| matches!(
             block,
             Block::Failure { problem, .. }
-                if problem == "`/empty` loaded but sent nothing to answer"
+                if problem == "/empty loaded but sent nothing to answer"
         )),
         "the empty skill is named"
     );
@@ -2630,8 +2667,8 @@ async fn switching_to_a_stored_session_resumes_it_by_id_and_says_its_warnings() 
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Note { kind: crate::app::NoteKind::Warning, text }
-                if text == "the session was started by a newer build"
+            Block::Warning { message, .. }
+                if message == "the session was started by a newer build"
         )),
         "the surface says what the session was opened with"
     );

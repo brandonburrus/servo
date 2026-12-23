@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
-    StatusContribution, StreamItem, TurnOutcome,
+    StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
@@ -316,7 +316,7 @@ impl Interactive {
         &self,
         host: FrontendHost,
         start: FrontendStart,
-        warnings: Vec<String>,
+        warnings: Vec<Warning>,
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
         signals: Arc<Signals>,
@@ -629,7 +629,11 @@ impl Attended<'_> {
                         self.shared.app().delivered(line, &delivery);
                         self.monitor.watch(Arc::clone(self.session));
                     }
-                    Err(error) => self.shared.app().failed(error.to_string(), None),
+                    Err(error) => failed(
+                        &self.shared,
+                        &error,
+                        "retry the steer once the turn is running, or send the message after it finishes",
+                    ),
                 }
                 self.dirty = true;
             }
@@ -643,7 +647,11 @@ impl Attended<'_> {
             } => self.send_skills(line, skills, steer).await?,
             Action::Interrupt => {
                 if let Err(error) = self.session.interrupt().await {
-                    self.shared.app().failed(error.to_string(), None);
+                    failed(
+                        &self.shared,
+                        &error,
+                        "try stopping the turn again; /quit closes the session if it will not stop",
+                    );
                 }
                 self.dirty = true;
             }
@@ -654,13 +662,21 @@ impl Attended<'_> {
                 // Refused only when the request is no longer
                 // pending, which the reader should know.
                 if let Err(error) = self.session.resolve_approval(&id, decision).await {
-                    self.shared.app().failed(error.to_string(), None);
+                    failed(
+                        &self.shared,
+                        &error,
+                        "the request is no longer pending; answer the prompt that is on screen",
+                    );
                 }
                 self.dirty = true;
             }
             Action::ResolveQuestion(id, reply) => {
                 if let Err(error) = self.session.resolve_question(&id, reply).await {
-                    self.shared.app().failed(error.to_string(), None);
+                    failed(
+                        &self.shared,
+                        &error,
+                        "the question is no longer pending; answer the prompt that is on screen",
+                    );
                 }
                 self.dirty = true;
             }
@@ -669,9 +685,13 @@ impl Attended<'_> {
                 if let Some(background) = background
                     && let Err(error) = background.stop_all().await
                 {
+                    let hint = crate::error_hint::hint(
+                        &error,
+                        "run /jobs to see what is still running, then try force-stop again",
+                    );
                     self.shared.app().report(
                         format!("could not force-stop background jobs: {error}"),
-                        None,
+                        hint,
                     );
                 }
                 refresh_background(&self.shared, &**self.session);
@@ -779,8 +799,10 @@ impl Attended<'_> {
         // the session into a worktree, would leave its output
         // in a session the prompt is not sent to.
         let placed = match settle_placement(&self.shared, self.session, &self.caps).await? {
-            Settled::Held(problem) => {
-                self.shared.app().unsent(format!("!{command}"), problem);
+            Settled::Held { problem, hint } => {
+                self.shared
+                    .app()
+                    .unsent(format!("!{command}"), problem, hint);
                 false
             }
             Settled::Moved(next) => {
@@ -791,7 +813,11 @@ impl Attended<'_> {
             Settled::Kept | Settled::AlreadyPlaced => true,
         };
         if placed && let Err(error) = self.session.run_shell(&command).await {
-            self.shared.app().report(error.to_string(), None);
+            let hint = crate::error_hint::hint(
+                &error,
+                "check the command and try again; /quit closes the session if commands cannot run",
+            );
+            self.shared.app().report(error.to_string(), hint);
         }
         self.dirty = true;
         Ok(())
@@ -805,10 +831,10 @@ impl Attended<'_> {
             // The draft is as it was, and the person is told
             // why, because the editor closing would otherwise
             // look like the keypress did nothing.
-            Ok(Edited::Failed(why)) => self
-                .shared
-                .app()
-                .warning(format!("{why}, so the line is as it was")),
+            Ok(Edited::Failed(why)) => self.shared.app().warning(
+                format!("{why}, so the line is as it was"),
+                "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
+            ),
             Err((problem, hint)) => self.shared.app().report(problem, hint),
         }
         self.dirty = true;
@@ -1068,6 +1094,12 @@ enum Delivered {
     Held,
 }
 
+/// Report a session or provider failure with the hint for its cause.
+fn failed(shared: &Shared, error: &Error, fallback: &str) {
+    let hint = crate::error_hint::hint(error, fallback);
+    shared.app().failed(error.to_string(), hint);
+}
+
 /// What asking the manager where a session belongs settled on, the one time a
 /// session's first send does it: a typed prompt (`deliver`) or a turn a
 /// command submitted on the model's behalf (such as a skill loaded as the
@@ -1084,7 +1116,7 @@ enum Settled {
     /// read from here on.
     Moved(EventStream),
     /// Could not be settled; nothing was sent, and the next send asks again.
-    Held(String),
+    Held { problem: String, hint: String },
 }
 
 /// Ask the manager where the session belongs, the one time a session's first
@@ -1104,7 +1136,16 @@ async fn settle_placement(
         return Ok(Settled::Kept);
     };
     let settled = match control.before_first_send(session).await {
-        Err(error) => return Ok(Settled::Held(error.to_string())),
+        Err(error) => {
+            let hint = crate::error_hint::hint(
+                &error,
+                "nothing was sent; press Enter to try placing the session again",
+            );
+            return Ok(Settled::Held {
+                problem: error.to_string(),
+                hint,
+            });
+        }
         Ok(Placed::Kept { note }) => {
             if let Some(note) = note {
                 shared.app().said(&note);
@@ -1114,10 +1155,11 @@ async fn settle_placement(
         Ok(Placed::Moved { opened, note }) => {
             // Printed, as `/new` prints what the manager said about opening a
             // session.
-            let said = std::iter::once(note)
-                .chain(opened.warnings)
-                .map(Block::Output)
-                .collect();
+            let mut said = vec![Block::Output(note)];
+            said.extend(opened.warnings.into_iter().map(|warning| Block::Warning {
+                message: warning.message,
+                hint: warning.hint,
+            }));
             Settled::Moved(switch(shared, session, opened.session, said, caps).await?)
         }
         Ok(_) => Settled::Kept,
@@ -1135,8 +1177,8 @@ async fn deliver(
     line: String,
 ) -> Result<Delivered> {
     let moved = match settle_placement(shared, session, caps).await? {
-        Settled::Held(problem) => {
-            shared.app().unsent(line, problem);
+        Settled::Held { problem, hint } => {
+            shared.app().unsent(line, problem, hint);
             return Ok(Delivered::Held);
         }
         Settled::Moved(stream) => Some(stream),
@@ -1148,7 +1190,11 @@ async fn deliver(
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
     if let Err(error) = session.send(servo_agent_sdk::Input::new(wire)).await {
-        shared.app().failed(error.to_string(), None);
+        failed(
+            shared,
+            &error,
+            "check the session is still running, then send the prompt again",
+        );
         return Ok(Delivered::Held);
     }
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
@@ -1167,32 +1213,34 @@ async fn inline_skills_loaded(
     for name in skills {
         let Some(command) = shared.find(name) else {
             shared.app().failed(
-                format!("there is no `/{name}`"),
-                Some("/help lists what this build has".to_owned()),
+                format!("there is no /{name}"),
+                "/help lists what this build has",
             );
             let _ = shared.draw();
             return None;
         };
         if let Some(said) = caught(name, command.run("", shared, Arc::clone(session))).await {
-            shared.app().failed(said, None);
+            shared.app().failed(said.problem, said.hint);
             shared.take_submitted();
             let _ = shared.draw();
             return None;
         }
         let submitted = shared.take_submitted();
         if submitted.is_empty() {
-            shared
-                .app()
-                .failed(format!("`/{name}` loaded but sent nothing to answer"), None);
+            shared.app().failed(
+                format!("/{name} loaded but sent nothing to answer"),
+                "check the skill sends a turn when loaded, or type the prompt yourself",
+            );
             let _ = shared.draw();
             return None;
         }
         turns.extend(submitted);
     }
     if turns.is_empty() {
-        shared
-            .app()
-            .failed("the skills loaded sent nothing to answer", None);
+        shared.app().failed(
+            "the skills loaded sent nothing to answer",
+            "check the skills send a turn when loaded, or type the prompt yourself",
+        );
         let _ = shared.draw();
         return None;
     }
@@ -1217,9 +1265,9 @@ async fn send_command_turns(
             *monitor = Monitor::default();
             Some(next)
         }
-        Ok(Settled::Held(problem)) => {
+        Ok(Settled::Held { problem, hint }) => {
             shared.app().discard_mention_notes(line);
-            shared.app().failed(problem, None);
+            shared.app().failed(problem, hint);
             return Ok(None);
         }
         Ok(Settled::Kept | Settled::AlreadyPlaced) => None,
@@ -1233,7 +1281,11 @@ async fn send_command_turns(
         shared.app().sent_by_command(line.to_owned());
         if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
             shared.app().discard_mention_notes(line);
-            shared.app().failed(error.to_string(), None);
+            failed(
+                shared,
+                &error,
+                "check the session is still running, then send the turn again",
+            );
             break;
         }
         monitor.watch(Arc::clone(session));
@@ -1279,9 +1331,9 @@ async fn send_inline_skill_turn(
             shared.app().restore_mention_notes(line, notes);
             None
         }
-        Ok(Settled::Held(problem)) => {
+        Ok(Settled::Held { problem, hint }) => {
             shared.app().discard_mention_notes(line);
-            shared.app().failed(problem, None);
+            shared.app().failed(problem, hint);
             return Ok(None);
         }
         Err(error) => {
@@ -1294,7 +1346,11 @@ async fn send_inline_skill_turn(
             Ok(delivery) => shared.app().delivered(line.to_owned(), &delivery),
             Err(error) => {
                 shared.app().discard_mention_notes(line);
-                shared.app().failed(error.to_string(), None);
+                failed(
+                    shared,
+                    &error,
+                    "retry the steer once the turn is running, or send the message after it finishes",
+                );
                 return Ok(moved);
             }
         }
@@ -1303,7 +1359,11 @@ async fn send_inline_skill_turn(
         shared.app().sent_by_command(line.to_owned());
         if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
             shared.app().discard_mention_notes(line);
-            shared.app().failed(error.to_string(), None);
+            failed(
+                shared,
+                &error,
+                "check the session is still running, then send the turn again",
+            );
             return Ok(moved);
         }
     }
@@ -1321,8 +1381,8 @@ async fn slash(
     let (name, args) = route(line);
     let Some(command) = shared.find(&name) else {
         shared.app().failed(
-            format!("there is no `/{name}`"),
-            Some("/help lists what this build has".to_owned()),
+            format!("there is no /{name}"),
+            "/help lists what this build has",
         );
         let _ = shared.draw();
         return None;
@@ -1332,14 +1392,18 @@ async fn slash(
     // open, and adding one would put this surface's view in the plugin contract.
     if name == commands::KEYBINDS {
         if let Err(error) = shared.keybinds(args).await {
-            shared.app().failed(error.to_string(), None);
+            failed(
+                shared,
+                &error,
+                "check the keybindings file it names, fix the reported entry, then run /reload",
+            );
         }
         let _ = shared.draw();
         return None;
     }
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
-        shared.app().failed(said, None);
+        shared.app().failed(said.problem, said.hint);
         // A command that failed has sent nothing, whatever it asked for first.
         shared.take_submitted();
     }
@@ -1453,7 +1517,7 @@ async fn slash_cancellable(
     let (name, _) = route(line);
     shared
         .app()
-        .remark(format!("`/{name}` is running; Esc cancels it"));
+        .remark(format!("/{name} is running; Esc cancels it"));
     let _ = shared.draw();
     let waiting = async {
         let mut tick = tokio::time::interval(TICK);
@@ -1490,7 +1554,7 @@ async fn slash_cancellable(
     }
     shared
         .app()
-        .remark(format!("`/{name}` was cancelled; nothing was changed"));
+        .remark(format!("/{name} was cancelled; nothing was changed"));
     // It may have asked for a session before it was cancelled, and a later
     // command must not be the one to move there.
     if let Some(unshown) = shared.take_switch() {
@@ -1509,12 +1573,25 @@ async fn slash_cancellable(
 async fn caught(
     name: &str,
     ran: impl std::future::Future<Output = servo_agent_sdk::Result<()>>,
-) -> Option<String> {
+) -> Option<Refused> {
     match std::panic::AssertUnwindSafe(ran).catch_unwind().await {
         Ok(Ok(())) => None,
-        Ok(Err(error)) => Some(error.to_string()),
-        Err(payload) => Some(format!("`/{name}` panicked: {}", panicked(&*payload))),
+        Ok(Err(error)) => Some(Refused {
+            problem: error.to_string(),
+            hint: crate::error_hint::hint(&error, "reload the plugin or try the command again"),
+        }),
+        Err(payload) => Some(Refused {
+            problem: format!("/{name} panicked: {}", panicked(&*payload)),
+            hint: crate::error_hint::panic_hint(name),
+        }),
     }
+}
+
+/// A command that failed, with the specific next step for its cause.
+#[derive(Debug, PartialEq, Eq)]
+struct Refused {
+    problem: String,
+    hint: String,
 }
 
 /// What a panic payload said, for the line the surface shows in place of
@@ -1602,9 +1679,14 @@ async fn switch(
     // left, but the replacement is where anyone would look for the failure: the
     // old session's hooks or its log did not finish, and the new one is running.
     if let Err(error) = caps.sessions.close(old, reason).await {
-        shared
-            .app()
-            .warning(format!("the previous session could not be closed: {error}"));
+        let hint = crate::error_hint::hint(
+            &error,
+            "the replacement session is running; check the session directory is writable and no other servo process holds the old session",
+        );
+        shared.app().warning(
+            format!("the previous session could not be closed: {error}"),
+            hint,
+        );
     }
     Ok(stream)
 }

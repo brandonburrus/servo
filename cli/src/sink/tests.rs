@@ -754,6 +754,7 @@ fn warned() -> Event {
         CommittedPayload::Warning {
             code: "truncated".to_owned(),
             message: "the reply hit the token limit".to_owned(),
+            hint: None,
         },
     )
 }
@@ -870,6 +871,7 @@ fn a_warning_cannot_move_the_cursor() {
             CommittedPayload::Warning {
                 code: "served_model".to_owned(),
                 message: message.to_owned(),
+                hint: None,
             },
         ));
         let text = String::from_utf8(out.out).expect("the note is text");
@@ -894,7 +896,7 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
     for (decision, expected) in [
         (
             servo_agent_sdk::ApprovalDecision::Deny,
-            "not rerun: refused by the approval policy (see `--approve`)",
+            "not rerun: refused by the approval policy (see --approve)",
         ),
         (
             servo_agent_sdk::ApprovalDecision::AllowOnce,
@@ -1292,6 +1294,7 @@ fn turn_failed(message: &str) -> Event {
         CommittedPayload::Warning {
             code: "turn.failed".to_owned(),
             message: message.to_owned(),
+            hint: None,
         },
     )
 }

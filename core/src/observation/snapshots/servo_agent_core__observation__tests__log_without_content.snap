@@ -31,6 +31,7 @@ expression: log
 2026-05-28T20:26:40.000Z INFO shell.started shell_id="sh-1" timeout_s=10 session_id="sess-1"
 2026-05-28T20:26:40.000Z ERROR shell.finished shell_id="sh-1" exit_code=1 timed_out=false interrupted=false duration_ms=120 output_bytes=15 output_lines=2 binary=false session_id="sess-1"
 2026-05-28T20:26:40.000Z WARN warning code="warn.code" session_id="sess-1"
+2026-05-28T20:26:40.000Z INFO session.notice kind="compaction" session_id="sess-1"
 2026-05-28T20:26:40.000Z ERROR plugin.error plugin="guard" point="tool_before" session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO hook.completed event="tool_before" handler="guard" outcome="continue" duration_ms=3 session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO mcp.elicitation.requested server="srv" request_id="r1" mode="form" session_id="sess-1"

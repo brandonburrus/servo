@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use servo_agent_sdk::Warning;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, ChildSpec, Error, EventStream,
@@ -75,16 +76,14 @@ impl SessionDriver for StubSession {
     }
 }
 
-type Warnings = Arc<Mutex<Vec<(String, String)>>>;
+type Warnings = Arc<Mutex<Vec<(String, Warning)>>>;
 
 fn context(session: &Path, fake: &Arc<FakeBackground>, ending: bool) -> (SessionCtx, Warnings) {
     let state = SessionState::new();
-    let warnings: Warnings = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let warnings: Warnings = Arc::new(Mutex::new(Vec::<(String, Warning)>::new()));
     let sink = Arc::clone(&warnings);
-    state.set_warner(Arc::new(move |plugin, message| {
-        sink.lock()
-            .unwrap()
-            .push((plugin.to_owned(), message.to_owned()));
+    state.set_warner(Arc::new(move |plugin, warning| {
+        sink.lock().unwrap().push((plugin.to_owned(), warning));
     }));
     state.set_redactor(Some(Arc::new(|text: &str| {
         text.replace("secret", "[redacted]")
@@ -157,9 +156,16 @@ async fn start_applies_the_cap_reconciles_and_warns_once_for_unverified_jobs() {
     let warnings = warnings.lock().unwrap();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].0, "jobs");
-    assert!(warnings[0].1.contains("`2`"), "{warnings:?}");
-    assert!(warnings[0].1.contains("check remains"), "{warnings:?}");
-    assert!(!warnings.iter().any(|(_, text)| text.contains("`1`")));
+    assert!(warnings[0].1.message.contains("2"), "{warnings:?}");
+    assert!(
+        warnings[0].1.message.contains("check remains"),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|(_, warning)| warning.message.contains("1"))
+    );
 }
 
 #[tokio::test]
@@ -211,13 +217,13 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
     assert!(
         warnings
             .iter()
-            .any(|(_, text)| text.contains("[redacted] stop failed")),
+            .any(|(_, warning)| warning.message.contains("[redacted] stop failed")),
         "{warnings:?}"
     );
     assert!(
         warnings
             .iter()
-            .any(|(_, text)| text.contains("check remains")),
+            .any(|(_, warning)| warning.message.contains("check remains")),
         "{warnings:?}"
     );
 }

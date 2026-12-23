@@ -51,8 +51,8 @@ pub(crate) fn normalize_name(raw: &str) -> Result<String> {
     {
         return Err(SecretError::new(
             "the secret name is not valid",
-            "use 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the \
-                   leading `servo-agent/` is optional"
+            "use 1-200 characters from letters, digits, ., _, /, and -; the \
+                   leading servo-agent/ is optional"
                 .to_owned(),
         )
         .into());

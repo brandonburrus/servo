@@ -93,11 +93,11 @@ impl ConfigError {
         Self {
             source: None,
             problem: format!(
-                "project `{}` is not trusted, and its config sets {listed}",
+                "project {} is not trusted, and its config sets {listed}",
                 gate.root()
             ),
             hint: format!(
-                "run `servo trust grant` in `{}` to trust this project's config",
+                "run servo trust grant in {} to trust this project's config",
                 gate.root()
             ),
             trust_gate: Some(gate),

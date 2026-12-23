@@ -207,10 +207,7 @@ fn add_refuses_a_taken_path_or_branch() {
 
     run(&repo, &["branch", "servo/taken"]);
     let refused = add(&repo, &root, Some("taken"), "agents").unwrap_err();
-    assert!(
-        refused.problem.contains("branch `servo/taken`"),
-        "{refused}"
-    );
+    assert!(refused.problem.contains("branch servo/taken"), "{refused}");
 }
 
 #[test]

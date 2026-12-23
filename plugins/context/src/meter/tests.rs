@@ -158,8 +158,8 @@ async fn falling_within_the_band_waits_for_the_next_step_up() {
 
 fn warning(percent: u64) -> String {
     format!(
-        "[context is at {percent}%, use the `context` command to drop or summarize old \
-             messages; try `context --help`]"
+        "[context is at {percent}%, use the context command to drop or summarize old \
+             messages; try context --help]"
     )
 }
 
@@ -246,8 +246,8 @@ async fn the_meter_sits_on_its_own_line_whatever_the_output_ended_with() {
 }
 
 fn refusal_line() -> &'static str {
-    "[the endpoint refused the last request as too long for the model, use the `context` \
-     command to drop or summarize old messages; try `context --help`]"
+    "[the endpoint refused the last request as too long for the model, use the context \
+     command to drop or summarize old messages; try context --help]"
 }
 
 /// A reply that follows a refusal for length, as the session shows it to the

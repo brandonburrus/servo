@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContextInfo, FaultPolicy, ModelRef, Result, SessionCtx, SessionOps, TurnStartAnswer,
-    TurnStartHook, TurnStartInput,
+    ContextInfo, FaultPolicy, ModelRef, NoticeKind, Result, SessionCtx, SessionOps,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use crate::compact::{Outcome, Trigger, compact};
@@ -112,6 +112,8 @@ impl TurnStartHook for AutoCompact {
                     "automatic compaction is on but this model's context window is unknown, so \
                      it cannot tell when to compact; set \
                      providers.<name>.models.<id>.context_window",
+                    "set providers.<name>.models.<id>.context_window to the model's real context \
+                     window, or turn off compaction.auto",
                 );
             }
             return Ok(TurnStartAnswer::Continue);
@@ -173,7 +175,7 @@ impl TurnStartHook for AutoCompact {
                     reading.compacted_input = Some(used);
                     reading.failure = None;
                 });
-                ctx.warn(&compacted.describe());
+                ctx.notice(NoticeKind::Compaction, &compacted.describe());
             }
             Err(reason) => {
                 let skip = ctx.with_state(|reading: &mut Reading| {
@@ -191,9 +193,13 @@ impl TurnStartHook for AutoCompact {
                     });
                     skip
                 });
-                ctx.warn(&format!(
-                    "automatic compaction failed and changed nothing: {reason}; skipping {skip} turn start(s) before trying again"
-                ));
+                ctx.warn(
+                    &format!(
+                        "automatic compaction failed and changed nothing: {reason}; skipping {skip} turn start(s) before trying again"
+                    ),
+                    "check the summarizer or pre_compaction hook named in the reason, or run \
+                     /compact later to retry now",
+                );
             }
         }
         Ok(TurnStartAnswer::Continue)

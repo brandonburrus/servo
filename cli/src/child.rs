@@ -20,7 +20,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
-use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta};
+use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
 use crate::app;
 use crate::args::Fail;
@@ -132,7 +132,7 @@ impl ChildSessions {
                         "the directory for a child session is not UTF-8: {}",
                         dir.display()
                     ),
-                    "give `ChildSpec::cwd` a path that is valid UTF-8",
+                    "give ChildSpec::cwd a path that is valid UTF-8",
                 )
             })?
             .to_owned();
@@ -165,7 +165,7 @@ impl ChildSessions {
                 prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
             }
         }
-        let mut warnings: Vec<(&str, String)> = prepared
+        let mut warnings: Vec<(&'static str, Warning)> = prepared
             .plugins
             .warnings()
             .iter()
@@ -455,12 +455,13 @@ fn is_symlink(path: &Path) -> bool {
 fn commit_startup_warnings(
     emitter: &Emitter,
     redaction: &RedactionBoundary,
-    warnings: Vec<(&'static str, String)>,
+    warnings: Vec<(&'static str, Warning)>,
 ) {
     for (code, warning) in warnings {
         emitter.commit(CommittedPayload::Warning {
             code: code.to_owned(),
-            message: redaction.redact_text(&warning),
+            message: redaction.redact_text(&warning.message),
+            hint: Some(redaction.redact_text(&warning.hint)),
         });
     }
 }

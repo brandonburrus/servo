@@ -44,7 +44,7 @@ pub(crate) struct Conversation {
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
     pub(crate) job_starts: HashMap<InvocationId, CallId>,
-    pub(crate) mention_notes: Vec<(String, Vec<String>)>,
+    pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
 }
 impl Conversation {
@@ -291,7 +291,7 @@ impl Conversation {
     pub(crate) fn replay(
         &mut self,
         items: impl IntoIterator<Item = StreamItem>,
-        warnings: &[String],
+        warnings: &[Warning],
     ) {
         let replaying = self.replaying;
         self.replaying = true;
@@ -301,10 +301,7 @@ impl Conversation {
         self.replaying = replaying;
         let first = self.blocks.len();
         for warning in warnings {
-            self.push_block(Block::Note {
-                kind: NoteKind::Warning,
-                text: warning.clone(),
-            });
+            self.emit_warning(warning.clone());
         }
         self.startup_warnings = first..self.blocks.len();
         // A log that ends with nothing in flight is a session at rest, whatever
@@ -324,13 +321,7 @@ impl Conversation {
     pub(crate) fn clear_startup_warnings(&mut self) {
         let range = std::mem::take(&mut self.startup_warnings);
         for at in range.rev() {
-            if matches!(
-                self.blocks.get(at),
-                Some(Block::Note {
-                    kind: NoteKind::Warning,
-                    ..
-                })
-            ) {
+            if matches!(self.blocks.get(at), Some(Block::Warning { .. })) {
                 self.remove_block(at);
             }
         }
@@ -343,9 +334,11 @@ impl Conversation {
                 // The transcript a reader is looking at is missing events, and
                 // nothing else on the surface says so: the surface carried on, but
                 // not with everything it was given.
-                self.push_block(Block::Note {
-                    kind: NoteKind::Warning,
-                    text: format!("{dropped} events were dropped: this surface could not keep up"),
+                self.push_block(Block::Warning {
+                    message: format!(
+                        "{dropped} events were dropped: this surface could not keep up"
+                    ),
+                    hint: "restart the session to rebuild the transcript, and reduce large outputs before continuing".into(),
                 });
                 true
             }
@@ -530,10 +523,16 @@ impl Conversation {
                 Self::safe(&mut stopped.plugin);
                 Self::safe(&mut stopped.reason);
             }
-            EventPayload::Warning { code, message } => {
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => {
                 Self::safe(code);
                 Self::safe(message);
+                Self::safe_option(hint);
             }
+            EventPayload::Notice { message, .. } => Self::safe(message),
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
@@ -633,7 +632,7 @@ impl Conversation {
                 self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
-                    hint: None,
+                    hint: "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers".into(),
                 });
                 true
             }
@@ -685,7 +684,9 @@ impl Conversation {
             } => {
                 self.push_block(Block::Failure {
                     problem: format!("{plugin} refused a command: {reason}"),
-                    hint: None,
+                    hint: format!(
+                        "adjust the {plugin} policy or change the command, then ask again"
+                    ),
                 });
                 let _ = call_id;
                 self.drop_composing();
@@ -702,7 +703,12 @@ impl Conversation {
                 point,
                 message,
             } => {
-                self.warning(format!("{plugin} failed at {}: {message}", point.as_str()));
+                self.warning(
+                    format!("{plugin} failed at {}: {message}", point.as_str()),
+                    format!(
+                        "check the {plugin} configuration, or update or disable the plugin if it keeps failing"
+                    ),
+                );
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
@@ -718,10 +724,21 @@ impl Conversation {
                 self.refused_steer(&turn_id);
                 true
             }
-            EventPayload::Warning { message, .. } => {
-                self.warning(message);
+            EventPayload::Warning { message, hint, .. } => {
+                match hint {
+                    Some(hint) => self.warning(message, hint),
+                    None => self.remark(message),
+                }
                 true
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Compaction,
+                message,
+            } => {
+                self.note(NoteKind::Compaction, message);
+                true
+            }
+            EventPayload::Notice { .. } => false,
             EventPayload::ApprovalRequested {
                 approval_id,
                 call_id,
@@ -822,7 +839,7 @@ impl Conversation {
                 });
             }
             for note in notes {
-                self.warning(note);
+                self.emit_warning(note);
             }
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
@@ -841,7 +858,7 @@ impl Conversation {
                 attachments,
             });
             for note in notes {
-                self.warning(note);
+                self.emit_warning(note);
             }
         }
         self.reply = None;
@@ -1060,7 +1077,7 @@ impl Conversation {
             if !said.is_empty() {
                 self.push_block(Block::Failure {
                     problem: said.to_owned(),
-                    hint: None,
+                    hint: "fix the call's arguments, then run it again".into(),
                 });
             }
             self.after_command(person);
@@ -1182,9 +1199,14 @@ impl Conversation {
             )),
             ReapOutcome::Unverified => {
                 let reason = reason.as_deref().unwrap_or("it could not be confirmed");
-                self.warning(format!(
-                    "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
-                ));
+                self.warning(
+                    format!(
+                        "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
+                    ),
+                    format!(
+                        "check whether process group {pid} is still running and stop it before continuing"
+                    ),
+                );
             }
             _ => {}
         }
@@ -1239,7 +1261,10 @@ impl Conversation {
             // is what it takes.
             self.push_block(Block::Failure {
                 problem: format!("{} stopped the turn: {}", stopped.plugin, stopped.reason),
-                hint: None,
+                hint: format!(
+                    "check the {} policy or hook that stopped the turn, adjust it or the request, then retry",
+                    stopped.plugin
+                ),
             });
         }
         true
@@ -1772,10 +1797,17 @@ impl Conversation {
         self.note(NoteKind::Question, text);
     }
 
-    /// Something to look twice at that did not stop what was asked. A problem
-    /// that did is [`App::failed`].
-    pub(crate) fn warning(&mut self, text: impl Into<String>) {
-        self.note(NoteKind::Warning, text);
+    /// Something to look twice at that did not stop what was asked, and the
+    /// specific way to resolve it. A problem that did is [`App::failed`].
+    pub(crate) fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>) {
+        self.push_block(Block::Warning {
+            message: message.into(),
+            hint: hint.into(),
+        });
+    }
+
+    fn emit_warning(&mut self, warning: Warning) {
+        self.warning(warning.message, warning.hint);
     }
 
     pub(crate) fn note(&mut self, kind: NoteKind, text: impl Into<String>) {
@@ -1785,14 +1817,12 @@ impl Conversation {
         });
     }
 
-    /// A line the surface could not run.
+    /// A line the surface could not run, and the specific way to resolve it.
     ///
     /// Both halves are decided in one place: the failure is printed, and the turn
     /// that asked for it loses its green mark in the same call, so a failure and
-    /// the turn it belongs to cannot contradict each other. The step under the
-    /// problem is optional, because not every failure has one that is the surface's
-    /// to give.
-    pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: Option<String>) {
+    /// the turn it belongs to cannot contradict each other.
+    pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
         if let Some(at) = self
             .blocks
             .iter()
@@ -1813,10 +1843,10 @@ impl Conversation {
     /// A failure no turn of the person's is to blame for: a key that could do
     /// nothing, a command that could not be started. It is drawn as every failure
     /// is, and the turn above it keeps the mark it earned.
-    pub(crate) fn report(&mut self, problem: impl Into<String>, hint: Option<String>) {
+    pub(crate) fn report(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
         self.push_block(Block::Failure {
             problem: problem.into(),
-            hint,
+            hint: hint.into(),
         });
     }
 

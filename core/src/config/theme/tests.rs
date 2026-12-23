@@ -78,8 +78,8 @@ fn refused(files: &[(&str, &str)], name: &str) -> ConfigError {
 #[test]
 fn a_theme_file_that_cannot_be_used_is_refused_naming_the_file_and_key() {
     for (text, problem, hint) in [
-        ("{}", "has no `extends`", "dark, light"),
-        ("// nothing yet\n", "has no `extends`", "dark, light"),
+        ("{}", "has no extends", "dark, light"),
+        ("// nothing yet\n", "has no extends", "dark, light"),
         (
             r#"{ "extends": "nope" }"#,
             r#"sets extends to "nope", which is not a built-in theme"#,
@@ -153,7 +153,7 @@ fn a_theme_file_that_cannot_be_used_is_refused_naming_the_file_and_key() {
         (
             r##"{ "extends": "dark", "roles": { "page": "#000000" } }"##,
             "sets roles.page, which this build does not read",
-            "top-level `page` key",
+            "top-level page key",
         ),
         (
             r##"{ "extends": "dark", "roles": ["#000000"] }"##,
@@ -338,7 +338,7 @@ fn an_unknown_theme_is_refused_naming_where_it_came_from_and_what_exists() {
 
     let file = rejected(&sources(&dir, Some(r#"{ "theme": "nope" }"#)));
     assert_eq!(file.source(), Some(config.as_str()));
-    assert_eq!(file.problem(), "sets theme to `nope`, which is not a theme");
+    assert_eq!(file.problem(), "sets theme to nope, which is not a theme");
     assert_eq!(
         file.hint(),
         "use one of: dark, light, dark-high-contrast, light-high-contrast, ansi, mine"
@@ -346,12 +346,12 @@ fn an_unknown_theme_is_refused_naming_where_it_came_from_and_what_exists() {
 
     let variable = rejected(&sources(&dir, None).with_env("SERVO_THEME", "nope"));
     assert_eq!(variable.source(), Some("$SERVO_THEME"));
-    assert_eq!(variable.problem(), "is `nope`, which is not a theme");
+    assert_eq!(variable.problem(), "is nope, which is not a theme");
     assert_eq!(variable.hint(), file.hint());
 
     let flag = rejected(&with_theme(sources(&dir, None), &["theme=nope"]));
     assert_eq!(flag.source(), Some("-c"));
-    assert_eq!(flag.problem(), "sets theme to `nope`, which is not a theme");
+    assert_eq!(flag.problem(), "sets theme to nope, which is not a theme");
 }
 
 #[test]
@@ -361,10 +361,7 @@ fn a_name_that_is_not_a_plain_stem_is_refused_as_not_a_theme() {
     fs::write(dir.path().join("escape.json"), valid).unwrap();
     for name in ["Upper", "../escape", "themes/Upper"] {
         let error = rejected(&sources(&dir, None).with_env("SERVO_THEME", name));
-        assert_eq!(
-            error.problem(),
-            format!("is `{name}`, which is not a theme")
-        );
+        assert_eq!(error.problem(), format!("is {name}, which is not a theme"));
     }
 }
 
@@ -544,7 +541,7 @@ fn a_theme_is_loaded_by_name_for_a_surface_that_lets_a_person_pick() {
 
     let unknown = load_theme(&sources, "nope").unwrap_err();
     assert_eq!(unknown.source(), None);
-    assert_eq!(unknown.problem(), "`nope` is not a theme");
+    assert_eq!(unknown.problem(), "nope is not a theme");
     assert_eq!(
         unknown.hint(),
         "use one of: dark, light, dark-high-contrast, light-high-contrast, ansi, bad, mine"
@@ -573,10 +570,7 @@ fn setting_a_theme_that_does_not_exist_is_refused_and_leaves_the_file_alone() {
 
     let config = dir.path().join("config.json");
     assert_eq!(error.source(), Some(config.display().to_string().as_str()));
-    assert_eq!(
-        error.problem(),
-        "sets theme to `nope`, which is not a theme"
-    );
+    assert_eq!(error.problem(), "sets theme to nope, which is not a theme");
     assert_eq!(fs::read_to_string(config).unwrap(), before);
 }
 

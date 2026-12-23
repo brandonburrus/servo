@@ -14,7 +14,7 @@ use serde_json::Value;
 pub(super) fn parse(text: &str) -> Result<Vec<String>, String> {
     let (path, rest) = parse_prefix(text)?;
     if !rest.is_empty() {
-        return Err(format!("`{text}` has `{rest}` after the key"));
+        return Err(format!("{text} has {rest} after the key"));
     }
     Ok(path)
 }
@@ -25,8 +25,8 @@ pub(super) fn split_assignment(text: &str) -> Result<(Vec<String>, &str), String
     let (path, rest) = parse_prefix(text)?;
     match rest.strip_prefix('=') {
         Some(value) => Ok((path, value)),
-        None if rest.is_empty() => Err(format!("`{text}` has no `=value`")),
-        None => Err(format!("`{text}` has `{rest}` after the key")),
+        None if rest.is_empty() => Err(format!("{text} has no =value")),
+        None => Err(format!("{text} has {rest} after the key")),
     }
 }
 
@@ -75,11 +75,11 @@ fn parse_prefix(text: &str) -> Result<(Vec<String>, &str), String> {
     loop {
         if let Some(after) = rest.strip_prefix('[') {
             let Some(end) = after.find(']') else {
-                return Err(format!("`{text}` opens a `[` it does not close"));
+                return Err(format!("{text} opens a [ it does not close"));
             };
             let segment = &after[..end];
             if segment.is_empty() {
-                return Err(format!("`{text}` has an empty `[]` segment"));
+                return Err(format!("{text} has an empty [] segment"));
             }
             path.push(segment.to_owned());
             rest = &after[end + 1..];
@@ -108,16 +108,16 @@ fn segment<'a>(text: &str, rest: &'a str) -> Result<(String, &'a str), String> {
             Some(Ok(segment)) if !segment.is_empty() => {
                 Ok((segment, &rest[stream.byte_offset()..]))
             }
-            Some(Ok(_)) => Err(format!("`{text}` has an empty quoted segment")),
-            _ => Err(format!("`{text}` opens a quoted segment it does not close")),
+            Some(Ok(_)) => Err(format!("{text} has an empty quoted segment")),
+            _ => Err(format!("{text} opens a quoted segment it does not close")),
         };
     }
     let end = rest.find(ends_bare).unwrap_or(rest.len());
     if end == 0 {
         return Err(if rest.is_empty() {
-            format!("`{text}` ends where a key segment should be")
+            format!("{text} ends where a key segment should be")
         } else {
-            format!("`{text}` has an empty key segment")
+            format!("{text} has an empty key segment")
         });
     }
     Ok((rest[..end].to_owned(), &rest[end..]))

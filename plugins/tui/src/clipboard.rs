@@ -145,7 +145,7 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("`{program}` could not start: {error}"))?;
+        .map_err(|error| format!("{program} could not start: {error}"))?;
     let mut stderr = child.stderr.take();
     // One deadline for the whole exchange: a tool that stops reading a reply larger
     // than the pipe holds would otherwise wait on the write for as long as it lives.
@@ -155,7 +155,7 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
             && let Err(error) = stdin.write_all(text.as_bytes()).await
         {
             if error.kind() != std::io::ErrorKind::BrokenPipe {
-                return Err(format!("`{program}` did not take the text: {error}"));
+                return Err(format!("{program} did not take the text: {error}"));
             }
             // A tool that fails fast has exited before the text is written, and
             // whether it has is a race: the broken pipe is only the symptom, and
@@ -166,21 +166,21 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
         let status = child
             .wait()
             .await
-            .map_err(|error| format!("`{program}` could not be waited for: {error}"))?;
+            .map_err(|error| format!("{program} could not be waited for: {error}"))?;
         Ok((status, unread))
     };
     match tokio::time::timeout(patience, exchange).await {
         Ok(Ok((status, None))) if status.success() => Ok(()),
         Ok(Ok((status, Some(error)))) if status.success() => {
-            Err(format!("`{program}` did not take the text: {error}"))
+            Err(format!("{program} did not take the text: {error}"))
         }
         Ok(Ok((status, _))) => {
             let why = explanation(stderr.as_mut()).await;
-            Err(format!("`{program}` exited with {status}{why}"))
+            Err(format!("{program} exited with {status}{why}"))
         }
         Ok(Err(problem)) => Err(problem),
         Err(_) => Err(format!(
-            "`{program}` did not finish within {} seconds",
+            "{program} did not finish within {} seconds",
             patience.as_secs().max(1)
         )),
     }

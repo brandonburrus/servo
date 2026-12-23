@@ -323,11 +323,11 @@ fn a_value_outside_its_allowed_set_is_refused_with_the_accepted_spellings() {
     let cases = [
         (
             json!({"trust": {"deny_behavior": "ask"}}),
-            "`quit` or `no_config`",
+            "quit or no_config",
         ),
         (
             json!({"permissions": {"approval": {"headless": "maybe"}}}),
-            "`never` or `always`",
+            "never or always",
         ),
         (
             json!({"permissions": {"approval": {"roots": ["relative/dir"]}}}),
@@ -343,7 +343,7 @@ fn a_value_outside_its_allowed_set_is_refused_with_the_accepted_spellings() {
         ),
         (
             json!({"permissions": {"approval": {"hosts": ["not a host"]}}}),
-            "`host:port`",
+            "host:port",
         ),
         (
             json!({"telemetry": {"otlp": {}}}),
@@ -402,8 +402,8 @@ fn a_dialect_or_request_value_of_the_wrong_kind_says_what_kind_it_was() {
         (json!({"system_role": []}), "an array"),
         (json!({"system_role": {}}), "an object"),
         (json!({"system_role": null}), "null"),
-        (json!({"system_role": 3}), "`3`"),
-        (json!({"system_role": "root"}), "`root`"),
+        (json!({"system_role": 3}), "3"),
+        (json!({"system_role": "root"}), "root"),
     ];
     for (capabilities, wanted) in cases {
         let said = refusal(model(json!({"capabilities": capabilities.clone()})))
@@ -471,15 +471,15 @@ fn a_sandbox_entry_that_could_widen_or_mislead_is_refused() {
 fn an_endpoint_without_an_address_says_where_to_put_one() {
     let cases = [
         // (defined, role takes env overrides, problem, hint mentions the variable)
-        (true, true, "provider `acme` has no base_url", true),
-        (true, false, "provider `acme` has no base_url", false),
+        (true, true, "provider acme has no base_url", true),
+        (true, false, "provider acme has no base_url", false),
         (
             false,
             true,
-            "provider `acme` is not defined, and SERVO_BASE_URL is not set",
+            "provider acme is not defined, and SERVO_BASE_URL is not set",
             true,
         ),
-        (false, false, "provider `acme` is not defined", false),
+        (false, false, "provider acme is not defined", false),
     ];
     for (defined, overrides, problem, names_variable) in cases {
         let mut providers = BTreeMap::new();

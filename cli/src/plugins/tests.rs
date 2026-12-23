@@ -491,7 +491,7 @@ fn a_toggle_reports_what_changed_where_and_when_it_applies() {
         .with_config_path(Some("/home/me/.servo/config.json".to_owned()))
         .with_changed(true);
     let text = render_toggle(&toggle, false);
-    assert!(text.contains("disabled `alpha`"), "{text}");
+    assert!(text.contains("disabled alpha"), "{text}");
     assert!(text.contains("/home/me/.servo/config.json"), "{text}");
     assert!(text.contains("after /reload"), "{text}");
     assert!(text.contains("ID"), "the resulting row is printed: {text}");

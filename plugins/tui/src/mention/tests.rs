@@ -148,6 +148,7 @@ fn reason(root: &Path, protected: &[PathBuf], line: &str) -> String {
     said.warnings
         .first()
         .expect("a warning")
+        .message
         .split_once(": ")
         .expect("a reason")
         .1
@@ -218,8 +219,16 @@ fn the_files_that_can_be_read_are_read_beside_the_ones_that_cannot() {
         "\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
     );
     assert_eq!(
-        said.warnings,
-        vec!["`@nothing.txt` was sent as typed: there is no such file in this workspace"]
+        said.warnings
+            .iter()
+            .map(|warning| warning.message.as_str())
+            .collect::<Vec<_>>(),
+        ["@nothing.txt was sent as typed: there is no such file in this workspace"]
+    );
+    assert!(
+        said.warnings[0]
+            .hint
+            .contains("check the path is relative to this workspace")
     );
 }
 
@@ -242,12 +251,14 @@ fn a_line_cannot_name_more_than_the_limit_in_all() {
     assert_eq!(said.suffix.matches("<file path=").count(), 4);
     assert_eq!(said.warnings.len(), 1);
     assert!(
-        said.warnings[0].starts_with("`@f4.txt` was sent as typed"),
+        said.warnings[0]
+            .message
+            .starts_with("@f4.txt was sent as typed"),
         "{:?}",
         said.warnings
     );
     assert!(
-        said.warnings[0].contains("already over 1024 KiB"),
+        said.warnings[0].message.contains("already over 1024 KiB"),
         "{:?}",
         said.warnings
     );

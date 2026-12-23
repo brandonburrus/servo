@@ -204,7 +204,7 @@ impl ContextEdit {
         }
         if let Some(unknown) = self.msg_ids.iter().find(|id| !known.contains(id)) {
             return Err(Error::Invalid(format!(
-                "`{unknown}` is not a message in this session"
+                "{unknown} is not a message in this session"
             )));
         }
         if self.op == ContextOp::Summarize

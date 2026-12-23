@@ -94,9 +94,8 @@ fn overridden_by(sources: &Sources) -> Option<String> {
 
 /// The theme called `name`, for a surface that lets a person pick one.
 pub fn load_theme(sources: &Sources, name: &str) -> Result<Theme, ConfigError> {
-    find(&sources.env, name)?.ok_or_else(|| {
-        ConfigError::global(format!("`{name}` is not a theme"), choices(&sources.env))
-    })
+    find(&sources.env, name)?
+        .ok_or_else(|| ConfigError::global(format!("{name} is not a theme"), choices(&sources.env)))
 }
 
 /// The theme files in the user themes directory by stem, in name order.
@@ -168,9 +167,9 @@ fn base(path: &Path, extends: Option<&Value>) -> Result<Theme, ConfigError> {
     let Some(extends) = extends else {
         return Err(ConfigError::file(
             path,
-            "has no `extends`",
+            "has no extends",
             format!(
-                "name the built-in theme to start from, as in `{{ \"extends\": \"dark\" }}`; \
+                "name the built-in theme to start from, as in {{ \"extends\": \"dark\" }}; \
                  one of: {bases}"
             ),
         ));
@@ -181,7 +180,7 @@ fn base(path: &Path, extends: Option<&Value>) -> Result<Theme, ConfigError> {
             path,
             format!("sets extends to {extends}, which cannot be a base"),
             format!(
-                "`ansi` follows the terminal's own colours, so it has no tone to replace; \
+                "ansi follows the terminal's own colours, so it has no tone to replace; \
                  extend one of: {bases}"
             ),
         ));
@@ -225,7 +224,7 @@ fn tones<T: Copy>(
         return Err(ConfigError::file(
             path,
             format!("sets {block} to {value}, which is not an object"),
-            format!("write {block} as an object of `#rrggbb` colours"),
+            format!("write {block} as an object of #rrggbb colours"),
         ));
     };
     entries
@@ -234,8 +233,8 @@ fn tones<T: Copy>(
             let at = format!("{block}.{key}");
             let Some(&entry) = all.iter().find(|entry| name(**entry) == key) else {
                 let hint = if block == "roles" && key == "page" {
-                    "the page is the top-level `page` key, beside `roles`: write \
-                     `\"page\": \"#rrggbb\"`, or null for no page"
+                    "the page is the top-level page key, beside roles: write \
+                     \"page\": \"#rrggbb\", or null for no page"
                         .to_owned()
                 } else {
                     let names = all.iter().map(|entry| name(*entry)).collect::<Vec<_>>();
@@ -258,7 +257,7 @@ fn tone(path: &Path, key: &str, value: &Value) -> Result<Rgb, ConfigError> {
         ConfigError::file(
             path,
             format!("sets {key} to {value}, which is not a colour"),
-            "write it as `#rrggbb`, for example #49c0b6",
+            "write it as #rrggbb, for example #49c0b6",
         )
     })
 }

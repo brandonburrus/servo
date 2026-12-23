@@ -68,7 +68,7 @@ fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
     let typo = located("tui.bash_verbosty").unwrap_err();
     assert_eq!(
         typo.problem(),
-        "`tui.bash_verbosty` is not a key this build reads"
+        "tui.bash_verbosty is not a key this build reads"
     );
     assert!(
         typo.hint().contains("tui.bash_verbosity"),
@@ -88,7 +88,7 @@ fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
     let under_scalar = located("model.default.x").unwrap_err();
     assert_eq!(
         under_scalar.problem(),
-        "`model.default.x` is not a key this build reads"
+        "model.default.x is not a key this build reads"
     );
     assert!(
         under_scalar.hint().contains("spelling"),
@@ -98,7 +98,7 @@ fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
     let plugin_control = located("compaction.disabled.x").unwrap_err();
     assert!(plugin_control.problem().contains("compaction.disabled.x"));
     let planned = located("session.storage_limit").unwrap_err();
-    assert!(planned.problem().contains("`session.storage_limit`"));
+    assert!(planned.problem().contains("session.storage_limit"));
     let relocated = located("tui.keybinds").unwrap_err();
     assert!(
         relocated.hint().contains("keybinds.json"),
@@ -109,7 +109,7 @@ fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
     assert!(
         dotted
             .problem()
-            .contains(r#"`providers.o.models."m.1".nope`"#)
+            .contains(r#"providers.o.models."m.1".nope"#)
     );
     assert!(locate(&[]).unwrap_err().problem().contains("no key"));
 }
@@ -495,7 +495,7 @@ fn a_rate_is_a_leaf_and_a_pricing_block_takes_only_the_two_rates() {
     let leaf = located("providers.openai.pricing.input_per_mtok.deeper").unwrap_err();
     assert_eq!(
         leaf.problem(),
-        "`providers.openai.pricing.input_per_mtok.deeper` is not a key this build reads"
+        "providers.openai.pricing.input_per_mtok.deeper is not a key this build reads"
     );
 
     let provider = user(json!({
@@ -793,7 +793,7 @@ fn theme_is_a_string_the_user_config_may_set() {
     let below = located("theme.accent").unwrap_err();
     assert_eq!(
         below.problem(),
-        "`theme.accent` is not a key this build reads"
+        "theme.accent is not a key this build reads"
     );
 }
 
@@ -1360,7 +1360,7 @@ fn the_core_roots_are_listed_from_the_tree_in_its_order() {
 fn a_removed_root_is_not_taken_for_a_plugin_when_a_key_is_located() {
     let error = locate(&path_of("log.level")).unwrap_err();
     assert!(
-        error.problem().contains("`log.level` is not a key"),
+        error.problem().contains("log.level is not a key"),
         "{}",
         error.problem()
     );

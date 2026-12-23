@@ -51,40 +51,40 @@ impl Denial {
     pub(crate) fn fail(self) -> Fail {
         match self {
             Self::Interactive => Fail::new(
-                "`servo` opens an interactive session, which is not available from a bash tool call",
-                "use `servo run <task>` for a headless task",
+                "servo opens an interactive session, which is not available from a bash tool call",
+                "use servo run <task> for a headless task",
             ),
             Self::SessionResume => Fail::new(
-                "`servo session resume` opens the terminal frontend, which is not available from a \
+                "servo session resume opens the terminal frontend, which is not available from a \
                  bash tool call",
-                "use `servo run --resume` to continue a session headlessly",
+                "use servo run --resume to continue a session headlessly",
             ),
             Self::Secret => Fail::new(
-                "`servo secret` is not available from a bash tool call",
-                "ask a person to manage secrets, or use `servo run <task>`",
+                "servo secret is not available from a bash tool call",
+                "ask a person to manage secrets, or use servo run <task>",
             ),
             Self::Trust => Fail::new(
-                "`servo trust` is not available from a bash tool call",
+                "servo trust is not available from a bash tool call",
                 "ask a person to trust or revoke a project",
             ),
             Self::Config => Fail::new(
-                "`servo config` is not available from a bash tool call",
+                "servo config is not available from a bash tool call",
                 "ask a person to read or change the config",
             ),
             Self::PluginToggle => Fail::new(
                 format!(
-                    "`servo plugin {}` is not available from a bash tool call",
+                    "servo plugin {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "ask a person to change plugins; `servo plugin ls` shows what is on",
+                "ask a person to change plugins; servo plugin ls shows what is on",
             ),
             Self::McpAdmin => {
                 let named: Vec<String> = self
                     .verbs()
                     .enumerate()
                     .map(|(at, name)| match at {
-                        0 => format!("`servo mcp {name}`"),
-                        _ => format!("`{name}`"),
+                        0 => format!("servo mcp {name}"),
+                        _ => name.to_string(),
                     })
                     .collect();
                 Fail::new(
@@ -92,11 +92,11 @@ impl Denial {
                         "{} are not available from a bash tool call",
                         series(&named, "and")
                     ),
-                    "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
+                    "ask a person to change MCP servers; servo mcp ls and servo mcp tools show what is configured",
                 )
             }
             Self::Undocumented => Fail::new(
-                "`servo help` is not available from a bash tool call",
+                "servo help is not available from a bash tool call",
                 "ask a person to check the command's documentation",
             ),
         }
@@ -244,15 +244,15 @@ pub(crate) struct Owner {
 
 const SECRETS: Option<Owner> = Some(Owner {
     id: "secrets",
-    off: Some("the `secrets` plugin is disabled, so no secret store is available"),
+    off: Some("the secrets plugin is disabled, so no secret store is available"),
 });
 const SKILLS: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_skills::PLUGIN_ID,
-    off: Some("the `skills` plugin is off, so there are no skills to list or load"),
+    off: Some("the skills plugin is off, so there are no skills to list or load"),
 });
 const BUDGETING: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_budgeting::PLUGIN_ID,
-    off: Some("the `budgeting` plugin is off, so there is no usage report"),
+    off: Some("the budgeting plugin is off, so there is no usage report"),
 });
 /// `servo mcp` keeps working with the plugin off.
 const MCP: Option<Owner> = Some(Owner {
@@ -840,18 +840,18 @@ pub(crate) fn overrides_refused() -> Fail {
         .into_iter()
         .filter_map(|command| {
             if command.needs.writes_config {
-                return Some(format!("`servo {}`", command.name));
+                return Some(format!("servo {}", command.name));
             }
             let writers: Vec<&str> = children(command.topic)
                 .filter(|verb| verb.needs.writes_config)
                 .map(|verb| verb.name)
                 .collect();
-            (!writers.is_empty()).then(|| format!("`servo {} {}`", command.name, writers.join("|")))
+            (!writers.is_empty()).then(|| format!("servo {} {}", command.name, writers.join("|")))
         })
         .collect();
     Fail::new(
-        format!("`-c` does not apply to {}", series(&named, "or")),
-        "`-c` changes one run; these read and write the user config file",
+        format!("-c does not apply to {}", series(&named, "or")),
+        "-c changes one run; these read and write the user config file",
     )
 }
 

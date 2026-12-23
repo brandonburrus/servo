@@ -1073,7 +1073,7 @@ pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
     let Some((root, rest)) = key.split_first() else {
         return Err(ConfigError::global(
             "no key was named",
-            "name a key such as `model.default`",
+            "name a key such as model.default",
         ));
     };
     let Some(entry) = root_entry(root) else {
@@ -1143,7 +1143,7 @@ fn not_a_key(key: &[String], accepted: &[&str]) -> ConfigError {
                 .join(", ")
         ),
     };
-    ConfigError::global(format!("`{shown}` is not a key this build reads"), hint)
+    ConfigError::global(format!("{shown} is not a key this build reads"), hint)
 }
 
 /// Check one user layer against the shape this build reads.
@@ -1164,7 +1164,7 @@ pub(super) fn check_layer(
                 source,
                 format!("sets {key}, which requires project trust"),
                 format!(
-                    "run `servo trust grant` in the project root to trust this project's config before it sets {key}"
+                    "run servo trust grant in the project root to trust this project's config before it sets {key}"
                 ),
             ));
         }
@@ -1404,7 +1404,7 @@ fn reject_subprocess_fields(
             return Err(ConfigError::file(
                 source,
                 format!("sets {plugin}.{field}, which this build does not read"),
-                "`command` and `args` are host-owned external plugin fields planned for \
+                "command and args are host-owned external plugin fields planned for \
                  F53 / S142; remove the field until the subprocess host exists",
             ));
         }
@@ -1571,36 +1571,34 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                 "keybinds live in their own file at ~/.servo/keybinds.json \
                  ($SERVO_HOME/keybinds.json when set), not in config.json (F93 / S299 / S412)",
             ),
-            "commands" => {
-                Some("renamed to `tui.bash_verbosity`; remove the old `tui.commands` key")
-            }
+            "commands" => Some("renamed to tui.bash_verbosity; remove the old tui.commands key"),
             "components" => Some(
-                "configurable components are planned: use `tui.components.titleline` and \
-                 `tui.components.statusline`, each with `left`, `center`, and `right` segment \
+                "configurable components are planned: use tui.components.titleline and \
+                 tui.components.statusline, each with left, center, and right segment \
                  arrays; the old title_left/status_left keys are gone",
             ),
             "title_left" | "status_left" => Some(
-                "this key was replaced by `tui.components.titleline` / \
-                 `tui.components.statusline`, each with `left`, `center`, and `right` arrays",
+                "this key was replaced by tui.components.titleline / \
+                 tui.components.statusline, each with left, center, and right arrays",
             ),
             _ => None,
         };
     }
     match first {
         "plugin" | "plugins" => Some(
-            "move each entry to a top-level plugin key (`jobs`, `mcp`, `hello`, ...); there is \
-             no `plugin` or `plugins` wrapper and no `external` marker — external entries use \
-             `command` and `args` directly (F53 / S142)",
+            "move each entry to a top-level plugin key (jobs, mcp, hello, ...); there is \
+             no plugin or plugins wrapper and no external marker — external entries use \
+             command and args directly (F53 / S142)",
         ),
         "prompt" => Some(
-            "renamed to `budgets.system_prompt_warn_limit` (default 4000); remove the old \
-             `prompt` block",
+            "renamed to budgets.system_prompt_warn_limit (default 4000); remove the old \
+             prompt block",
         ),
-        "log" => Some("`logging` replaced `log`; the old `log` root was removed from the spec"),
+        "log" => Some("logging replaced log; the old log root was removed from the spec"),
         "context_policy" | "ui" => Some("this key was removed from the spec; delete it"),
         "executor" => Some(
-            "the executor is selected through `sandbox.mode` (for example \"macos\" or \"none\"); \
-             there is no separate `executor` root",
+            "the executor is selected through sandbox.mode (for example \"macos\" or \"none\"); \
+             there is no separate executor root",
         ),
         "keybinds" => Some(
             "keybinds live in their own file at ~/.servo/keybinds.json ($SERVO_HOME/keybinds.json \
@@ -1609,26 +1607,26 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "reasoning" => Some(
             "default reasoning effort is per model at \
              providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
-             remove the top-level `reasoning` root",
+             remove the top-level reasoning root",
         ),
         "permissions.rules" => Some(
             "ordered command rules are planned for F38 / S107: \
-             `rules: [{ command, decision }]`; only `permissions.approval.headless`, \
-             `permissions.approval.roots`, and `permissions.approval.hosts` are read",
+             rules: [{ command, decision }]; only permissions.approval.headless, \
+             permissions.approval.roots, and permissions.approval.hosts are read",
         ),
         "session" => Some(
-            "`session.auto_title` is the only session setting this build reads; \
-             `session.storage_limit` is planned for S443 as a size string with SI/IEC units \
+            "session.auto_title is the only session setting this build reads; \
+             session.storage_limit is planned for S443 as a size string with SI/IEC units \
              such as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; \
-             worktree settings are `worktree.root` and `worktree.auto`",
+             worktree settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
-            "`roles` is not a capability: model roles are chosen with `model.default`, \
-             `model.summarizer`, and `model.decision` (ADR-0011), not declared per endpoint",
+            "roles is not a capability: model roles are chosen with model.default, \
+             model.summarizer, and model.decision (ADR-0011), not declared per endpoint",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "capabilities reads `reasoning.efforts`, `reasoning.echo`, `parts`, `system_role`, \
-             and `request_params`, declared per provider or per model; the endpoint is never \
+            "capabilities reads reasoning.efforts, reasoning.echo, parts, system_role, \
+             and request_params, declared per provider or per model; the endpoint is never \
              probed for a capability",
         ),
         "providers" if last == "credential" => Some(
@@ -1636,9 +1634,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              api_key_secret for now",
         ),
         "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
-            "cache rates are set inside a `caching` block, as `caching.read_per_mtok` and \
-             `caching.write_per_mtok` in USD per million tokens: under `providers.<name>` for \
-             every model of a provider, or under `providers.<name>.models.<id>` for one",
+            "cache rates are set inside a caching block, as caching.read_per_mtok and \
+             caching.write_per_mtok in USD per million tokens: under providers.<name> for \
+             every model of a provider, or under providers.<name>.models.<id> for one",
         ),
         // A model named `pricing` has a profile below it, not a rate block.
         "providers"
@@ -1647,26 +1645,26 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                 && segments[segments.len() - 3] != "models" =>
         {
             Some(
-                "a pricing block reads only `input_per_mtok` and `output_per_mtok`, in USD per \
-                 million tokens; cache rates are `caching.read_per_mtok` and \
-                 `caching.write_per_mtok`, beside `pricing` and not inside it",
+                "a pricing block reads only input_per_mtok and output_per_mtok, in USD per \
+                 million tokens; cache rates are caching.read_per_mtok and \
+                 caching.write_per_mtok, beside pricing and not inside it",
             )
         }
         "providers" if segments.contains(&"models") => Some(
-            "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
-             `capabilities`, `pricing` (F12), `caching.mode` (F102), the cache rates \
-             `caching.read_per_mtok` and `caching.write_per_mtok` (F118), and `request` \
+            "a model profile reads default_reasoning_effort (F87), context_window (F10), \
+             capabilities, pricing (F12), caching.mode (F102), the cache rates \
+             caching.read_per_mtok and caching.write_per_mtok (F118), and request \
              (F112: tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",
         ),
         _ if last == "pricing" => Some(
-            "pricing is set per provider and per model: use `providers.<name>.pricing` or \
-             `providers.<name>.models.<id>.pricing`, each with `input_per_mtok` and \
-             `output_per_mtok` in USD per million tokens",
+            "pricing is set per provider and per model: use providers.<name>.pricing or \
+             providers.<name>.models.<id>.pricing, each with input_per_mtok and \
+             output_per_mtok in USD per million tokens",
         ),
         _ if last == "api_key" => Some(
-            "the key is read from a variable or the keychain; use `api_key_env` or \
-             `api_key_secret` instead",
+            "the key is read from a variable or the keychain; use api_key_env or \
+             api_key_secret instead",
         ),
         _ => None,
     }

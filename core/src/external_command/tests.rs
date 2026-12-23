@@ -670,7 +670,7 @@ async fn a_program_that_is_a_directory_or_cannot_be_run_is_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let error = refused(&command(dir.path().to_path_buf(), None)).await;
     assert!(
-        error.contains("`probe`") && error.contains("is not a file"),
+        error.contains("probe") && error.contains("is not a file"),
         "{error}"
     );
 
@@ -724,7 +724,7 @@ async fn output_that_cannot_be_delivered_fails_the_call() {
         .to_string();
 
     assert!(
-        error.contains("`probe` output could not be written"),
+        error.contains("probe output could not be written"),
         "{error}"
     );
 }

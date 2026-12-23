@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_core::{ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources};
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
-use servo_agent_sdk::PriceTable;
+use servo_agent_sdk::{PriceTable, Warning};
 
 use crate::app::sources_for;
 use crate::args::{Access, Fail, UsageArgs};
@@ -23,7 +23,7 @@ const SESSION_ID_ENV: &str = "SERVO_SESSION_ID";
 struct Gathered {
     scope: Scope,
     /// One line each, without the `warning:` label.
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     /// The sessions the store could not list, for the report to say it left out.
     skipped: Vec<Unreadable>,
 }
@@ -64,7 +64,7 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
             warnings: listed
                 .skipped
                 .iter()
-                .map(sessions::skipped_message)
+                .map(sessions::skipped_warning)
                 .collect(),
             skipped: listed
                 .skipped
@@ -88,8 +88,8 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
     match listed.skipped.into_iter().find(|skipped| skipped.id == id) {
         Some(skipped) => Err(sessions::fail(skipped.error)),
         None => Err(Fail::new(
-            format!("session `{id}` was never started, so it has no usage"),
-            "`servo session ls` shows what is stored",
+            format!("session {id} was never started, so it has no usage"),
+            "servo session ls shows what is stored",
         )),
     }
 }
@@ -98,7 +98,7 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
 struct Said {
     stdout: String,
     /// One line each, without the `warning:` label.
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 /// The report for `requested`, as JSON or as a table.
@@ -132,15 +132,18 @@ fn say(
         if single {
             return Err(Fail::new(
                 format!(
-                    "the log of session `{}` could not be read: {}",
+                    "the log of session {} could not be read: {}",
                     unreadable.id, unreadable.reason
                 ),
                 "check that the session directory is readable",
             ));
         }
-        warnings.push(format!(
-            "skipped {}: could not read its log: {}",
-            unreadable.id, unreadable.reason
+        warnings.push(Warning::new(
+            format!(
+                "skipped {}: could not read its log: {}",
+                unreadable.id, unreadable.reason
+            ),
+            "check that the session directory is readable, then run servo usage again",
         ));
     }
 
@@ -231,7 +234,7 @@ pub(crate) fn run(args: UsageArgs, verb: &Verb, overrides: &[ConfigOverride]) ->
     for warning in &said.warnings {
         eprintln!(
             "{}",
-            crate::style::stderr(format_args!("warning: {warning}"))
+            crate::style::stderr(format_args!("warning: {}", warning.message))
         );
     }
     let mut out = Out::stdout();

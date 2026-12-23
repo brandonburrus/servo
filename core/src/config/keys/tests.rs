@@ -49,12 +49,12 @@ fn a_malformed_key_is_refused_with_what_is_wrong() {
         ("a..b", "empty key segment"),
         (".a", "empty key segment"),
         ("a[b", "does not close"),
-        ("a[]", "empty `[]` segment"),
+        ("a[]", "empty [] segment"),
         (r#"a."b"#, "does not close"),
         (r#"a."""#, "empty quoted segment"),
-        ("a b", "has ` b` after the key"),
-        ("a]b", "has `]b` after the key"),
-        ("a=b", "has `=b` after the key"),
+        ("a b", "has  b after the key"),
+        ("a]b", "has ]b after the key"),
+        ("a=b", "has =b after the key"),
     ] {
         let error = parse(text).unwrap_err();
         assert!(error.contains(problem), "{text:?}: {error}");
@@ -80,7 +80,7 @@ fn an_assignment_splits_at_the_first_equals_outside_a_segment() {
 
 #[test]
 fn an_assignment_without_a_value_is_refused() {
-    assert!(split_assignment("a.b").unwrap_err().contains("no `=value`"));
+    assert!(split_assignment("a.b").unwrap_err().contains("no =value"));
     assert!(
         split_assignment("a b=c")
             .unwrap_err()

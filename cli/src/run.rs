@@ -14,11 +14,11 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
-use servo_agent_sdk::Reaped;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
 use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
@@ -83,8 +83,8 @@ pub(crate) async fn run(
     // older conversation without a word would look like the newest one resumed.
     // What the reconciliation could not settle is a command that may still be
     // writing to this workspace.
-    for line in opening.skipped.drain(..).chain(opening.recovery.drain(..)) {
-        warn(&line);
+    for warning in opening.skipped.drain(..).chain(opening.recovery.drain(..)) {
+        warn(&warning);
     }
     let resuming = opening.locked.is_some();
     let task = read_task(task)?;
@@ -133,7 +133,10 @@ pub(crate) async fn run(
         warn(warning);
     }
     for warning in &opened.shadowed {
-        eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
+        eprintln!(
+            "{}",
+            style::stderr(format_args!("servo: {}", warning.message))
+        );
     }
     let mode = if json {
         Mode::Jsonl
@@ -202,8 +205,11 @@ pub(crate) async fn run(
 }
 
 /// A line the run has to say about itself, apart from what the session says.
-fn warn(line: &str) {
-    eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+fn warn(warning: &Warning) {
+    eprintln!(
+        "{}",
+        style::stderr(format_args!("warning: {}", warning.message))
+    );
 }
 
 /// Where a fresh run asks to work, given its flags and who started it: a checkout
@@ -353,7 +359,7 @@ impl Conversation<'_> {
 /// Returns the verdicts `Session::resume` has to report, whether this run may
 /// rewrite the file an earlier one wrote them to, whether this pass left a record
 /// it could not settle, and what could not be done about any of it.
-pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<String>) {
+pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Warning>) {
     let mut recovery = Vec::new();
     let (pending, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
     let (mut left_behind, mut background_pending) = split_pending(pending);
@@ -379,9 +385,13 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
             // The pass stops here so the records it has not reached are left on
             // disk for the next resume, instead of being settled into nothing.
             unstoreable = true;
-            recovery.push(format!(
-                "what the resume found running could not be stored: {error}; \
-                 the records not yet reached were left for the next resume"
+            recovery.push(Warning::new(
+                format!(
+                    "what the resume found running could not be stored: {error}; \
+                     the records not yet reached were left for the next resume"
+                ),
+                "check that the session directory is writable and has free space, then resume \
+                 again",
             ));
             return ControlFlow::Break(());
         }
@@ -390,7 +400,12 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
     // A record that could not be reconciled names a command that may still be
     // running. The resume goes on, but the person is told rather than left with a
     // workspace something might still be writing to.
-    recovery.extend(found.failed.iter().cloned());
+    recovery.extend(found.failed.iter().cloned().map(|message| {
+        Warning::new(
+            message,
+            "check whether that command is still running and stop it, then resume again",
+        )
+    }));
     let service = Arc::new(servo_agent_core::Background::new(
         Arc::new(servo_agent_core::LocalExecutor::new()),
         Vec::new(),
@@ -406,12 +421,20 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
         merge_verdict(&mut background_pending, Some(&marker), outcome);
     }
     for job in &background.unverified {
-        recovery.push(format!(
-            "background job {} may still be running: {}",
-            job.id, job.reason
+        recovery.push(Warning::new(
+            format!(
+                "background job {} may still be running: {}",
+                job.id, job.reason
+            ),
+            "check whether that background job is still running and stop it before resuming",
         ));
     }
-    recovery.extend(background.failed.iter().cloned());
+    recovery.extend(background.failed.iter().cloned().map(|message| {
+        Warning::new(
+            message,
+            "check whether that background job is still running and stop it, then resume again",
+        )
+    }));
     if rewrite
         && !(background.reaped.is_empty() && background.failed.is_empty())
         && let Err(error) =
@@ -421,8 +444,11 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Str
         // sidecar write that only carries them cannot mark the foreground
         // command unsettled. The recovery line still says what could not be
         // kept for the next resume.
-        recovery.push(format!(
-            "what the resume found running in background jobs could not be stored: {error}"
+        recovery.push(Warning::new(
+            format!(
+                "what the resume found running in background jobs could not be stored: {error}"
+            ),
+            "check that the session directory is writable and has free space, then resume again",
         ));
     }
     let report = servo_agent_core::BackgroundReconciliation {
@@ -528,13 +554,15 @@ fn merge_verdict(merged: &mut Vec<Pending>, record: Option<&str>, outcome: &Reap
 /// still applied, they only have nowhere durable to go.
 fn pending_outcomes(
     pending: Result<Vec<Pending>, StoreError>,
-    recovery: &mut Vec<String>,
+    recovery: &mut Vec<Warning>,
 ) -> (Vec<Pending>, bool) {
     match pending {
         Ok(outcomes) => (outcomes, true),
         Err(error) => {
-            recovery.push(format!(
-                "what an earlier resume found running could not be read: {error}"
+            recovery.push(Warning::new(
+                format!("what an earlier resume found running could not be read: {error}"),
+                "check that the session directory and its run/ files are readable, then resume \
+                 again",
             ));
             (Vec::new(), false)
         }
@@ -597,7 +625,7 @@ fn failure_lines(
     }
     vec![
         style::error(error),
-        style::hint("run it again with `--json` to see the log"),
+        style::hint("run it again with --json to see the log"),
     ]
 }
 
@@ -605,9 +633,14 @@ fn failure_lines(
 ///
 /// A torn final record is dropped rather than guessed at, but the run says so: a
 /// session that quietly lost its last command is worse than a noisy one.
-pub(crate) fn torn_log_warning(dropped: u64) -> Option<String> {
-    (dropped > 0)
-        .then(|| format!("{dropped} bytes at the end of the log were incomplete and were dropped"))
+pub(crate) fn torn_log_warning(dropped: u64) -> Option<Warning> {
+    (dropped > 0).then(|| {
+        Warning::new(
+            format!("{dropped} bytes at the end of the log were incomplete and were dropped"),
+            "check what the interrupted turn left running, and let turns finish or stop servo \
+             cleanly next time",
+        )
+    })
 }
 
 /// The files `--attach` named, each read whole and checked.
@@ -624,8 +657,8 @@ fn read_attachment(path: &Path) -> Result<Attachment, Fail> {
     let shown = path.display();
     let unreadable = |error: std::io::Error| {
         Fail::new(
-            format!("`{shown}` could not be read: {error}"),
-            "check the path given to `--attach`",
+            format!("{shown} could not be read: {error}"),
+            "check the path given to --attach",
         )
     };
     let name = path.file_name().map_or_else(
@@ -635,8 +668,8 @@ fn read_attachment(path: &Path) -> Result<Attachment, Fail> {
     let metadata = std::fs::metadata(path).map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(Fail::new(
-            format!("`{shown}` is not a file"),
-            "`--attach` takes a file, not a directory or a device",
+            format!("{shown} is not a file"),
+            "--attach takes a file, not a directory or a device",
         ));
     }
     if metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
@@ -688,8 +721,8 @@ fn read_task(task: Task) -> Result<String, Fail> {
     let text = match task {
         Task::Missing => {
             return Err(Fail::new(
-                "`run` needs a task",
-                "pass the task, or `-` to read it from stdin",
+                "run needs a task",
+                "pass the task, or - to read it from stdin",
             ));
         }
         Task::Text(text) => text,
@@ -709,7 +742,7 @@ fn read_task(task: Task) -> Result<String, Fail> {
     if text.trim().is_empty() {
         return Err(Fail::new(
             "the task is empty",
-            "pass a task, or `-` to read it from stdin",
+            "pass a task, or - to read it from stdin",
         ));
     }
     Ok(text)
@@ -812,8 +845,8 @@ fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String>
         // The host made this stop, so there is no plugin's advice to pass on.
         Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
             Some(format!(
-                "check what the `{}` plugin reported, then resume the session with \
-                 `servo run -r`",
+                "check what the {} plugin reported, then resume the session with \
+                 servo run -r",
                 stop.plugin
             ))
         }),

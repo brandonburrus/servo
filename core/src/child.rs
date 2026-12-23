@@ -442,7 +442,7 @@ impl SharedContext {
             .find(|id| !held.iter().any(|entry| entry.id.as_ref() == Some(*id)))
         {
             return Err(Error::Invalid(format!(
-                "`{unknown}` is not a message in this session"
+                "{unknown} is not a message in this session"
             )));
         }
         let mut text = String::new();

@@ -10,9 +10,16 @@ use std::time::Duration;
 
 use crate::style;
 use servo_agent_core::{Telemetry, TelemetryConfig};
+use servo_agent_sdk::Warning;
 
 /// Startup failure text, without endpoint or exporter detail.
 pub(crate) const INIT_FAILED: &str = "telemetry export could not be initialized; tracing is off";
+const INIT_FAILED_HINT: &str =
+    "check the otlp endpoint configuration and that the collector is reachable";
+
+fn init_failed() -> Warning {
+    Warning::new(INIT_FAILED, INIT_FAILED_HINT)
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct TelemetryCell {
@@ -51,7 +58,11 @@ impl Drop for SharedCell {
             // a destination here it would be the one warning the process owes
             // and never writes; stderr is the visible surface that remains.
             if let Some(message) = telemetry.take_pending_warning() {
-                eprintln!("{}", style::stderr(format_args!("warning: {message}")));
+                let warning = Warning::new(message, INIT_FAILED_HINT);
+                eprintln!(
+                    "{}",
+                    style::stderr(format_args!("warning: {}", warning.message))
+                );
             }
         }
     }
@@ -75,7 +86,8 @@ impl TelemetryCell {
         config: &TelemetryConfig,
         sensitive_values: &[String],
     ) -> (Option<Telemetry>, Option<String>) {
-        self.resolve_with_boundary(config, sensitive_values, None)
+        let (telemetry, warning) = self.resolve_with_boundary(config, sensitive_values, None);
+        (telemetry, warning.map(|warning| warning.message))
     }
 
     pub(crate) fn resolve_with_boundary(
@@ -83,7 +95,7 @@ impl TelemetryCell {
         config: &TelemetryConfig,
         sensitive_values: &[String],
         boundary: Option<&servo_agent_core::RedactionBoundary>,
-    ) -> (Option<Telemetry>, Option<String>) {
+    ) -> (Option<Telemetry>, Option<Warning>) {
         let Some(otlp) = config.otlp.as_ref() else {
             return (None, None);
         };
@@ -113,7 +125,7 @@ impl TelemetryCell {
             }
             Err(_) => {
                 *state = CellState::Failed;
-                (None, Some(INIT_FAILED.to_owned()))
+                (None, Some(init_failed()))
             }
         }
     }

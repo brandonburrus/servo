@@ -107,7 +107,7 @@ pub(crate) fn install_check(facts: &InstallFacts) -> CheckResult {
             "install",
             Status::Fail,
             format!("the servo executable could not be inspected: {problem}"),
-            Some("check that the `servo` executable exists and is readable, or reinstall it"),
+            Some("check that the servo executable exists and is readable, or reinstall it"),
             data,
         ),
     }
@@ -262,14 +262,14 @@ pub(crate) fn config_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             Status::Warn,
             summary,
             Some(format!(
-                "run `servo trust grant` in `{}` to trust its project config",
+                "run servo trust grant in {} to trust its project config",
                 gate.root().as_path().display()
             )),
         )
     } else {
         let summary = match &diagnosis.model {
             Some(model) => format!(
-                "configuration loaded; model `{}/{}`",
+                "configuration loaded; model {}/{}",
                 model.provider, model.id
             ),
             None => "configuration loaded".to_owned(),
@@ -343,7 +343,7 @@ pub(crate) fn plugins_check(diagnosis: Option<&PluginDiagnosis>) -> CheckResult 
     let warnings: Vec<Value> = diagnosis
         .warnings
         .iter()
-        .map(|warning| Value::from(warning.as_str()))
+        .map(|warning| Value::from(warning.message.clone()))
         .collect();
 
     let issue_count: usize = diagnosis
@@ -386,7 +386,7 @@ pub(crate) fn plugins_check(diagnosis: Option<&PluginDiagnosis>) -> CheckResult 
         diagnosis
             .warnings
             .iter()
-            .map(|warning| format!("warning: {warning}")),
+            .map(|warning| format!("warning: {}", warning.message)),
     );
 
     let enabled = diagnosis
@@ -409,8 +409,8 @@ pub(crate) fn plugins_check(diagnosis: Option<&PluginDiagnosis>) -> CheckResult 
         (Status::Fail, summary, Some(hint))
     } else if !diagnosis.warnings.is_empty() {
         let summary = match diagnosis.warnings.len() {
-            1 => format!("plugin warning: {}", diagnosis.warnings[0]),
-            count => format!("{count} plugin warnings: {}", diagnosis.warnings[0]),
+            1 => format!("plugin warning: {}", diagnosis.warnings[0].message),
+            count => format!("{count} plugin warnings: {}", diagnosis.warnings[0].message),
         };
         (
             Status::Warn,
@@ -556,7 +556,7 @@ pub(crate) fn credentials_check(
                 if present {
                     KeyCheck {
                         kind,
-                        detail: format!("environment variable `{name}` is set"),
+                        detail: format!("environment variable {name} is set"),
                         name,
                         status: Status::Pass,
                         hint: None,
@@ -564,7 +564,7 @@ pub(crate) fn credentials_check(
                 } else {
                     KeyCheck {
                         kind,
-                        detail: format!("environment variable `{name}` is missing or empty"),
+                        detail: format!("environment variable {name} is missing or empty"),
                         name,
                         status: Status::Fail,
                         hint: Some(
@@ -580,12 +580,12 @@ pub(crate) fn credentials_check(
                     KeyCheck {
                         kind,
                         detail: format!(
-                            "secret `{name}` in `{store}` was not verified because doctor does not read the secret store"
+                            "secret {name} in {store} was not verified because doctor does not read the secret store"
                         ),
                         name,
                         status: Status::Warn,
                         hint: Some(
-                            "use `servo secret ls` to check the stored secret, or configure an environment key source"
+                            "use servo secret ls to check the stored secret, or configure an environment key source"
                                 .to_owned(),
                         ),
                     }
@@ -593,17 +593,17 @@ pub(crate) fn credentials_check(
                     let why = if plugin_diagnosis.is_none() {
                         "plugin diagnosis is unavailable"
                     } else if !secret_plugin_enabled {
-                        "the `secrets` plugin is disabled or not present"
+                        "the secrets plugin is disabled or not present"
                     } else {
                         "no secret store is registered"
                     };
                     KeyCheck {
                         kind,
-                        detail: format!("secret `{name}` cannot be read: {why}"),
+                        detail: format!("secret {name} cannot be read: {why}"),
                         name,
                         status: Status::Fail,
                         hint: Some(
-                            "enable the `secrets` plugin and check its configuration, or configure an environment key source for this provider"
+                            "enable the secrets plugin and check its configuration, or configure an environment key source for this provider"
                                 .to_owned(),
                         ),
                     }
@@ -651,7 +651,7 @@ pub(crate) fn credentials_check(
             first
                 .hint
                 .clone()
-                .or_else(|| Some("use `servo secret ls` to check the stored secret".to_owned())),
+                .or_else(|| Some("use servo secret ls to check the stored secret".to_owned())),
         )
     } else if checks.is_empty() {
         (
@@ -809,7 +809,7 @@ pub(crate) fn trust_check(probe: TrustProbe) -> CheckResult {
                     Status::Warn,
                     format!("project at {root_text} is not trusted"),
                     Some(&format!(
-                        "run `servo trust grant` in `{root_text}` to trust this project"
+                        "run servo trust grant in {root_text} to trust this project"
                     )),
                     data,
                 )
@@ -1073,17 +1073,17 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
             ..
         } => match first_line(stdout) {
             Some(line) => Ok(git_version(&line)),
-            None => Err("`git --version` printed no version".to_owned()),
+            None => Err("git --version printed no version".to_owned()),
         },
         GitOutcome::Output {
             success: false,
             stdout,
             stderr,
         } => Err(format!(
-            "`git --version` failed: {}",
+            "git --version failed: {}",
             concise_git_output(stdout, stderr)
         )),
-        GitOutcome::TimedOut => Err("`git --version` timed out".to_owned()),
+        GitOutcome::TimedOut => Err("git --version timed out".to_owned()),
         GitOutcome::Unavailable(error) => Err(format!("git could not be run: {error}")),
     };
     let version = match version {
@@ -1108,7 +1108,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
                     "git",
                     Status::Warn,
                     format!("Git could not be checked: {error}"),
-                    Some("install Git and make sure `git` is on PATH"),
+                    Some("install Git and make sure git is on PATH"),
                     data,
                 )
             };
@@ -1136,7 +1136,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
             None => repository_error(
                 &version,
                 true,
-                "`git rev-parse --show-toplevel` printed no repository root".to_owned(),
+                "git rev-parse --show-toplevel printed no repository root".to_owned(),
             ),
         },
         GitOutcome::Output {
@@ -1149,7 +1149,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
                     &version,
                     true,
                     format!(
-                        "`git rev-parse --show-toplevel` failed: {}",
+                        "git rev-parse --show-toplevel failed: {}",
                         concise_git_output(stdout, stderr)
                     ),
                 )
@@ -1171,7 +1171,7 @@ pub(crate) fn git_check(probe: &GitProbe, repository_root: Option<&Path>) -> Che
         GitOutcome::TimedOut => repository_error(
             &version,
             marker_inside,
-            "`git rev-parse --show-toplevel` timed out".to_owned(),
+            "git rev-parse --show-toplevel timed out".to_owned(),
         ),
         GitOutcome::Unavailable(error) => repository_error(
             &version,
@@ -1193,7 +1193,7 @@ fn repository_error(version: &str, inside: bool, error: String) -> CheckResult {
             "git",
             Status::Fail,
             format!("Git {version}; repository check failed: {error}"),
-            Some("check the repository's `.git` directory and permissions"),
+            Some("check the repository's .git directory and permissions"),
             data,
         )
     } else {
@@ -1201,7 +1201,7 @@ fn repository_error(version: &str, inside: bool, error: String) -> CheckResult {
             "git",
             Status::Warn,
             format!("Git {version}; repository check failed: {error}"),
-            Some("run `git status` in this directory to check the repository"),
+            Some("run git status in this directory to check the repository"),
             data,
         )
     }
@@ -1250,7 +1250,7 @@ pub(crate) fn log_check(probe: LogProbe) -> CheckResult {
             "log",
             Status::Fail,
             "the Servo home could not be resolved",
-            Some("set `SERVO_HOME` or `HOME` so the log location is known"),
+            Some("set SERVO_HOME or HOME so the log location is known"),
             json!({
                 "log_path": null,
                 "size_bytes": null,
@@ -1263,8 +1263,8 @@ pub(crate) fn log_check(probe: LogProbe) -> CheckResult {
             check(
                 "log",
                 Status::Fail,
-                format!("the Servo home `{home_text}` could not be resolved: {reason}"),
-                Some("set `SERVO_HOME` or `HOME` to a valid directory path"),
+                format!("the Servo home {home_text} could not be resolved: {reason}"),
+                Some("set SERVO_HOME or HOME to a valid directory path"),
                 json!({
                     "log_path": null,
                     "size_bytes": null,
@@ -1284,7 +1284,7 @@ pub(crate) fn log_check(probe: LogProbe) -> CheckResult {
                 "log",
                 Status::Pass,
                 format!(
-                    "active log `{path_text}` is {size_bytes} bytes; next rotation at {next_rotation_at}"
+                    "active log {path_text} is {size_bytes} bytes; next rotation at {next_rotation_at}"
                 ),
                 None,
                 json!({

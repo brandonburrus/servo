@@ -134,9 +134,9 @@ fn a_listing_names_the_session_it_could_not_read() {
     );
     assert_eq!(listing.warnings.len(), 1, "one line per skipped session");
     assert!(
-        listing.warnings[0].contains(id.as_str()),
+        listing.warnings[0].message.contains(id.as_str()),
         "the diagnostic names it: {}",
-        listing.warnings[0]
+        listing.warnings[0].message
     );
 }
 
@@ -307,7 +307,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         rewrite: true,
         unsettled: false,
         descendants: Vec::new(),
-        warnings: vec!["a plugin had something to say".to_owned()],
+        warnings: vec![Warning::new("a plugin had something to say", "review it")],
         deferred: None,
         open: OpenOptions::default(),
         notes: Vec::new(),
@@ -329,7 +329,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         opened
             .warnings
             .iter()
-            .any(|warning| warning.contains("a plugin had something to say")),
+            .any(|warning| warning.message.contains("a plugin had something to say")),
         "what was already owed is still reported: {:?}",
         opened.warnings
     );
@@ -383,7 +383,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             rewrite: true,
             unsettled: false,
             descendants: Vec::new(),
-            warnings: vec![owed.to_owned()],
+            warnings: vec![Warning::new(owed, "review it")],
             deferred: None,
             open: OpenOptions::default(),
             notes: Vec::new(),
@@ -402,8 +402,12 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
         );
     }
 
-    let ignored = |warning: &String| warning.contains("reasoning_effort is ignored");
-    let budget = |warning: &String| warning.contains("over budgets.system_prompt_warn_limit");
+    let ignored = |warning: &Warning| warning.message.contains("reasoning_effort is ignored");
+    let budget = |warning: &Warning| {
+        warning
+            .message
+            .contains("over budgets.system_prompt_warn_limit")
+    };
     assert!(
         opened[0].warnings.iter().any(ignored),
         "the first session says what the config says: {:?}",
@@ -430,7 +434,10 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
         "left a third behind",
     ]) {
         assert!(
-            session.warnings.iter().any(|warning| warning == owed),
+            session
+                .warnings
+                .iter()
+                .any(|warning| warning.message == owed),
             "what a session settled is its own to say: {:?}",
             session.warnings
         );
@@ -1618,7 +1625,7 @@ async fn a_refused_session_keeps_its_hint_apart_for_the_command_line() {
     let fail = unopened.into_fail();
     assert_eq!(
         fail.to_string(),
-        "provider `openai` model `gpt-5` is declared not to accept pdf input"
+        "provider openai model gpt-5 is declared not to accept pdf input"
     );
     assert!(
         fail.message()
@@ -1705,8 +1712,10 @@ async fn an_owner_waits_for_the_catalog_fetches_its_sessions_started() {
 async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
     use std::io::Write as _;
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    fn say(line: &str) {
-        SAID.lock().expect("the lines").push(line.to_owned());
+    fn say(warning: &Warning) {
+        SAID.lock()
+            .expect("the lines")
+            .push(warning.message.to_owned());
     }
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
@@ -1749,7 +1758,7 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
         !opened
             .warnings
             .iter()
-            .any(|line| line.contains("were dropped")),
+            .any(|line| line.message.contains("were dropped")),
         "{:?}",
         opened.warnings
     );

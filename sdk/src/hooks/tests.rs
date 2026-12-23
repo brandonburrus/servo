@@ -118,18 +118,37 @@ fn a_context_has_no_session_and_no_warning_channel_until_the_host_sets_them() {
     let state = SessionState::new();
     let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "compaction");
     assert!(ctx.session().is_none());
-    ctx.warn("dropped on the floor");
+    ctx.warn("dropped on the floor", "try again");
 
     let heard = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
-    state.set_warner(Arc::new(move |plugin: &str, message: &str| {
-        sink.lock().unwrap().push(format!("{plugin}: {message}"));
+    state.set_warner(Arc::new(move |plugin: &str, warning: crate::Warning| {
+        sink.lock()
+            .unwrap()
+            .push(format!("{plugin}: {} ({})", warning.message, warning.hint));
     }));
-    ctx.warn("the window is unknown");
+    ctx.warn("the window is unknown", "set the model's context window");
     assert_eq!(
         *heard.lock().unwrap(),
-        ["compaction: the window is unknown"],
+        ["compaction: the window is unknown (set the model's context window)"],
         "tagged with the plugin the context was minted for"
+    );
+
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&notices);
+    state.set_noticer(Arc::new(move |kind, message: &str| {
+        sink.lock().unwrap().push((kind, message.to_owned()));
+    }));
+    ctx.notice(
+        crate::protocol::NoticeKind::Compaction,
+        "nothing to compact",
+    );
+    assert_eq!(
+        *notices.lock().unwrap(),
+        [(
+            crate::protocol::NoticeKind::Compaction,
+            "nothing to compact".to_owned()
+        )]
     );
 }
 

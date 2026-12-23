@@ -423,7 +423,7 @@ fn a_role_on_another_provider_with_no_usable_endpoint_is_reported_without_a_key(
         diagnosis
             .errors
             .iter()
-            .any(|error| error.problem() == "provider `bare` has no base_url"
+            .any(|error| error.problem() == "provider bare has no base_url"
                 && !error.hint().contains("SERVO_BASE_URL")),
         "{:?}",
         diagnosis.errors

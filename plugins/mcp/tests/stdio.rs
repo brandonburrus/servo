@@ -407,13 +407,13 @@ async fn an_unknown_tool_and_a_bad_flag_are_usage_errors_that_exit_2() {
     assert!(
         unknown
             .stderr
-            .contains("hint: run `mcp-fixture` to list its tools"),
+            .contains("hint: run mcp-fixture to list its tools"),
         "{}",
         unknown.stderr
     );
     assert_eq!(bad_flag.code, 2);
     assert!(
-        bad_flag.stderr.contains("`--colour` is not a flag"),
+        bad_flag.stderr.contains("--colour is not a flag"),
         "{}",
         bad_flag.stderr
     );
@@ -509,8 +509,8 @@ async fn a_secret_that_is_not_stored_fails_the_command_naming_the_secret_and_how
     assert_eq!(ran.stdout, "");
     assert_eq!(
         ran.stderr,
-        "error: mcp server `fixture` refers to the secret `fixture-token`, which is not stored\n\
-         hint: store it with `servo secret set fixture-token`, or fix the entry\n"
+        "error: mcp server fixture refers to the secret fixture-token, which is not stored\n\
+         hint: store it with servo secret set fixture-token, or fix the entry\n"
     );
 }
 
@@ -529,7 +529,7 @@ async fn a_secret_reference_in_a_build_without_a_store_fails_saying_so() {
         ran.stderr
     );
     assert!(
-        ran.stderr.contains("hint: enable the `secrets` plugin"),
+        ran.stderr.contains("hint: enable the secrets plugin"),
         "{}",
         ran.stderr
     );
@@ -576,7 +576,7 @@ async fn a_server_that_fails_to_start_exits_1_with_what_it_wrote_to_stderr_and_i
     assert_eq!(ran.stdout, "");
     assert!(
         ran.stderr
-            .starts_with("error: mcp server `fixture` could not be reached"),
+            .starts_with("error: mcp server fixture could not be reached"),
         "{}",
         ran.stderr
     );
@@ -609,7 +609,7 @@ async fn a_program_that_does_not_exist_fails_naming_it_without_retrying() {
     assert_eq!(ran.code, 1);
     assert!(
         ran.stderr
-            .contains("`/no/such/dir/mcp-server` was not found on PATH"),
+            .contains("/no/such/dir/mcp-server was not found on PATH"),
         "{}",
         ran.stderr
     );
@@ -1092,7 +1092,7 @@ async fn the_tools_of_a_server_that_will_not_start_are_an_error_naming_it() {
 
     assert_eq!(error.kind(), Kind::Connect);
     assert!(
-        error.problem().contains("mcp server `broken`"),
+        error.problem().contains("mcp server broken"),
         "{}",
         error.problem()
     );
@@ -1119,10 +1119,7 @@ async fn registering_a_bad_entry_reports_the_file_and_the_key() {
 
     let message = error.to_string();
     assert!(message.contains(PROJECT_FILE), "{message}");
-    assert!(
-        message.contains("`mcp.servers.broken.command`"),
-        "{message}"
-    );
+    assert!(message.contains("mcp.servers.broken.command"), "{message}");
 }
 
 /// The host exits as soon as the session-end hooks return, taking its runtime with it,

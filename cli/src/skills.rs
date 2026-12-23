@@ -40,8 +40,8 @@ pub(crate) fn run(
     let config = plugin_config(&setup.plugins, PLUGIN_ID, &host);
     let command = skill_command(&config, audience(access)).map_err(|error| {
         Fail::new(
-            format!("the `skills` settings could not be used: {error}"),
-            "check the `skills` entry in the config",
+            format!("the skills settings could not be used: {error}"),
+            "check the skills entry in the config",
         )
     })?;
 

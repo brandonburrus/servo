@@ -200,6 +200,7 @@ async fn a_reasoning_effort_in_extra_body_is_warned_about() {
     .expect("a session");
     assert!(
         built.warnings.iter().any(|warning| warning
+            .message
             .starts_with("providers.openai.extra_body.reasoning_effort is ignored")),
         "{:?}",
         built.warnings
@@ -567,9 +568,11 @@ fn a_session_another_process_holds_is_unsettled_and_not_looked_below() {
     assert!(node.open.is_none(), "there is nothing here to repair");
     assert_eq!(recovery.len(), 1, "{recovery:?}");
     assert!(
-        recovery[0].contains(child.as_str())
-            && recovery[0].contains("is held open")
-            && recovery[0].contains("its own work is settled there"),
+        recovery[0].message.contains(child.as_str())
+            && recovery[0].message.contains("is held open")
+            && recovery[0]
+                .message
+                .contains("its own work is settled there"),
         "{recovery:?}"
     );
     assert!(
@@ -675,7 +678,7 @@ fn a_session_whose_log_cannot_be_read_still_reports_what_it_left_running() {
     assert!(!node.interrupted, "it could not be read to say");
     assert!(node.open.is_none());
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains(child.as_str()), "{recovery:?}");
+    assert!(recovery[0].message.contains(child.as_str()), "{recovery:?}");
     assert!(
         kept_pending(&store, &child),
         "its verdicts are not forgotten"
@@ -759,7 +762,7 @@ fn a_log_that_cannot_name_its_children_leaves_them_unaccounted_for() {
     assert!(below.nodes.is_empty());
     assert!(below.unlisted);
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains(root.as_str()), "{recovery:?}");
+    assert!(recovery[0].message.contains(root.as_str()), "{recovery:?}");
 }
 
 /// An id comes out of a log file, and the line that names it is printed as it
@@ -783,9 +786,12 @@ fn a_session_id_in_a_line_the_pass_says_cannot_carry_a_terminal_escape() {
         "an id that cannot be opened is reported"
     );
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(!recovery[0].contains('\u{1b}'), "{:?}", recovery[0]);
-    assert!(!recovery[0].contains('\u{7}'), "{:?}", recovery[0]);
-    assert!(recovery[0].contains("could not be opened"), "{recovery:?}");
+    assert!(!recovery[0].message.contains('\u{1b}'), "{:?}", recovery[0]);
+    assert!(!recovery[0].message.contains('\u{7}'), "{:?}", recovery[0]);
+    assert!(
+        recovery[0].message.contains("could not be opened"),
+        "{recovery:?}"
+    );
 }
 
 /// A line the pass could not act on names the session it is about, because the
@@ -808,10 +814,15 @@ fn what_could_not_be_settled_in_a_session_below_names_that_session() {
 
     assert_eq!(recovery.len(), 1, "{recovery:?}");
     assert!(
-        recovery[0].starts_with(&format!("session {}: ", child.as_str())),
+        recovery[0]
+            .message
+            .starts_with(&format!("session {}: ", child.as_str())),
         "{recovery:?}"
     );
-    assert!(recovery[0].contains("could not be parsed"), "{recovery:?}");
+    assert!(
+        recovery[0].message.contains("could not be parsed"),
+        "{recovery:?}"
+    );
     assert!(below.nodes[0].unsettled);
 }
 
@@ -837,7 +848,7 @@ fn a_tree_deeper_than_a_session_can_be_is_not_followed() {
     assert!(below.nodes.is_empty(), "not followed");
     assert!(below.unlisted, "not claimed settled");
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains("255"), "{recovery:?}");
+    assert!(recovery[0].message.contains("255"), "{recovery:?}");
 }
 
 /// 255 is the deepest a session can be, and it starts no child: the session
@@ -902,7 +913,7 @@ fn a_session_whose_children_could_not_be_looked_for_is_not_called_settled() {
     assert!(node.children.is_empty(), "what it names is not followed");
     assert!(node.unsettled, "what that left running is not known");
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains(child.as_str()), "{recovery:?}");
+    assert!(recovery[0].message.contains(child.as_str()), "{recovery:?}");
 }
 
 /// Once the resumed session has said what it found, the log of the session
@@ -1378,8 +1389,12 @@ async fn a_successful_build_acknowledges_the_missing_home_warning() {
     .await
     .expect("a session");
     assert_eq!(
-        built.warnings,
-        vec![servo_agent_core::LOGGING_WARNING_MESSAGE.to_owned()]
+        built
+            .warnings
+            .iter()
+            .map(|warning| warning.message.as_str())
+            .collect::<Vec<_>>(),
+        [servo_agent_core::LOGGING_WARNING_MESSAGE]
     );
     assert_eq!(logging.take_pending_warning(), None);
 }
@@ -1472,7 +1487,7 @@ async fn an_explicit_effort_the_model_does_not_declare_is_refused() {
     let message = failed.message();
     assert!(message.contains("openai"), "{message}");
     assert!(message.contains("gpt-5"), "{message}");
-    assert!(message.contains("`max`"), "{message}");
+    assert!(message.contains("max"), "{message}");
     assert!(message.contains("low, medium, high"), "{message}");
     assert!(message.contains("--effort"), "{message}");
 }
@@ -1617,9 +1632,9 @@ async fn a_resume_with_no_id_takes_the_newest_session_and_reports_what_it_bypass
     assert_eq!(opened.meta().id, id, "the newest session in this directory");
     assert_eq!(skipped.len(), 1, "{skipped:?}");
     assert!(
-        skipped[0].contains("20260101-115900-dead"),
+        skipped[0].message.contains("20260101-115900-dead"),
         "{}",
-        skipped[0]
+        skipped[0].message
     );
 }
 

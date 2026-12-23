@@ -56,14 +56,26 @@ fn child_startup_warnings_are_redacted_warning_events() {
         &emitter,
         &redaction,
         vec![
-            ("plugin", "plugin said sk-child-startup-secret".to_owned()),
+            (
+                "plugin",
+                Warning::new(
+                    "plugin said sk-child-startup-secret",
+                    "fix sk-child-startup-secret",
+                ),
+            ),
             (
                 TELEMETRY_WARNING_CODE,
-                "export sk-child-startup-secret".to_owned(),
+                Warning::new(
+                    "export sk-child-startup-secret",
+                    "retry sk-child-startup-secret",
+                ),
             ),
             (
                 LOGGING_WARNING_CODE,
-                "log sk-child-startup-secret".to_owned(),
+                Warning::new(
+                    "log sk-child-startup-secret",
+                    "check sk-child-startup-secret",
+                ),
             ),
         ],
     );
@@ -75,17 +87,30 @@ fn child_startup_warnings_are_redacted_warning_events() {
     let warnings: Vec<_> = events
         .iter()
         .map(|event| match &event.payload {
-            EventPayload::Warning { code, message } => (code.as_str(), message.as_str()),
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => (
+                code.as_str(),
+                message.as_str(),
+                hint.as_deref().expect("the hint is redacted too"),
+            ),
             other => panic!("expected a warning, got {other:?}"),
         })
         .collect();
     assert_eq!(
-        warnings.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        warnings
+            .iter()
+            .map(|(code, _, _)| *code)
+            .collect::<Vec<_>>(),
         ["plugin", TELEMETRY_WARNING_CODE, LOGGING_WARNING_CODE]
     );
-    for (_, message) in warnings {
+    for (_, message, hint) in warnings {
         assert!(!message.contains("sk-child-startup-secret"), "{message}");
         assert!(message.contains("[redacted]"), "{message}");
+        assert!(!hint.contains("sk-child-startup-secret"), "{hint}");
+        assert!(hint.contains("[redacted]"), "{hint}");
     }
 }
 

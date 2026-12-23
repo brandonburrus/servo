@@ -123,7 +123,7 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
             err,
             "{}",
             style::stderr(format_args!(
-                "warning: the project at `{}` is not trusted, so its MCP servers are not listed",
+                "warning: the project at {} is not trusted, so its MCP servers are not listed",
                 gate.root()
             ))
         )
@@ -131,7 +131,7 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
         writeln!(
             err,
             "{}",
-            style::hint("run `servo trust grant` in that project to include them")
+            style::hint("run servo trust grant in that project to include them")
         )
         .map_err(write_error)?;
     }
@@ -178,7 +178,7 @@ fn add(
         out,
         "{}",
         style::stdout(format_args!(
-            "Added MCP server `{}` to {}\nIt starts with the next session, or after `/reload` in a running one.",
+            "Added MCP server {} to {}\nIt starts with the next session, or after /reload in a running one.",
             def.name,
             report.file.display()
         ))
@@ -200,7 +200,7 @@ fn remove(
         out,
         "{}",
         style::stdout(format_args!(
-            "Removed MCP server `{name}` from {}\nIt stops with the next session, or after `/reload` in a running one.",
+            "Removed MCP server {name} from {}\nIt stops with the next session, or after /reload in a running one.",
             report.file.display()
         ))
     )
@@ -241,20 +241,20 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
     if let Some(gate) = loaded.skipped.iter().find(|gate| defines_servers(gate)) {
         let root = gate.root();
         return Err(Fail::new(
-            format!("the project at `{root}` is not trusted, so its MCP servers are not loaded"),
-            format!("run `servo trust grant` in `{root}`, then approve `{name}` again"),
+            format!("the project at {root} is not trusted, so its MCP servers are not loaded"),
+            format!("run servo trust grant in {root}, then approve {name} again"),
         ));
     }
     let entry = loaded.resolved.servers.get(name).ok_or_else(|| {
         Fail::new(
-            format!("no MCP server named `{name}` is defined"),
-            "run `servo mcp ls` to see the servers defined here",
+            format!("no MCP server named {name} is defined"),
+            "run servo mcp ls to see the servers defined here",
         )
     })?;
     if entry.scope != ConfigScope::Project {
         return Err(Fail::new(
-            format!("MCP server `{name}` is defined in user config"),
-            "user-scoped servers are always approved; `servo mcp approve` is only for project servers",
+            format!("MCP server {name} is defined in user config"),
+            "user-scoped servers are always approved; servo mcp approve is only for project servers",
         ));
     }
     let content = ProjectContent::resolve(&loaded.sources.cwd).map_err(trust_fail)?;
@@ -262,11 +262,11 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
     if !store.status(&content).map_err(trust_fail)? {
         return Err(Fail::new(
             format!(
-                "the project at `{}` is not trusted for its current content",
+                "the project at {} is not trusted for its current content",
                 content.root()
             ),
             format!(
-                "run `servo trust grant` in `{}`, then approve `{name}` again",
+                "run servo trust grant in {}, then approve {name} again",
                 content.root()
             ),
         ));
@@ -278,7 +278,7 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
         out,
         "{}",
         style::stdout(format_args!(
-            "Approved MCP server `{name}` for project `{}`\nIt starts with the next session, or after `/reload` in a running one.",
+            "Approved MCP server {name} for project {}\nIt starts with the next session, or after /reload in a running one.",
             content.root()
         ))
     )
@@ -353,7 +353,7 @@ fn tools_output(name: &str, tools: &[ToolInfo], json: bool) -> Result<String, Fa
     if tools.is_empty() {
         return Ok(format!(
             "{}\n",
-            style::stdout(format_args!("`{name}` offers no tools"))
+            style::stdout(format_args!("{name} offers no tools"))
         ));
     }
     Ok(tool_listing(tools))

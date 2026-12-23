@@ -453,11 +453,11 @@ pub(crate) fn check_settings(
     match runtime.stored_key(None) {
         Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
             format!(
-                "no plugin provides a secret store, which provider `{}` reads its key from",
+                "no plugin provides a secret store, which provider {} reads its key from",
                 key.provider
             ),
             format!(
-                "replace the secret `{}` with providers.{}.api_key_env, or keep the plugin that \
+                "replace the secret {} with providers.{}.api_key_env, or keep the plugin that \
                  provides the store enabled",
                 key.secret, key.provider
             ),
@@ -541,11 +541,11 @@ fn toggle_json(toggle: &PluginToggle) -> String {
 fn render_toggle(toggle: &PluginToggle, enabled: bool) -> String {
     let verb = if enabled { "enabled" } else { "disabled" };
     let state = if toggle.changed {
-        format!("{verb} `{}`", toggle.plugin.id)
+        format!("{verb} {}", toggle.plugin.id)
     } else if enabled {
-        format!("`{}` is already enabled", toggle.plugin.id)
+        format!("{} is already enabled", toggle.plugin.id)
     } else {
-        format!("`{}` is already disabled", toggle.plugin.id)
+        format!("{} is already disabled", toggle.plugin.id)
     };
     let mut text = state;
     if let Some(path) = &toggle.config_path {

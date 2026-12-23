@@ -65,8 +65,8 @@ impl Made {
         // path is not UTF-8 has no spelling to record.
         path.to_str().ok_or_else(|| {
             Fail::new(
-                format!("the worktree `{}` is not a UTF-8 path", path.display()),
-                "set `worktree.root` to a path whose name is valid UTF-8",
+                format!("the worktree {} is not a UTF-8 path", path.display()),
+                "set worktree.root to a path whose name is valid UTF-8",
             )
         })
     }
@@ -76,7 +76,7 @@ impl Made {
     pub(crate) fn lines(&self) -> Vec<String> {
         let created = &self.created;
         let mut lines = vec![format!(
-            "Working in worktree `{}` on branch `{}`, from `{}` at `{}`",
+            "Working in worktree {} on branch {}, from {} at {}",
             created.path.display(),
             created.branch,
             created.from,
@@ -131,7 +131,7 @@ impl Worktrees {
                     entry.remove(*key);
                 }
                 let settings = Settings::read(&PluginConfig::new(entry))
-                    .map_err(|error| Fail::new(plain(error), "fix the `worktree` entry"))?;
+                    .map_err(|error| Fail::new(plain(error), "fix the worktree entry"))?;
                 Some(settings)
             }
             false => None,
@@ -161,10 +161,10 @@ impl Worktrees {
         path: &Path,
         holder: impl FnOnce(&Path) -> Result<Option<(SessionId, u32)>, Fail>,
     ) -> Result<WorktreeRemoved, Fail> {
-        let listed = "run `/worktree ls` to see the worktrees";
+        let listed = "run /worktree ls to see the worktrees";
         let path = fs::canonicalize(path).map_err(|error| {
             Fail::new(
-                format!("`{}` cannot be read: {error}", path.display()),
+                format!("{} cannot be read: {error}", path.display()),
                 listed,
             )
         })?;
@@ -173,20 +173,20 @@ impl Worktrees {
         if !path.starts_with(&root) {
             return Err(Fail::new(
                 format!(
-                    "`{}` is not under the worktree root `{}`, so Servo did not create it",
+                    "{} is not under the worktree root {}, so Servo did not create it",
                     path.display(),
                     root.display()
                 ),
-                "remove it with `git worktree remove` if it should go",
+                "remove it with git worktree remove if it should go",
             ));
         }
         let checkout = git::Checkout::detect(&path)
             .filter(|checkout| checkout.root == path)
-            .ok_or_else(|| Fail::new(format!("`{}` is not a worktree", path.display()), listed))?;
+            .ok_or_else(|| Fail::new(format!("{} is not a worktree", path.display()), listed))?;
         if !checkout.is_linked() {
             return Err(Fail::new(
                 format!(
-                    "`{}` is a repository's main checkout, which is never removed",
+                    "{} is a repository's main checkout, which is never removed",
                     path.display()
                 ),
                 listed,
@@ -195,25 +195,25 @@ impl Worktrees {
         let main = checkout.main().ok_or_else(|| {
             Fail::new(
                 format!(
-                    "`{}` has no main checkout Servo can find (a bare repository, or an \
+                    "{} has no main checkout Servo can find (a bare repository, or an \
                      unusual git directory layout), so it cannot be removed this way",
                     path.display()
                 ),
-                "remove it with `git worktree remove` from another worktree of the same repository",
+                "remove it with git worktree remove from another worktree of the same repository",
             )
         })?;
         if let Some((id, pid)) = holder(&path)? {
             return Err(Fail::new(
-                format!("session {id} (process {pid}) works in `{}`", path.display()),
+                format!("session {id} (process {pid}) works in {}", path.display()),
                 "close that session first; to remove this session's own worktree, \
-                 switch away with `/new`",
+                 switch away with /new",
             ));
         }
         let dirty = git::dirty_files(&path, true).map_err(refused)?;
         if !dirty.is_empty() {
             return Err(Fail::new(
                 format!(
-                    "`{}` has changes git would lose: {}",
+                    "{} has changes git would lose: {}",
                     path.display(),
                     named_files(&dirty)
                 ),
@@ -232,13 +232,13 @@ impl Worktrees {
                 git::delete_branch(&main, branch)
                     .unwrap_or_else(|refusal| Some(refusal.to_string()))
             }
-            Some(branch) => Some(format!("`{branch}` is not a branch Servo created")),
+            Some(branch) => Some(format!("{branch} is not a branch Servo created")),
             None => None,
         };
         self.trust.revoke(&trust_root).map_err(|error| {
             Fail::new(
                 format!(
-                    "`{}` was removed, but its trust could not be revoked: {}",
+                    "{} was removed, but its trust could not be revoked: {}",
                     path.display(),
                     error.problem()
                 ),
@@ -261,7 +261,7 @@ impl Worktrees {
         match git::Checkout::detect(source) {
             None => {
                 return Ok(Placement::Kept(Some(format!(
-                    "`{}` is not in a git checkout, {in_place}",
+                    "{} is not in a git checkout, {in_place}",
                     source.display()
                 ))));
             }
@@ -269,7 +269,7 @@ impl Worktrees {
             // never have meant to share, and nest checkouts they did not ask for.
             Some(checkout) if checkout.is_linked() => {
                 return Ok(Placement::Kept(Some(format!(
-                    "`{}` is already a worktree, {in_place}",
+                    "{} is already a worktree, {in_place}",
                     checkout.root.display()
                 ))));
             }
@@ -325,7 +325,7 @@ impl Worktrees {
             self.discard(source, &created);
             return Err(Fail::new(
                 format!(
-                    "the worktree at `{}` could not be trusted, so it was removed: {}",
+                    "the worktree at {} could not be trusted, so it was removed: {}",
                     created.path.display(),
                     error.problem()
                 ),
@@ -366,14 +366,14 @@ impl Worktrees {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
         settings
             .root_dir(self.home.as_deref(), &self.servo_home)
-            .map_err(|error| Fail::new(plain(error), "fix `worktree.root` in the config"))
+            .map_err(|error| Fail::new(plain(error), "fix worktree.root in the config"))
     }
 }
 
 /// The refusal for asking a disabled plugin for a worktree.
 fn disabled() -> Fail {
     Fail::new(
-        "the `worktree` plugin is disabled, so no worktree can be created",
+        "the worktree plugin is disabled, so no worktree can be created",
         crate::app::enable_hint(servo_agent_plugin_worktree::ID),
     )
 }
@@ -385,7 +385,7 @@ fn named_files(lines: &[String]) -> String {
         .iter()
         .take(NAMED_FILES)
         // A porcelain line is two status columns and a space before the path.
-        .map(|line| format!("`{}`", line.get(3..).unwrap_or(line)))
+        .map(|line| line.get(3..).unwrap_or(line).to_string())
         .collect();
     if lines.len() > NAMED_FILES {
         named.push(format!("and {} more", lines.len() - NAMED_FILES));
@@ -401,7 +401,7 @@ fn trust_fail(error: TrustError) -> Fail {
 fn refused(refusal: git::Refusal) -> Fail {
     let hint = refusal
         .hint
-        .unwrap_or_else(|| "check the repository with `git worktree list`".to_owned());
+        .unwrap_or_else(|| "check the repository with git worktree list".to_owned());
     Fail::new(refusal.problem, hint)
 }
 

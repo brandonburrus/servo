@@ -1315,6 +1315,7 @@ fn a_v1_warning_record_is_upgraded_on_read() {
         EventPayload::Warning {
             code: "truncated".to_owned(),
             message: "reply hit the token limit".to_owned(),
+            hint: None,
         }
     );
 

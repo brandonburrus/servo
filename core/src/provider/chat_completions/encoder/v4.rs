@@ -304,7 +304,7 @@ fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
                 "audio/mpeg" | "audio/mp3" => "mp3",
                 other => {
                     return Err(Error::Invalid(format!(
-                        "`{other}` audio is not supported by this encoder; it sends wav and mp3 only"
+                        "{other} audio is not supported by this encoder; it sends wav and mp3 only"
                     )));
                 }
             };

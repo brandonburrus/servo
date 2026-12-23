@@ -126,7 +126,7 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
         .expect_err("the catalog lists no audio");
 
     let said = fail.message();
-    assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+    assert!(said.contains("provider openai model gpt-5"), "{said}");
     assert!(said.contains("without audio input"), "{said}");
     assert!(said.contains("models.dev catalog"), "{said}");
     assert!(said.contains("capabilities.parts"), "{said}");
@@ -157,7 +157,7 @@ fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_
     let fail = check_declared_parts(&text_and_images, "openai", "gpt-5", &[image, pdf.clone()])
         .expect_err("a pdf is not");
     let said = fail.message();
-    assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+    assert!(said.contains("provider openai model gpt-5"), "{said}");
     assert!(said.contains("not to accept pdf input"), "{said}");
     assert!(said.contains("capabilities.parts"), "{said}");
 
@@ -260,8 +260,8 @@ fn a_log_failure_the_run_already_named_is_not_reported_twice() {
 #[test]
 fn a_torn_tail_is_reported_with_what_it_cost() {
     let warning = torn_log_warning(17).expect("a warning");
-    assert!(warning.starts_with("17 bytes"), "{warning}");
-    assert!(warning.contains("dropped"), "{warning}");
+    assert!(warning.message.starts_with("17 bytes"), "{warning:?}");
+    assert!(warning.message.contains("dropped"), "{warning:?}");
 }
 
 /// A session whose blob directory a regular file occupies, so no prompt can
@@ -429,8 +429,11 @@ fn an_outcome_file_that_cannot_be_read_is_kept_rather_than_replaced() {
         (Vec::new(), false)
     );
     assert_eq!(
-        recovery,
-        vec![format!(
+        recovery
+            .iter()
+            .map(|line| line.message.as_str())
+            .collect::<Vec<_>>(),
+        [format!(
             "what an earlier resume found running could not be read: {unreadable}"
         )]
     );
@@ -742,12 +745,9 @@ fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
 #[test]
 fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
     let failure = read_task(Task::Missing).expect_err("nothing to run");
+    assert!(failure.message().contains("run needs a task"), "{failure}");
     assert!(
-        failure.message().contains("`run` needs a task"),
-        "{failure}"
-    );
-    assert!(
-        failure.message().contains("`-`"),
+        failure.message().contains("-"),
         "the stdin form is the one a script needs: {failure}"
     );
 }
@@ -879,7 +879,10 @@ fn a_record_that_does_not_parse_is_dropped_and_named() {
         "a record that could not be settled leaves a command possibly running"
     );
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains("could not be parsed"), "{recovery:?}");
+    assert!(
+        recovery[0].message.contains("could not be parsed"),
+        "{recovery:?}"
+    );
     assert!(!run.join("5000-0.guard").exists(), "the record is dropped");
 }
 
@@ -922,7 +925,10 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
     );
     assert!(unsettled, "{recovery:?}");
     assert_eq!(recovery.len(), 1, "{recovery:?}");
-    assert!(recovery[0].contains("could not be stored"), "{recovery:?}");
+    assert!(
+        recovery[0].message.contains("could not be stored"),
+        "{recovery:?}"
+    );
     assert_eq!(
         fs::read_dir(&run).expect("the run directory").count(),
         1,
@@ -997,7 +1003,9 @@ fn a_background_failure_does_not_mark_the_foreground_unsettled() {
         "a background failure cannot claim the foreground command is unknown: {recovery:?}"
     );
     assert!(
-        recovery.iter().any(|line| line.contains("background")),
+        recovery
+            .iter()
+            .any(|line| line.message.contains("background")),
         "{recovery:?}"
     );
 }

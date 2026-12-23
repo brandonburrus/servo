@@ -18,7 +18,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
-    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps,
+    ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps, Warning,
 };
 
 use crate::app;
@@ -137,7 +137,7 @@ pub(crate) struct SessionPlan {
     pub(crate) headless: HeadlessPolicy,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
     pub(crate) provider: Arc<dyn Provider>,
     shell: Option<Shell>,
     pub(crate) settings: SessionSettings,
@@ -147,7 +147,7 @@ pub(crate) struct SessionPlan {
     pub(crate) context: SharedContext,
     pub(crate) hosting: Hosting,
     pub(crate) handle: Arc<dyn SessionOps>,
-    pub(crate) shadowed: Vec<String>,
+    pub(crate) shadowed: Vec<Warning>,
     pub(crate) installed: Arc<Mutex<Installed>>,
     pub(crate) auto_title: bool,
     pub(crate) context_policy: Arc<dyn ContextPolicy>,
@@ -238,7 +238,7 @@ impl SessionPlan {
             provider.accepts_reasoning_effort(effort).map_err(|error| {
                 Fail::new(
                     format!(
-                        "provider `{}` cannot carry reasoning effort `{effort}`",
+                        "provider {} cannot carry reasoning effort {effort}",
                         prepared.config.model.provider
                     ),
                     error.to_string(),
@@ -421,7 +421,7 @@ pub(crate) struct Wired {
     pub(crate) hosted: Vec<String>,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) commands: Vec<RegisteredCommand>,
     pub(crate) dispatcher: Option<Arc<Dispatcher>>,

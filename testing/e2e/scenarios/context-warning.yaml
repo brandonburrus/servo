@@ -11,7 +11,7 @@ reply:
           command: "echo first"
           description: "Print the first line"
   - assert:
-      last_tool_result: "(?s)first\\n\\[context is at 100%, use the `context` command to drop or summarize old messages; try `context --help`\\]\\s*$"
+      last_tool_result: "(?s)first\\n\\[context is at 100%, use the context command to drop or summarize old messages; try context --help\\]\\s*$"
     tool_calls:
       - name: bash
         arguments:

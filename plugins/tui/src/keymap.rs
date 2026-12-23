@@ -279,15 +279,15 @@ impl Key {
                 "ctrl" | "control" => KeyModifiers::CONTROL,
                 "alt" | "option" => KeyModifiers::ALT,
                 "shift" => KeyModifiers::SHIFT,
-                "" => return Err(format!("`{text}` has an empty part; write `plus` for +")),
+                "" => return Err(format!("{text} has an empty part; write plus for +")),
                 other => {
                     return Err(format!(
-                        "`{other}` is not a modifier; use ctrl, alt, or shift"
+                        "{other} is not a modifier; use ctrl, alt, or shift"
                     ));
                 }
             };
             if modifiers.contains(flag) {
-                return Err(format!("`{text}` names a modifier twice"));
+                return Err(format!("{text} names a modifier twice"));
             }
             modifiers |= flag;
         }
@@ -308,21 +308,21 @@ impl Key {
             "pagedown" => KeyCode::PageDown,
             "space" => KeyCode::Char(' '),
             "plus" => KeyCode::Char('+'),
-            "" => return Err(format!("`{text}` has no key; write `plus` for +")),
+            "" => return Err(format!("{text} has no key; write plus for +")),
             _ => match function_key(name) {
                 Some(number) => KeyCode::F(number),
                 None => {
                     let mut chars = name.chars();
                     match (chars.next(), chars.next()) {
                         (Some(ch), None) => KeyCode::Char(ch),
-                        _ => return Err(format!("`{name}` is not a key this surface knows")),
+                        _ => return Err(format!("{name} is not a key this surface knows")),
                     }
                 }
             },
         };
         if matches!(code, KeyCode::Char(_)) && modifiers.contains(KeyModifiers::SHIFT) {
             return Err(format!(
-                "`{text}` holds shift with a character, which is the character's own case; \
+                "{text} holds shift with a character, which is the character's own case; \
                  write the character itself"
             ));
         }

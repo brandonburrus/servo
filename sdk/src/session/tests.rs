@@ -411,14 +411,17 @@ fn a_reload_report_is_data_that_round_trips() {
     let report = reload_report()
         .with_plugins(vec![crate::PluginRef::new("core".into(), "1.0.0".into())])
         .with_slash_commands(vec!["reload".to_owned()])
-        .with_warnings(vec!["a warning".to_owned()]);
+        .with_warnings(vec![crate::Warning::new("a warning", "do this")]);
 
     let wire = serde_json::to_value(&report).unwrap();
 
     assert_eq!(wire["system_prompt_sha256"], "a".repeat(64));
     assert_eq!(wire["plugins"][0]["id"], "core");
     assert_eq!(wire["slash_commands"], serde_json::json!(["reload"]));
-    assert_eq!(wire["warnings"], serde_json::json!(["a warning"]));
+    assert_eq!(
+        wire["warnings"],
+        serde_json::json!([{"message": "a warning", "hint": "do this"}])
+    );
     let back: ReloadReport = serde_json::from_value(wire).unwrap();
     assert_eq!(format!("{back:?}"), format!("{report:?}"));
 }

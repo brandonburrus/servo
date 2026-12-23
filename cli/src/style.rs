@@ -3,13 +3,13 @@
 //! Every hue is a role of the palette the surface draws with, so `Error:`,
 //! `warning:`, and a run's blocks come from one theme, with its sixteen-colour
 //! fallback. `Error:` is the alert role and `Hint:` the dim one, so a failure
-//! reads as one block and the fix steps back behind the problem. Values a reader
-//! may need to identify or type — commands, flags, keys, secret names — take the
-//! accent. Source prose marks one with backticks; rendering turns each into an
-//! accented span inside any outer tone and strips the ticks when colour is off,
-//! so a pipe, `NO_COLOR`, or a `dumb` terminal gets plain text and never the
-//! markup. The decision is per stream: stderr for failures and hints, stdout for
-//! values a command prints.
+//! reads as one block and the fix steps back behind the problem. Failures,
+//! warnings, and hints are plain text: backticks are dropped, never inline
+//! markup, so a message reads the same with colour as without it. Stdout help and
+//! reports still turn backticked values into accented spans, and strip the ticks
+//! when colour is off, so a pipe, `NO_COLOR`, or a `dumb` terminal gets plain
+//! text. The decision is per stream: stderr for failures and feedback, stdout for
+//! values and help a command prints.
 
 use std::ffi::OsStr;
 use std::fmt::Display;
@@ -52,9 +52,9 @@ pub(crate) fn stdout(text: impl Display) -> String {
     words(stdout_color_on()).values(text)
 }
 
-/// Text written to stderr, with inline values coloured for stderr's terminal.
+/// Feedback written to stderr, kept plain for stderr's terminal.
 pub(crate) fn stderr(text: impl Display) -> String {
-    words(color_on()).values(text)
+    words(color_on()).plain(None, text)
 }
 
 fn words(colour: bool) -> Ink {
@@ -79,11 +79,17 @@ impl Ink {
     }
 
     pub(crate) fn error(&self, text: impl Display) -> String {
-        self.paint_inline(Role::Alert, &format!("Error: {text}"))
+        self.plain(Some(Role::Alert), format_args!("Error: {text}"))
     }
 
     pub(crate) fn hint(&self, text: impl Display) -> String {
-        self.paint_inline(Role::Dim, &format!("Hint: {text}"))
+        self.plain(Some(Role::Dim), format_args!("Hint: {text}"))
+    }
+
+    /// Plain feedback in one role: controls dropped and backticks left literal
+    /// prose rather than parsed as inline markup.
+    pub(crate) fn feedback(&self, role: Role, text: impl Display) -> String {
+        self.plain(Some(role), text)
     }
 
     /// Prose with no tone of its own: only its inline values are painted.
@@ -95,10 +101,10 @@ impl Ink {
         self.span(Some(role), &servo_agent_sdk::display_safe(text))
     }
 
-    /// Paint prose whose inline values are marked with backticks. Each value
-    /// takes the accent, and the prose after it takes the outer tone again.
-    pub(crate) fn paint_inline(&self, role: Role, text: &str) -> String {
-        self.spans(Some(role), text)
+    fn plain(&self, role: Option<Role>, text: impl Display) -> String {
+        let text = text.to_string();
+        let safe = servo_agent_sdk::display_safe(&text);
+        self.span(role, &safe.replace('`', ""))
     }
 
     /// One prefixed line of a block, painted in one piece so the tone survives

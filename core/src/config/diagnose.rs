@@ -492,7 +492,7 @@ fn endpoint_key(
         if provider.api_key_env.is_some() && provider.api_key_secret.is_some() {
             errors.push(ConfigError::global(
                 format!(
-                    "provider `{name}` sets both api_key_env and api_key_secret, which is ambiguous"
+                    "provider {name} sets both api_key_env and api_key_secret, which is ambiguous"
                 ),
                 format!(
                     "keep one of providers.{name}.api_key_env or providers.{name}.api_key_secret"
@@ -508,7 +508,7 @@ fn endpoint_key(
                 format!("set {hint_path} in ~/.servo/config.json")
             };
             errors.push(ConfigError::global(
-                format!("provider `{name}` has no base_url"),
+                format!("provider {name} has no base_url"),
                 hint,
             ));
             return None;
@@ -524,7 +524,7 @@ fn endpoint_key(
         let _ = origin;
         errors.push(ConfigError::global(
             format!(
-                "provider `{name}` is not defined{}",
+                "provider {name} is not defined{}",
                 if apply_env_overrides {
                     ", and its environment override is incomplete"
                 } else {

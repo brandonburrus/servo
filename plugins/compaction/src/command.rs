@@ -3,16 +3,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand, Warning};
 
 use crate::compact::{Trigger, compact};
 
-/// What a person is told after asking to compact: what was done, or why nothing was.
-pub(crate) async fn report(session: &dyn SessionHandle) -> String {
-    match compact(session, Trigger::Manual).await {
-        Ok(outcome) => outcome.describe(),
-        Err(reason) => format!("compaction failed and changed nothing: {reason}"),
-    }
+/// What a person is told after asking to compact: what was done, or why it failed.
+pub(crate) async fn report(session: &dyn SessionHandle) -> std::result::Result<String, String> {
+    compact(session, Trigger::Manual)
+        .await
+        .map(|outcome| outcome.describe())
+        .map_err(|reason| format!("compaction failed and changed nothing: {reason}"))
 }
 
 /// The `/compact` slash command.
@@ -50,10 +50,17 @@ impl SlashCommand for Compact {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !args.trim().is_empty() {
-            services.print("`/compact` takes no arguments");
+            services.print("/compact takes no arguments");
             return Ok(());
         }
-        services.print(&report(&*session).await);
+        match report(&*session).await {
+            Ok(message) => services.notice(NoticeKind::Compaction, &message),
+            Err(message) => services.warn(&Warning::new(
+                message,
+                "check the summarizer or pre_compaction hook named in the reason, then retry \
+                 /compact",
+            )),
+        }
         Ok(())
     }
 }

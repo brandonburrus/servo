@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, EndReason, EventStream, Listing, ModelInfo, Opened, ResumeOpts,
-    SessionId, SessionMeta, SessionSnapshot, SessionStatus, Spawned, TurnId, TurnOutcome,
+    SessionId, SessionMeta, SessionSnapshot, SessionStatus, Spawned, TurnId, TurnOutcome, Warning,
     WorktreeChoice, WorktreeRemoved,
 };
 
@@ -166,7 +166,8 @@ impl Sessions for Manager {
             }
             _ => cwd,
         };
-        Ok(Opened::new(Session::at("new", &cwd)).with_warnings(vec!["heads up".to_owned()]))
+        Ok(Opened::new(Session::at("new", &cwd))
+            .with_warnings(vec![Warning::new("heads up", "try again")]))
     }
     async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
         Err(Error::Invalid("not here".to_owned()))
@@ -316,10 +317,7 @@ async fn worktree_alone_reports_a_main_checkout_with_nobody_else_in_it() {
         .unwrap();
     let text = said.text();
     assert!(text.contains("the main checkout"), "{text}");
-    assert!(
-        text.contains("On branch `main`, with no upstream"),
-        "{text}"
-    );
+    assert!(text.contains("On branch main, with no upstream"), "{text}");
     assert!(text.contains("No other session is open"), "{text}");
 }
 
@@ -338,12 +336,12 @@ async fn worktree_alone_names_the_main_checkout_of_a_worktree_and_who_else_is_in
         .unwrap();
     let text = said.text();
     assert!(
-        text.contains(&format!("a worktree of `{}`", repo.display())),
+        text.contains(&format!("a worktree of {}", repo.display())),
         "{text}"
     );
-    assert!(text.contains("On branch `servo/fix`"), "{text}");
-    assert!(text.contains("session `other` (process 4242)"), "{text}");
-    assert!(!text.contains("session `me`"), "{text}");
+    assert!(text.contains("On branch servo/fix"), "{text}");
+    assert!(text.contains("session other (process 4242)"), "{text}");
+    assert!(!text.contains("session me"), "{text}");
 }
 
 #[tokio::test]
@@ -387,7 +385,7 @@ async fn worktree_new_opens_a_session_in_a_named_worktree_and_switches_to_it() {
         !text.contains("heads up"),
         "the surface says what the session was opened with: {text}"
     );
-    assert!(text.contains("proj/fix` on `servo/fix`"), "{text}");
+    assert!(text.contains("proj/fix on servo/fix"), "{text}");
     assert_eq!(*said.switched.lock().unwrap(), vec![SessionId::new("new")]);
 }
 
@@ -420,7 +418,7 @@ async fn worktree_new_without_a_name_draws_one() {
         said.manager.created.lock().unwrap()[0].worktree,
         WorktreeChoice::New(None)
     );
-    assert!(said.text().contains("on `servo/"), "{}", said.text());
+    assert!(said.text().contains("on servo/"), "{}", said.text());
 }
 
 #[tokio::test]
@@ -543,9 +541,9 @@ async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         rows[2].contains("(main)") && rows[2].contains("| no |"),
         "{text}"
     );
-    assert!(rows[3].contains("`servo/fix`"), "{text}");
+    assert!(rows[3].contains("servo/fix"), "{text}");
     assert!(rows[3].contains("| yes |"), "{text}");
-    assert!(rows[3].contains("`held` (process 77)"), "{text}");
+    assert!(rows[3].contains("held (process 77)"), "{text}");
     assert!(rows[3].ends_with("| 1 | 1 |"), "{text}");
 }
 
@@ -575,8 +573,8 @@ async fn worktree_remove_takes_a_clean_worktree_and_its_merged_branch_once_confi
     );
     assert!(!created.path.exists());
     let text = said.text();
-    assert!(text.contains("and deleted branch `servo/fix`"), "{text}");
-    assert!(said.asked.lock().unwrap()[0].contains("Type `yes`"));
+    assert!(text.contains("and deleted branch servo/fix"), "{text}");
+    assert!(said.asked.lock().unwrap()[0].contains("Type yes"));
 }
 
 #[tokio::test]
@@ -596,7 +594,7 @@ async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
     );
     assert!(asked.contains("the only change"), "{asked}");
     assert!(
-        said.text().contains("branch `servo/fix` is kept"),
+        said.text().contains("branch servo/fix is kept"),
         "{}",
         said.text()
     );
@@ -819,7 +817,7 @@ async fn worktree_remove_refuses_a_dirty_worktree_without_asking() {
     assert!(said.asked.lock().unwrap().is_empty());
     let text = said.text();
     assert!(text.contains("not committed"), "{text}");
-    assert!(text.contains("`?? scratch`"), "{text}");
+    assert!(text.contains("?? scratch"), "{text}");
     assert!(created.path.exists());
 }
 
@@ -837,7 +835,7 @@ async fn worktree_remove_names_ignored_files_and_still_refuses_real_changes() {
         .unwrap();
     assert!(said.asked.lock().unwrap().is_empty());
     let text = said.text();
-    assert!(text.contains("`?? scratch`"), "{text}");
+    assert!(text.contains("?? scratch"), "{text}");
     assert!(!text.contains("ignored.log"), "{text}");
     assert!(created.path.exists());
     assert!(said.manager.removed.lock().unwrap().is_empty());
@@ -878,7 +876,7 @@ async fn worktree_remove_refuses_a_worktree_held_by_a_session_in_a_subdirectory_
         .await
         .unwrap();
     assert!(
-        said.text().contains("Session `other` (process 9) is open"),
+        said.text().contains("Session other (process 9) is open"),
         "{}",
         said.text()
     );
@@ -895,7 +893,7 @@ async fn worktree_remove_refuses_a_held_worktree_and_this_sessions_own() {
         .await
         .unwrap();
     assert!(
-        said.text().contains("Session `other` (process 9) is open"),
+        said.text().contains("Session other (process 9) is open"),
         "{}",
         said.text()
     );
@@ -935,7 +933,7 @@ async fn worktree_remove_never_offers_a_worktree_servo_did_not_create() {
         .await
         .unwrap();
     assert!(
-        said.text().contains("No worktree named `mine`"),
+        said.text().contains("No worktree named mine"),
         "{}",
         said.text()
     );
@@ -994,8 +992,7 @@ async fn branch_alone_names_the_branch_checkout_and_upstream() {
         .await
         .unwrap();
     assert!(
-        said.text()
-            .contains("On branch `main`, with no upstream in"),
+        said.text().contains("On branch main, with no upstream in"),
         "{}",
         said.text()
     );
@@ -1018,7 +1015,7 @@ async fn branch_switches_or_creates_in_place() {
         .await
         .unwrap();
     assert!(
-        said.text().contains("Switched to new branch `feature`"),
+        said.text().contains("Switched to new branch feature"),
         "{}",
         said.text()
     );
@@ -1029,11 +1026,7 @@ async fn branch_switches_or_creates_in_place() {
         .run("main", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(
-        said.text().contains("Switched to `main`"),
-        "{}",
-        said.text()
-    );
+    assert!(said.text().contains("Switched to main"), "{}", said.text());
 }
 
 #[tokio::test]
@@ -1066,10 +1059,7 @@ async fn branch_refuses_a_branch_another_worktree_holds_naming_its_session() {
         .unwrap();
     let text = said.text();
     assert!(text.contains("is checked out in"), "{text}");
-    assert!(
-        text.contains("session `main-session` (process 5)"),
-        "{text}"
-    );
+    assert!(text.contains("session main-session (process 5)"), "{text}");
     assert_eq!(git::branch_at(&created.path).as_deref(), Some("servo/fix"));
 }
 
@@ -1129,7 +1119,7 @@ async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
     .unwrap();
     assert!(
         said.text()
-            .contains(&format!("Working in `{}`", repo.display())),
+            .contains(&format!("Working in {}", repo.display())),
         "{}",
         said.text()
     );
@@ -1147,14 +1137,14 @@ async fn commands_show_paths_under_the_host_home() {
         .run("", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.text().contains("`~/proj`"), "{}", said.text());
+    assert!(said.text().contains("~/proj"), "{}", said.text());
 
     let said = Said::new(Manager::new(&root));
     BranchCommand::from_host(&host)
         .run("", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.text().contains("`~/proj`"), "{}", said.text());
+    assert!(said.text().contains("~/proj"), "{}", said.text());
 }
 
 #[test]

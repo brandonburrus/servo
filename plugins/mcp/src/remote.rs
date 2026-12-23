@@ -61,10 +61,10 @@ fn custom_headers(
         .iter()
         .map(|(name, value)| {
             let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-                StartError::Permanent(format!("the header name `{name}` is not valid"))
+                StartError::Permanent(format!("the header name {name} is not valid"))
             })?;
             let mut header_value = HeaderValue::from_str(value).map_err(|_| {
-                StartError::Permanent(format!("the value of the header `{name}` is not valid"))
+                StartError::Permanent(format!("the value of the header {name} is not valid"))
             })?;
             header_value.set_sensitive(true);
             Ok((header_name, header_value))

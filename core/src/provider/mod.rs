@@ -135,7 +135,7 @@ pub fn resolve_key(
             .ok_or_else(|| {
                 Error::from(SecretError::new(
                     format!(
-                        "the environment variable `{name}` is not set, so the provider has no key"
+                        "the environment variable {name} is not set, so the provider has no key"
                     ),
                     format!(
                         "export {name} with your key, or configure providers.<name>.api_key_secret"
@@ -146,16 +146,15 @@ pub fn resolve_key(
             let Some(store) = store else {
                 return Err(Error::from(SecretError::new(
                     format!(
-                        "the key for this provider is the secret `{name}`, but no secret store is enabled"
+                        "the key for this provider is the secret {name}, but no secret store is enabled"
                     ),
-                    "enable the `secrets` plugin, or set an `api_key_env` for this provider"
-                        .to_owned(),
+                    "enable the secrets plugin, or set an api_key_env for this provider".to_owned(),
                 )));
             };
             store.get(name)?.ok_or_else(|| {
                 Error::from(SecretError::new(
-                    format!("the secret `{name}` is not in the keychain"),
-                    format!("store it with `servo secret set {name}`"),
+                    format!("the secret {name} is not in the keychain"),
+                    format!("store it with servo secret set {name}"),
                 ))
             })
         }
@@ -294,7 +293,7 @@ impl ConfiguredProviders {
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
             Error::Invalid(format!(
-                "provider `{0}` uses api `{1}`, which no enabled plugin implements (registered: {2})",
+                "provider {0} uses api {1}, which no enabled plugin implements (registered: {2})",
                 model.provider,
                 endpoint.api,
                 known.join(", ")

@@ -22,8 +22,8 @@ pub fn parse_scope(value: &str) -> Result<ConfigScope, McpError> {
         "user" => Ok(ConfigScope::User),
         "project" => Ok(ConfigScope::Project),
         other => Err(McpError::usage(
-            format!("`{other}` is not a scope"),
-            "the scopes are `user` and `project`",
+            format!("{other} is not a scope"),
+            "the scopes are user and project",
         )),
     }
 }
@@ -69,8 +69,8 @@ impl AddRequest {
             "type" => {
                 if !matches!(value, "stdio" | "http" | "sse") {
                     return Err(McpError::usage(
-                        format!("`--type {value}` is not a transport"),
-                        "the types are `stdio`, `http` (Streamable HTTP), and `sse` (legacy HTTP+SSE)",
+                        format!("--type {value} is not a transport"),
+                        "the types are stdio, http (Streamable HTTP), and sse (legacy HTTP+SSE)",
                     ));
                 }
                 once(&mut self.kind, flag, value.to_owned())
@@ -82,8 +82,8 @@ impl AddRequest {
                     "false" => false,
                     _ => {
                         return Err(McpError::usage(
-                            format!("`--insecure {value}` is not true or false"),
-                            "write `--insecure`, or `--insecure=false` to keep it off",
+                            format!("--insecure {value} is not true or false"),
+                            "write --insecure, or --insecure=false to keep it off",
                         ));
                     }
                 };
@@ -108,7 +108,7 @@ impl AddRequest {
             "oauth-callback-port" => {
                 let port = value.parse::<u16>().map_err(|_| {
                     McpError::usage(
-                        format!("`--oauth-callback-port {value}` is not a port number"),
+                        format!("--oauth-callback-port {value} is not a port number"),
                         "use a port from 1024 to 65535",
                     )
                 })?;
@@ -137,13 +137,13 @@ impl AddRequest {
         if kind == "stdio" && self.program.is_empty() {
             return Err(McpError::usage(
                 "a stdio server needs a program to start",
-                "write it after `--`, such as `add github -- github-mcp-server stdio`",
+                "write it after --, such as add github -- github-mcp-server stdio",
             ));
         }
         if kind != "stdio" && self.url.is_none() {
             return Err(McpError::usage(
-                format!("`--type {kind}` needs `--url`"),
-                "give the server's address, such as `--url https://example.com/mcp`",
+                format!("--type {kind} needs --url"),
+                "give the server's address, such as --url https://example.com/mcp",
             ));
         }
         let mut entry = Map::new();
@@ -194,7 +194,7 @@ impl AddRequest {
 
 pub(crate) fn unknown_flag(shown: &str, form: &str, flags: &str) -> McpError {
     McpError::usage(
-        format!("`{shown}` is not a flag `{form}` takes"),
+        format!("{shown} is not a flag {form} takes"),
         format!("the flags are {flags}"),
     )
 }
@@ -208,7 +208,7 @@ fn secret_reference(name: String) -> Value {
 pub(crate) fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), McpError> {
     if slot.is_some() {
         return Err(McpError::usage(
-            format!("`--{flag}` was given twice"),
+            format!("--{flag} was given twice"),
             "give it once",
         ));
     }
@@ -226,14 +226,14 @@ fn pair(
 ) -> Result<(), McpError> {
     let Some((key, value)) = text.split_once('=').filter(|(key, _)| !key.is_empty()) else {
         return Err(McpError::usage(
-            format!("`--{flag} {text}` is not {shape}"),
-            format!("write `--{flag} {shape}`"),
+            format!("--{flag} {text} is not {shape}"),
+            format!("write --{flag} {shape}"),
         ));
     };
     if map.contains_key(key) {
         return Err(McpError::usage(
-            format!("`{key}` was given twice"),
-            format!("`--{flag}` names each key once, across `--{flag}` and its secret form"),
+            format!("{key} was given twice"),
+            format!("--{flag} names each key once, across --{flag} and its secret form"),
         ));
     }
     map.insert(key.to_owned(), make(value.to_owned()));
@@ -285,7 +285,7 @@ pub fn forget_removed_login(
 
 /// What a finished login says.
 pub fn login_report(name: &str, scopes: &[String]) -> String {
-    let mut text = format!("Logged in to `{}`", escape_line(name));
+    let mut text = format!("Logged in to {}", escape_line(name));
     if !scopes.is_empty() {
         let scopes: Vec<String> = scopes.iter().map(|scope| escape_line(scope)).collect();
         text.push_str(&format!("\n\nGranted scopes: {}", scopes.join(", ")));

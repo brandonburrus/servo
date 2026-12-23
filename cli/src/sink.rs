@@ -267,7 +267,7 @@ impl StreamSink {
 /// Why a turn failed, when `event` is the session's record that one did.
 fn turn_failure(event: &Event) -> Option<&str> {
     match &event.payload {
-        EventPayload::Warning { code, message } if code == "turn.failed" => Some(message),
+        EventPayload::Warning { code, message, .. } if code == "turn.failed" => Some(message),
         _ => None,
     }
 }
@@ -535,7 +535,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let _ = writeln!(
                     out,
                     "{}",
-                    ink.paint_inline(Role::Warn, &servo_agent_sdk::without_escapes(&line))
+                    ink.feedback(Role::Warn, servo_agent_sdk::without_escapes(&line))
                 );
             }
             // A fault is worth saying on a surface with no transcript, for any
@@ -551,7 +551,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     "warning: plugin {plugin} failed at {}: {message}",
                     point.as_str()
                 );
-                let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+                let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
             }
             EventPayload::ApprovalRequested { detail, .. } => {
                 self.offered.clone_from(&detail.grant);
@@ -564,23 +564,23 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let denied_text = denied.join(", ");
                 let denied = servo_agent_sdk::display_safe(&denied_text);
                 let line = format!("warning: sandbox denied: {denied}");
-                let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+                let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
             }
             EventPayload::ApprovalResolved { decision, .. } => match decision {
                 ApprovalDecision::Deny => {
                     if !quiet {
-                        let line = "not rerun: refused by the approval policy (see `--approve`)";
+                        let line = "not rerun: refused by the approval policy (see --approve)";
                         let _ = writeln!(out, "{}", ink.paint(Role::Dim, line));
                     }
                 }
                 // Said even when quiet: the run widened what a command may do.
                 ApprovalDecision::AllowOnce => {
                     let line = format!("rerunning with {}", granted(self.offered.as_ref()));
-                    let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+                    let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
                 }
                 ApprovalDecision::AllowUnsandboxed => {
                     let line = "rerunning with no sandbox";
-                    let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, line));
+                    let _ = writeln!(out, "{}", ink.feedback(Role::Warn, line));
                 }
                 _ => {}
             },
@@ -594,13 +594,13 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     let _ = writeln!(
                         out,
                         "{}",
-                        ink.paint_inline(Role::Warn, &format!("warning: {line}"))
+                        ink.feedback(Role::Warn, format_args!("warning: {line}"))
                     );
                 }
             }
             EventPayload::TurnFinished { reason, .. } => {
                 if !quiet && *reason == TurnReason::Interrupted {
-                    let _ = writeln!(out, "{}", ink.paint(Role::Warn, "interrupted"));
+                    let _ = writeln!(out, "{}", ink.feedback(Role::Warn, "interrupted"));
                 }
             }
             _ => {}

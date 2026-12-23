@@ -751,7 +751,7 @@ fn a_leftover_command_is_reported_with_what_happened_to_it() {
         reason: Some("the group leader is not this pid".to_owned()),
         session_id: None,
     }));
-    let said = notes(&app).join("\n");
+    let said = warnings_in(&app).join("\n");
     assert!(
         said.contains("4712") && said.contains("may still be running"),
         "an unverified stop says the process may still be there: {said}"
@@ -785,9 +785,12 @@ fn a_descendants_leftover_command_names_the_session_that_left_it() {
     ));
     assert_eq!(
         notes(&app),
+        vec!["stopped the command session ses_child left running (process group 4711)"]
+    );
+    assert_eq!(
+        warnings_in(&app),
         vec![
-            "stopped the command session ses_child left running (process group 4711)",
-            "could not confirm the command session ses_child left was stopped (the group leader is not this pid): process group 4711 may still be running",
+            "could not confirm the command session ses_child left was stopped (the group leader is not this pid): process group 4711 may still be running"
         ]
     );
 }
@@ -817,9 +820,12 @@ fn a_sessions_own_leftover_command_reads_as_it_always_did() {
     app.apply(reaped(ReapOutcome::Unverified, None, None));
     assert_eq!(
         notes(&app),
+        vec!["stopped the command the last session left running (process group 4711)"]
+    );
+    assert_eq!(
+        warnings_in(&app),
         vec![
-            "stopped the command the last session left running (process group 4711)",
-            "could not confirm the command the last session left was stopped (it could not be confirmed): process group 4711 may still be running",
+            "could not confirm the command the last session left was stopped (it could not be confirmed): process group 4711 may still be running"
         ]
     );
 }
@@ -1238,10 +1244,7 @@ fn warnings_in(app: &App) -> Vec<&str> {
     app.blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Note {
-                kind: NoteKind::Warning,
-                text,
-            } => Some(text.as_str()),
+            Block::Warning { message, .. } => Some(message.as_str()),
             _ => None,
         })
         .collect()
@@ -1255,8 +1258,14 @@ fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
     app.replay(
         [started("c1"), finished("c1", Some(0), "ok")],
         &[
-            "the session was started by a newer build".to_owned(),
-            "a second".to_owned(),
+            servo_agent_sdk::Warning::new(
+                "the session was started by a newer build",
+                "restart Servo with the newer build before resuming it",
+            ),
+            servo_agent_sdk::Warning::new(
+                "a second",
+                "resolve the second reported condition and retry",
+            ),
         ],
     );
     assert_eq!(warnings_in(&app).len(), 2);
@@ -1272,7 +1281,7 @@ fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
         "the view rebuilds from where they were"
     );
 
-    app.warning("raised mid-session");
+    app.warning("raised mid-session", "raise a different warning");
     app.clear_startup_warnings();
     assert_eq!(
         warnings_in(&app),
@@ -1287,9 +1296,15 @@ fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
 #[test]
 fn only_the_opening_warnings_are_cleared() {
     let mut app = app();
-    app.replay([], &["opening".to_owned()]);
+    app.replay(
+        [],
+        &[servo_agent_sdk::Warning::new(
+            "opening",
+            "resolve the opening condition and retry",
+        )],
+    );
     app.said("`/help` output");
-    app.warning("raised later");
+    app.warning("raised later", "raise a different warning");
     app.clear_startup_warnings();
     assert_eq!(warnings_in(&app), ["raised later"]);
     assert!(
@@ -1303,7 +1318,7 @@ fn only_the_opening_warnings_are_cleared() {
 fn a_session_that_opened_clean_has_nothing_to_clear() {
     let mut app = app();
     app.replay([], &[]);
-    app.warning("raised later");
+    app.warning("raised later", "raise a different warning");
     app.clear_startup_warnings();
     assert_eq!(warnings_in(&app), ["raised later"]);
 }
@@ -1349,12 +1364,9 @@ fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
     assert!(
         app.blocks.iter().any(|block| matches!(
             block,
-            Block::Note {
-                kind: NoteKind::Warning,
-                text
-            } if text.contains("guard")
-                && text.contains("failed at turn_start")
-                && text.contains("the hook panicked")
+            Block::Warning { message, .. } if message.contains("guard")
+                && message.contains("failed at turn_start")
+                && message.contains("the hook panicked")
         )),
         "the fault is not on screen as a warning: {:?}",
         notes(&app)
@@ -1415,7 +1427,10 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
     });
     assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
-    app.failed("there is no `/nonesuch`", None);
+    app.failed(
+        "there is no `/nonesuch`",
+        "run `/help` to list what this build has",
+    );
     assert!(
         app.dirty <= band,
         "the band at {band} keeps stale lines: the cache starts at {}",
@@ -1428,10 +1443,7 @@ fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
     let mut app = app();
     app.slashed("/model");
     app.slashed("/nonesuch");
-    app.failed(
-        "there is no `/nonesuch`",
-        Some("/help lists what this build has".to_owned()),
-    );
+    app.failed("there is no `/nonesuch`", "/help lists what this build has");
     let turns: Vec<bool> = app
         .blocks
         .iter()
@@ -1444,7 +1456,7 @@ fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Failure { problem, hint: Some(hint) })
+            Some(Block::Failure { problem, hint })
                 if problem == "there is no `/nonesuch`"
                     && hint == "/help lists what this build has"
         ),
@@ -3469,8 +3481,8 @@ fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Note { kind: NoteKind::Warning, text })
-                if text.contains("`@missing.txt` was sent as typed")
+            Some(Block::Warning { message, .. })
+                if message.contains("@missing.txt was sent as typed")
         ),
         "the note waited for the skill turn its line became"
     );
@@ -4048,8 +4060,8 @@ fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
     assert!(
         matches!(
             app.blocks.get(1),
-            Some(Block::Note { kind: NoteKind::Warning, text })
-                if text.contains("`@missing.txt` was sent as typed")
+            Some(Block::Warning { message, .. })
+                if message.contains("@missing.txt was sent as typed")
         ),
         "the warning is under the line it is about"
     );
@@ -4078,8 +4090,8 @@ fn a_warning_follows_a_line_the_session_redacted() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Note { kind: NoteKind::Warning, text })
-                if text.contains("`@missing.txt` was sent as typed")
+            Some(Block::Warning { message, .. })
+                if message.contains("@missing.txt was sent as typed")
         ),
         "the warning is under the line it is about: {:?}",
         app.blocks.len()
@@ -4120,7 +4132,11 @@ fn the_warnings_of_a_line_put_back_are_not_kept() {
         panic!("a line is sent");
     };
     assert_eq!(app.mention_notes.len(), 1);
-    app.unsent(line, "the worktree could not be made");
+    app.unsent(
+        line,
+        "the worktree could not be made",
+        "resolve the worktree error and retry the message",
+    );
     assert!(app.mention_notes.is_empty());
     assert_eq!(app.input.text(), "see @missing.txt");
 }
@@ -4145,7 +4161,7 @@ fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
         app.blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Note { text, .. } => Some(text.clone()),
+                Block::Warning { message, .. } => Some(message.clone()),
                 _ => None,
             })
             .collect()
@@ -4271,7 +4287,7 @@ fn a_typed_bang_runs_the_line_as_a_command_and_nothing_else_does() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Failure { problem, hint: Some(_) }) if problem.contains("no command")
+            Some(Block::Failure { problem, .. }) if problem.contains("no command")
         ),
         "a bare bang says what it wants"
     );
@@ -4294,7 +4310,7 @@ fn a_command_with_a_hidden_paste_is_shown_before_it_runs() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("shown in full")
+            Some(Block::Warning { message, .. }) if message.contains("shown in full")
         ),
         "the note says why"
     );
@@ -4368,7 +4384,7 @@ fn a_command_waits_for_the_turn_to_end() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("A turn is running")
+            Some(Block::Warning { message, .. }) if message.contains("A turn is running")
         ),
         "the note says why"
     );
@@ -4499,7 +4515,8 @@ fn ctrl_e_asks_for_the_editor_and_only_between_turns() {
     assert!(
         matches!(
             app.blocks.last(),
-            Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("between turns")
+            Some(Block::Warning { message, hint })
+                if message == "A turn is running" && hint.contains("between turns")
         ),
         "a turn is running, and the note says what to do"
     );
@@ -4523,7 +4540,10 @@ fn the_editor_leaves_a_draft_to_send() {
     );
     // A failure the editor had does not mark the turn above it as failed.
     app.apply(user_said("an earlier turn"));
-    app.report("neither `$VISUAL` nor `$EDITOR` names an editor", None);
+    app.report(
+        "neither `$VISUAL` nor `$EDITOR` names an editor",
+        "set `$VISUAL` or `$EDITOR` to an editor command",
+    );
     assert!(
         app.blocks
             .iter()
@@ -5928,9 +5948,9 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
             thinking: false,
             reasoning_tokens: Some(420),
         },
-        Block::Note {
-            kind: NoteKind::Warning,
-            text: "a block after the reply keeps it from being removed".to_owned(),
+        Block::Warning {
+            message: "a block after the reply keeps it from being removed".to_owned(),
+            hint: "resolve the condition and retry the request".to_owned(),
         },
     ];
     app.reply = Some(0);

@@ -203,7 +203,7 @@ async fn a_skill_that_cannot_be_loaded_sends_nothing_and_says_why() {
     assert!(
         error
             .to_string()
-            .contains("the skill `demo` could not be loaded"),
+            .contains("the skill demo could not be loaded"),
         "{error}"
     );
     assert!(surface.submitted.lock().unwrap().is_empty());

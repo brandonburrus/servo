@@ -585,10 +585,10 @@ fn disabling_the_store_a_provider_key_is_read_from_is_refused() {
     )
     .unwrap_err();
     assert!(
-        refused.problem().contains("secret store `alpha-store`"),
+        refused.problem().contains("secret store alpha-store"),
         "{refused}"
     );
-    assert!(refused.problem().contains("provider `kept`"), "{refused}");
+    assert!(refused.problem().contains("provider kept"), "{refused}");
     assert!(refused.hint().contains("api_key_env"), "{refused}");
     assert!(!config_path.exists(), "nothing was written");
 }
@@ -714,7 +714,7 @@ fn set_enabled_writes_the_user_config_and_reloads_the_candidate() {
         || panic!("reload must not run for an unknown plugin"),
     )
     .unwrap_err();
-    assert!(unknown.problem().contains("no plugin named `nothing`"));
+    assert!(unknown.problem().contains("no plugin named nothing"));
     assert!(unknown.hint().contains("core"), "{}", unknown.hint());
 }
 

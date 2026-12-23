@@ -46,8 +46,8 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
 fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
     set.secret_store().ok_or_else(|| {
         Fail::new(
-            "this build has no `secrets` plugin, so no secret store is available",
-            "build with the `secrets` plugin linked",
+            "this build has no secrets plugin, so no secret store is available",
+            "build with the secrets plugin linked",
         )
     })
 }
@@ -124,7 +124,7 @@ fn set(store: &dyn SecretStore, name: &str, raw: String, out: &mut dyn Write) ->
     writeln!(
         out,
         "{}",
-        style::stdout(format_args!("Stored secret `{name}`."))
+        style::stdout(format_args!("Stored secret {name}."))
     )
     .map_err(write_error)?;
     out.flush().map_err(write_error)?;
@@ -141,8 +141,8 @@ fn get(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, F
         }
         None => {
             let fail = Fail::new(
-                format!("the secret `{name}` is not in the keychain"),
-                format!("store it with `servo secret set {name}`"),
+                format!("the secret {name} is not in the keychain"),
+                format!("store it with servo secret set {name}"),
             );
             fail.print();
             Ok(1)
@@ -152,9 +152,9 @@ fn get(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, F
 
 fn rm(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
     let line = if store.remove(name).map_err(store_error)? {
-        format!("Removed secret `{name}`.")
+        format!("Removed secret {name}.")
     } else {
-        format!("No secret named `{name}`.")
+        format!("No secret named {name}.")
     };
     writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
     out.flush().map_err(write_error)?;
@@ -190,7 +190,7 @@ fn read_value_from(
         write!(
             prompt,
             "{}",
-            style::stderr(format_args!("Enter secret value for `{name}`: "))
+            style::stderr(format_args!("Enter secret value for {name}: "))
         )
         .map_err(write_error)?;
         prompt.flush().map_err(write_error)?;

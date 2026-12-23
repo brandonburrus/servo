@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::protocol::{
-    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, OutputAnnotation, SessionId,
-    SessionInfo, SessionView, StopKind, TurnId,
+    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, NoticeKind, OutputAnnotation,
+    SessionId, SessionInfo, SessionView, StopKind, TurnId,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
+use crate::warning::Warning;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,10 +240,16 @@ impl SessionState {
         *lock(&self.cells.session_dir) = dir;
     }
 
-    /// Say where a plugin's warnings go: called with the plugin's id and the text.
+    /// Say where a plugin's warnings go: called with the plugin's id and warning.
     #[cfg(any(feature = "host", test))]
     pub fn set_warner(&self, warner: WarnFn) {
         *lock(&self.cells.warner) = Some(Warner(warner));
+    }
+
+    /// Say where a plugin's notices go: called with the kind and the text.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_noticer(&self, noticer: NoticeFn) {
+        *lock(&self.cells.noticer) = Some(Noticer(noticer));
     }
 
     /// Say how the host scrubs text it is about to record, or that it does not.
@@ -399,10 +406,19 @@ impl SessionCtx {
 
     /// Tell the person something about this plugin's work, as a `warning` the log
     /// records. Dropped when the host has nowhere to put it.
-    pub fn warn(&self, message: &str) {
+    pub fn warn(&self, message: &str, hint: &str) {
         let warner = lock(&self.state.warner).clone();
         if let Some(warner) = warner {
-            (warner.0)(&self.plugin, message);
+            (warner.0)(&self.plugin, Warning::new(message, hint));
+        }
+    }
+
+    /// Tell the person something worth noting that needs no action, recorded
+    /// as a `session.notice`. Dropped when the host has nowhere to put it.
+    pub fn notice(&self, kind: NoticeKind, message: &str) {
+        let noticer = lock(&self.state.noticer).clone();
+        if let Some(noticer) = noticer {
+            (noticer.0)(kind, message);
         }
     }
 
@@ -495,6 +511,8 @@ struct StateMap {
     session_dir: Mutex<Option<PathBuf>>,
     /// Where a plugin's warnings go.
     warner: Mutex<Option<Warner>>,
+    /// Where a plugin's notices go.
+    noticer: Mutex<Option<Noticer>>,
     /// How the host scrubs text it records.
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
@@ -511,8 +529,11 @@ impl StateMap {
     }
 }
 
-/// How the host takes a plugin's warning: the plugin's id, then the text.
-pub type WarnFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+/// How the host takes a plugin's warning: the plugin's id, then the warning.
+pub type WarnFn = Arc<dyn Fn(&str, Warning) + Send + Sync>;
+
+/// How the host takes a plugin's notice: the kind, then the text.
+pub type NoticeFn = Arc<dyn Fn(NoticeKind, &str) + Send + Sync>;
 
 /// How the host scrubs one piece of text of what the session must not record.
 pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -534,6 +555,16 @@ struct Warner(WarnFn);
 impl fmt::Debug for Warner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Warner")
+    }
+}
+
+/// A plugin's notice channel, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Noticer(NoticeFn);
+
+impl fmt::Debug for Noticer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Noticer")
     }
 }
 

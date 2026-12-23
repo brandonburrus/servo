@@ -333,6 +333,6 @@ fn a_skill_with_a_bad_invocation_field_is_skipped_with_the_field_named() {
     assert!(catalog.skills.is_empty());
     assert_eq!(
         catalog.skipped[0].problem,
-        "`disable-model-invocation` must be true or false"
+        "disable-model-invocation must be true or false"
     );
 }

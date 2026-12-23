@@ -188,7 +188,7 @@ impl<'a> ModelRound<'a> {
             code: ATTACHMENTS_WARNING.to_owned(),
             message: format!(
                 "{} attachments already in this conversation were left out of the request: \
-                 provider `{}` model `{}` {}. They stay in the log and are sent again to a \
+                 provider {} model {} {}. They stay in the log and are sent again to a \
                  model that takes them",
                 left_out
                     .iter()
@@ -203,6 +203,10 @@ impl<'a> ModelRound<'a> {
                 } else {
                     "is declared not to accept them"
                 },
+            ),
+            hint: Some(
+                "remove those attachments from the conversation, or switch to a model that accepts them"
+                    .to_owned(),
             ),
         });
     }
@@ -459,9 +463,13 @@ impl<'a> ModelRound<'a> {
                 code: ATTACHMENTS_WARNING.to_owned(),
                 message: format!(
                     "the endpoint refused a request that carried an attachment; if \
-                     `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
+                     {} cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
                      servo refuses them before sending",
                     self.session.settings.model
+                ),
+                hint: Some(
+                    "declare the model's accepted input kinds in providers.<name>.capabilities.parts, or switch to a model that reads the attachment"
+                        .to_owned(),
                 ),
             });
         }

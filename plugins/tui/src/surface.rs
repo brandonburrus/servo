@@ -23,12 +23,12 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, Page, PickItem,
-    PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    SlashCommandEntry, StatusContribution, StreamItem, WorktreeAdmin,
+    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, NoticeKind, Page,
+    PickItem, PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
+    Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
 
-use crate::app::{App, Block};
+use crate::app::{App, Block, NoteKind};
 use crate::editor::{self, Edited};
 use crate::frontend::{TICK, here};
 use crate::history;
@@ -202,14 +202,11 @@ impl Shared {
     ///
     /// The editor is told apart from the other failures by what the person can do
     /// about it: there is none to run, which is the one with a hint.
-    pub(crate) async fn edit(
-        &self,
-        draft: &str,
-    ) -> std::result::Result<Edited, (String, Option<String>)> {
+    pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
         let Some(editor) = editor::resolve(|name| std::env::var(name).ok()) else {
             return Err((
-                "neither `$VISUAL` nor `$EDITOR` names an editor".to_owned(),
-                Some("set one, such as `EDITOR=vi`, and start servo again".to_owned()),
+                "neither $VISUAL nor $EDITOR names an editor".to_owned(),
+                "set one, such as EDITOR=vi, and start servo again".to_owned(),
             ));
         };
         self.screen
@@ -238,10 +235,15 @@ impl Shared {
         resumed.map_err(|error| {
             (
                 format!("the terminal could not be taken back: {error}"),
-                None,
+                "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
             )
         })?;
-        edited.map_err(|problem| (problem, None))
+        edited.map_err(|problem| {
+            (
+                problem,
+                "check $VISUAL/$EDITOR names an editor that can start and save the draft file, then try again".to_owned(),
+            )
+        })
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that
@@ -461,9 +463,14 @@ impl Shared {
             .close(session, EndReason::Completed)
             .await;
         if let Err(error) = closed {
-            self.app().warning(format!(
-                "a session that was opened could not be closed: {error}"
-            ));
+            let hint = crate::error_hint::hint(
+                &error,
+                "quit Servo to release it, then /resume it if it is needed",
+            );
+            self.app().warning(
+                format!("a session that was opened could not be closed: {error}"),
+                hint,
+            );
         }
     }
 
@@ -810,9 +817,17 @@ impl FrontendServices for Shared {
         let _ = self.draw();
     }
 
-    fn warn(&self, message: &str) {
-        self.app().warning(message);
+    fn warn(&self, warning: &Warning) {
+        self.app()
+            .warning(warning.message.clone(), warning.hint.clone());
         let _ = self.draw();
+    }
+
+    fn notice(&self, kind: NoticeKind, message: &str) {
+        if kind == NoticeKind::Compaction {
+            self.app().note(NoteKind::Compaction, message.to_owned());
+            let _ = self.draw();
+        }
     }
 
     /// Ask, and give back what was typed up to Enter.

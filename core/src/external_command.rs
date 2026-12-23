@@ -82,14 +82,14 @@ impl ExternalCommand {
         let path = &self.program;
         let metadata = std::fs::metadata(path).map_err(|error| {
             Error::Process(format!(
-                "command `{}` cannot run: program `{}` is unavailable: {error}",
+                "command {} cannot run: program {} is unavailable: {error}",
                 self.spec.name,
                 path.display()
             ))
         })?;
         if !metadata.is_file() {
             return Err(Error::Process(format!(
-                "command `{}` cannot run: program `{}` is not a file",
+                "command {} cannot run: program {} is not a file",
                 self.spec.name,
                 path.display()
             )));
@@ -97,7 +97,7 @@ impl ExternalCommand {
         #[cfg(unix)]
         if nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_err() {
             return Err(Error::Process(format!(
-                "command `{}` cannot run: program `{}` is not executable",
+                "command {} cannot run: program {} is not executable",
                 self.spec.name,
                 path.display()
             )));
@@ -114,14 +114,14 @@ impl ExternalCommand {
 
     fn output_error(&self, verb: &str, error: &std::io::Error) -> Error {
         Error::Process(format!(
-            "command `{}` output could not be {verb}: {error}",
+            "command {} output could not be {verb}: {error}",
             self.spec.name
         ))
     }
 
     fn wait_error(&self, error: Error) -> Error {
         Error::Process(format!(
-            "command `{}` could not be waited for: {error}",
+            "command {} could not be waited for: {error}",
             self.spec.name
         ))
     }
@@ -129,12 +129,12 @@ impl ExternalCommand {
     fn guard_failure(&self, failure: GuardFailure) -> Error {
         match failure.kind {
             GuardFailureKind::Reserve(error) => Error::Process(format!(
-                "command `{}` could not be recorded at `{}`: {error}",
+                "command {} could not be recorded at {}: {error}",
                 self.spec.name,
                 failure.path.display()
             )),
             GuardFailureKind::Record(error) => Error::Process(format!(
-                "command `{}` could not be recorded for `{}`: {error}",
+                "command {} could not be recorded for {}: {error}",
                 self.spec.name,
                 self.program.display()
             )),
@@ -222,7 +222,7 @@ impl ExternalCommand {
             .to_str()
             .ok_or_else(|| {
                 Error::Process(format!(
-                    "command `{}` cannot run: program path `{}` is not UTF-8",
+                    "command {} cannot run: program path {} is not UTF-8",
                     self.spec.name,
                     self.program.display()
                 ))
@@ -246,7 +246,7 @@ impl ExternalCommand {
             )
             .map_err(|error| {
                 Error::Process(format!(
-                    "command `{}` could not start `{}`: {error}",
+                    "command {} could not start {}: {error}",
                     self.spec.name,
                     self.program.display()
                 ))
@@ -264,7 +264,7 @@ impl ExternalCommand {
     fn feed_stdin(&self, child: &mut Supervisor, bytes: Vec<u8>) -> Result<JoinHandle<()>> {
         let mut writer = child.stdin().ok_or_else(|| {
             Error::Process(format!(
-                "command `{}` could not be given stdin",
+                "command {} could not be given stdin",
                 self.spec.name
             ))
         })?;

@@ -15,15 +15,19 @@ use std::sync::OnceLock;
 
 use servo_agent_sdk::palette::{Palette, Role};
 
+use crate::view::plain_feedback;
+
 const RESET: &str = "\x1b[0m";
 
-/// The problem line: `Error:` and the text.
+/// The problem line: `Error:` and the text as plain prose.
 pub(crate) fn error(palette: &Palette, text: impl Display) -> String {
+    let text = plain_feedback(&text.to_string());
     render(&on_stderr(palette), Role::Alert, "Error: ", &text)
 }
 
-/// The fix line: `Hint:` and the text.
+/// The fix line: `Hint:` and the text as plain prose.
 pub(crate) fn hint(palette: &Palette, text: impl Display) -> String {
+    let text = plain_feedback(&text.to_string());
     render(&on_stderr(palette), Role::Dim, "Hint: ", &text)
 }
 

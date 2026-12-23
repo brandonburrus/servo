@@ -122,7 +122,7 @@ pub(crate) fn execute(mut command: Command, verb: &str, stdin: &[u8]) -> Result<
         .spawn()
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                Refusal::hinted("git is not installed", "install git and put it on `PATH`")
+                Refusal::hinted("git is not installed", "install git and put it on PATH")
             } else {
                 Refusal::new(format!("could not run git: {error}"))
             }

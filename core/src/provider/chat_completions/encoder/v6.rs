@@ -63,7 +63,7 @@ pub(super) fn encode_body(
         .is_some_and(|n| n > 1.0)
     {
         return Err(Error::Invalid(
-            "this encoder returns only one choice; `n` above 1 is refused".to_owned(),
+            "this encoder returns only one choice; n above 1 is refused".to_owned(),
         ));
     }
     if !req.tools.is_empty() {
@@ -313,7 +313,7 @@ fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
                 "audio/mpeg" | "audio/mp3" => "mp3",
                 other => {
                     return Err(Error::Invalid(format!(
-                        "`{other}` audio is not supported by this encoder; it sends wav and mp3 only"
+                        "{other} audio is not supported by this encoder; it sends wav and mp3 only"
                     )));
                 }
             };

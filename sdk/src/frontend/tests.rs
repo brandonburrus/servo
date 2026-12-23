@@ -153,10 +153,16 @@ impl FrontendServices for Bare {
 #[test]
 fn a_surface_with_no_warning_style_prints_it_with_a_label() {
     let surface = Bare::default();
-    surface.warn("the config is odd");
+    surface.warn(&crate::Warning::new("the config is odd", "fix it"));
     assert_eq!(
         *surface.printed.lock().unwrap(),
-        ["Warning: the config is odd"]
+        ["Warning: the config is odd"],
+        "the default surface names only the text; its own style carries the hint"
+    );
+    surface.notice(crate::protocol::NoticeKind::Compaction, "compacted");
+    assert_eq!(
+        *surface.printed.lock().unwrap(),
+        ["Warning: the config is odd", "compacted"]
     );
 }
 

@@ -1560,7 +1560,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
         );
     }
     surface.type_at("/quiet\r");
-    surface.wait_for("there is no `/quiet`");
+    surface.wait_for("there is no /quiet");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0);
 
@@ -1617,9 +1617,10 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
 
     // A command is not the first line: the warning is still there to be read
     // after one, which is what a person looking into it would type. The command
-    // is a short one so the warning stays on a 24-row screen until it is cleared.
-    surface.type_at("/permissions\r");
-    surface.wait_for("A refused command asks");
+    // answers in one line so the warning stays on a 24-row screen until it is
+    // cleared.
+    surface.type_at("/permissions nope\r");
+    surface.wait_for("takes nothing, ls, or list");
     assert!(
         surface.screen.text().contains("share a name"),
         "a command does not clear it:\n{}",
@@ -1674,8 +1675,8 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
 }
 
 /// A command that has a warning to give shows it as the surface shows every
-/// other warning, with the `!` mark and no label of its own, and not as the plain
-/// Markdown of a command's output.
+/// other warning, with the `▲` mark and `Warning:` label, then a `✦ Hint:` row,
+/// and not as the plain Markdown of a command's output.
 #[test]
 fn a_warning_from_a_command_is_drawn_as_a_warning() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -1694,12 +1695,12 @@ fn a_warning_from_a_command_is_drawn_as_a_warning() {
         .find(|row| row.contains("skipped 20260101-120000-dead"))
         .expect("a row for the warning");
     assert!(
-        row.trim_start().starts_with('!'),
-        "the warning has the warning's mark: {row:?}\n{screen}"
+        row.trim_start().starts_with("▲ Warning:"),
+        "the warning has the warning's mark and label: {row:?}\n{screen}"
     );
     assert!(
-        !row.contains("warning:"),
-        "and does not label itself a second time: {row:?}"
+        screen.contains("✦ Hint: check that the session directory is readable"),
+        "the warning has its hint below it:\n{screen}"
     );
 
     surface.type_at("\u{3}");
@@ -1751,7 +1752,7 @@ fn list_is_ls_on_the_slash_commands_that_list() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin lst\r");
-    surface.wait_for("(or `list`)");
+    surface.wait_for("(or list)");
     surface.wait_for(SETTLED);
 
     surface.type_at("/quit\r");
@@ -1794,7 +1795,7 @@ fn reload_and_plugin_work_from_the_surface() {
     // send is a prompt the provider's cache has not seen.
     surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
-    surface.wait_for("there is no `/fixture-thing`");
+    surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin enable hello\r");
@@ -1873,7 +1874,7 @@ fn a_command_line_override_reaches_the_surface_its_child_and_a_reload() {
     );
     surface.wait_for(SETTLED);
     surface.type_at("/btw anything\r");
-    surface.wait_for("there is no `/btw`");
+    surface.wait_for("there is no /btw");
     surface.wait_for(SETTLED);
     surface.type_at("start the child\r");
     surface.wait_for("the parent answered");
@@ -1911,7 +1912,7 @@ fn a_command_line_override_holds_once_the_trust_question_is_answered() {
     surface.type_at("\r");
     surface.wait_for(SETTLED);
     surface.type_at("/btw anything\r");
-    surface.wait_for("there is no `/btw`");
+    surface.wait_for("there is no /btw");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -3121,7 +3122,7 @@ fn cancelling_compact_with(cancel: &str) {
     // in the prompt of the next turn.
     surface.type_at("xyz");
     surface.type_at(cancel);
-    surface.wait_for("`/compact` was cancelled");
+    surface.wait_for("/compact was cancelled");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 3, "the summarizer had been asked");
     assert!(
@@ -3226,7 +3227,7 @@ fn a_session_with_compaction_disabled_never_compacts() {
     // Waiting for the word alone would match the line as typed, before the surface has
     // tried to run it; the refusal is what says the command is not there.
     surface.type_at("/compact\r");
-    surface.wait_for("there is no `/compact`");
+    surface.wait_for("there is no /compact");
     assert_eq!(mock.received(), 3, "nothing summarized anything");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
@@ -3362,7 +3363,7 @@ fn a_provider_the_session_runs_on_is_held_until_a_reload_moves_off_it() {
     surface.wait_for(SETTLED);
     served_by("chat_completions");
     surface.type_at("/plugin disable hello\r");
-    surface.wait_for("provides the provider api `fixture_api`");
+    surface.wait_for("provides the provider api fixture_api");
     surface.wait_for(SETTLED);
 
     surface.type_at("/reload\r");
@@ -3435,7 +3436,7 @@ fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
     surface.wait_for(SETTLED);
     surface.type_at("/new\r");
     surface.type_at("/fixture-thing gone\r");
-    surface.wait_for("there is no `/fixture-thing`");
+    surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin enable hello\r");
@@ -3854,11 +3855,11 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // off its `servo/*` name earlier, so the branch is kept as not Servo's own
     // to delete, merged or not.
     surface.type_at(&format!("/worktree rm {first}\r"));
-    // "Remove `" is the question's own first word, always at the start of its
+    // "Remove " is the question's own first lead, always at the start of its
     // line regardless of how long the drawn name made the path before it; a
     // phrase further into the line can land on either side of the terminal's
     // wrap depending on that length.
-    surface.wait_for("Remove `");
+    surface.wait_for("Remove ");
     surface.type_at("yes\r");
     // A single word: the longer path can shift the line wrap between "is"
     // and "kept", and this is the one unbroken word in that phrase.
@@ -3934,7 +3935,7 @@ fn mcp_ls_and_tools_in_the_surface_report_the_configured_server() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/mcp tools nope\r");
-    surface.wait_for("there is no mcp server called `nope`");
+    surface.wait_for("there is no mcp server called nope");
     surface.wait_for(SETTLED);
 
     assert_eq!(
@@ -3967,7 +3968,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     // The reload report now lists every plugin and slash command, long enough that its
     // opening lines have scrolled off by the time the screen is read, so the wait is
     // on a line of the body.
-    surface.wait_for("contributions, commands, provider");
+    surface.wait_for("Enabled plugins:");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");
@@ -3984,7 +3985,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     // reloaded session: its server table no longer has the removed server.
     surface.type_at("/reload\r");
     surface.type_at("/mcp tools added\r");
-    surface.wait_for("there is no mcp server called `added`");
+    surface.wait_for("there is no mcp server called added");
     surface.wait_for(SETTLED);
 
     assert_eq!(
@@ -4271,7 +4272,7 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
 
     surface.type_at("and @missing.txt\r");
     surface.wait_for("the second answer");
-    surface.wait_for("`@missing.txt` was sent as typed");
+    surface.wait_for("@missing.txt was sent as typed");
     finished(&mut surface);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -4562,8 +4563,8 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     surface.wait_for(SETTLED);
     surface.type_at("x");
     surface.type_at("\u{5}");
-    surface.wait_for("neither `$VISUAL` nor `$EDITOR` names an editor");
-    surface.wait_for("set one, such as `EDITOR=vi`");
+    surface.wait_for("neither $VISUAL nor $EDITOR names an editor");
+    surface.wait_for("set one, such as EDITOR=vi");
     surface.type_at("\u{3}");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -4724,7 +4725,7 @@ fn a_refused_for_length_turn_is_named_by_the_next_tool_result() {
     surface.wait_for(SETTLED);
 
     surface.type_at("a task that does not fit\r");
-    surface.wait_for("the request is longer than the window");
+    surface.wait_for("the request is longer than the");
     surface.wait_for(SETTLED);
     // One request: a request the window refused is not retried.
     assert_eq!(mock.received(), 1);
@@ -4946,7 +4947,7 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     turn(&mut surface, "is the build green", "the build is green");
 
     surface.type_at("/btw is it flaky\r");
-    surface.wait_for("there is no `/btw`");
+    surface.wait_for("there is no /btw");
     assert_eq!(mock.received(), 1, "nothing was asked of the model");
 
     surface.type_at("\u{3}");

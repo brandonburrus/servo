@@ -23,6 +23,9 @@ pub const BASE_PROMPT_MAX_TOKENS: u64 = 100;
 /// What `budgets.system_prompt_warn_limit` defaults to.
 pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 4000;
 
+/// What a person can do about a prompt over `budgets.system_prompt_warn_limit`.
+pub const SYSTEM_PROMPT_WARN_HINT: &str = "lower budgets.system_prompt_warn_limit or reduce the size of the prompt contributors, then restart servo";
+
 /// The id the base contribution is attributed to.
 pub const CORE_BASE: &str = "core.base";
 

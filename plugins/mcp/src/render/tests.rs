@@ -127,7 +127,7 @@ fn a_long_listing_is_capped_and_points_at_grep() {
         .count();
     assert_eq!(listed, LISTING_LIMIT);
     assert!(
-        text.contains("... and 60 more; run `mcp-srv --grep <pattern>` to narrow the list"),
+        text.contains("... and 60 more; run mcp-srv --grep <pattern> to narrow the list"),
         "{text}"
     );
     assert!(text.contains("tool-039"));
@@ -156,7 +156,7 @@ fn a_capped_grep_listing_still_reports_the_number_matching() {
     let text = tool_list_matching("srv", "stdio", &many_tools(100), false, Some("generated"));
     assert!(text.starts_with("srv: stdio server, 100 of 100 tools\n\n"));
     assert!(
-        text.contains("... and 60 more; run `mcp-srv --grep <pattern>` to narrow the list"),
+        text.contains("... and 60 more; run mcp-srv --grep <pattern> to narrow the list"),
         "{text}"
     );
 }

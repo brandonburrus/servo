@@ -235,13 +235,13 @@ impl ReasoningProfile {
     pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
         if self.parts_from_catalog {
             format!(
-                "provider `{provider}` model `{model}` is listed without {} input in the \
+                "provider {provider} model {model} is listed without {} input in the \
                  models.dev catalog",
                 part.as_str()
             )
         } else {
             format!(
-                "provider `{provider}` model `{model}` is declared not to accept {} input",
+                "provider {provider} model {model} is declared not to accept {} input",
                 part.as_str()
             )
         }
@@ -282,14 +282,14 @@ impl ReasoningProfile {
     pub fn refusal(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
         if self.supported.is_empty() {
             format!(
-                "provider `{provider}` model `{model}` declares no reasoning levels, so \
-                 `{effort}` cannot be selected; {REASONING_CAPABILITIES_HINT}"
+                "provider {provider} model {model} declares no reasoning levels, so \
+                 {effort} cannot be selected; {REASONING_CAPABILITIES_HINT}"
             )
         } else {
             let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
             format!(
-                "provider `{provider}` model `{model}` does not support reasoning effort \
-                 `{effort}`; supported: {}",
+                "provider {provider} model {model} does not support reasoning effort \
+                 {effort}; supported: {}",
                 supported.join(", ")
             )
         }
@@ -1249,7 +1249,7 @@ impl Override {
         let (key, value) = keys::split_assignment(text).map_err(|problem| {
             ConfigError::global(
                 format!("-c {problem}"),
-                "write it as `-c key=value`, such as `-c tui.bash_verbosity=output`",
+                "write it as -c key=value, such as -c tui.bash_verbosity=output",
             )
         })?;
         Ok(Self {
@@ -1269,7 +1269,7 @@ pub fn parse_key(text: &str) -> Result<Vec<String>, ConfigError> {
         ConfigError::global(
             problem,
             "write a key as dot-separated names, quoting a name that holds a dot: \
-             `providers.openai.models.\"gpt-4.1\".context_window`",
+             providers.openai.models.\"gpt-4.1\".context_window",
         )
     })
 }

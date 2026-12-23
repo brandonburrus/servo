@@ -40,25 +40,25 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
     let hint = match (kind, status) {
         ("http_status", Some(401 | 403)) => match &context.key {
             KeyHint::Env(variable) => format!(
-                "`{key}api_key_env` names `${variable}`: check that it is set in this shell and holds a current key"
+                "{key}api_key_env names ${variable}: check that it is set in this shell and holds a current key"
             ),
             KeyHint::Secret { name, default } => {
                 let setting = if *default {
-                    format!("`{key}api_key_secret` defaults to the keychain secret `{name}`")
+                    format!("{key}api_key_secret defaults to the keychain secret {name}")
                 } else {
-                    format!("`{key}api_key_secret` names the keychain secret `{name}`")
+                    format!("{key}api_key_secret names the keychain secret {name}")
                 };
                 format!(
-                    "{setting}: check it exists and is current, or store it with `servo secret set {name}`"
+                    "{setting}: check it exists and is current, or store it with servo secret set {name}"
                 )
             }
         },
         ("http_status", Some(404 | 405)) => format!(
-            "`{}base_url` is `{}`: it has to end where the endpoint's own `/chat/completions` begins",
+            "{}base_url is {}: it has to end where the endpoint's own /chat/completions begins",
             key, context.base_url
         ),
         ("http_status", Some(400 | 422)) => format!(
-            "the endpoint rejected the request body: check `{}model` and any `extra_body`",
+            "the endpoint rejected the request body: check {}model and any extra_body",
             key
         ),
         ("http_status", Some(429)) => {
@@ -72,23 +72,23 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
         ("http_status", _) => return None,
         ("quota", _) => {
             let source = match &context.key {
-                KeyHint::Env(variable) => format!("`{key}api_key_env` (`${variable}`)"),
-                KeyHint::Secret { name, .. } => format!("`{key}api_key_secret` (`{name}`)"),
+                KeyHint::Env(variable) => format!("{key}api_key_env (${variable})"),
+                KeyHint::Secret { name, .. } => format!("{key}api_key_secret ({name})"),
             };
             format!(
                 "the account is out of quota or credit, so servo did not retry: add credit or raise the limit with the provider, or point {source} at another key"
             )
         }
         ("context_length", _) => {
-            "the request is longer than the model's context window: summarize older messages with `/compact` in the terminal UI, or pick a model with a larger window with `-m` or the `model` config key"
+            "the request is longer than the model's context window: summarize older messages with /compact in the terminal UI, or pick a model with a larger window with -m or the model config key"
                 .to_owned()
         }
         ("connect" | "timeout", _) => format!(
-            "check the host in `{}base_url` (`{}`) and that the network reaches it",
+            "check the host in {}base_url ({}) and that the network reaches it",
             key, context.base_url
         ),
         ("decode" | "stream", _) => format!(
-            "the endpoint answered outside the `{}` dialect: check what `{}base_url` serves",
+            "the endpoint answered outside the {} dialect: check what {}base_url serves",
             context.api, key
         ),
         _ => return None,

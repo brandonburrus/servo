@@ -23,7 +23,7 @@ use crate::list;
 use crate::markdown::{self, Chrome};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
-use crate::view::{WEDGE, prompt_lines, spinner};
+use crate::view::{FAULT, HINT, MARK, WEDGE, plain_feedback, spinner, wrap_guarded};
 
 /// What the top edge spends on neither the question nor the keys: both corners, a
 /// space either side of each, and the least rule that still reads as an edge.
@@ -38,10 +38,6 @@ const QUESTION_EDGE: usize = 5;
 /// do alone.
 const QUESTION: usize = 4;
 
-/// The cells a failure's mark and the gap after it take, which the rows under the
-/// first hang in so the problem reads as one object.
-const LEAD: usize = 2;
-
 /// What the box is showing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum State {
@@ -49,11 +45,8 @@ pub(crate) enum State {
     Pending,
     /// The reply, as markdown.
     Answered(String),
-    /// The reply failed, and the step under the problem when the error has one.
-    Failed {
-        problem: String,
-        hint: Option<String>,
-    },
+    /// The reply failed, and the specific next step under the problem.
+    Failed { problem: String, hint: String },
 }
 
 /// What the last frame drew of the answer, which is what scrolling is measured in.
@@ -169,12 +162,18 @@ impl Aside {
             Err(error) => match servo_agent_sdk::SecretError::try_from(error) {
                 Ok(secret) => State::Failed {
                     problem: secret.problem,
-                    hint: Some(secret.hint),
+                    hint: secret.hint,
                 },
-                Err(error) => State::Failed {
-                    problem: error.to_string(),
-                    hint: None,
-                },
+                Err(error) => {
+                    let hint = crate::error_hint::hint(
+                        &error,
+                        "ask again; if the failure repeats, check the session is still running",
+                    );
+                    State::Failed {
+                        problem: error.to_string(),
+                        hint,
+                    }
+                }
             },
         };
     }
@@ -236,7 +235,7 @@ fn rows(open: &Aside, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
             palette.style(Role::Accent),
         ))],
         State::Answered(text) => markdown::render(text, inner, Chrome::new(palette)),
-        State::Failed { problem, hint } => failure(problem, hint.as_deref(), inner, palette),
+        State::Failed { problem, hint } => failure(problem, hint, inner, palette),
     };
     match rows.is_empty() {
         true => vec![Line::default()],
@@ -244,34 +243,51 @@ fn rows(open: &Aside, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
     }
 }
 
-/// The run's failure shape: `!` and `error:` and the problem in the tone of a thing
-/// that stopped what was asked, and the step under it dimmer, in the column the
-/// problem's own words start in.
-fn failure(
-    problem: &str,
-    hint: Option<&str>,
-    inner: usize,
-    palette: &Palette,
-) -> Vec<Line<'static>> {
+/// The run's failure shape: one `▲` and `Error:` on the first row in the tone of
+/// a thing that stopped what was asked, then `✦ Hint:` and the step under it
+/// dimmer. Wrapped rows hang in the body's column and repeat neither mark nor
+/// label.
+fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
+    let problem = plain_feedback(problem);
+    let hint = plain_feedback(hint);
     let alert = palette.style(Role::Alert);
-    let body = inner.saturating_sub(LEAD).max(1);
-    let hang = || Span::raw(" ".repeat(LEAD));
+    let dim = palette.style(Role::Dim);
+    let body = inner.saturating_sub(MARK).max(1);
+    let hang = || Span::raw(" ".repeat(MARK));
     let mut out: Vec<Line<'static>> = Vec::new();
-    for (at, row) in prompt_lines(&format!("error: {problem}"), body)
-        .into_iter()
+    let problem = format!("Error: {problem}");
+    let first_guard = "Error: ".chars().count();
+    for (at, row) in problem
+        .split('\n')
+        .flat_map(|line| wrap_guarded(line, body, first_guard))
         .enumerate()
     {
         let lead = match at {
-            0 => Span::styled("! ", alert),
-            _ => hang(),
+            0 => vec![
+                Span::raw(" ".repeat(MARK - 2)),
+                Span::styled(FAULT.to_string(), alert),
+                Span::raw(" "),
+            ],
+            _ => vec![hang()],
         };
-        out.push(Line::from(vec![lead, Span::styled(row, alert)]));
+        out.push(Line::from([lead, vec![Span::styled(row, alert)]].concat()));
     }
-    if let Some(hint) = hint {
-        let dim = palette.style(Role::Dim);
-        for row in prompt_lines(&format!("hint: {hint}"), body) {
-            out.push(Line::from(vec![hang(), Span::styled(row, dim)]));
-        }
+    let hint = format!("Hint: {hint}");
+    let first_guard = "Hint: ".chars().count();
+    for (at, row) in hint
+        .split('\n')
+        .flat_map(|line| wrap_guarded(line, body, first_guard))
+        .enumerate()
+    {
+        let lead = match at {
+            0 => vec![
+                Span::raw(" ".repeat(MARK - 2)),
+                Span::styled(HINT.to_string(), dim),
+                Span::raw(" "),
+            ],
+            _ => vec![hang()],
+        };
+        out.push(Line::from([lead, vec![Span::styled(row, dim)]].concat()));
     }
     out
 }

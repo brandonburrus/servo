@@ -23,7 +23,7 @@ use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
-use crate::view::MARK;
+use crate::view::{MARK, plain_feedback};
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
@@ -632,17 +632,13 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
         .collect();
     let wanted = words.join(" ");
     let Some(first) = words.first() else {
-        return format!(
-            "There is no command named `/{wanted}`; `/help` lists the ones this build has"
-        );
+        return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let Some(top) = docs
         .iter()
         .find(|doc| doc.name == *first || doc.aliases.contains(first))
     else {
-        return format!(
-            "There is no command named `/{wanted}`; `/help` lists the ones this build has"
-        );
+        return format!("There is no command named /{wanted}; /help lists the ones this build has");
     };
     let mut chain: Vec<&CommandDoc> = vec![top];
     for (at, word) in words.iter().enumerate().skip(1) {
@@ -655,7 +651,7 @@ fn explained_at(docs: &[CommandDoc], name: &str, width: Option<usize>) -> String
             let parent_path = canonical_path(&chain);
             let shown = format!("{parent_path} {}", words[at..].join(" "));
             return format!(
-                "There is no subcommand named `{shown}`; `/help {parent_path}` lists the ones it has"
+                "There is no subcommand named {shown}; /help {parent_path} lists the ones it has"
             );
         };
         chain.push(next);
@@ -763,7 +759,7 @@ impl SlashCommand for New {
             .await?;
         if let Some(id) = previous {
             services.print(&format!(
-                "The previous session is `{id}`; `/resume {id}` opens it again."
+                "The previous session is {id}; /resume {id} opens it again."
             ));
         }
         Ok(())
@@ -810,8 +806,8 @@ impl SlashCommand for Copy {
                 .filter(|back| *back > 0)
                 .ok_or_else(|| {
                     Error::Invalid(format!(
-                        "`/copy` takes the number of a reply counting back from the newest, \
-                         such as `/copy 2`, and not `{number}`"
+                        "/copy takes the number of a reply counting back from the newest, \
+                         such as /copy 2, and not {number}"
                     ))
                 })?,
         };
@@ -828,7 +824,7 @@ impl SlashCommand for Copy {
         match clipboard::copy(&text).await.map_err(Error::Other)? {
             Copied::Tool(program) => {
                 services.print(&format!(
-                    "Copied the reply, {size} characters, with `{program}`.{left_out}"
+                    "Copied the reply, {size} characters, with {program}.{left_out}"
                 ));
             }
             Copied::Terminal => services.print(&format!(
@@ -931,7 +927,7 @@ impl SlashCommand for Fork {
                 Ok(turn) if turn > 0 => Some(turn),
                 _ => {
                     services.print(
-                        "`/fork` takes a turn counted from 1, or nothing for the latest finished turn",
+                        "/fork takes a turn counted from 1, or nothing for the latest finished turn",
                     );
                     return Ok(());
                 }
@@ -970,7 +966,7 @@ impl SlashCommand for Fork {
         let manager = services.sessions();
         let forked = manager.fork(opts).await?;
         let said = format!(
-            "Forked `{source}` at turn {}{} into `{}`",
+            "Forked {source} at turn {}{} into {}",
             forked.from.turn,
             ended(forked.reason),
             forked.id
@@ -978,9 +974,7 @@ impl SlashCommand for Fork {
         let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
-                services.print(&format!(
-                    "{said}; `/resume {source}` goes back to the source"
-                ));
+                services.print(&format!("{said}; /resume {source} goes back to the source"));
                 Ok(())
             }
             // The fork is stored whatever happened to the resume, so it is named
@@ -1043,13 +1037,13 @@ impl SlashCommand for Rename {
     ) -> Result<()> {
         let name = args.trim();
         if name.is_empty() {
-            services.print("`/rename` takes the name to give this session: `/rename <name>`");
+            services.print("/rename takes the name to give this session: /rename <name>");
             return Ok(());
         }
         // A name is a record in the log, not a turn, so it is not held back for
         // the running one: a person names a session while it works.
         match session.rename(name).await {
-            Ok(()) => services.print(&format!("The session is now named `{name}`")),
+            Ok(()) => services.print(&format!("The session is now named {name}")),
             Err(error) => services.print(&format!("The session could not be renamed: {error}")),
         }
         Ok(())
@@ -1077,7 +1071,7 @@ impl SlashCommand for Permissions {
         vec![
             CommandDoc::new("ls", "Show the approval policy and what has been granted")
                 .with_aliases(vec!["list".to_owned()])
-                .with_details("With no argument, `/permissions` does the same."),
+                .with_details("With no argument, /permissions does the same."),
         ]
     }
 
@@ -1088,7 +1082,7 @@ impl SlashCommand for Permissions {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !matches!(args.trim(), "" | "ls" | "list") {
-            services.print("`/permissions` takes nothing, `ls`, or `list`. It changes nothing.");
+            services.print("/permissions takes nothing, ls, or list. It changes nothing.");
             return Ok(());
         }
         let Some(report) = session.approval_report() else {
@@ -1147,12 +1141,12 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
                 let mut parts: Vec<String> = grant
                     .write
                     .iter()
-                    .map(|path| format!("write `{path}`"))
+                    .map(|path| format!("write {path}"))
                     .collect();
                 match &grant.network {
                     Some(NetworkGrant::Open) => parts.push("network access".to_owned()),
                     Some(NetworkGrant::Hosts(hosts)) => {
-                        parts.extend(hosts.iter().map(|host| format!("connect to `{host}`")));
+                        parts.extend(hosts.iter().map(|host| format!("connect to {host}")));
                     }
                     None => {}
                     _ => {}
@@ -1362,7 +1356,10 @@ fn prompt_page(report: &PromptReport) -> String {
         report.system_prompt_warn_limit
     );
     if let Some(warning) = &report.warning {
-        let _ = writeln!(text, "Warning: {warning}");
+        let _ = writeln!(text, "Warning: {}", plain_feedback(warning));
+        if let Some(hint) = &report.warning_hint {
+            let _ = writeln!(text, "Hint: {}", plain_feedback(hint));
+        }
     }
     // One column for both tables, so a tool's size sits under a contribution's.
     let width = report
@@ -1681,7 +1678,7 @@ impl SlashCommand for Model {
                 let model = session.model();
                 services.print(&match model.is_empty() {
                     true => "No model is known for this session".to_owned(),
-                    false => format!("Model is currently set to `{model}`"),
+                    false => format!("Model is currently set to {model}"),
                 });
                 return Ok(());
             }
@@ -1693,10 +1690,10 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.print(&format!("The model is now `{}`", info.model)),
+            Ok(info) => services.print(&format!("The model is now {}", info.model)),
             Err(error) => {
                 services.print(&format!(
-                    "The model could not be switched to `{wanted}`: {error}"
+                    "The model could not be switched to {wanted}: {error}"
                 ));
             }
         }
@@ -1755,12 +1752,12 @@ impl SlashCommand for Effort {
         }
         match session.set_reasoning(Some(level)).await {
             Ok(info) => services.print(&match info.effort.as_deref() {
-                Some(effort) => format!("The reasoning effort is now `{effort}`"),
+                Some(effort) => format!("The reasoning effort is now {effort}"),
                 None => "No reasoning effort is set".to_owned(),
             }),
             Err(error) => {
                 services.print(&format!(
-                    "The reasoning effort could not be set to `{level}`: {error}"
+                    "The reasoning effort could not be set to {level}: {error}"
                 ));
             }
         }
@@ -1772,7 +1769,7 @@ impl SlashCommand for Effort {
 /// levels this model supports, or the plain reason there is none to report.
 fn reasoning_readout(info: &ReasoningInfo) -> String {
     let mut text = match &info.effort {
-        Some(effort) => format!("Reasoning effort is currently set to `{effort}`"),
+        Some(effort) => format!("Reasoning effort is currently set to {effort}"),
         None => "No reasoning effort is set".to_owned(),
     };
     if info.supported.is_empty() {
@@ -1781,7 +1778,7 @@ fn reasoning_readout(info: &ReasoningInfo) -> String {
         let levels = info
             .supported
             .iter()
-            .map(|level| format!("`{level}`"))
+            .map(|level| level.to_string())
             .collect::<Vec<_>>()
             .join(", ");
         text.push_str(&format!(". This model supports: {levels}"));
@@ -1840,7 +1837,7 @@ impl SlashCommand for Keybinds {
         // The terminal runs this command itself, so it never gets here; another
         // surface has no such screen to open.
         Err(Error::Invalid(
-            "`/keybinds` opens the terminal surface's keybinds screen".to_owned(),
+            "/keybinds opens the terminal surface's keybinds screen".to_owned(),
         ))
     }
 }
@@ -1883,7 +1880,7 @@ impl SlashCommand for Changelog {
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !args.trim().is_empty() {
-            return Err(Error::Invalid("`/changelog` takes no arguments".to_owned()));
+            return Err(Error::Invalid("/changelog takes no arguments".to_owned()));
         }
         let version = self
             .build_info
@@ -1902,12 +1899,17 @@ impl SlashCommand for Changelog {
                     changelog.trim_end()
                 ));
             }
-            (Some(version), None) => services.warn(&format!(
-                "No changelog is installed for Servo {version}; this build has no \
-                 embedded changelog snapshot."
+            (Some(version), None) => services.warn(&servo_agent_sdk::Warning::new(
+                format!(
+                    "No changelog is installed for Servo {version}; this build has no \
+                     embedded changelog snapshot."
+                ),
+                "install a build with its changelog embedded, or read the changelog online",
             )),
-            (None, _) => services
-                .warn("No changelog is installed: this host did not provide build information."),
+            (None, _) => services.warn(&servo_agent_sdk::Warning::new(
+                "No changelog is installed: this host did not provide build information.",
+                "run /changelog from the servo binary that embeds the build information",
+            )),
         }
         Ok(())
     }
@@ -1942,7 +1944,7 @@ impl SlashCommand for Reload {
     ) -> Result<()> {
         if !args.trim().is_empty() {
             return Err(Error::Invalid(
-                "`/reload` takes no arguments; reloading is never partial".to_owned(),
+                "/reload takes no arguments; reloading is never partial".to_owned(),
             ));
         }
         match session.reload().await {
@@ -1951,6 +1953,7 @@ impl SlashCommand for Reload {
                     crate::frontend::install_surfaces(services, surfaces.as_ref(), &session);
                 }
                 services.print(&reloaded_markdown(&report));
+                say_warnings(services, &report.warnings);
                 Ok(())
             }
             Err(error) => Err(Error::Other(format!(
@@ -1968,7 +1971,7 @@ fn reloaded_markdown(report: &ReloadReport) -> String {
     let mut text = String::from("**Reloaded**\n\n");
     let _ = writeln!(
         text,
-        "The system prompt was re-rendered (`sha256:{short}`) and plugin contributions, \
+        "The system prompt was re-rendered (sha256:{short}) and plugin contributions, \
          commands, provider, executor, and context policy were rebuilt for subsequent turns."
     );
     if report.plugins.is_empty() {
@@ -1977,7 +1980,7 @@ fn reloaded_markdown(report: &ReloadReport) -> String {
         let plugins = report
             .plugins
             .iter()
-            .map(|plugin| format!("`{}` {}", plugin.id, plugin.version))
+            .map(|plugin| format!("{} {}", plugin.id, plugin.version))
             .collect::<Vec<String>>()
             .join(", ");
         let _ = write!(text, "\nEnabled plugins: {plugins}.");
@@ -1985,16 +1988,10 @@ fn reloaded_markdown(report: &ReloadReport) -> String {
     let commands = report
         .slash_commands
         .iter()
-        .map(|name| format!("`/{name}`"))
+        .map(|name| format!("/{name}"))
         .collect::<Vec<String>>()
         .join(", ");
     let _ = write!(text, "\nSlash commands: {commands}.");
-    if !report.warnings.is_empty() {
-        text.push_str("\n\n**Warnings**\n");
-        for warning in &report.warnings {
-            let _ = write!(text, "\n- {warning}");
-        }
-    }
     text
 }
 
@@ -2029,7 +2026,7 @@ impl SlashCommand for Plugin {
         vec![
             CommandDoc::new("ls", "List installed plugins")
                 .with_aliases(vec!["list".to_owned()])
-                .with_details("With no argument, `/plugin` does the same."),
+                .with_details("With no argument, /plugin does the same."),
             CommandDoc::new("enable", "Enable an installed plugin")
                 .with_usage("<name>")
                 .with_details(
@@ -2084,8 +2081,8 @@ impl SlashCommand for Plugin {
                 Ok(())
             }
             _ => Err(Error::Invalid(
-                "usage: `/plugin`, `/plugin ls` (or `list`), `/plugin enable <name>`, or \
-                 `/plugin disable <name>`"
+                "usage: /plugin, /plugin ls (or list), /plugin enable <name>, or \
+                 /plugin disable <name>"
                     .to_owned(),
             )),
         }
@@ -2127,7 +2124,7 @@ fn apply_markdown(row: &PluginListing) -> String {
     if row.needs_new_surface() {
         "next session".to_owned()
     } else {
-        format!("`{}`", PluginApply::Reload.as_str())
+        PluginApply::Reload.as_str().to_string()
     }
 }
 
@@ -2145,7 +2142,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
         contributions
             .hooks
             .iter()
-            .map(|hook| format!("`{}` ({})", hook.point, hook.phase))
+            .map(|hook| format!("{} ({})", hook.point, hook.phase))
             .collect(),
     );
     add(
@@ -2153,7 +2150,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
         contributions
             .prompts
             .iter()
-            .map(|prompt| format!("`{}` ({})", prompt.id, prompt.order))
+            .map(|prompt| format!("{} ({})", prompt.id, prompt.order))
             .collect(),
     );
     add("slash", code_list(&contributions.slash_commands));
@@ -2162,12 +2159,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
         contributions
             .prompt_adornments
             .iter()
-            .map(|adornment| {
-                format!(
-                    "`{}` ({}, {})",
-                    adornment.id, adornment.slot, adornment.order
-                )
-            })
+            .map(|adornment| format!("{} ({}, {})", adornment.id, adornment.slot, adornment.order))
             .collect(),
     );
     add(
@@ -2175,7 +2167,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
         contributions
             .statuses
             .iter()
-            .map(|status| format!("`{}` ({})", status.id, status.priority))
+            .map(|status| format!("{} ({})", status.id, status.priority))
             .collect(),
     );
     add("frontends", code_list(&contributions.frontends));
@@ -2195,7 +2187,7 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
 }
 
 fn code_list(items: &[String]) -> Vec<String> {
-    items.iter().map(|item| format!("`{item}`")).collect()
+    items.iter().map(|item| item.to_string()).collect()
 }
 
 /// What `/plugin enable` or `/plugin disable` did.
@@ -2206,7 +2198,7 @@ fn toggle_markdown(toggle: &PluginToggle) -> String {
         (true, false) => "enabled",
         (false, _) => "disabled",
     };
-    let mut text = format!("**Plugin `{}`** {} — {state}\n\n", row.id, row.version);
+    let mut text = format!("**Plugin {}** {} — {state}\n\n", row.id, row.version);
     let _ = writeln!(
         text,
         "- Contributions: {}",
@@ -2214,10 +2206,10 @@ fn toggle_markdown(toggle: &PluginToggle) -> String {
     );
     match (&toggle.config_path, toggle.changed) {
         (Some(path), true) => {
-            let _ = writeln!(text, "- Config: wrote `{path}`");
+            let _ = writeln!(text, "- Config: wrote {path}");
         }
         (Some(path), false) => {
-            let _ = writeln!(text, "- Config: `{path}` was already up to date");
+            let _ = writeln!(text, "- Config: {path} was already up to date");
         }
         (None, _) => text.push_str("- Config: no path was reported\n"),
     }
@@ -2225,12 +2217,12 @@ fn toggle_markdown(toggle: &PluginToggle) -> String {
     if toggle.changed {
         match toggle.apply {
             PluginApply::Reload => {
-                text.push_str("\nRun `/reload` to rebuild the plugin set for this session.");
+                text.push_str("\nRun /reload to rebuild the plugin set for this session.");
             }
             PluginApply::NextSession => {
                 text.push_str(
                     "\nThis plugin owns a frontend, so the change takes effect in the next \
-                     session. Run `/reload` to rebuild the rest of the plugin set for this \
+                     session. Run /reload to rebuild the rest of the plugin set for this \
                      session.",
                 );
             }
@@ -2314,9 +2306,9 @@ impl SlashCommand for Config {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
                 services.print(&match config.config_get(key).await? {
-                    Some(serde_json::Value::String(text)) => format!("`{key}` is set to `{text}`"),
-                    Some(value) => format!("`{key}` is set to `{value}`"),
-                    None => format!("The user config does not set `{key}`"),
+                    Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
+                    Some(value) => format!("{key} is set to {value}"),
+                    None => format!("The user config does not set {key}"),
                 });
             }
             ("set", key, value) if !value.is_empty() => {
@@ -2331,8 +2323,8 @@ impl SlashCommand for Config {
             }
             _ => {
                 return Err(Error::Invalid(
-                    "usage: `/config`, `/config ls`, `/config get <key>`, \
-                     `/config set <key> <value>`, or `/config unset <key>`"
+                    "usage: /config, /config ls, /config get <key>, \
+                     /config set <key> <value>, or /config unset <key>"
                         .to_owned(),
                 ));
             }
@@ -2363,22 +2355,22 @@ fn config_markdown(entries: &[ConfigEntry]) -> String {
 /// nothing to apply.
 fn change_markdown(change: &ConfigChange, verb: &str, unchanged: &str) -> String {
     if !change.changed {
-        return format!("`{}` {unchanged}", change.key);
+        return format!("{} {unchanged}", change.key);
     }
-    let mut text = format!("**{verb} `{}`**\n\n", change.key);
+    let mut text = format!("**{verb} {}**\n\n", change.key);
     match &change.config_path {
         Some(path) => {
-            let _ = writeln!(text, "- Config: wrote `{path}`");
+            let _ = writeln!(text, "- Config: wrote {path}");
         }
         None => text.push_str("- Config: no path was reported\n"),
     }
     let _ = writeln!(text, "- Applies: {}", change.apply.as_str());
     match change.apply {
         ConfigApply::Reload => {
-            text.push_str("\nRun `/reload` to pick it up in this session.");
+            text.push_str("\nRun /reload to pick it up in this session.");
         }
         ConfigApply::NextSession => {
-            text.push_str("\nIt applies to the next session (`/new` or `/resume`).");
+            text.push_str("\nIt applies to the next session (/new or /resume).");
         }
         ConfigApply::Restart => {
             text.push_str("\nRestart servo for it to take effect.");
@@ -2551,11 +2543,11 @@ async fn adopt(
     services
         .set_theme(theme)
         .map_err(|error| format!("The theme could not be applied: {error}"))?;
-    let mut said = format!("The theme is now `{name}`");
+    let mut said = format!("The theme is now {name}");
     if let Some(by) = &list.overridden_by {
         let _ = write!(
             said,
-            "\n\n`{by}` outranks the saved theme, so it decides the theme the next time servo starts."
+            "\n\n{by} outranks the saved theme, so it decides the theme the next time servo starts."
         );
     }
     Ok(said)
@@ -2563,7 +2555,7 @@ async fn adopt(
 
 /// Why a theme that is listed with an error is refused.
 fn unusable(name: &str, error: &str) -> String {
-    format!("The theme `{name}` cannot be used: {error}")
+    format!("The theme {name} cannot be used: {error}")
 }
 
 /// The theme `name` names, or the words for why it cannot be used.
@@ -2576,10 +2568,10 @@ async fn usable(
         let names: Vec<String> = list
             .entries
             .iter()
-            .map(|entry| format!("`{}`", entry.name))
+            .map(|entry| entry.name.to_string())
             .collect();
         return Err(format!(
-            "No theme is named `{name}`. The themes are {}",
+            "No theme is named {name}. The themes are {}",
             names.join(", ")
         ));
     };
@@ -2589,7 +2581,7 @@ async fn usable(
     config
         .theme(name)
         .await
-        .map_err(|error| format!("The theme `{name}` could not be loaded: {error}"))
+        .map_err(|error| format!("The theme {name} could not be loaded: {error}"))
 }
 
 /// `/quit`: leave, closing the session the way a finished turn does.
@@ -2628,7 +2620,7 @@ impl SlashCommand for Quit {
 /// What a session or a listing wanted said before it is shown, as the warnings
 /// they are. They are bare text, so printing them as Markdown would show them in
 /// the plain voice of a command's output instead of the surface's own.
-fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
+fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Warning]) {
     for warning in warnings {
         services.warn(warning);
     }

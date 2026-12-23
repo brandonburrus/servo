@@ -389,12 +389,12 @@ fn a_disabled_secrets_plugin_reports_how_to_enable_it() {
     let ls = crate::verbs::resolve(crate::args::HelpTopic::Secret, "ls").expect("a verb");
     let fail = crate::app::require_plugin(&set, ls.plugin).expect_err("no store");
     assert!(
-        fail.message().contains("`secrets` plugin is disabled"),
+        fail.message().contains("secrets plugin is disabled"),
         "{fail}"
     );
     assert!(
         fail.message()
-            .contains("turn it on with `servo plugin enable secrets`"),
+            .contains("turn it on with servo plugin enable secrets"),
         "{}",
         fail.message()
     );
@@ -410,7 +410,7 @@ fn a_missing_secrets_plugin_names_the_build() {
     ))
     .expect("loads without secrets");
     let fail = store_of(&set).err().expect("no store");
-    assert!(fail.message().contains("no `secrets` plugin"), "{fail}");
+    assert!(fail.message().contains("no secrets plugin"), "{fail}");
 }
 
 #[test]

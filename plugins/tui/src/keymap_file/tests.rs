@@ -17,9 +17,9 @@ fn written(keymap: &Keymap, action: KeyAction) -> Vec<String> {
     keymap.keys(action).iter().map(Key::to_string).collect()
 }
 
-fn one_warning(warnings: &[String]) -> &str {
+fn one_warning(warnings: &[Warning]) -> &str {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    &warnings[0]
+    &warnings[0].message
 }
 
 /// A directory of its own for one test, cleared if an earlier run left it.
@@ -167,8 +167,8 @@ fn two_actions_of_the_box_cannot_both_run_a_key() {
     let (keymap, warnings) = from_text(r#"{ "aside": { "scroll_down": "n", "page_down": "n" } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains("`aside.scroll_down`, `aside.page_down` all claim `n`")
-            || said.contains("`aside.page_down`, `aside.scroll_down` all claim `n`"),
+        said.contains("aside.scroll_down, aside.page_down all claim n")
+            || said.contains("aside.page_down, aside.scroll_down all claim n"),
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::AsideScrollDown), ["down", "j"]);
@@ -177,7 +177,7 @@ fn two_actions_of_the_box_cannot_both_run_a_key() {
     let (keymap, warnings) = from_text(r#"{ "aside": { "page_down": ["pagedown", "j"] } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains("`j` now runs `aside.page_down`, so `aside.scroll_down` no longer has it"),
+        said.contains("j now runs aside.page_down, so aside.scroll_down no longer has it"),
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::AsideScrollDown), ["down"]);
@@ -190,7 +190,7 @@ fn two_actions_of_the_box_cannot_both_run_a_key() {
 fn the_keys_that_always_close_the_box_cannot_be_moved_or_given_away() {
     let (keymap, warnings) = from_text(r#"{ "aside": { "cancel": "q" } }"#);
     assert!(
-        one_warning(&warnings).contains("`aside.cancel` is fixed and cannot be changed"),
+        one_warning(&warnings).contains("aside.cancel is fixed and cannot be changed"),
         "{warnings:?}"
     );
     assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc", "ctrl+c"]);
@@ -252,17 +252,17 @@ fn what_names_nothing_is_ignored_with_the_name_it_used() {
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`promt` is not a context"))
+            .any(|said| said.message.contains("promt is not a context"))
     );
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`prompt.newlin` is not an action"))
+            .any(|said| said.message.contains("prompt.newlin is not an action"))
     );
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`picker` must be an object"))
+            .any(|said| said.message.contains("picker must be an object"))
     );
     assert_eq!(
         written(&keymap, KeyAction::Newline),
@@ -280,18 +280,18 @@ fn an_entry_that_is_not_a_key_keeps_what_the_action_had() {
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`prompt.newline` must be a key"))
+            .any(|said| said.message.contains("prompt.newline must be a key"))
     );
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`prompt.submit`: ") && said.contains("character"))
+            .any(|said| said.message.contains("prompt.submit: ")
+                && said.message.contains("character"))
     );
-    assert!(
-        warnings
-            .iter()
-            .any(|said| said.contains("`prompt.submit` lists something that is not a key"))
-    );
+    assert!(warnings.iter().any(|said| {
+        said.message
+            .contains("prompt.submit lists something that is not a key")
+    }));
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
     assert_eq!(
         written(&keymap, KeyAction::Submit),
@@ -315,7 +315,7 @@ fn a_list_of_things_that_are_not_keys_does_not_unbind() {
     ] {
         let (keymap, warnings) = from_text(text);
         assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-        assert!(warnings[0].contains("not a key"), "{warnings:?}");
+        assert!(warnings[0].message.contains("not a key"), "{warnings:?}");
         assert_eq!(written(&keymap, KeyAction::Submit), ["enter"], "{text}");
     }
 }
@@ -348,7 +348,7 @@ fn the_keys_that_leave_cannot_be_given_away() {
     assert!(
         warnings
             .iter()
-            .any(|said| said.contains("`prompt.interrupt` is fixed"))
+            .any(|said| said.message.contains("prompt.interrupt is fixed"))
     );
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
     assert_eq!(written(&keymap, KeyAction::CompletionNext), ["down"]);
@@ -363,7 +363,7 @@ fn a_key_a_fixed_action_holds_is_not_for_giving() {
     let (keymap, warnings) = from_text(r#"{ "picker": { "next": ["enter"] } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains("`enter` belongs to `picker.choose`, which is fixed"),
+        said.contains("enter belongs to picker.choose, which is fixed"),
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::PickerNext), ["down", "j"]);
@@ -390,9 +390,7 @@ fn an_override_takes_a_key_from_the_default_that_held_it_and_says_so() {
     let (keymap, warnings) = from_text(r#"{ "prompt": { "cursor_left": ["left", "ctrl+b"] } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains(
-            "`ctrl+b` now runs `prompt.cursor_left`, so `transcript.page_up` no longer has it"
-        ),
+        said.contains("ctrl+b now runs prompt.cursor_left, so transcript.page_up no longer has it"),
         "{said}"
     );
     assert_eq!(
@@ -411,7 +409,7 @@ fn a_default_that_loses_its_only_key_is_told_so() {
     let (keymap, warnings) = from_text(r#"{ "prompt": { "newline": "ctrl+w" } }"#);
     let said = one_warning(&warnings);
     assert!(
-        said.contains("`prompt.delete_word` no longer has it and has no key left"),
+        said.contains("prompt.delete_word no longer has it and has no key left"),
         "{said}"
     );
     assert!(keymap.keys(KeyAction::DeleteWord).is_empty());
@@ -425,7 +423,7 @@ fn two_overrides_for_one_key_leave_it_with_neither() {
     );
     let said = one_warning(&warnings);
     assert!(
-        said.contains("`prompt.newline`, `transcript.toggle_output` all claim `alt+j`"),
+        said.contains("prompt.newline, transcript.toggle_output all claim alt+j"),
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
@@ -606,7 +604,7 @@ fn a_file_that_is_not_jsonc_is_refused_with_where_it_went_wrong() {
         &[(KeyAction::Top, vec![key("ctrl+t")])],
     )
     .expect_err("a heading that is not an object");
-    assert!(error.contains("`transcript`"), "{error}");
+    assert!(error.contains("transcript"), "{error}");
 }
 
 #[test]
