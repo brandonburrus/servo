@@ -166,7 +166,9 @@ fn candidate(
 
 /// `text` with `key` set to `value`, or removed when `value` is `None`.
 ///
-/// The error is a problem and a hint, for the caller to attach the file.
+/// A `text` the config parser refuses is refused here too, so an edit never
+/// returns a document that cannot be read back. The error is a problem and a
+/// hint, for the caller to attach the file.
 pub(crate) fn edit_text(
     text: &str,
     key: &[String],
@@ -176,12 +178,17 @@ pub(crate) fn edit_text(
         Some(rest) => (true, rest),
         None => (false, text),
     };
-    let root = CstRootNode::parse(body, &files::strict_options()).map_err(|error| {
+    let invalid = |error: String| {
         (
             format!("is not valid JSONC: {error}"),
             "fix the syntax in the user config".to_owned(),
         )
-    })?;
+    };
+    // The CST keeps a number as text, so it accepts one the config parser cannot
+    // hold, such as `1e999`.
+    files::parse_jsonc(text).map_err(invalid)?;
+    let root = CstRootNode::parse(body, &files::strict_options())
+        .map_err(|error| invalid(error.to_string()))?;
     let (last, parents) = key
         .split_last()
         .ok_or_else(|| ("names no key".to_owned(), "name a key".to_owned()))?;
