@@ -23,6 +23,7 @@ the topic that owns the contract you are changing.
 * [Permissions](permissions.md) - The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
+* [Sessions screen](sessions-screen.md) - The planned /sessions screen: every running session and this project's saved ones in one place, with previews, answers, approvals, new sessions, and switching without stopping anything.
 * [Session library](session-library.md) - The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
 * [Storage and memory limits](storage.md) - The planned limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and bounds on a running process.
 * [Named shells](named-shells.md) - The planned shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.

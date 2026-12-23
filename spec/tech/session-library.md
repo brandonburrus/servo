@@ -28,20 +28,20 @@ servo session unarchive <id>...
 servo session delete <id>... [--yes]
 ```
 
-`/session search|export|archive|unarchive|delete` does the same in the terminal, beside `/session keep`.
+`/session search|export|archive|unarchive|delete` does the same in the terminal, beside `/session keep`,
+and so does the list that `Ctrl+K` opens in `/sessions`.
 `rm` and `remove` also mean `delete`, as everywhere. From a `bash` call all of them are refused. Letting
 the model read earlier sessions waits for the decision on memory (`F131`).
 
-**A session and its agents are one unit.** Lists show the agents under it, and archiving or deleting it
-takes them along. Neither works on one agent alone, and the message names its parent.
+**A session and its agents are one unit.** Archiving or deleting it takes them along. Neither
+works on one agent alone, and the message names its parent.
 
 ## Finding a session
 
-**`/resume` is the one place to look.** It becomes a screen of its own with a field to type in, as
-`/keybinds` is, since the ordinary list box uses letters as keys:
+**[`/sessions`](sessions-screen.md) is the one place to look.** Typing there searches:
 
 ```
-Resume                                             All projects
+Sessions                                                     All projects
 
  > token bucket
 
@@ -52,12 +52,10 @@ Resume                                             All projects
      "...swap the token bucket for a sliding window..."
    Billing spike                     Nov 3         ~/billing    archived
      $ rg "token bucket" src/
-
- Enter open   Tab this folder only   Esc close
 ```
 
 - **Titles match at once**, and the conversations follow as they are found. `/session search <text>`
-  opens the same screen with the text filled in. With nothing typed it lists sessions as today.
+  opens the same screen with the text filled in.
 - **What is searched**: titles, what the owner typed, the model's replies, and commands with their
   descriptions, in every project. Command output and thinking are not, since they are long and mostly
   noise, and neither are the contents of files and skills that a prompt brought in. `user.message`
@@ -66,7 +64,7 @@ Resume                                             All projects
 - **How it matches**: every word has to be in the same message, in any order and also inside a longer
   word, ignoring case in every language. `"two words"` keeps words together, across a line break too,
   and `\"` is a quote mark. There are no patterns.
-- **Order**: sessions of this folder first, then the most recently used. Each shows up to three
+- **Order**: sessions of this project first, then the most recently used. Each shows up to three
   matching lines, and the list at most 50 sessions, or `--limit`.
 - **A fork repeats nothing.** It holds a copy of its source's messages, and those count only when the
   source is gone.
@@ -120,7 +118,7 @@ its own ID.
 
 ## Archiving
 
-An archived session is hidden from `servo session ls` and from `/resume` until something is typed.
+An archived session is hidden from `servo session ls` and from `/sessions` until something is typed.
 `servo session attach` and `servo run --resume` pass over it when they are given no ID. `servo
 session ls --archived` lists them.
 

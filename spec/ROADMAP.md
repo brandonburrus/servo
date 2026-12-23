@@ -85,7 +85,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M6 | Budgets and diagnostics | delivered | none |
 | M7 | Subagents | open | `F54` |
 | M8 | Permissions | open | `F38` |
-| M9 | Detached sessions | open | `F65`, `F136` |
+| M9 | Detached sessions | open | `F65`, `F136`, `F139` |
 | M10 | Agent visibility | open | `F91`, `F125` |
 | M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F34`, `F93`, `F128`, `F135` |
@@ -108,6 +108,7 @@ Every open feature, by priority, with deferred ones last:
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
 | [F65](roadmap/open/e07-desktop.md) | Session connection | P1 | M9 | `F4` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38` |
+| [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M10 | `F18` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
@@ -118,7 +119,7 @@ Every open feature, by priority, with deferred ones last:
 | [F126](roadmap/open/e01-core.md) | Model and capability discovery | P2 | M11 | `F112` |
 | [F127](roadmap/open/e01-core.md) | Backup model | P2 | M11 | `F103` |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
-| [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37` |
+| [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
 | [F34](roadmap/open/e04-execution.md) | Named shells | P2 | M12 | `F31` |
 | [F93](roadmap/open/e03-tui.md) | Keybindings | P2 | M12 |  |
@@ -170,7 +171,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [20](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [7](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |

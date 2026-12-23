@@ -68,15 +68,15 @@ servo session stop <id>... | --all
   takes the running session of this folder, asks when there are several, and falls back to the latest
   saved one. It is the same command as `servo session resume`, under a second name, so nobody has to
   know which state a session is in.
-- **`/resume`** lists running sessions first, with their state, and switches to the chosen one. The
-  session that was left follows the rules for `/quit` below. `/resume` and `/new` look in the
-  session's folder, not the one the terminal was opened in.
+- **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
+  switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
+  `/new` look in the session's folder, not the one the terminal was opened in.
 - **`servo session ls`** gains a state: `working`, `needs you`, `idle`, or none for a saved session.
 - **`servo session stop`** interrupts the work, stops jobs and agents, and ends the host. The
   session is saved, and [nothing starts again by itself](#queued-messages). If the host does not
   answer within 10 seconds it is killed, and the next resume settles what it left, as after a
   crash.
-- **Starting `servo`** says when other sessions are running, with the command that lists them.
+- **Starting `servo`** says when other sessions are running, and how many need the owner.
 
 **What a client shows after attaching** is the conversation, the reply and the command output as far
 as they got, queued messages, and any question that waits.
@@ -132,8 +132,9 @@ When the system asks it to stop, at shutdown for example, a host ends as "stop" 
 - **Each keeps its own** unsent text, scroll position, size, and theme. A list or page that a slash
   command opened shows only where it was typed.
 - **A change to the session**, such as `/model`, shows in all of them.
-- **A script is not a surface.** `send`, `wait`, and `stop` connect too, and do not count for `/quit`,
-  `on_disconnect`, notifications, or the 10 minutes.
+- **A script is not a surface, and neither is a [preview](sessions-screen.md#preview).** They
+  connect too, and do not count for `/quit`, `on_disconnect`, `on_ask_detached`, notifications, or
+  the 10 minutes.
 
 ### Queued messages
 
@@ -288,7 +289,7 @@ The terminal has to change where it assumes a session in the same process. For e
 Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session,
 and live in the terminal's crate today. A host that serves the desktop app must not link the
 terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`. The terminal keeps
-those that act on it alone: `/detach`, `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
+those that act on it alone: `/detach`, `/quit`, `/new`, `/sessions`, `/help`, `/copy`, `/theme`,
 `/keybinds`, and `/changelog`. A command says which side it is for when it registers, and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
 terminal instead of the host.
@@ -296,7 +297,8 @@ terminal instead of the host.
 ### Finding and starting a host
 
 **Each host has a file** that names its session, process, version, socket, folder, title, state,
-and since when. The host holds a lock on that file for as long as it lives, and the system frees
+and since when, with one redacted line of what it does or waits for, and its
+number of agents. The host holds a lock on that file for as long as it lives, and the system frees
 it however the host dies. A host that ends normally removes its file while it still holds the
 session's lock.
 
@@ -331,9 +333,9 @@ A message from another surface waits until that is done.
 ### Versions and updates
 
 Two sides work together when they speak the same protocol number, which changes only when it must.
-Fields and methods can be added without a new one. `hello` and `stop` never change. `hello` says who
-connects, a surface or a script, and answers with the host's version and what is running, so any
-client can at least say what a host is and end it.
+Fields and methods can be added without a new one. `hello` and `stop` never change. `hello` says
+who connects, a surface, a preview, or a script, and answers with the host's version and what is
+running, so any client can at least say what a host is and end it.
 
 - **An older host**: the client says which version it runs and offers to stop it and open the session
   again. The box names what would be interrupted.

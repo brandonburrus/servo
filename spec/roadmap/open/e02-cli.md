@@ -21,8 +21,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
   - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
   - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
-- [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`) ([spec](../../tech/session-library.md))
-  - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/resume`, and open a session at the match, with no index.
+- [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
+  - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
   - [ ] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.
   - [ ] **S60** — Export a session as Markdown, or as its events with `--json`, without changing it, with the secrets Servo knows removed.
   - [ ] **S61** — Archive a session with its agents, hiding it from lists until it is used again.

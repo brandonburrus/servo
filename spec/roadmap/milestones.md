@@ -71,13 +71,14 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Approve commands in `manual`, and find a session's answers in force after a resume.
   - [ ] Answer a child's question at the parent's surface.
   - [ ] Refuse a project file that loosens a permission.
-- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`.
-  The design is [detached sessions](../tech/detached-sessions.md). Its end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
+- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`, `F139`.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
   - [ ] Use one session from two terminals.
   - [ ] Start a run with `servo run --detach`, answer its question later, and read its result.
   - [ ] Send a message to a session from a script.
+  - [ ] See which of several running sessions needs an answer, and answer it from the list.
 - [ ] **M10 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.
   The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test.
   **Exit gate:**
