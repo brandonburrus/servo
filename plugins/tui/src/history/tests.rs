@@ -433,3 +433,116 @@ fn a_history_too_large_for_its_byte_cap_keeps_the_newest_prompts() {
     );
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+/// A prompt of its own that takes `bytes` of the file, its newline included.
+fn sized(index: usize, bytes: usize) -> String {
+    let name = format!("prompt {index} ");
+    let body = "x".repeat(bytes - name.len() - 1);
+    name + &body
+}
+
+/// The byte cap drops what does not fit and nothing else: a history that has just
+/// passed it loses its few oldest prompts, not all but its few newest.
+#[test]
+fn a_history_just_over_its_byte_cap_loses_only_its_oldest_prompts() {
+    let path = temporary().join("history");
+    let typed: Vec<String> = (0..LIMIT).map(|index| sized(index, 264)).collect();
+    write(&path, &typed[..LIMIT - 1]).unwrap();
+    let mut history = History::at(Some(path.clone()));
+    history.push(&typed[LIMIT - 1]).unwrap();
+    let fits = BYTES / 264;
+    assert_eq!(fits, 992, "all but the eight oldest fit");
+    assert!(
+        history.entries() == &typed[LIMIT - fits..],
+        "{} prompts are recalled rather than the {fits} newest",
+        history.entries().len()
+    );
+    assert!(
+        read(&path).unwrap() == typed[LIMIT - fits..],
+        "the file holds what the session recalls"
+    );
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// Far past the cap, what is dropped is most of the history, and what is left
+/// still has to fit.
+#[test]
+fn a_history_far_over_its_byte_cap_keeps_exactly_the_newest_that_fit() {
+    let mut entries: Vec<String> = (0..LIMIT).map(|index| sized(index, 2048)).collect();
+    let newest = entries[LIMIT - BYTES / 2048..].to_vec();
+    trim(&mut entries);
+    assert!(
+        entries == newest,
+        "{} prompts are kept rather than the {} newest",
+        entries.len(),
+        newest.len()
+    );
+}
+
+/// The cap is measured as the file is written, so a newline counts as the two
+/// bytes of its escape, and a history of exactly that size is within it.
+#[test]
+fn a_history_exactly_at_its_byte_cap_loses_nothing_until_one_more_byte() {
+    let lines = format!("{}.", "\n".repeat(511));
+    assert_eq!(escape(&lines).len() + 1, 1024);
+    let full = vec![lines; BYTES / 1024];
+    let mut entries = full.clone();
+    trim(&mut entries);
+    assert!(entries == full, "{} prompts are kept", entries.len());
+
+    entries.last_mut().unwrap().push('.');
+    let over = entries.clone();
+    trim(&mut entries);
+    assert!(
+        entries == over[1..],
+        "one byte over drops the oldest alone, not all but {}",
+        entries.len()
+    );
+}
+
+/// The prompt just sent has to be recallable whatever its size, and the next send
+/// is what evicts it.
+#[test]
+fn a_prompt_larger_than_the_byte_cap_is_kept_until_the_next_send() {
+    let path = temporary().join("history");
+    let mut history = History::at(Some(path.clone()));
+    history.push("before").unwrap();
+    let huge = sized(0, BYTES + 1);
+    history.push(&huge).unwrap();
+    assert!(
+        read(&path).unwrap() == [huge],
+        "the prompt just sent is kept alone"
+    );
+    history.push("after").unwrap();
+    assert!(
+        read(&path).unwrap() == ["after"],
+        "a prompt that does not fit goes with the next send"
+    );
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// The file is every session's, so the send that takes it past the cap must not
+/// cost the other session its prompts.
+#[test]
+fn a_cap_passed_across_two_sessions_drops_only_the_oldest_prompt() {
+    let path = temporary().join("history");
+    let old: Vec<String> = (0..BYTES / 264).map(|index| sized(index, 264)).collect();
+    write(&path, &old).unwrap();
+    let mut first = History::at(Some(path.clone()));
+    let mut second = History::at(Some(path.clone()));
+    first.push("from the first").unwrap();
+    assert_eq!(read(&path).unwrap().len(), old.len() + 1, "it still fits");
+    let last = sized(old.len(), 264);
+    second.push(&last).unwrap();
+
+    let mut next = History::at(Some(path.clone()));
+    assert_eq!(next.previous("").as_deref(), Some(last.as_str()));
+    assert_eq!(next.previous("").as_deref(), Some("from the first"));
+    let mut recalled = 0;
+    while let Some(prompt) = next.previous("") {
+        recalled += 1;
+        assert_eq!(prompt, old[old.len() - recalled]);
+    }
+    assert_eq!(recalled, old.len() - 1, "only the oldest prompt is dropped");
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

@@ -275,19 +275,17 @@ fn trim(entries: &mut Vec<String>) {
         let excess = entries.len() - LIMIT;
         entries.drain(..excess);
     }
-    let escaped = |entry: &String| escape(entry).len() + 1;
-    let mut total: usize = entries.iter().map(escaped).sum();
-    if total <= BYTES {
-        return;
-    }
-    let mut keep = entries.len();
-    while keep > 1 && total > BYTES {
-        keep -= 1;
-        total -= escaped(&entries[keep]);
-    }
-    if keep < entries.len() {
-        entries.drain(..keep);
-    }
+    let mut total = 0;
+    let kept = entries
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            total += escape(entry).len() + 1;
+            total <= BYTES
+        })
+        .count()
+        .max(1);
+    entries.drain(..entries.len().saturating_sub(kept));
 }
 
 /// The prompts a history file holds, in the order it holds them.
