@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0054: Commands are checked before they run, by rules over a parsed shell tree and one of three modes"
 description: "Permission modes all, auto, and manual, with allow, ask, and deny rules for commands in a parsed bash syntax tree and for files the sandbox also guards; the strictest rule wins, and a session keeps the answers it was given."
 tags: [spec, adr, permissions, security, config]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0054: Commands are checked before they run, by rules over a parsed shell tree and one of three modes
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
@@ -72,8 +72,9 @@ nothing matches is allowed, subject to the mode.
    characters, spaces included, so `npm*` covers `npm` and `npmrc-tool`, and `git * push`
    covers `git -C x push`. There is no other syntax, and no tool name: `bash` is the only
    tool, so a rule is always about a command.
-4. **The command name matches by its last path part**, so `git` covers `/usr/bin/git`.
-5. **A project can restrict and never loosen.** A trusted project's `.servo.json` may add
+4. **The command name matches by its last path part**, so `git` covers `/usr/bin/git`. For `allow`,
+   only when that is the file `PATH` would find, so a script at `./x/git` is not `git`.
+5. **A project can restrict and never loosen.** A project's `.servo.json` may add
    `ask` and `deny` entries and may choose a stricter mode than the user's (`all`, then
    `auto`, then `manual`). An `allow` entry or a looser mode there is a config error naming
    the file and key. It may also turn off the built-in read-only list. Everything else under
@@ -91,8 +92,8 @@ can reach a file that no parser sees.
 
 Blocking a path is not enough by itself. In a trial on 2026-12-22, a command could rename a
 guarded folder and then write to it, and rename a guarded file and then read it. Also blocking
-the rename and removal of the matched files and of the named folders above them stopped both,
-and hard links. Moving a parent folder out of the project still worked for a `**` glob, until
+the rename and removal of the matched files and of the named folders above them stopped both.
+Hard links were already stopped by the rules on the files' contents. Moving a parent folder out of the project still worked for a `**` glob, until
 the rule held everywhere the command can write.
 
 ### Reading a command
@@ -241,7 +242,7 @@ default changes.
   subagents have a defined way to ask.
 - **Harder**: a new step on every command, a parser in core, and in `auto` a model request
   before each command no rule settles.
-- **Order**: rules, `manual`, and a child's questions land with subagents (`F54`). `auto`
+- **Order**: rules and `manual` land first, and a child's questions with subagents (`F54`). `auto`
   and Jev (`F124`) land after the provider work.
 
 ## Revisit When

@@ -172,8 +172,8 @@ locked, and `agent send` says so.
   it. A definition cannot loosen them.
 - **It never prompts the owner.** It has no `ask-user`, and a sandbox refusal is answered by
   the headless policy. An agent that needs an answer ends its turn with the question, and
-  the parent replies with `agent send`. Command permissions (`F38`) later send approval
-  questions to the owner's surface.
+  the parent replies with `agent send`. `S516` later sends its permission questions to the
+  owner's surface.
 
 ## Results
 
@@ -347,7 +347,7 @@ the tool's current tags before it calls:
 |---|---|
 | `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
 | `readOnlyHint: true`, and not tagged destructive | Runs |
-| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. The owner can allow one by name with an `allow` entry in `permissions.commands`, such as `"mcp-github get_issue"`, once `F38` ships |
+| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. The owner can allow one by name with an `allow` entry in `permissions.commands`, such as `"mcp-github get_issue"` |
 
 - A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
   the list marks the tools that cannot be called.
@@ -534,7 +534,7 @@ test for `F54`.
 | Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |
 | Owner | Start, message, and stop from `/agents`; the parent is told; quitting asks |
-| Permissions | Once `F38` ships, a parent's `deny` and `ask` apply two levels down |
+| Permissions | A parent's `deny` and `ask` apply two levels down |
 | Security | An answer that copies the delimiter format stays inside its block and out of the developer message; no wider command, trust, or directory |
 
 Unit tests cover the queue, the slot rule, field translation, and budget sums. Core and the
@@ -561,5 +561,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Approval questions from agents come with `F38`. Notifications, `/cost`, and `/diff` come
+Permission questions from agents come with `S516`. Notifications, `/cost`, and `/diff` come
 with `F125`.

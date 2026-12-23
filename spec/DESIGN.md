@@ -871,9 +871,9 @@ inferred from the words, and the kinds never trade places.
 - **The status row teaches the box's key, not the field's.** While it is up the
   row ends with `Esc Close` and drops the keys the box swallows (`Newline`,
   `Expand`).
-- **It is modal, and says so to the end.** An approval question that arrives behind
-  it is answered only after the box closes: the first Esc or Enter closes the box,
-  and the second answers the question. The wheel still scrolls the transcript.
+- **It is modal, except to a question that holds a command.** A sandbox rerun or a
+  permission question that arrives while it is up is answered first, and the box is
+  still there after. The wheel still scrolls the transcript.
 - **Closing before the answer lands cancels it.** The surface owns the future the
   answer comes from, and dropping it stops the work. A session switch, a replacing
   box and leaving the surface drop it too.
@@ -940,6 +940,33 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   and hides the question without discarding its draft, chosen rows, or context,
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
   question that was already resolved or cancelled.
+
+### Permission box
+
+When a line needs permission before it runs, the box takes the prompt field's place in the
+same frame as a sandbox rerun, titled `Run this command?`, or `Run this command again?` when
+the line already ran once and was stopped at a guarded file.
+
+- **It shows the line, not a description of it.** `Command:` is followed by the whole line with
+  the part that raised the question underlined. Under it is one row for each command or file, with
+  the entry and its file, or the mode, that asked. The model's own description is never shown.
+- **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width
+  characters show as escapes, such as `\u{1b}`, so a line cannot hide or imitate anything.
+- **`No` comes first and is selected.** `Once`, `This session`, and `Always` follow, each only when
+  it can settle the question. Until the end of the text has been on screen, `No` is the only
+  answer, and `Enter` does nothing for the first 500 ms, so a key meant for the field cannot
+  approve.
+- **`Tab` from the answers takes a reason** for the model, on one line. `Esc` answers `No` from
+  anywhere.
+- **`This session` and `Always` ask for a glob for each command.** Each starts as a suggestion and
+  is edited in place, and the row under it says whether it still covers the command. `Always` also
+  shows the entry it will add. An invalid glob cannot be accepted. One that no longer covers the
+  command can, with the warning on screen.
+- **Several wait their turn**, oldest first, and the top edge counts them (`1 of 3`). A sandbox
+  rerun comes before them and an owner question after. Whatever is behind keeps what was typed into
+  it.
+- **An answer leaves one quiet line** in the transcript, such as
+  `Allowed for this session: git push`. A refused line reads as the reason the model was given.
 
 ### Force-stop question
 
@@ -1368,7 +1395,9 @@ at the size of the band, so the two read as one kind of object.
   where the eye already is while it waits, and a second one here was the same
   number said twice in two corners. The effort segment is omitted when no
   effort is in force so the row does not spend cells saying none, and the name
-  is clipped only when the row cannot hold it either.
+  is clipped only when the row cannot hold it either. The permission mode follows as
+  `Manual permissions`, and is left out in `all`. When a project asks for another mode
+  than the one in force, both are named, as in `All permissions (project: manual)`.
 - **The right side is `control_hints`, and it is chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently

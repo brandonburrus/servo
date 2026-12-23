@@ -66,11 +66,11 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
 - [ ] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
   The design is [permissions](../tech/permissions.md). Its end-to-end tests are the acceptance test. The model-decided mode (`F124`) follows in `M11`.
   **Exit gate:**
-  - [ ] Refuse and ask about commands nested in a longer shell line.
-  - [ ] Stop a script from changing a guarded file.
-  - [ ] Approve commands in `manual`, and find a session's answers in force after a resume.
+  - [x] Refuse and ask about commands nested in a longer shell line. ([E2E](../../testing/e2e/tests/permissions.rs), `an_entry_holds_for_a_command_wherever_the_line_puts_it`, and [on screen](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
+  - [x] Stop a script from changing a guarded file. ([E2E](../../testing/e2e/tests/permissions.rs), `a_sandboxed_command_cannot_touch_a_guarded_file_from_a_script`)
+  - [x] Approve commands in `manual`, and find a session's answers in force after a resume. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
   - [ ] Answer a child's question at the parent's surface.
-  - [ ] Refuse a project file that loosens a permission.
+  - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`, `F139`.
   The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**

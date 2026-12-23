@@ -1,5 +1,13 @@
 # Log
 
+## 2026-12-23
+
+- Shipped command permissions (`F38`), all but questions from a child session (`S516`), which waits for
+  subagents. [ADR-0054](adr/0054-command-permissions.md) is accepted. Building it settled what the design left open, now in
+  [permissions](tech/permissions.md): what else makes a line unreadable, which repositories take
+  `git` off the read-only list, that a token counts only from a process its call started, and that a
+  nested run is held to its caller's guarded files in both checkouts. The event log moves to schema 5.
+
 ## 2026-12-22
 
 - CI has a required `Spec` job that runs `task spec:check`: spec lint, the roadmap checks, and strict
