@@ -820,7 +820,7 @@ pub struct Config {
     /// unset: a model whose `context_window` it does not state, one it states no
     /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
-    /// User-only answers for sessions with nobody to ask.
+    /// Which commands and files need permission, and who answers when nobody can.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
     pub overridden: BTreeSet<Vec<String>>,

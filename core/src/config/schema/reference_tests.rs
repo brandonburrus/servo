@@ -3,7 +3,7 @@
 //! The tables between `{/* config:<root> */}` and `{/* /config */}` are written
 //! from the tree here; `task docs:config` rewrites them.
 
-use super::super::{Config, ConfigError, Sources, load};
+use super::super::{Config, ConfigError, PermissionsConfig, Sources, load};
 use super::*;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -117,6 +117,7 @@ fn kind(node: &Node) -> String {
         Node::Bool => "boolean".to_owned(),
         Node::Strings => "array of strings".to_owned(),
         Node::Any => "any".to_owned(),
+        Node::StringOrObject(_) => "string or object".to_owned(),
         Node::Object(_) | Node::OpenObject(_) | Node::Map(_) => "object".to_owned(),
     }
 }
@@ -139,7 +140,8 @@ fn every_entry() -> Vec<(Vec<&'static str>, &'static Entry)> {
             });
             node = inner;
         }
-        if let Node::Object(fields) | Node::OpenObject(fields) = node {
+        if let Node::Object(fields) | Node::StringOrObject(fields) | Node::OpenObject(fields) = node
+        {
             for field in *fields {
                 let mut path = path.clone();
                 path.push(field.name);
@@ -228,7 +230,11 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *logging == other.logging
         && *session == other.session
         && *trust == other.trust
-        && *permissions == other.permissions
+        // Where the mode came from is how it was set, not what it is.
+        && PermissionsConfig {
+            mode_source: other.permissions.mode_source.clone(),
+            ..permissions.clone()
+        } == other.permissions
 }
 
 /// The fields of `entry`'s block that no table row under `heading` names.
@@ -352,6 +358,7 @@ fn a_value_that_is_not_the_default_is_told_apart() {
     for (path, value) in [
         (["bash", "default_timeout_s"], json!(121)),
         (["session", "auto_title"], json!(false)),
+        (["permissions", "mode"], json!("manual")),
     ] {
         let given = loaded(&with(base(), &path, value)).expect("a valid config");
         assert!(!same_settings(&given, &bare), "{path:?}");

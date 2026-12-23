@@ -28,6 +28,7 @@ mod loaded;
 mod model;
 mod models_dev;
 mod narrow;
+mod permissions;
 mod request;
 mod schema;
 mod theme;

@@ -341,6 +341,7 @@ pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
         narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
+        narrow_project_permissions(&layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),

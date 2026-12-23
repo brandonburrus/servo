@@ -1,0 +1,241 @@
+//! Which commands and files need permission, read from each layer on its own.
+//!
+//! Every other setting is read from one merged tree, where a nearer value replaces
+//! a farther one. That would let a project's `"rm": "ask"` stand in for the owner's
+//! `"rm": "deny"`. So only the owner's layers, the user file and `-c`, are merged
+//! here, and what each project file says is kept beside them, for the strictest
+//! match to win.
+
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
+use servo_agent_sdk::{
+    CommandGlob, ConfigScope, Error, FileRule, PathGlob, PermissionAccess, PermissionMode,
+    PermissionModeSource, PermissionVerdict,
+};
+
+use super::extract::{bool_field, located};
+use super::files::{self, KeyPath, LayerSource, Origins};
+use super::{CommandRule, ConfigError, GuardedFile, PermissionsConfig, from_override, keys};
+
+/// Read `permissions` from `layers`, except for its `approval` block.
+pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, ConfigError> {
+    let of = |scope| layers.iter().filter(move |layer| layer.scope == scope);
+    let mut owner = Block::new();
+    for layer in of(ConfigScope::User) {
+        owner.merge(&layer.value, &layer.path);
+    }
+    let mut config = PermissionsConfig {
+        mode: owner.mode()?.unwrap_or_default(),
+        mode_source: owner
+            .source(&key(&["mode"]))
+            .map_or(PermissionModeSource::Default, PermissionModeSource::Config),
+        commands: rules(owner.commands()?),
+        files: rules(owner.files()?),
+        read_only_commands: owner.read_only_commands()?.unwrap_or(true),
+        ..PermissionsConfig::default()
+    };
+    // `-c` is the owner's last word, over a project's as well.
+    let settled = |name| from_override(&owner.origins, &["permissions", name]);
+    for layer in of(ConfigScope::Project) {
+        let project = Block::of(&layer.value, &layer.path);
+        config.commands.extend(rules(project.commands()?));
+        config.files.extend(rules(project.files()?));
+        if let Some(mode) = project.mode()?
+            && config
+                .project_mode
+                .as_ref()
+                .is_none_or(|(strictest, _)| mode > *strictest)
+        {
+            config.project_mode = Some((mode, layer.path.display().to_string()));
+        }
+        if project.read_only_commands()? == Some(false) && !settled("read_only_commands") {
+            config.read_only_commands = false;
+        }
+    }
+    if let Some((mode, file)) = &config.project_mode
+        && *mode > config.mode
+        && !settled("mode")
+    {
+        config.mode = *mode;
+        config.mode_source = PermissionModeSource::Config(file.clone());
+    }
+    Ok(config)
+}
+
+/// The `permissions` block of one layer, or of several merged, with the layer
+/// each key came from.
+pub(super) struct Block {
+    value: Value,
+    origins: Origins,
+}
+
+impl Block {
+    fn new() -> Self {
+        Self {
+            value: Value::Object(Map::new()),
+            origins: Origins::new(),
+        }
+    }
+
+    pub(super) fn of(layer: &Value, source: &Path) -> Self {
+        let mut block = Self::new();
+        block.merge(layer, source);
+        block
+    }
+
+    fn merge(&mut self, layer: &Value, source: &Path) {
+        let Some(permissions) = layer.get("permissions") else {
+            return;
+        };
+        let layer = json!({ "permissions": permissions });
+        let mut origins = Origins::new();
+        files::collect_origins(&layer, &mut Vec::new(), source, &mut origins);
+        files::merge_origins(&mut self.value, layer, &mut self.origins, &origins);
+    }
+
+    pub(super) fn mode(&self) -> Result<Option<PermissionMode>, ConfigError> {
+        let Some(value) = self.value.pointer("/permissions/mode") else {
+            return Ok(None);
+        };
+        match value.as_str().and_then(PermissionMode::parse) {
+            Some(mode) => Ok(Some(mode)),
+            None => Err(located(
+                &self.origins,
+                &key(&["mode"]),
+                format!("permissions.mode is {value}, which is not a permission mode"),
+                if value == "auto" {
+                    "a mode where a model decides is not available in this version; use all or manual"
+                } else {
+                    "use all or manual"
+                },
+            )),
+        }
+    }
+
+    pub(super) fn read_only_commands(&self) -> Result<Option<bool>, ConfigError> {
+        let Some(permissions) = self.value.get("permissions") else {
+            return Ok(None);
+        };
+        let name = "read_only_commands";
+        bool_field(permissions, name, &self.origins, &key(&[name]))
+    }
+
+    /// The command entries, each with the key it is written at.
+    pub(super) fn commands(&self) -> Result<Vec<(KeyPath, CommandRule)>, ConfigError> {
+        self.entries("commands")
+            .map(|(glob, value)| {
+                let key = key(&["commands", glob]);
+                let glob = CommandGlob::parse(glob).map_err(|error| {
+                    self.unreadable(
+                        &key,
+                        &error,
+                        "name a command as it is typed, such as git push, with * for any \
+                         characters",
+                    )
+                })?;
+                let rule = CommandRule {
+                    glob,
+                    verdict: self.verdict(&key, value)?,
+                    source: self.source(&key),
+                };
+                Ok((key, rule))
+            })
+            .collect()
+    }
+
+    /// The file entries, on the same terms: one for each access a glob names.
+    pub(super) fn files(&self) -> Result<Vec<(KeyPath, GuardedFile)>, ConfigError> {
+        let mut files = Vec::new();
+        for (glob, value) in self.entries("files") {
+            let whole = key(&["files", glob]);
+            let pattern = PathGlob::parse(glob).map_err(|error| {
+                self.unreadable(
+                    &whole,
+                    &error,
+                    "name files such as migrations/**, **/*.pem, or ~/.netrc",
+                )
+            })?;
+            let said: Vec<(KeyPath, PermissionAccess, &Value)> = match value {
+                Value::Object(fields) => [PermissionAccess::Read, PermissionAccess::Write]
+                    .into_iter()
+                    .filter_map(|access| {
+                        let value = fields.get(access.as_str())?;
+                        Some((key(&["files", glob, access.as_str()]), access, value))
+                    })
+                    .collect(),
+                plain => vec![(whole.clone(), PermissionAccess::Write, plain)],
+            };
+            if said.is_empty() {
+                let shown = keys::display(&whole);
+                return Err(located(
+                    &self.origins,
+                    &whole,
+                    format!("{shown} says neither read nor write, so it would do nothing"),
+                    format!("remove {shown}, or give it read, write, or both"),
+                ));
+            }
+            for (key, access, value) in said {
+                let file = GuardedFile {
+                    rule: FileRule::new(pattern.clone(), access, self.verdict(&key, value)?),
+                    source: self.source(&key),
+                };
+                files.push((key, file));
+            }
+        }
+        Ok(files)
+    }
+
+    /// What the object at `permissions.<name>` holds.
+    fn entries(&self, name: &str) -> impl Iterator<Item = (&String, &Value)> {
+        self.value
+            .get("permissions")
+            .and_then(|permissions| permissions.get(name))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+    }
+
+    fn verdict(&self, key: &KeyPath, value: &Value) -> Result<PermissionVerdict, ConfigError> {
+        value
+            .as_str()
+            .and_then(PermissionVerdict::parse)
+            .ok_or_else(|| {
+                let shown = keys::display(key);
+                located(
+                    &self.origins,
+                    key,
+                    format!("{shown} is {value}, which is not allow, ask, or deny"),
+                    format!("set {shown} to allow, ask, or deny"),
+                )
+            })
+    }
+
+    fn unreadable(&self, key: &KeyPath, error: &Error, hint: &str) -> ConfigError {
+        located(
+            &self.origins,
+            key,
+            format!("{} cannot be read: {}", keys::display(key), error.message()),
+            hint,
+        )
+    }
+
+    fn source(&self, key: &KeyPath) -> Option<String> {
+        self.origins.get(key).map(|file| file.display().to_string())
+    }
+}
+
+fn rules<T>(entries: Vec<(KeyPath, T)>) -> Vec<T> {
+    entries.into_iter().map(|(_, rule)| rule).collect()
+}
+
+/// The path of a key under `permissions`.
+fn key(rest: &[&str]) -> KeyPath {
+    std::iter::once("permissions")
+        .chain(rest.iter().copied())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

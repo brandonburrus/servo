@@ -64,7 +64,7 @@ pub(super) fn extract(
         logging: extract_logging(merged, origins, env)?,
         session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
-        permissions: extract_permissions(merged, origins)?,
+        permissions: extract_permissions(merged, origins, layers)?,
     })
 }
 
@@ -1674,12 +1674,14 @@ fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, Confi
 fn extract_permissions(
     merged: &Value,
     origins: &Origins,
+    layers: &[LayerSource],
 ) -> Result<PermissionsConfig, ConfigError> {
+    let checks = super::permissions::extract(layers)?;
     let Some(block) = merged
         .get("permissions")
         .and_then(|permissions| permissions.get("approval"))
     else {
-        return Ok(PermissionsConfig::default());
+        return Ok(checks);
     };
     let path = key("permissions.approval.headless");
     let headless = match string_field(block, "headless", origins, &path)?.as_deref() {
@@ -1740,7 +1742,7 @@ fn extract_permissions(
         headless,
         roots: allowed_roots,
         hosts: allowed_hosts,
-        ..PermissionsConfig::default()
+        ..checks
     })
 }
 
@@ -1792,7 +1794,7 @@ fn integer_field(
     }
 }
 
-fn bool_field(
+pub(super) fn bool_field(
     value: &Value,
     field: &str,
     origins: &Origins,
@@ -1811,7 +1813,7 @@ fn join_path(path: &KeyPath) -> String {
 
 /// Attach the source that supplied `path`, or its nearest containing block for a
 /// missing key, to a semantic error.
-fn located(
+pub(super) fn located(
     origins: &Origins,
     path: &KeyPath,
     problem: impl Into<String>,
