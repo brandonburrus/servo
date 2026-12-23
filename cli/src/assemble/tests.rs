@@ -1330,7 +1330,14 @@ async fn a_fresh_session_is_built_with_its_prompt_stored() {
         "nothing was wrong with it: {:?}",
         built.warnings
     );
-    assert!(built.shadowed.is_empty(), "{:?}", built.shadowed);
+    // More than one tool installs an `agent`, so whether that name shadows a program
+    // is about the machine this runs on.
+    let shadowed: Vec<_> = built
+        .shadowed
+        .iter()
+        .filter(|warning| !warning.message.starts_with("the agent command "))
+        .collect();
+    assert!(shadowed.is_empty(), "{shadowed:?}");
 
     assert!(
         !open.dir().join(servo_agent_core::EVENTS_FILE).exists(),

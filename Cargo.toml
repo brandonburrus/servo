@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "cli",
   "core",
+  "plugins/agents",
   "plugins/budgeting",
   "plugins/btw",
   "plugins/checkpoints",
@@ -43,6 +44,7 @@ servo-agent-sdk = { path = "sdk", version = "0.11.2" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.11.2" }
 servo-agent-tui = { path = "plugins/tui", version = "0.11.2" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.11.2" }
+servo-agent-plugin-agents = { path = "plugins/agents", version = "0.11.2" }
 servo-agent-plugin-btw = { path = "plugins/btw", version = "0.11.2" }
 servo-agent-plugin-budgeting = { path = "plugins/budgeting", version = "0.11.2" }
 servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.11.2" }

@@ -33,6 +33,7 @@ otlp = ["servo-agent-core/otlp"]
 
 [dependencies]
 servo-agent-core.workspace = true
+servo-agent-plugin-agents.workspace = true
 servo-agent-plugin-btw.workspace = true
 servo-agent-plugin-budgeting.workspace = true
 servo-agent-plugin-checkpoints.workspace = true

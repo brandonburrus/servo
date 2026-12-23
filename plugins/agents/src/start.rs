@@ -1,0 +1,285 @@
+//! Starting an agent: the options `agent start`, `agent run`, and `/agents start`
+//! share, and how they, a definition, and the settings become one setup.
+
+use std::sync::Arc;
+
+use servo_agent_sdk::{
+    AgentDefinition, AgentLoad, ChildHandle, ChildSpec, CommandFilter, Error, PluginConfig,
+    ReasoningEffort, Result, SessionOps, SpendLimits,
+};
+
+use crate::catalog::{Catalog, discover};
+use crate::definition::Definition;
+use crate::limits;
+use crate::settings::Settings;
+
+/// The options of a start, as they were typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Options {
+    pub(crate) agent: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<ReasoningEffort>,
+    pub(crate) worktree: bool,
+    pub(crate) read_only: bool,
+    pub(crate) fork: bool,
+    pub(crate) limits: SpendLimits,
+}
+
+impl Options {
+    /// Read the option `token` is, with its value after an `=` or from `next`.
+    pub(crate) fn take(
+        &mut self,
+        token: &str,
+        next: impl FnOnce() -> Option<String>,
+    ) -> Result<(), String> {
+        let (name, written) = match token.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_owned())),
+            None => (token, None),
+        };
+        let switch = match name {
+            "--worktree" => Some(&mut self.worktree),
+            "--read-only" => Some(&mut self.read_only),
+            "--fork" => Some(&mut self.fork),
+            _ => None,
+        };
+        if let Some(switch) = switch {
+            if written.is_some() {
+                return Err(format!("{name} takes no value"));
+            }
+            *switch = true;
+            return Ok(());
+        }
+        let value = || {
+            written
+                .or_else(next)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match name {
+            "--agent" => once(&mut self.agent, name, value()?),
+            "--name" => once(&mut self.name, name, label(value()?)?),
+            "--model" => once(&mut self.model, name, value()?),
+            "--effort" => {
+                let effort =
+                    ReasoningEffort::parse(value()?).map_err(|error| error.message().to_owned())?;
+                once(&mut self.effort, name, effort)
+            }
+            "--max-requests" => once(&mut self.limits.requests, name, count(name, &value()?)?),
+            "--max-tokens" => once(&mut self.limits.tokens, name, count(name, &value()?)?),
+            "--max-cost" => {
+                let value = value()?;
+                let micros = value.parse().ok().and_then(limits::micros).ok_or_else(|| {
+                    format!("{name} is {value}, which is not an amount of US dollars above 0")
+                })?;
+                once(&mut self.limits.cost_micros, name, micros)
+            }
+            _ => Err(format!("unknown option {name}")),
+        }
+    }
+
+    /// Refuse options that contradict each other.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.fork && (self.agent.is_some() || self.model.is_some() || self.effort.is_some()) {
+            return Err(
+                "--fork keeps this conversation's instructions, model, and effort, so it cannot \
+                 be combined with --agent, --model, or --effort"
+                    .to_owned(),
+            );
+        }
+        if self.worktree && self.read_only {
+            return Err("--worktree cannot be combined with --read-only".to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn once<T>(slot: &mut Option<T>, name: &str, value: T) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("{name} may be given only once"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn label(name: String) -> Result<String, String> {
+    if name.chars().any(char::is_control) {
+        return Err("--name cannot contain control characters".to_owned());
+    }
+    Ok(name)
+}
+
+fn count(name: &str, value: &str) -> Result<u64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|count| *count >= 1)
+        .ok_or_else(|| format!("{name} is {value}, which is not a whole number of at least 1"))
+}
+
+/// What a session can start agents from: its settings, and the definitions found
+/// when its plugins were loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Agents {
+    pub(crate) settings: Settings,
+    pub(crate) catalog: Catalog,
+}
+
+impl Agents {
+    pub(crate) fn load(config: &PluginConfig) -> Result<Self> {
+        let settings = Settings::read(config)?;
+        let catalog = discover(&settings.dirs);
+        Ok(Self { settings, catalog })
+    }
+
+    /// The setup the definition `name` gives a session, with no task. `model` is used
+    /// in place of the definition's.
+    pub(crate) fn defined(&self, name: &str, model: Option<String>) -> Result<ChildSpec> {
+        let definition = self
+            .catalog
+            .find(name)
+            .ok_or_else(|| Error::Invalid(self.unknown(name)))?;
+        let model = match model {
+            Some(model) => Some(model),
+            None => self.model_of(definition)?,
+        };
+        let mut spec = ChildSpec::new("")
+            .with_instructions(definition.instructions.clone())
+            .with_effort(definition.effort.clone())
+            .with_definition(Some(AgentDefinition::new(name, definition.sha256.clone())))
+            .with_worktree(definition.worktree)
+            .with_read_only(definition.read_only)
+            .with_allow_unenforced_read_only(self.settings.allow_unenforced_read_only)
+            .with_limits(definition.limits);
+        spec.model = model;
+        if let Some(commands) = &definition.commands {
+            spec.commands = CommandFilter::Globs(commands.clone());
+        }
+        Ok(spec)
+    }
+
+    fn unknown(&self, name: &str) -> String {
+        let known: Vec<&str> = self
+            .catalog
+            .definitions
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect();
+        if known.is_empty() {
+            format!("no agent definition is called {name}, and there are no others")
+        } else {
+            format!(
+                "no agent definition is called {name}; there is {}",
+                known.join(", ")
+            )
+        }
+    }
+
+    /// The model `definition` names. One with no provider in it is a short name, which
+    /// only `agents.models` can place: guessing would ask, and pay for, another model.
+    fn model_of(&self, definition: &Definition) -> Result<Option<String>> {
+        let Some(model) = &definition.model else {
+            return Ok(None);
+        };
+        if model.contains('/') {
+            return Ok(Some(model.clone()));
+        }
+        self.settings
+            .models
+            .get(model)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "the agent definition {} asks for the model {model}, which has no provider; \
+                     set agents.models.{model} to a provider/model",
+                    definition.name
+                ))
+            })
+    }
+
+    /// The whole setup of an agent that `session` starts to do `task`.
+    pub(crate) fn spec(
+        &self,
+        session: &dyn SessionOps,
+        options: Options,
+        task: String,
+    ) -> Result<ChildSpec> {
+        let settings = &self.settings;
+        if session.depth() >= settings.max_depth {
+            return Err(Error::Invalid(format!(
+                "this session is {} below the top one and agents.max_depth is {}, so it cannot \
+                 start an agent",
+                session.depth(),
+                settings.max_depth
+            )));
+        }
+        let mut spec = match &options.agent {
+            Some(name) => self.defined(name, options.model)?,
+            None => {
+                let mut spec = ChildSpec::new("")
+                    .with_allow_unenforced_read_only(settings.allow_unenforced_read_only);
+                spec.model = options.model;
+                spec
+            }
+        };
+        spec.task = task;
+        spec.label = options.name;
+        spec.fork = options.fork;
+        spec.worktree |= options.worktree;
+        spec.read_only |= options.read_only;
+        if options.effort.is_some() {
+            spec.effort = options.effort;
+        }
+        spec.limits = options.limits.or(spec.limits).or(settings.limits);
+        spec.max_depth = settings.max_depth;
+        spec.max_running = Some(settings.max_running);
+        if spec.worktree && (spec.read_only || session.read_only()) {
+            return Err(Error::Invalid(
+                "a read-only agent cannot have a worktree".to_owned(),
+            ));
+        }
+        // One at the depth limit is not offered what it would be refused. A copy of
+        // this conversation keeps the prompt it was copied with, `agent` included.
+        if !spec.fork && session.depth() + 1 == settings.max_depth {
+            spec.commands = without_agent(spec.commands);
+        }
+        Ok(spec)
+    }
+
+    /// Start an agent below `session`. One that is `awaited` answers whoever waits on
+    /// its handle and not the session.
+    pub(crate) async fn start(
+        &self,
+        session: &dyn SessionOps,
+        options: Options,
+        task: String,
+        awaited: bool,
+    ) -> Result<Arc<dyn ChildHandle>> {
+        let spec = self.spec(session, options, task)?.with_awaited(awaited);
+        session.start_child(spec).await
+    }
+
+    /// What one more agent adds, once there are more than `agents.caution_at`. An
+    /// agent that was just started is still queued for a moment, so those count too.
+    pub(crate) fn caution(&self, load: AgentLoad) -> Option<String> {
+        let live = load.running + load.queued;
+        (live > self.settings.caution_at).then(|| {
+            format!("{live} agents are running or queued; each adds its own context and cost")
+        })
+    }
+}
+
+fn without_agent(commands: CommandFilter) -> CommandFilter {
+    match commands {
+        CommandFilter::Globs(mut globs) => {
+            globs.push("!agent".to_owned());
+            CommandFilter::Globs(globs)
+        }
+        // A definition gives globs, and nothing else here narrows.
+        _ => CommandFilter::Except(vec!["agent".to_owned()]),
+    }
+}
+
+#[cfg(test)]
+mod tests;

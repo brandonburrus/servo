@@ -1,0 +1,223 @@
+//! `/agents`: the owner's view of the session's agents, on a surface that does not
+//! draw one of its own.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
+
+use crate::command::{listed, parse_ids, send, stop};
+use crate::render::{self, TABLE_HEADER, one_line};
+use crate::start::{Agents, Options};
+
+const SUMMARY: &str = "List the agents working for this session, start one, message one, or stop \
+     one.";
+const USAGE: &str = "[list | start [options] <task> | send <id> <message> | stop <id>]";
+const DETAILS: &str = "With no arguments, `/agents` lists every agent below this session, those \
+     that agents started included, and the definition files an agent can be started from. \
+     `/agents list` and `/agents ls` do the same. `/agents start [options] <task>` starts one \
+     without the model, and its answer arrives in the conversation. `/agents send <id> <message>` \
+     tells one something, and `/agents stop <id>` stops one and everything it started. The model \
+     is told what you do here at its next request.";
+
+/// The `/agents` slash command.
+pub(crate) struct AgentsSlash {
+    agents: Arc<Agents>,
+}
+
+impl AgentsSlash {
+    pub(crate) fn new(agents: Arc<Agents>) -> Self {
+        Self { agents }
+    }
+
+    async fn answer(&self, args: &str, session: &dyn SessionHandle) -> Result<String> {
+        match parse(args).map_err(servo_agent_sdk::Error::Invalid)? {
+            Request::List => self.list(session).await,
+            Request::Start { options, task } => {
+                let agent = self.agents.start(session, options, task, false).await?;
+                let info = agent.info().await;
+                let redact = |text: &str| session.redact_text(text);
+                let label = one_line(&info.label, &redact);
+                let mut said = format!("Started agent {} ({label})", info.id);
+                if let Some(caution) = self.agents.caution(session.agent_load()) {
+                    said.push_str(&format!("\n\n{caution}"));
+                }
+                Ok(said)
+            }
+            Request::Send { id, message } => send(session, &id, &message).await,
+            Request::Stop { ids } => stop(session, &ids).await,
+        }
+    }
+
+    async fn list(&self, session: &dyn SessionHandle) -> Result<String> {
+        let redact = |text: &str| session.redact_text(text);
+        let agents = listed(session, true).await?;
+        let mut out = if agents.is_empty() {
+            "No agents".to_owned()
+        } else {
+            let rows = agents
+                .iter()
+                .map(|info| render::table_row(info, render::now_ms(), &redact));
+            std::iter::once(TABLE_HEADER.to_owned())
+                .chain(rows)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let definitions = &self.agents.catalog.definitions;
+        if !definitions.is_empty() {
+            out.push_str("\n\n| Definition | File | Fields not used |\n|---|---|---|");
+            for definition in definitions {
+                // A file that lists tools reads as a restriction, and is none here.
+                let unused = if definition.unused.is_empty() {
+                    "-".to_owned()
+                } else {
+                    definition.unused.join(", ")
+                };
+                out.push_str(&format!(
+                    "\n| {} | {} | {} |",
+                    definition.name,
+                    definition.path.display().to_string().replace('|', "\\|"),
+                    unused.replace('|', "\\|")
+                ));
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[async_trait]
+impl SlashCommand for AgentsSlash {
+    fn name(&self) -> &str {
+        "agents"
+    }
+
+    fn summary(&self) -> &str {
+        SUMMARY
+    }
+
+    fn usage(&self) -> &str {
+        USAGE
+    }
+
+    fn details(&self) -> &str {
+        DETAILS
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("list", "List every agent below this session")
+                .with_aliases(vec!["ls".to_owned()])
+                .with_details("With no arguments, `/agents` does the same."),
+            CommandDoc::new("start", "Start an agent")
+                .with_usage("[options] <task>")
+                .with_details(
+                    "Everything after the options is the task, with no quotes needed. The options \
+                     are those of the model's `agent start`: `--agent <name>`, `--name <label>`, \
+                     `--model <provider/model>`, `--effort <level>`, `--worktree`, `--read-only`, \
+                     `--fork`, `--max-requests <n>`, `--max-tokens <n>`, and `--max-cost <usd>`.",
+                ),
+            CommandDoc::new("send", "Tell an agent something")
+                .with_usage("<id> <message>")
+                .with_details(
+                    "A running agent reads it at its next model request, a queued one gets it with \
+                     its task, and one that has ended starts a new turn.",
+                ),
+            CommandDoc::new("stop", "Stop an agent and everything it started")
+                .with_usage("<id>")
+                .with_details("Takes several ids too. An agent that has ended is left as it is."),
+        ]
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        match self.answer(args, session.as_ref()).await {
+            Ok(said) => services.print(&said),
+            Err(error) => services.print(&session.redact_text(error.message())),
+        }
+        Ok(())
+    }
+}
+
+/// A parsed `/agents` line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Request {
+    List,
+    Start { options: Options, task: String },
+    Send { id: String, message: String },
+    Stop { ids: Vec<String> },
+}
+
+fn parse(args: &str) -> std::result::Result<Request, String> {
+    let (verb, rest) = word(args);
+    match verb {
+        "" => Ok(Request::List),
+        "list" | "ls" if rest.is_empty() => Ok(Request::List),
+        "list" | "ls" => Err("/agents list takes no arguments".to_owned()),
+        "start" => parse_start(rest),
+        "send" => {
+            let (id, message) = word(rest);
+            if message.is_empty() {
+                return Err("/agents send takes an id and a message".to_owned());
+            }
+            Ok(Request::Send {
+                id: id.to_owned(),
+                message: message.to_owned(),
+            })
+        }
+        "stop" => {
+            let ids: Vec<String> = rest.split_whitespace().map(str::to_owned).collect();
+            Ok(Request::Stop {
+                ids: parse_ids(&ids)?,
+            })
+        }
+        other => Err(format!(
+            "/agents does not take {other}; it takes list, start, send, and stop"
+        )),
+    }
+}
+
+/// The options up to the first word that is not one. The task is the rest of the line
+/// as it was typed, so it needs no quotes and may name an option itself.
+fn parse_start(args: &str) -> std::result::Result<Request, String> {
+    let mut options = Options::default();
+    let mut rest = args;
+    loop {
+        let (token, after) = word(rest);
+        if !token.starts_with("--") {
+            break;
+        }
+        rest = after;
+        if token == "--" {
+            break;
+        }
+        options.take(token, || {
+            let (value, after) = word(rest);
+            rest = after;
+            (!value.is_empty()).then(|| value.to_owned())
+        })?;
+    }
+    options.check()?;
+    if rest.is_empty() {
+        return Err("/agents start needs a task".to_owned());
+    }
+    Ok(Request::Start {
+        options,
+        task: rest.to_owned(),
+    })
+}
+
+/// The first word of `text`, and what follows it.
+fn word(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    match text.split_once(char::is_whitespace) {
+        Some((word, rest)) => (word, rest.trim_start()),
+        None => (text, ""),
+    }
+}
+
+#[cfg(test)]
+mod tests;
