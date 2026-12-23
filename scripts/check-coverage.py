@@ -101,25 +101,24 @@ def read_lcov(path: Path, owners: dict[Path, str]) -> dict[str, Crate]:
     # Deepest first: a file belongs to the nearest manifest above it, and a nested
     # crate must not be claimed by the workspace member that contains it.
     by_depth = sorted(owners.items(), key=lambda item: -len(item[0].parts))
-    source: Path | None = None
+    owner: str | None = None
     for line in path.read_text().splitlines():
         if line.startswith("SF:"):
+            # Resolved once per file: doing it per line cost most of a minute.
             source = Path(line[3:]).resolve()
-        elif line.startswith("DA:") and source is not None:
-            _, count = line[3:].split(",", 1)
+            # None outside the workspace: an instrumented dependency, not ours.
             owner = next(
                 (crate for directory, crate in by_depth if source.is_relative_to(directory)),
                 None,
             )
-            if owner is None:
-                # Outside the workspace: an instrumented dependency, not ours.
-                continue
+        elif line.startswith("DA:") and owner is not None:
+            _, count = line[3:].split(",", 1)
             crate = crates.setdefault(owner, Crate(owner))
             crate.total += 1
             if int(count) > 0:
                 crate.covered += 1
         elif line == "end_of_record":
-            source = None
+            owner = None
     return crates
 
 
