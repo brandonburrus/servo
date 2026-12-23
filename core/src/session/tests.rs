@@ -7911,6 +7911,9 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
+                cache_ttl: None,
+                max_output_tokens: None,
+                thinking_digest: None,
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 req_id: servo_agent_sdk::ReqId::from("req_1"),
                 attempt: 1,

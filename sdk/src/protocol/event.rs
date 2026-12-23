@@ -7,8 +7,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
-    FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
+    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, CacheTtl, ContentPart, Dialect,
+    Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
     QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
 };
 
@@ -1227,6 +1227,20 @@ event_payload! {
         /// Absent means the default, which is how every earlier log reads.
         @serde(default, skip_serializing_if = "Dialect::is_default")
         dialect: Dialect,
+        /// The output limit sent when `params` sets none, for an API that
+        /// requires one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        max_output_tokens: Option<u64>,
+        /// How long the provider keeps the cache entries `cache_markers` asked
+        /// for. Absent means its default.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_ttl: Option<CacheTtl>,
+        /// A digest of the conversation as sent: the system prompt, the tools,
+        /// every message, and which reasoning went back. A later request sends
+        /// this reply's reasoning only where it matches. Recorded for an API that
+        /// rejects reasoning when anything before it changed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        thinking_digest: Option<Sha256Hex>,
         /// The transcript message ids this request cites, as schema v1-v3
         /// recorded them. Schema v4 records [`message_count`] and
         /// [`message_ids_hash`] instead; old logs remain readable.
@@ -1263,6 +1277,13 @@ event_payload! {
         system_prompt_sha256: Sha256Hex,
         body_sha256: Sha256Hex,
         body_len: u64,
+    },
+    /// The provider rejected reasoning that was sent back, so none recorded up to
+    /// and including the reply `through` is sent again. `req_id` is the rejected
+    /// request.
+    ThinkingDropped("thinking.dropped") {
+        req_id: ReqId,
+        through: MsgId,
     },
     ModelRetry("model.retry") {
         req_id: ReqId,

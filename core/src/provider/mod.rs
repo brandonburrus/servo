@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use crate::config::{Config, Endpoint, KeySource};
+use crate::config::{CacheMode, Config, Endpoint, KeySource, MESSAGES_API};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
@@ -30,6 +30,21 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
         ),
         _ => (&[], "it belongs to the HTTP connection"),
     }
+}
+
+/// How the prompt cache of an endpoint that speaks `api` is fed when the config
+/// does not say. Anthropic caches only where a request asks it to.
+pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
+    if api == MESSAGES_API {
+        CacheMode::Markers
+    } else {
+        CacheMode::Prefix
+    }
+}
+
+/// Whether `api` refuses a request that states no output limit.
+pub(crate) fn requires_output_limit(api: &str) -> bool {
+    api == MESSAGES_API
 }
 
 /// How long the TCP/TLS connection may take to establish.

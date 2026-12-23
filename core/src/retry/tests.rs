@@ -404,3 +404,11 @@ fn other_status_failures_keep_the_http_status_kind() {
         assert_eq!(error_kind(&error).as_str(), ErrorKind::HTTP_STATUS);
     }
 }
+
+#[test]
+fn only_the_thinking_code_says_that_thinking_was_rejected() {
+    assert!(status_with(400, Some("invalid_thinking")).is_thinking_rejected());
+    assert!(!status_with(400, Some("context_length_exceeded")).is_thinking_rejected());
+    assert!(!status_with(400, None).is_thinking_rejected());
+    assert!(!Error::Other("invalid_thinking".to_owned()).is_thinking_rejected());
+}

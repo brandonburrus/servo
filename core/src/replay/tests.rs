@@ -279,6 +279,9 @@ impl Seeded {
         body: &[u8],
     ) {
         self.emitter.commit(CommittedPayload::ModelRequest {
+            cache_ttl: None,
+            max_output_tokens: None,
+            thinking_digest: None,
             turn_id: TurnId::from("turn_1"),
             req_id: ReqId::from(format!("req_{seq}")),
             attempt: 1,

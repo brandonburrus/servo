@@ -107,6 +107,7 @@ fn every_event() -> Vec<Value> {
         request("req-1", Some("low")),
         json!({"type": "model.retry", "req_id": "req-1", "attempt": 1,
                "error_kind": "rate_limit", "status": 429, "retry_in_ms": 500}),
+        json!({"type": "thinking.dropped", "req_id": "req-1", "through": "msg-1"}),
         request("req-2", None),
         json!({"type": "model.error", "req_id": "req-2", "error_kind": "server",
                "status": 500, "message": "C_MODEL_ERROR"}),

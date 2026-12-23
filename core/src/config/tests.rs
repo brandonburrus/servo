@@ -722,6 +722,136 @@ fn a_cache_mode_must_be_a_string() {
     );
 }
 
+#[test]
+fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
+    let unset = caching_config(json!({"api": "messages"}), json!({}));
+    assert_eq!(caching_mode(&unset), CacheMode::Markers);
+
+    let endpoint = caching_config(
+        json!({"api": "messages", "caching": {"mode": "none"}}),
+        json!({}),
+    );
+    assert_eq!(caching_mode(&endpoint), CacheMode::None);
+
+    let model = caching_config(
+        json!({"api": "messages"}),
+        json!({"caching": {"mode": "prefix"}}),
+    );
+    assert_eq!(caching_mode(&model), CacheMode::Prefix);
+}
+
+fn cache_ttl(provider: serde_json::Value, model: serde_json::Value) -> Option<CacheTtl> {
+    let config = caching_config(provider, model);
+    config.reasoning_profile(&config.model).cache_ttl
+}
+
+#[test]
+fn a_model_overrides_its_endpoints_cache_lifetime() {
+    let messages = |ttl: &str| json!({"api": "messages", "caching": {"ttl": ttl}});
+    assert_eq!(cache_ttl(json!({"api": "messages"}), json!({})), None);
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({})),
+        Some(CacheTtl::OneHour)
+    );
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({"caching": {"ttl": "5m"}})),
+        Some(CacheTtl::FiveMinutes)
+    );
+    // A block that says something else leaves the endpoint's lifetime standing.
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({"caching": {"mode": "markers"}})),
+        Some(CacheTtl::OneHour)
+    );
+}
+
+#[test]
+fn a_cache_lifetime_that_cannot_be_used_names_its_key() {
+    for (provider, model, said) in [
+        (
+            json!({"api": "messages", "caching": {"ttl": "2h"}}),
+            json!({}),
+            ["providers.openai.caching.ttl", "use one of: 5m, 1h"],
+        ),
+        (
+            json!({"api": "messages", "caching": {"ttl": 60}}),
+            json!({}),
+            ["providers.openai.caching.ttl", "a string"],
+        ),
+        (
+            json!({"caching": {"ttl": "1h"}}),
+            json!({}),
+            [
+                "providers.openai.caching.ttl",
+                "only api messages takes a ttl",
+            ],
+        ),
+        (
+            json!({}),
+            json!({"caching": {"ttl": "1h"}}),
+            [
+                "providers.openai.models.gpt-5.caching.ttl",
+                "api chat_completions has no cache lifetime",
+            ],
+        ),
+    ] {
+        let mut openai = json!({"base_url": "https://x.test/v1", "api_key_env": "K",
+            "models": {"gpt-5": model}});
+        for (name, value) in provider.as_object().expect("an object") {
+            openai[name] = value.clone();
+        }
+        let error = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+        .expect_err("the lifetime is refused");
+        let text = format!("{} {}", error.problem(), error.hint());
+        for part in said {
+            assert!(text.contains(part), "{part} is not in: {text}");
+        }
+    }
+}
+
+#[test]
+fn an_output_limit_is_stated_only_for_an_api_that_requires_one() {
+    let limit = |config: &Config| config.reasoning_profile(&config.model).max_output_tokens;
+    let listed = |mut config: Config, output: &str| {
+        config.catalog = ModelCatalog::from_catalog(
+            &format!(
+                r#"{{"openai": {{"models": {{"gpt-5": {{"limit": {{"output": {output}}}}}}}}}}}"#
+            ),
+            1,
+        )
+        .expect("a catalog");
+        config
+    };
+    let messages = || caching_config(json!({"api": "messages"}), json!({}));
+
+    assert_eq!(limit(&listed(messages(), "128000")), Some(128_000));
+    // A model the catalog says nothing usable about still needs a number.
+    assert_eq!(limit(&messages()), Some(DEFAULT_OUTPUT_LIMIT));
+    assert_eq!(limit(&listed(messages(), "0")), Some(DEFAULT_OUTPUT_LIMIT));
+    assert_eq!(
+        limit(&listed(messages(), "\"big\"")),
+        Some(DEFAULT_OUTPUT_LIMIT)
+    );
+    let chat = caching_config(json!({}), json!({}));
+    assert_eq!(limit(&listed(chat, "128000")), None);
+}
+
+#[test]
+fn a_messages_model_needs_the_catalog_until_its_output_limit_is_stated() {
+    let stated = |request: serde_json::Value| {
+        let config = caching_config(
+            json!({"api": "messages", "capabilities": {
+                "reasoning": {"echo": "none"}, "parts": ["image"]}}),
+            json!({"request": request}),
+        );
+        config.configured_capabilities(&config.model)
+    };
+    assert!(!stated(json!({})));
+    assert!(stated(json!({"max_completion_tokens": 4096})));
+}
+
 /// A catalog that prices `gpt-5` with cache rates and one tier, and `mini`
 /// plainly, for the tests of what the config and the catalog each decide.
 const PRICED_CATALOG: &str = r#"{"openai": {"models": {

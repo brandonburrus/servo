@@ -463,6 +463,11 @@ impl<'a> Observation<'a> {
                 .trace("servo.outcome", "retry")
                 .log("retry_in_ms", *retry_in_ms)
                 .both("status", "http.response.status_code", status.map(u64::from)),
+            EventPayload::ThinkingDropped { req_id, through } => {
+                new("thinking.dropped", LogLevel::Warn)
+                    .log("req_id", req_id.as_str())
+                    .log("through", through.as_str())
+            }
             EventPayload::ToolStarted {
                 call_id,
                 description,

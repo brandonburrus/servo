@@ -63,6 +63,9 @@ pub struct ModelFacts {
     /// false when other inputs are listed without it, unknown when none are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_input: Option<bool>,
+    /// The most tokens the model can write in one reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
 }
 
 impl ModelFacts {
@@ -88,6 +91,7 @@ impl ModelFacts {
             tool_call: model.get("tool_call").and_then(Value::as_bool),
             structured_output: model.get("structured_output").and_then(Value::as_bool),
             audio_input,
+            max_output_tokens: None,
         }
     }
 
@@ -109,6 +113,7 @@ impl ModelFacts {
             tool_call: same(listings, |facts| facts.tool_call),
             structured_output: same(listings, |facts| facts.structured_output),
             audio_input: same(listings, |facts| facts.audio_input),
+            max_output_tokens: same(listings, |facts| facts.max_output_tokens),
         }
     }
 }
@@ -177,7 +182,14 @@ impl ModelCatalog {
                 .filter(|(_, model)| model.is_object)
                 .map(|(id, model)| {
                     let stated = Value::Object(model.facts.clone());
-                    (id.clone(), ModelFacts::from_model(&stated))
+                    let mut facts = ModelFacts::from_model(&stated);
+                    facts.max_output_tokens = model
+                        .limit
+                        .0
+                        .as_ref()
+                        .and_then(|limit| limit.output.0)
+                        .filter(|limit| *limit > 0);
+                    (id.clone(), facts)
                 })
                 .collect();
             if !listed.is_empty() {
@@ -587,6 +599,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
 #[derive(Default)]
 struct RawLimit {
     context: LenientU64,
+    output: LenientU64,
 }
 
 impl<'de> Deserialize<'de> for RawLimit {
@@ -603,10 +616,12 @@ impl<'de> Deserialize<'de> for RawLimit {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut limit = RawLimit::default();
                 while let Some(key) = map.next_key::<String>()? {
-                    if key == "context" {
-                        limit.context = map.next_value()?;
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
+                    match key.as_str() {
+                        "context" => limit.context = map.next_value()?,
+                        "output" => limit.output = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
                     }
                 }
                 Ok(limit)

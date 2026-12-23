@@ -197,7 +197,20 @@ const CACHING: Node = Node::Object(&[
         "mode",
         UserOnly,
         Reload,
-        doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
+        doc(
+            Text("`markers` for the `messages` API, else `prefix`"),
+            "How the endpoint's prompt cache is fed.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "ttl",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`5m`"),
+            "How long the `messages` API keeps a cache entry: `5m` or `1h`.",
+        ),
         Node::String,
     ),
     entry(
@@ -1652,7 +1665,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads default_reasoning_effort (F87), context_window (F10), \
-             capabilities, pricing (F12), caching.mode (F102), the cache rates \
+             capabilities, pricing (F12), caching.mode (F102), caching.ttl, the cache rates \
              caching.read_per_mtok and caching.write_per_mtok (F118), and request \
              (F112: tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",

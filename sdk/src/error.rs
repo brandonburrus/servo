@@ -214,6 +214,13 @@ impl Error {
         self.code() == Some(TOO_LONG) || self.error_type() == Some(TOO_LONG)
     }
 
+    /// Whether the endpoint rejected reasoning that was sent back to it, so the
+    /// same request without that reasoning could succeed. A provider whose API
+    /// says this only in words sets the code itself.
+    pub fn is_thinking_rejected(&self) -> bool {
+        self.code() == Some("invalid_thinking")
+    }
+
     fn api_error(&self) -> Option<&ApiError> {
         match self {
             Self::Status { api_error, .. } => api_error.as_deref(),

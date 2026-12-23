@@ -762,6 +762,9 @@ fn reasoning_events_record_the_effort_they_use() {
     handle.observe(
         &session(),
         &EventPayload::ModelRequest {
+            cache_ttl: None,
+            max_output_tokens: None,
+            thinking_digest: None,
             turn_id: TurnId::from("turn_1"),
             req_id: ReqId::from("req_1"),
             attempt: 1,

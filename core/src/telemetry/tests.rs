@@ -125,6 +125,9 @@ fn session_created(id: &str) -> CommittedPayload {
 
 fn model_request(req: &str) -> EventPayload {
     EventPayload::ModelRequest {
+        cache_ttl: None,
+        max_output_tokens: None,
+        thinking_digest: None,
         turn_id: TurnId::from("turn-1"),
         req_id: ReqId::from(req),
         attempt: 1,

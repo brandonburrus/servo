@@ -53,9 +53,10 @@ pub use event::{
 pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
-    AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
-    ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
-    ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
+    ModelReply, ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho,
+    ReasoningEffort, ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage,
+    WireRequest,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

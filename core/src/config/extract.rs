@@ -10,8 +10,8 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEcho,
-    ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    CacheRates, CacheTtl, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing,
+    ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
 use crate::provider::reserved_headers;
@@ -25,10 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities, ModelProfile, OtlpConfig,
+    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
+    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
+    TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -142,7 +143,7 @@ fn extract_providers(
             value.get("models"),
             origins,
             &field("models"),
-            name,
+            (name, &api),
             &capabilities,
         )?;
         let caching = extract_caching(
@@ -150,6 +151,13 @@ fn extract_providers(
             origins,
             &field("caching"),
             &format!("providers.{name}"),
+        )?;
+        let cache_ttl = extract_cache_ttl(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+            &api,
         )?;
         let cache_rates = extract_cache_rates(
             value.get("caching"),
@@ -171,6 +179,7 @@ fn extract_providers(
                 cache_rates,
                 models,
                 caching,
+                cache_ttl,
             },
         );
     }
@@ -206,6 +215,49 @@ fn extract_caching(
             format!(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
+            ),
+        )
+    })
+}
+
+/// Read a `caching` block's `ttl`. Only an API whose cache is marked by the
+/// request takes one, so it is an error on any other: a lifetime that is never
+/// sent would read as one that is.
+fn extract_cache_ttl(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+    api: &str,
+) -> Result<Option<CacheTtl>, ConfigError> {
+    let Some(ttl) = value.and_then(|block| block.get("ttl")) else {
+        return Ok(None);
+    };
+    let ttl_path = append(path, &["ttl"]);
+    let Some(text) = ttl.as_str() else {
+        return Err(wrong_type(
+            origins,
+            &ttl_path,
+            &format!("{owner}.caching.ttl"),
+            "a string",
+        ));
+    };
+    if api != MESSAGES_API {
+        return Err(located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is set, but api {api} has no cache lifetime"),
+            format!("remove it; only api {MESSAGES_API} takes a ttl"),
+        ));
+    }
+    CacheTtl::parse(text).map(Some).ok_or_else(|| {
+        located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is {text}, which is not a cache lifetime"),
+            format!(
+                "use one of: {}",
+                CacheTtl::ALL.map(CacheTtl::as_str).join(", ")
             ),
         )
     })
@@ -409,7 +461,7 @@ fn extract_models(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
-    provider: &str,
+    (provider, api): (&str, &str),
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<BTreeMap<String, ModelProfile>, ConfigError> {
     let Some(models) = value.and_then(Value::as_object) else {
@@ -424,6 +476,7 @@ fn extract_models(
                 origins,
                 &model_path,
                 (provider, id),
+                api,
                 provider_capabilities,
             )?;
             Ok((id.clone(), model))
@@ -436,6 +489,7 @@ fn extract_model(
     origins: &Origins,
     model_path: &KeyPath,
     (provider, id): (&str, &str),
+    api: &str,
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<ModelProfile, ConfigError> {
     let owner = format!("providers.{provider}.models.{id}");
@@ -477,6 +531,7 @@ fn extract_model(
     )?;
     let caching_path = append(model_path, &["caching"]);
     let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {
         default_reasoning_effort,
@@ -485,6 +540,7 @@ fn extract_model(
         pricing,
         cache_rates,
         caching,
+        cache_ttl,
         request,
     })
 }

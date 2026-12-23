@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -820,6 +820,37 @@ impl Dialect {
     }
 }
 
+/// How long a provider keeps a prompt cache entry that a request marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub enum CacheTtl {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+}
+
+impl CacheTtl {
+    /// Every lifetime, in the order a config error lists them.
+    pub const ALL: [Self; 2] = [Self::FiveMinutes, Self::OneHour];
+
+    /// The value this lifetime is written as, in config and on the wire.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "5m",
+            Self::OneHour => "1h",
+        }
+    }
+
+    /// The lifetime a config value names, or `None` for anything else.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ttl| ttl.as_str() == value)
+    }
+}
+
 /// The whole request the model answers, in servo's own shape.
 ///
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
@@ -850,6 +881,22 @@ pub struct ModelRequest {
     /// default is what the encoder sent before dialects existed.
     #[serde(default, skip_serializing_if = "Dialect::is_default")]
     pub dialect: Dialect,
+    /// The most tokens the reply may hold, for an API that requires a limit. The
+    /// session takes it from the model catalog; `params` can still set a lower
+    /// one. Absent for an API that needs none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    /// How long the cache entries that `cache_markers` asks for are kept. Absent
+    /// means the provider's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl: Option<CacheTtl>,
+    /// The messages, by index, whose reasoning goes back to the provider, for an
+    /// API that rejects reasoning which no longer follows what it was made from.
+    ///
+    /// The session decides it last, after every hook, so a value a hook writes is
+    /// replaced. An encoder for another kind of API ignores it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub replay_thinking: BTreeSet<usize>,
     /// The bytes behind the attachments in `messages`. See [`Media`].
     #[serde(skip)]
     pub media: Media,
@@ -875,6 +922,9 @@ impl ModelRequest {
             reasoning_effort,
             cache_markers,
             dialect: Dialect::default(),
+            max_output_tokens: None,
+            cache_ttl: None,
+            replay_thinking: BTreeSet::new(),
             media,
         }
     }

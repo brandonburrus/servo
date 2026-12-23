@@ -156,7 +156,10 @@ impl<'a> ModelRound<'a> {
             self.session.settings.reasoning.caching == CacheMode::Markers,
             servo_agent_sdk::Media::default(),
         );
-        request.dialect = self.session.settings.reasoning.dialect;
+        let profile = &self.session.settings.reasoning;
+        request.dialect = profile.dialect;
+        request.max_output_tokens = profile.max_output_tokens;
+        request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
         request
     }
 
@@ -340,6 +343,9 @@ impl<'a> ModelRound<'a> {
             body_sha256: encoded.body_sha256.clone(),
             body_len: encoded.wire.body.len() as u64,
             dialect: built.request.dialect,
+            max_output_tokens: built.request.max_output_tokens,
+            cache_ttl: built.request.cache_ttl,
+            thinking_digest: None,
         });
         // A request the log could not take must not reach the network:
         // this runs on every attempt, so a retry cannot slip past it.

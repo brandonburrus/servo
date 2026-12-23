@@ -44,9 +44,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, Dialect, EndpointSecrets, HostPort, NetworkMode, NetworkPolicy,
-    PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
-    SystemRole, TranscriptVerbosity, redacted_url,
+    CacheRates, CacheTtl, CommandLevel, Dialect, EndpointSecrets, HostPort, NetworkMode,
+    NetworkPolicy, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort,
+    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
