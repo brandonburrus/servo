@@ -8,7 +8,8 @@ Servo does not include a model. Connect it to a provider you already have
 access to, then choose the model Servo uses by default. You should have finished
 [Installing Servo](/docs/install/) first.
 
-This page sets up an OpenAI-compatible Chat Completions endpoint. For every
+This page sets up an OpenAI-compatible Chat Completions endpoint first, then
+[Anthropic](#connect-to-anthropic). For every
 provider option, see the
 [config.json reference](/reference/configuration/config-json/).
 
@@ -70,6 +71,32 @@ Servo prints the model's reply and exits. A reply of `ready` confirms the
 provider, endpoint, and key all work. If Servo reports a missing key or an
 unknown provider, check that the environment variable is set in this terminal
 and that `model.default` uses the same provider key as your config.
+
+## Connect to Anthropic
+
+Anthropic has its own API, so its provider entry names it with `"api": "messages"`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6"
+  },
+  "providers": {
+    "anthropic": {
+      "api": "messages",
+      "base_url": "https://api.anthropic.com/v1",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      // The levels /effort accepts for these models.
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high", "xhigh", "max"] }
+      }
+    }
+  }
+}
+```
+
+Set `ANTHROPIC_API_KEY`, then run the same check as above. Claude's thinking and
+prompt caching are on without further settings.
 
 ## Set up with environment variables only
 

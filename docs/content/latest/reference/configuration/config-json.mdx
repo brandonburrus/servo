@@ -142,25 +142,67 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | `chat_completions` by default, contributed by `core`. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default) or [`messages`](#the-messages-api), both contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
-| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, and `request` (see below). |
 
 Headers config may not set: `host`, `content-length`, `connection`, and
-`transfer-encoding` for any `api`, and also `authorization`, `content-type`,
-and `accept` for `chat_completions`, which sets them itself.
+`transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
+itself: `authorization`, `content-type`, and `accept` for `chat_completions`, and
+`x-api-key`, `anthropic-version`, `content-type`, and `accept` for `messages`.
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
-plugin registers the built-in `chat_completions` provider factory; other plugins
-can register more `api` factories.
+plugin registers the built-in `chat_completions` and `messages` provider factories;
+other plugins can register more `api` factories.
+
+### The Messages API
+
+`"api": "messages"` speaks the Anthropic Messages API, for Claude models at
+Anthropic and at endpoints that offer the same API. `base_url` ends before
+`/messages`:
+
+```jsonc
+{
+  "providers": {
+    "anthropic": {
+      "api": "messages",
+      "base_url": "https://api.anthropic.com/v1",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high", "xhigh", "max"] }
+      }
+    }
+  }
+}
+```
+
+The same settings apply as for `chat_completions`, with these differences:
+
+- **Thinking** is on, and shown as a summary. Claude 4.5 and older models run
+  without it, because they do not take the setting Servo sends. A `thinking` object
+  in `extra_body` replaces Servo's, and `"thinking": null` sends none.
+- **Output limit**: the API requires one. It is `request.max_completion_tokens`,
+  else the limit the [models.dev catalog](#the-modelsdev-catalog) lists, else 8,192
+  tokens.
+- **Prompt caching** defaults to `markers`, and takes a `ttl`. See
+  [Prompt caching](#prompt-caching).
+- **Request settings**: `seed`, and `temperature`, `top_p`, or `top_k` in
+  `extra_body`, are refused, because the API does not take them. So is a
+  `response_format` of `"json_object"`; use `json_schema`.
+- **Files**: images and PDFs are sent. Audio is refused.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
+
+Claude rejects its own earlier thinking when anything before it has changed, such as
+after a compaction or a `/reload` that changes the system prompt. Servo leaves that
+thinking out of later requests and keeps it in the session.
 
 ### Reasoning effort
 
@@ -187,13 +229,14 @@ can register more `api` factories.
 ### Prompt caching
 
 `caching.mode` on a provider, and on a model under `models.<id>`, says how the
-endpoint's prompt cache is fed. A model's mode overrides its provider's, and the
-default is `prefix`.
+endpoint's prompt cache is fed. A model's mode overrides its provider's. The
+default is `prefix`, and `markers` for the `messages` API, which caches only what is
+marked.
 
 | Mode | What Servo sends |
 |---|---|
 | `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
-| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude behind OpenRouter or LiteLLM. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
 | `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
 
 ```jsonc
@@ -217,7 +260,13 @@ Markers live on the wire only. The session log records that a request was
 marked, never the markers, and `servo session inspect request` builds them
 again. Gateways differ in what they accept: the ones this was written against
 document markers on system and user text, and do not say whether a tool result
-can carry one, so `markers` is opt-in.
+can carry one, so `markers` is opt-in on `chat_completions`.
+
+`caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
+`"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
+costs more, and the models.dev catalog lists only the five-minute price, so set
+[`caching.write_per_mtok`](#pricing) beside `"ttl": "1h"` or the costs Servo shows
+will be too low. `ttl` is refused on any other `api`.
 
 LiteLLM notes that a marker on a Gemini request takes that prefix out of
 Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other
@@ -356,7 +405,7 @@ always wins.
 
 The [models.dev](https://models.dev) catalog is where Servo reads a model's
 context window when `context_window` is unset, its price when no `pricing`
-states one, and the facts behind a [dialect key](#dialect-and-request-knobs) or
+states one, its output limit on the [`messages` API](#the-messages-api), and the facts behind a [dialect key](#dialect-and-request-knobs) or
 `capabilities.parts` that you leave undeclared. A background task refreshes a
 cache of it at most once a day into `<servo home>/cache/models-dev.json`.
 

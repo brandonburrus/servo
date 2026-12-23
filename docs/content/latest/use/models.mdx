@@ -115,6 +115,17 @@ output, or search annotations. It reads one text answer and would discard the
 rest. The [config.json reference](/reference/configuration/config-json/#dialect-and-request-knobs)
 lists every key and value.
 
+## Use Claude with its own API
+
+Anthropic's API carries Claude's thinking from one step to the next and caches your
+conversation, which costs less than sending it fresh each time. Set
+`"api": "messages"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-anthropic) shows.
+
+Compacting the conversation leaves some of Claude's earlier thinking out of later
+requests, because Claude rejects thinking when something before it has changed.
+The messages and results themselves are still sent.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These
