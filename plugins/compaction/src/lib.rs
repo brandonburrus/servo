@@ -68,6 +68,11 @@ impl Plugin for Compaction {
         }));
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Settings>())
+    }
 }
 
 /// The view the session shows the model: the committed edits, applied by the

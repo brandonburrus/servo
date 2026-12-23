@@ -32,6 +32,10 @@ the docs site.
 from `Plugin::config_schema`, which returns JSON and nothing by default. A built-in
 derives it from the structs that read its settings.
 
+**No release binary carries `schemars`.** A built-in with settings derives behind a
+`schema` cargo feature of its own, which turns on the SDK's. Only the CLI's tests
+enable those features, so the generator is a test.
+
 ```rust
 // servo-agent-sdk
 trait Plugin {
@@ -65,6 +69,10 @@ file that exists.
 - **Why rejected:** core reads a merged JSON value key by key, so no type holds the
   shape. The key tree already is the single list.
 
+### Derive in every build, so a released `servo` can print the schema
+- **Why rejected:** owner decision. The docs site already publishes the file, and
+  the binary would carry a schema library for it.
+
 ### Return `schemars::Schema` from the trait
 - **Why rejected:** it would tie the SDK's public contract to one schema library's
   major version, for plugins that may write their schema another way.
@@ -73,8 +81,9 @@ file that exists.
 
 - **Easier:** an editor flags a typo and describes each key, and a new core key
   needs no work beyond the tree.
-- **Harder:** the shipped binary carries `schemars`. A new plugin has to state a
-  schema. A newer published schema can accept a key an older Servo refuses.
+- **Harder:** a released `servo` cannot produce the schema itself. A new plugin has
+  to state one, and one with settings needs the feature. A newer published schema
+  can accept a key an older Servo refuses.
 - Themes and keybindings have no schema yet.
 
 ## Related

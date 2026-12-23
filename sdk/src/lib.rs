@@ -79,6 +79,8 @@ mod provider;
 pub mod redaction;
 #[cfg(feature = "plugin")]
 mod sandbox;
+#[cfg(feature = "schema")]
+mod schema;
 #[cfg(feature = "plugin")]
 mod secrets;
 #[cfg(feature = "plugin")]
@@ -207,6 +209,8 @@ pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
     NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
+#[cfg(feature = "schema")]
+pub use schema::settings_schema;
 #[cfg(feature = "host")]
 pub use secrets::SecretsSlot;
 #[cfg(all(test, not(feature = "host")))]

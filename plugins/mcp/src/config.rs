@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
@@ -309,12 +310,13 @@ pub fn is_valid_secret_name(name: &str) -> bool {
 }
 
 /// The `mcp` block as one file writes it.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct BlockKeys {
     /// The MCP servers, keyed by name. Each is the command `mcp-<name>`.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "BTreeMap<String, ServerShape>")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, ServerShape>"))]
     servers: Option<Value>,
 }
 
@@ -323,89 +325,94 @@ pub(crate) struct BlockKeys {
 // plugin's own words. Which keys a transport takes is checked before these are read.
 
 /// The keys every server takes, beside `type`.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default)]
 struct CommonKeys {
     /// The command's line in the index, at most 60 words.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     description: Option<Value>,
     /// Connect on first use, or when the session begins.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String", extend("enum" = ["lazy", "eager"], "default" = "lazy"))]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("enum" = ["lazy", "eager"], "default" = "lazy")))]
     start: Option<Value>,
     /// Seconds one tool call may run.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "u64", range(min = 1), extend("default" = DEFAULT_CALL_TIMEOUT.as_secs()))]
+    #[cfg_attr(feature = "schema", schemars(with = "u64", range(min = 1), extend("default" = DEFAULT_CALL_TIMEOUT.as_secs())))]
     timeout_s: Option<Value>,
 }
 
 /// The keys only a stdio server takes.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default)]
 struct StdioKeys {
     /// The program to start, found on `PATH` or relative to the file naming it.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     command: Option<Value>,
     /// The program's arguments.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "Vec<String>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     args: Option<Value>,
     /// Variables added to its environment: each a string, or a stored secret by name.
     #[serde(deserialize_with = "written")]
-    #[schemars(schema_with = "values_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "values_schema"))]
     env: Option<Value>,
     /// The folder the program runs in.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     cwd: Option<Value>,
 }
 
 /// The keys only an http or sse server takes.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default)]
 struct RemoteKeys {
     /// The server's URL.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     url: Option<Value>,
     /// Headers of every request: each a string, or a stored secret by name.
     #[serde(deserialize_with = "written")]
-    #[schemars(schema_with = "values_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "values_schema"))]
     headers: Option<Value>,
     /// A client registered with the server beforehand, when it needs one.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "OAuthKeys")]
+    #[cfg_attr(feature = "schema", schemars(with = "OAuthKeys"))]
     oauth: Option<Value>,
     /// Accept a plain `http://` URL, whose headers travel unencrypted.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "bool", extend("default" = false))]
+    #[cfg_attr(feature = "schema", schemars(with = "bool", extend("default" = false)))]
     insecure: Option<Value>,
 }
 
 /// The keys of an `oauth` block.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 struct OAuthKeys {
     /// The registered client id.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     client_id: Option<Value>,
     /// The stored secret holding the client secret. Needs `client_id`.
     #[serde(deserialize_with = "written")]
-    #[schemars(schema_with = "secret_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "secret_schema"))]
     client_secret: Option<Value>,
     /// Scopes to ask for, beside those the server names.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "Option<Vec<String>>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<String>>"))]
     scopes: Option<Value>,
     /// The port the login callback listens on, instead of any free one.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "u16", range(min = 1024))]
+    #[cfg_attr(feature = "schema", schemars(with = "u16", range(min = 1024)))]
     callback_port: Option<Value>,
 }
 
+#[cfg(feature = "schema")]
 /// One server: a program to start, or a URL to reach.
 #[derive(JsonSchema)]
 #[schemars(untagged)]
@@ -415,6 +422,7 @@ enum ServerShape {
     Remote(RemoteShape),
 }
 
+#[cfg(feature = "schema")]
 /// A program Servo starts and speaks to over its standard input and output.
 #[derive(JsonSchema)]
 #[schemars(deny_unknown_fields, extend("required" = ["command"]))]
@@ -429,6 +437,7 @@ struct StdioShape {
     common: CommonKeys,
 }
 
+#[cfg(feature = "schema")]
 /// A server reached over Streamable HTTP, or the older HTTP+SSE transport.
 #[derive(JsonSchema)]
 #[schemars(deny_unknown_fields, extend("required" = ["type", "url"]))]
@@ -443,6 +452,7 @@ struct RemoteShape {
     common: CommonKeys,
 }
 
+#[cfg(feature = "schema")]
 fn secret_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "type": "object",
@@ -452,6 +462,7 @@ fn secret_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+#[cfg(feature = "schema")]
 /// Names to values, each a plain string or a reference to a stored secret.
 fn values_schema(generator: &mut SchemaGenerator) -> Schema {
     json_schema!({

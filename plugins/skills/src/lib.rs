@@ -95,6 +95,11 @@ impl Plugin for Skills {
         }
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Settings>())
+    }
 }
 
 /// Say which skills asked to be a slash command and cannot be one, because a name

@@ -433,6 +433,9 @@ committed as `docs/public/config.json` and deploys with the docs site at a relea
   and each plugin's block from [`Plugin::config_schema`](plugin-system.md#core-traits).
   `task docs:config` rewrites the file, and a CLI test fails while it is stale or a
   built-in plugin states no schema.
+- **Not in the binary.** A built-in derives its schema behind a `schema` cargo
+  feature that only the CLI's tests turn on, so a release build carries no
+  `schemars` and cannot produce the file itself.
 - **Dialect.** Draft-07, with VS Code's `allowComments` and `allowTrailingCommas`,
   so JSONC is not reported.
 - **Looser than the loader.** A file is one layer, so the schema flags a misspelled

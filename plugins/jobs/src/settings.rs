@@ -1,5 +1,6 @@
 //! What `jobs` is configured with.
 
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -29,11 +30,12 @@ impl Default for Settings {
 
 /// The block as written, so a value of the wrong type can be refused by key name:
 /// a typed field would only say what it expected, not which setting it was.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
-struct Raw {
+pub(crate) struct Raw {
     /// The largest log each background job keeps, in bytes.
-    #[schemars(with = "Option<u64>", extend("default" = DEFAULT_MAX_LOG_BYTES))]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<u64>", extend("default" = DEFAULT_MAX_LOG_BYTES)))]
     max_log_bytes: Option<Value>,
 }
 

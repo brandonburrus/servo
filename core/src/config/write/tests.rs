@@ -1,3 +1,4 @@
+use super::super::{NEW_CONFIG_FILE, SCHEMA_URL};
 use super::*;
 use serde_json::json;
 use std::fs;
@@ -488,16 +489,14 @@ fn a_created_file_names_its_schema_first_and_an_existing_one_gains_none() {
             .expect("the edit is made");
     }
 
-    assert!(
-        fs::read_to_string(&created)
-            .expect("created")
-            .starts_with(&crate::NEW_CONFIG_FILE[..crate::NEW_CONFIG_FILE.len() - "\n}\n".len()])
-    );
+    let start = NEW_CONFIG_FILE.trim_end_matches("\n}\n");
+    let text = fs::read_to_string(&created).expect("created");
+    assert!(text.starts_with(start), "{text}");
     assert_eq!(read(&existing).unwrap().1, json!({"theme": "light"}));
 }
 
 #[test]
 fn the_new_file_is_config_that_names_the_published_schema() {
-    let settings = parse(Path::new("new"), crate::NEW_CONFIG_FILE).expect("JSONC");
-    assert_eq!(settings, json!({"$schema": super::super::SCHEMA_URL}));
+    let settings = parse(Path::new("new"), NEW_CONFIG_FILE).expect("JSONC");
+    assert_eq!(settings, json!({ "$schema": SCHEMA_URL }));
 }

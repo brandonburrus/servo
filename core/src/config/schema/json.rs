@@ -5,23 +5,23 @@
 //! on purpose: it catches a misspelled key, a wrong type, and a misspelled token, and
 //! leaves what only the merged configuration can answer to Servo.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::Plugin;
 
 use super::super::SCHEMA_URL;
 use super::{
     CORE_ROOTS, Default, Entry, Form, LEGACY_ROOTS, Node, PLUGIN, ROOTS, Scope, WRAPPER_ROOTS,
 };
 
-/// What one plugin contributes to the schema.
-pub(super) struct Block {
-    pub(super) id: String,
-    pub(super) description: String,
-    /// The plugin's own keys, as a JSON Schema of an object. `None` takes any key.
-    pub(super) schema: Option<Value>,
-}
-
-/// The whole schema, for the plugins given.
-pub(super) fn document(plugins: Vec<Block>) -> Value {
+/// The JSON Schema of `config.json` and `.servo.json` for a build with `plugins`
+/// installed, the one published at `https://getservo.dev/config.json`.
+///
+/// Core's keys come from the key tree, and each plugin's block from its
+/// [`Plugin::config_schema`].
+#[must_use]
+pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
     let mut properties = Map::new();
     for entry in ROOTS {
         properties.insert(entry.name.to_owned(), entry_schema(entry));
@@ -31,11 +31,12 @@ pub(super) fn document(plugins: Vec<Block>) -> Value {
         properties.insert((*root).to_owned(), Value::Bool(false));
     }
     for plugin in plugins {
+        let manifest = plugin.manifest();
         // `tui` and `sandbox` are blocks core shares with the plugin of that name,
         // and the key tree has all of each.
-        if !CORE_ROOTS.contains(&plugin.id.as_str()) {
-            let block = block_schema(&plugin.description, plugin.schema);
-            properties.insert(plugin.id, block);
+        if !CORE_ROOTS.contains(&&*manifest.id) {
+            let block = block_schema(&manifest.description, plugin.config_schema());
+            properties.insert(manifest.id.into_owned(), block);
         }
     }
     json!({

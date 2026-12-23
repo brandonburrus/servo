@@ -15,6 +15,8 @@ use ConfigApply::{NextSession, Reload, Restart};
 use Default::{Json, None as Unset, Required, Text};
 use Scope::{NarrowOnly, Project, TrustGated, UserOnly};
 
+pub use json::config_json_schema;
+
 /// The top-level core domains, as [`ROOTS`] lists them. Anything else at the root
 /// is a plugin/built-in entry keyed by plugin id, except the documented legacy
 /// roots, which get their own hints before plugin lookup.
@@ -1688,7 +1690,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 mod json;
 #[cfg(test)]
 mod reference_tests;

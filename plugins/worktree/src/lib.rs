@@ -54,6 +54,11 @@ impl Plugin for Worktree {
         registry.slash_command(Arc::new(BranchCommand::from_host(host)));
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Settings>())
+    }
 }
 
 #[cfg(test)]

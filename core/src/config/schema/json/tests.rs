@@ -1,11 +1,27 @@
+use servo_agent_sdk::{Manifest, PluginConfig, Registry};
+
 use super::*;
 
-fn block(id: &str, schema: Option<Value>) -> Block {
-    Block {
-        id: id.to_owned(),
-        description: format!("about {id}"),
-        schema,
+/// A plugin with nothing but an id and a schema.
+struct Stub(&'static str, Option<Value>);
+
+#[async_trait::async_trait]
+impl Plugin for Stub {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(self.0, "1.0.0", "a stub")
     }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> servo_agent_sdk::Result<()> {
+        Ok(())
+    }
+
+    fn config_schema(&self) -> Option<Value> {
+        self.1.clone()
+    }
+}
+
+fn plugin(id: &'static str, schema: Option<Value>) -> Arc<dyn Plugin> {
+    Arc::new(Stub(id, schema))
 }
 
 /// The schema at a dot-separated path of property names, `*` for a map's values.
@@ -42,7 +58,7 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
 
 #[test]
 fn every_key_of_the_tree_is_in_the_schema() {
-    let schema = document(Vec::new());
+    let schema = config_json_schema(&[]);
     let mut seen = 0;
     for entry in ROOTS {
         visit(entry, at(&schema, entry.name), entry.name, &mut seen);
@@ -52,7 +68,7 @@ fn every_key_of_the_tree_is_in_the_schema() {
 
 #[test]
 fn a_block_core_reads_is_closed_and_an_unknown_one_is_a_plugin_s() {
-    let schema = document(Vec::new());
+    let schema = config_json_schema(&[]);
     assert_eq!(at(&schema, "bash")["additionalProperties"], json!(false));
     assert_eq!(
         at(&schema, "providers.*.models.*")["additionalProperties"],
@@ -66,7 +82,7 @@ fn a_block_core_reads_is_closed_and_an_unknown_one_is_a_plugin_s() {
 
 #[test]
 fn a_key_that_moved_is_refused() {
-    let schema = document(Vec::new());
+    let schema = config_json_schema(&[]);
     for root in LEGACY_ROOTS.iter().chain(WRAPPER_ROOTS) {
         assert_eq!(schema["properties"][*root], json!(false), "{root}");
     }
@@ -81,11 +97,11 @@ fn a_plugin_block_holds_the_host_s_keys_beside_its_own() {
         "properties": { "max": { "type": "integer" } },
         "additionalProperties": false,
     });
-    let schema = document(vec![block("jobs", Some(own)), block("other", None)]);
+    let schema = config_json_schema(&[plugin("jobs", Some(own)), plugin("other", None)]);
 
     let jobs = at(&schema, "jobs");
     assert_eq!(jobs["additionalProperties"], json!(false));
-    assert_eq!(jobs["description"], "about jobs");
+    assert_eq!(jobs["description"], "a stub");
     assert_eq!(jobs.get("title"), None);
     assert_eq!(jobs.get("$schema"), None);
     for key in ["max", "disabled", "hook_timeout_s"] {
@@ -101,13 +117,13 @@ fn a_plugin_block_holds_the_host_s_keys_beside_its_own() {
 #[test]
 fn a_plugin_that_shares_a_core_block_does_not_replace_it() {
     let empty = json!({ "type": "object", "additionalProperties": false });
-    let schema = document(vec![block("tui", Some(empty))]);
-    assert_eq!(schema, document(Vec::new()));
+    let schema = config_json_schema(&[plugin("tui", Some(empty))]);
+    assert_eq!(schema, config_json_schema(&[]));
 }
 
 #[test]
 fn a_key_is_required_only_where_no_other_layer_can_give_it() {
-    let schema = document(Vec::new());
+    let schema = config_json_schema(&[]);
     assert_eq!(
         at(&schema, "providers.*.pricing")["required"],
         json!(["input_per_mtok", "output_per_mtok"])
@@ -122,7 +138,7 @@ fn a_key_is_required_only_where_no_other_layer_can_give_it() {
 
 #[test]
 fn a_default_is_stated_as_a_value_or_in_words() {
-    let schema = document(Vec::new());
+    let schema = config_json_schema(&[]);
     assert_eq!(at(&schema, "bash.default_timeout_s")["default"], json!(120));
     let mode = at(&schema, "sandbox.mode");
     assert_eq!(mode.get("default"), None);

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use regex::Regex;
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -66,64 +67,68 @@ pub(crate) enum HeaderSource {
 }
 
 /// The `hooks` block as one file writes it.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
-struct BlockKeys {
+pub(crate) struct BlockKeys {
     /// Commands and HTTP requests run at points of a session's life.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "Vec<HandlerKeys>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<HandlerKeys>"))]
     handlers: Option<Value>,
 }
 
 // A value stays raw JSON until it is checked, so a refusal names the file and key in
 // the plugin's own words.
 /// One handler: a command or an HTTP request run when its event happens.
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
-#[schemars(extend("required" = ["event", "type"]))]
+#[cfg_attr(feature = "schema", schemars(extend("required" = ["event", "type"])))]
 struct HandlerKeys {
     /// The point of a session's life the handler runs at.
     #[serde(deserialize_with = "written")]
-    #[schemars(schema_with = "event_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "event_schema"))]
     event: Option<Value>,
     /// Whether the handler runs a program or sends a request.
     #[serde(rename = "type", deserialize_with = "written")]
-    #[schemars(with = "String", extend("enum" = ["command", "http"]))]
+    #[cfg_attr(feature = "schema", schemars(with = "String", extend("enum" = ["command", "http"])))]
     kind: Option<Value>,
     /// The program a `command` handler runs, as an absolute path. No shell reads it.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     command: Option<Value>,
     /// The arguments of a `command` handler's program.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "Vec<String>")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     args: Option<Value>,
     /// Where an `http` handler posts: an `https` URL, or `http` to this machine.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     url: Option<Value>,
     /// Headers of an `http` handler: each a string, or a stored secret by name.
     #[serde(deserialize_with = "written")]
-    #[schemars(schema_with = "headers_schema")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "headers_schema"))]
     headers: Option<Value>,
     /// A regular expression the event's subject has to match.
     #[serde(deserialize_with = "written")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     matcher: Option<Value>,
     /// Seconds the handler may take.
     #[serde(deserialize_with = "written")]
-    #[schemars(
+    #[cfg_attr(feature = "schema", schemars(
         with = "u64",
         range(min = 1, max = MAX_TIMEOUT_S),
         extend("default" = DEFAULT_TIMEOUT_S)
-    )]
+    ))]
     timeout_s: Option<Value>,
 }
 
+#[cfg(feature = "schema")]
 fn event_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": "string", "enum": EVENTS.map(|(name, _)| name) })
 }
 
+#[cfg(feature = "schema")]
 fn headers_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "type": "object",

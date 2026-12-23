@@ -73,7 +73,7 @@ pub use config::{
     ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LoadedConfig,
     LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
     MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles,
-    NEW_CONFIG_FILE, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
     ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile,
     RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection,
@@ -85,8 +85,8 @@ pub use config::{
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
-    changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
-    locate_key as locate_config_key, parse_key as parse_config_key,
+    changed_keys as changed_config_keys, check_user_settings, config_json_schema,
+    key_text as config_key_text, locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, replace_user_config_if,
     set_user_key_if as set_user_config_key_if, unset_user_key_if as unset_user_config_key_if,
 };

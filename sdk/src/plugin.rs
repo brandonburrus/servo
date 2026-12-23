@@ -48,6 +48,15 @@ pub trait Plugin: Send + Sync + 'static {
     /// host may drive this on a runtime that ends when the load does, so leave no
     /// task or I/O handle behind that a session needs later.
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+
+    /// The JSON Schema of this plugin's config block, without the host's `disabled`
+    /// and `hook_timeout_s`. `None`, the default, takes any key.
+    ///
+    /// The published config schema is made from it (`settings_schema`, behind the
+    /// `schema` feature, derives it from the type that reads the settings).
+    fn config_schema(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// Permission for one project-scoped plugin entry, bound to its exact definition.

@@ -1186,6 +1186,8 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 - `schema`: derives `schemars::JsonSchema` for protocol types, and offers
   `settings_schema::<T>()`, which a plugin's `config_schema` returns for the type
   that reads its settings (draft-07, every subschema inline). Implies `protocol`.
+  A built-in with settings has a `schema` feature of its own that turns this one
+  on, and only the CLI's tests enable it.
 - `testing`: the SDK plugin test harness. Implies `plugin`.
 
 ## Compatibility rules
