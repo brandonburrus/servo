@@ -13,6 +13,8 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::activity::ACTIVITY;
+
 /// The prefix Servo's branches had before they were marked in git config, which
 /// still makes a branch one of Servo's.
 const LEGACY_BRANCH_PREFIX: &str = "servo/";
@@ -568,6 +570,7 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
+    let _busy = ACTIVITY.adding();
     let checkout = Checkout::detect(source).ok_or_else(|| {
         Refusal::hinted(
             format!("{} is not in a git checkout", source.display()),
@@ -961,6 +964,7 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
 ///
 /// git refused.
 pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
+    let _busy = ACTIVITY.removing();
     git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
 }
 

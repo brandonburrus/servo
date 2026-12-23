@@ -8,6 +8,7 @@
 //!
 //! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
+mod activity;
 mod commands;
 pub mod git;
 pub mod settings;
@@ -56,6 +57,8 @@ impl Plugin for Worktree {
             host,
         )));
         registry.slash_command(Arc::new(BranchCommand::from_host(host)));
+        // Shown while the host adds or removes a worktree through this library.
+        registry.status(Arc::new(activity::Status));
         Ok(())
     }
 

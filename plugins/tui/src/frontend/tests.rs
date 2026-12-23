@@ -3191,3 +3191,30 @@ async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
         app.blocks.len()
     );
 }
+
+/// What takes a moment says so, and the row clears when it is over, so an idle
+/// surface is not left claiming to be busy.
+#[tokio::test]
+async fn a_wait_long_enough_to_notice_is_named_and_then_cleared() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /new", async {
+        tokio::time::sleep(NOTICE + Duration::from_millis(150)).await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen.as_deref(), Some("Running /new"));
+    assert_eq!(shared.app().activity, None);
+    assert_eq!(shared.app().status, crate::app::Status::Idle);
+}
+
+/// A command that answers at once never flashes a row.
+#[tokio::test]
+async fn a_wait_too_short_to_notice_is_not_named() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /help", async {
+        tokio::task::yield_now().await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen, None);
+}

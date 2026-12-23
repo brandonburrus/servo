@@ -98,6 +98,8 @@ pub(crate) struct View<'a> {
     pub(crate) status: &'a Status,
     /// The live status a plugin reports, shown above the prompt.
     pub(crate) plugin_status: Option<&'a str>,
+    /// What the surface itself is waiting on, shown in the same place.
+    pub(crate) activity: Option<&'a str>,
     /// A command that `Esc` cancels is running.
     pub(crate) cancellable: bool,
     /// The first row of the transcript to show, once it is scrolled up.
@@ -259,6 +261,7 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             plugin_status: app.plugin_status.as_deref(),
+            activity: app.activity.as_deref(),
             cancellable: app.cancellable,
             scroll: app.scroll,
             window: app.window,
@@ -1568,7 +1571,14 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let plugin = view.plugin_status;
     let waiting = plugin.is_none() && view.question.is_some();
-    let activity = view.status.activity();
+    // A list or a page on screen is waiting on the person, so the command behind
+    // it is not something to report as busy.
+    let surface = view
+        .activity
+        .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+    let activity = surface
+        .map(str::to_owned)
+        .or_else(|| view.status.activity());
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if plugin.is_none()
