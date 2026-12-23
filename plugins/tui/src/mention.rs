@@ -31,6 +31,8 @@ const SNIFF: usize = 8 * 1024;
 /// path unless the path really ends in one.
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
+/// The tags of the block a file is sent in. [`split`] reads them back from the log,
+/// which records no mention, so a stored session depends on their spelling.
 const OPEN: &str = "\n\n<file path=\"";
 const CLOSE: &str = "\n</file>";
 
@@ -286,6 +288,10 @@ fn unread(written: &str, why: &Refused) -> Warning {
 /// is opened once, without following a link at its end and without waiting on a
 /// pipe, everything is asked of what was opened, at most the limit is read, and
 /// afterwards the path must still lead to the same file inside the workspace.
+///
+/// Staying inside the workspace is the only guard, since the file is read on the host
+/// and not through the executor. It is the test `contained` makes in the context
+/// files plugin, which plugins cannot share.
 fn open(
     root: &Path,
     path: &str,

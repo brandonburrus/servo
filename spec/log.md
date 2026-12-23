@@ -22,6 +22,9 @@
 - The trust fingerprint finds `.servo.json` and `SKILL.md` by the names their loaders open. It
   compared listed names exactly, so on a case-insensitive filesystem `.SERVO.json` or `skill.md`
   loaded without ending trust.
+- A release starts from any clean checkout whose `HEAD` equals `origin/main`
+  ([ADR-0014](adr/0014-local-releases-with-the-release-skill.md)). It required the branch `main`,
+  which a linked worktree cannot check out while another checkout holds it.
 
 ## 2026-12-22
 

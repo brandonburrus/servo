@@ -1254,6 +1254,45 @@ fn a_golden_log_from_v0_10_0_reads_and_forks() {
     }
 }
 
+/// Every log `scripts/record-golden-log.py` recorded for a release reads with no
+/// unknown record, and a fork copies it.
+#[test]
+fn a_golden_log_recorded_for_a_release_reads_and_forks() {
+    for (version, log) in RECORDED_LOGS {
+        let (_home, store) = store();
+        let (id, dir) = golden_session(&store);
+        fs::write(dir.join(EVENTS_FILE), log).expect("a log");
+
+        let opened = store.open(&id).expect("open the golden log");
+        assert_eq!(opened.meta().cwd, "/work", "{version}");
+        assert_eq!(
+            opened.meta().title.as_deref(),
+            Some("Golden log"),
+            "{version}"
+        );
+        assert_eq!(opened.meta().status, SessionStatus::Idle, "{version}");
+        assert!(
+            !opened
+                .events()
+                .iter()
+                .any(|event| matches!(event.payload, EventPayload::Unknown { .. })),
+            "{version}: every record a released build wrote is one this build knows"
+        );
+
+        let forked = store.fork(&id, None).expect("fork the golden log");
+        let fork_dir = store.dir(&forked.id).expect("fork path");
+        let source_lines: Vec<&[u8]> = log.split_inclusive(|b| *b == b'\n').collect();
+        let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
+        let fork_records: Vec<&[u8]> = fork_log.split_inclusive(|b| *b == b'\n').collect();
+        assert_eq!(opened.events().len(), source_lines.len(), "{version}");
+        assert_eq!(
+            &fork_records[1..],
+            &source_lines[1..],
+            "{version}: untouched records stay verbatim"
+        );
+    }
+}
+
 /// A future additive event is unknown to this build: it stays readable,
 /// does not break metadata, and a fork copies its exact bytes rather than
 /// re-serializing fields this build does not model.
@@ -3049,6 +3088,11 @@ fn session_file_access_refuses_symlinks() {
 /// every earlier release readable through the store's public reads.
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
+/// One line per release since 0.11.1, added by the release skill.
+const RECORDED_LOGS: &[(&str, &[u8])] = &[(
+    "0.11.1",
+    include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl"),
+)];
 
 /// Seed a session directory with a release's log and the one blob its
 /// `session.created` cites.

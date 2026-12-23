@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
+### Fixed
+
+- Startup in a repository with linked worktrees inside it, such as
+  `.claude/worktrees/`, is no longer slowed or stopped by the project trust
+  check, and changes inside those worktrees no longer end the parent project's
+  trust. This covers registered worktrees under a `worktrees` or `.worktrees`
+  directory. A project that had `.servo.json` or `SKILL.md` files in them asks
+  for trust once more.
+
+### Security
+
+- Project trust now covers `.servo.json` and `SKILL.md` files spelled with
+  different letter case, such as `skill.md`, on filesystems that ignore case.
+  Servo loaded these files without their contents being part of the grant. A
+  project that has one asks for trust again.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added
@@ -789,7 +807,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/brandonburrus/servo/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/brandonburrus/servo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brandonburrus/servo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/brandonburrus/servo/compare/v0.8.0...v0.9.0

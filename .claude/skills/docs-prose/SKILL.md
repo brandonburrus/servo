@@ -7,7 +7,7 @@ description: Write, rewrite, or review Servo docs under docs/content/latest/ or 
 
 Apply the profile in `docs/PROSE.md` to every page under `docs/content/latest/`. It is the source of truth for Servo-specific structure, the two registers, the internals boundary, the teaching arc, and conflict resolution.
 
-`references/humanize/SKILL.md` and `references/humanize/references/ai-patterns.md` are verbatim copies of the humanize skill and its catalog. Keep them unchanged. If the original skill changes, refresh the copies from the installed skill directory.
+`references/humanize/SKILL.md` and `references/humanize/references/ai-patterns.md` are vendored copies of the humanize skill and its catalog, so the pass works for anyone with the repository. Do not edit them here. If the original changes, copy it over again.
 
 ## Workflow
 
@@ -22,16 +22,4 @@ Apply the profile in `docs/PROSE.md` to every page under `docs/content/latest/`.
 
 ## Final checks
 
-- No em dashes or en dashes.
-- No emojis.
-- No curly quotes.
-- No mechanical boldface in running prose.
-- No binary contrasts, filler openers, stock signposting, vague importance claims, or celebratory wrap-ups.
-- No internal terms in Docs pages, including Rust crates, traits, registries, event names, JSONL layouts, protocol mechanics, broker internals, and source folders.
-- No invented facts, commands, limits, examples, or analogies.
-- No prose narrates visible labels, placeholders, selection defaults, or status text; describe the action and its consequence instead.
-- All links resolve, including Next links and Related pages.
-- Frontmatter `title`, `description`, and `order` match the page and its group.
-- Every paragraph stays under about 80 words.
-- Every Docs page ends with Next links or a concrete recap.
-- Every Reference page opens with purpose plus a synopsis, signature, or minimal example.
+Run the page checklist for the register and the final scan, all under "Checklists" in `docs/PROSE.md`. They are kept only there so the two files cannot disagree.

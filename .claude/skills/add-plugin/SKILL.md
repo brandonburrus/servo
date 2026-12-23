@@ -1,0 +1,57 @@
+---
+name: add-plugin
+description: Use when adding a new built-in Servo plugin, moving a feature out of core, the CLI, or the terminal crate into its own plugin crate, or renaming or removing a shipped plugin. Also use when asked what a new plugin crate has to touch, or when a plugin builds but is missing from help, docs, or a release.
+---
+
+# Add a plugin
+
+A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-sdk`. Most of the work outside the crate is registration that no compiler checks, so follow the list in order. `plugins/btw/` is the smallest complete example.
+
+## Before writing code
+
+1. **Agree the contract with the owner.** List the plugin id, commands, slash commands, config keys, hooks, events, and any new SDK item, and get a yes before implementing. If a command would trouble the agent or expose secrets, decide how agent bash calls are refused.
+2. **Decide where the logic belongs.** A plugin adds commands, hooks, providers, executors, context policies, and frontends. It does not run its own loop, mutate conversation directly, or define a model-facing tool. A missing seam is an additive SDK change, not a dependency on core.
+3. **Write the ADR and the roadmap entry.** `git fetch origin main` first: ADR numbers and `F` and `S` IDs are sequential, and `main` often takes them while a branch is open. `task spec:roadmap` prints the next free IDs. Check both again right before opening the PR.
+
+## The crate
+
+1. Create `plugins/<name>/` with `Cargo.toml`, `LICENSE.md` (copy the root file), and `src/lib.rs`. Copy the manifest from `plugins/btw/Cargo.toml`: workspace fields, `license = "FSL-1.1-MIT"`, `[lints] workspace = true`, and the `host` feature of the SDK only under `[dev-dependencies]`.
+2. Export `pub const ID: &str` and `pub fn plugin() -> Arc<dyn Plugin>`. The id is also the config key, so it uses underscores (`context_files`) where the crate name uses hyphens.
+3. Keep `register` passive. The host also calls it for listings and throws the registry away, so open no connection, start no process, and write no file there.
+4. Validate the plugin's own settings block and reject unknown keys: core reserves only `disabled` and `hook_timeout_s` in it. Name a key in `core/src/config/schema.rs` only when it needs a trust scope or reload timing of its own, as the `mcp` block does. A plugin with no settings calls `config.expect_no_settings()?`.
+5. Keep no process-global state. `/reload` registers again and expects a fresh plugin.
+6. Put per-session files under `SessionCtx::plugin_dir()` or `SessionHandle::plugin_dir(id)`, and create the directory yourself.
+7. If a hook changes or reads tool output, set its priority against the secrets redactor (`tool_after`, priority 100): text added after it is not redacted.
+
+## Register it
+
+| File | Change |
+|---|---|
+| `Cargo.toml` | `[workspace] members`, and `[workspace.dependencies]` with a path and the current version |
+| `cli/Cargo.toml` | The dependency |
+| `cli/src/plugins.rs` | One line in `builtins()`, which is the load order. Gate it with a feature if the default build leaves it out |
+| `cli/src/plugins/tests.rs` | A test that the build links it |
+| `plugins/tui/src/commands.rs` | A slash command's place in `LISTED`, the order of `/help` and completion |
+
+A crate ships unless its manifest sets `publish = []`. Set `publish = true` and stop there: `scripts/publish-plan.py` derives the release set and order, so add no crate name or count to a script, a doc, or the release skill. The first version is published by `/release` like any other.
+
+## Document it
+
+- `spec/ARCHITECTURE.md`: a row in the crate map.
+- `spec/tech/plugin-system.md`: a row in the built-in plugin table, and a section if it has a contract of its own.
+- `docs/content/latest/reference/built-in-plugins/<name>.mdx`, and rows in `reference/built-in-plugins.mdx` and `customize/plugins.mdx`. A slash command also gets `reference/slash-commands/<command>.mdx` and a row in `reference/slash-commands.mdx`. `reference/configuration/config-json.mdx` names every default plugin id. Use the `docs-prose` skill.
+- `docs/src/lib/page-icons.ts`: an icon for each new page. A missing one silently falls back to a generic file icon.
+- `plugins/<name>/AGENTS.md` only when the plugin has rules a reader would break without it.
+
+## Verify
+
+1. `task deps:rule`: the plugin links the SDK and nothing else of Servo's.
+2. `task verify`: the manifests and lockfile changed, so the full gate applies.
+3. `task coverage`: the new crate has an 85% floor from its first commit.
+4. `task test:e2e`: include a scenario that uses the plugin and one with `<id>.disabled=true`. A longer `/help` can push rows off the 24-row test terminal in `testing/e2e/tests/tui.rs`.
+5. `task docs:check` and `task spec:check`.
+6. Run the built binary: `servo plugin ls` lists it, and its command works in a real session.
+
+## Removing or renaming one
+
+Work through the same tables in reverse. The published crate and its versions stay on crates.io, and a stored session or a user's config may still name the old id, so agree with the owner on what an old id does before changing it.
