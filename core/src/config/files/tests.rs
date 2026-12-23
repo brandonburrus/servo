@@ -418,7 +418,10 @@ fn set_plugin_disabled_creates_private_files_and_preserves_existing_modes() {
     let edit = super::set_plugin_disabled(&path, "jobs", true).expect("creates");
     assert!(edit.changed);
     let text = fs::read_to_string(&path).expect("written");
-    assert_eq!(parse_text(&text), json!({"jobs": {"disabled": true}}));
+    assert_eq!(
+        parse_text(&text),
+        json!({"$schema": "https://getservo.dev/config.json", "jobs": {"disabled": true}})
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -450,7 +453,7 @@ fn set_plugin_disabled_creates_private_files_and_preserves_existing_modes() {
     assert!(edit.changed);
     assert_eq!(
         parse_text(&fs::read_to_string(&path).unwrap()),
-        json!({"jobs": {}})
+        json!({"$schema": "https://getservo.dev/config.json", "jobs": {}})
     );
 
     let absent = dir.path().join("missing").join("config.json");
@@ -502,7 +505,7 @@ fn set_plugin_disabled_keeps_a_chain_of_relative_links_and_a_missing_target() {
     );
     assert_eq!(
         parse_text(&fs::read_to_string(dir.path().join("dotfiles/config.json")).unwrap()),
-        json!({"jobs": {"disabled": true}})
+        json!({"$schema": "https://getservo.dev/config.json", "jobs": {"disabled": true}})
     );
 }
 
@@ -1158,7 +1161,7 @@ fn edit_setting_creates_a_missing_file_privately_with_its_directory() {
     assert_eq!(edit.path, file);
     assert_eq!(
         parse_text(&fs::read_to_string(&file).unwrap()),
-        json!({"hello": {"mode": "fast"}})
+        json!({"$schema": "https://getservo.dev/config.json", "hello": {"mode": "fast"}})
     );
     #[cfg(unix)]
     {

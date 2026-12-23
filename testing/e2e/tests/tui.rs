@@ -2299,7 +2299,9 @@ fn the_wheel_moves_a_page_and_a_picker() {
 
     surface.type_at("/system-prompt\r");
     surface.wait_for("Contributions");
-    surface.type_at(&NOTCH_DOWN.repeat(200));
+    // Enough to reach the end, in fewer than the 1024 bytes crossterm reads at
+    // once: what is left over a read waits for the next byte to arrive.
+    surface.type_at(&NOTCH_DOWN.repeat(60));
     surface.wait_for("When the task is complete, reply with an overview summary");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("reply with an overview summary");
@@ -3574,8 +3576,11 @@ fn compact_auto_is_saved_and_applies_from_the_next_turn() {
     .expect("the project config is JSON");
     assert_eq!(
         saved,
-        serde_json::json!({ "compaction": { "auto": true } }),
-        "only the one key is written"
+        serde_json::json!({
+            "$schema": "https://getservo.dev/config.json",
+            "compaction": { "auto": true },
+        }),
+        "only the one key is written beside the schema a new file names"
     );
     assert_eq!(mock.received(), 4, "changing the setting asks no model");
 

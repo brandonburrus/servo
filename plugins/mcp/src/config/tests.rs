@@ -190,6 +190,27 @@ fn names_are_lower_case_words_that_fit_a_command_name() {
 }
 
 #[test]
+fn a_key_written_as_null_holds_a_wrong_value_rather_than_being_left_out() {
+    for (entry, key) in [
+        (
+            json!({ "command": "x", "args": null }),
+            "mcp.servers.github.args",
+        ),
+        (
+            json!({ "command": "x", "start": null }),
+            "mcp.servers.github.start",
+        ),
+        (
+            json!({ "type": "http", "url": "https://example.com", "oauth": null }),
+            "mcp.servers.github.oauth",
+        ),
+    ] {
+        let problem = problem(parse(entry));
+        assert!(problem.contains(key), "{key}: {problem}");
+    }
+}
+
+#[test]
 fn a_bad_server_name_is_refused_with_the_rule() {
     let error =
         parse_server("Bad_Name", &json!({ "command": "x" }), "config.json").expect_err("refused");

@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(feature = "schema")]
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, SettingsLayer, Sha256Hex};
 use sha2::{Digest, Sha256};
@@ -306,6 +309,192 @@ pub fn is_valid_secret_name(name: &str) -> bool {
         && !name.contains("//")
 }
 
+/// The `mcp` block as one file writes it.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BlockKeys {
+    /// The MCP servers, keyed by name. Each is the command `mcp-<name>`.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, ServerShape>"))]
+    servers: Option<Value>,
+}
+
+// The keys of one `mcp.servers` entry and of its `oauth` block, as written. A value
+// stays raw JSON until it is checked, so a refusal names the file and key in the
+// plugin's own words. Which keys a transport takes is checked before these are read.
+
+/// The keys every server takes, beside `type`.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default)]
+struct CommonKeys {
+    /// The command's line in the index, at most 60 words.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    description: Option<Value>,
+    /// Connect on first use, or when the session begins.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "String",
+            extend("enum" = ["lazy", "eager"], "default" = "lazy")
+        )
+    )]
+    start: Option<Value>,
+    /// Seconds one tool call may run.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "u64",
+            range(min = 1),
+            extend("default" = DEFAULT_CALL_TIMEOUT.as_secs())
+        )
+    )]
+    timeout_s: Option<Value>,
+}
+
+/// The keys only a stdio server takes.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default)]
+struct StdioKeys {
+    /// The program to start, found on `PATH` or relative to the file naming it.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    command: Option<Value>,
+    /// The program's arguments.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
+    args: Option<Value>,
+    /// Variables added to its environment: each a string, or a stored secret by name.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "values_schema"))]
+    env: Option<Value>,
+    /// The folder the program runs in.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    cwd: Option<Value>,
+}
+
+/// The keys only an http or sse server takes.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default)]
+struct RemoteKeys {
+    /// The server's URL.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    url: Option<Value>,
+    /// Headers of every request: each a string, or a stored secret by name.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "values_schema"))]
+    headers: Option<Value>,
+    /// A client registered with the server beforehand, when it needs one.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "OAuthKeys"))]
+    oauth: Option<Value>,
+    /// Accept a plain `http://` URL, whose headers travel unencrypted.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool", extend("default" = false)))]
+    insecure: Option<Value>,
+}
+
+/// The keys of an `oauth` block.
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+struct OAuthKeys {
+    /// The registered client id.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    client_id: Option<Value>,
+    /// The stored secret holding the client secret. Needs `client_id`.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "secret_schema"))]
+    client_secret: Option<Value>,
+    /// Scopes to ask for, beside those the server names.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<String>>"))]
+    scopes: Option<Value>,
+    /// The port the login callback listens on, instead of any free one.
+    #[serde(deserialize_with = "written")]
+    #[cfg_attr(feature = "schema", schemars(with = "u16", range(min = 1024)))]
+    callback_port: Option<Value>,
+}
+
+#[cfg(feature = "schema")]
+/// One server: a program to start, or a URL to reach.
+#[derive(JsonSchema)]
+#[schemars(untagged)]
+#[expect(dead_code, reason = "only the config schema is made from it")]
+enum ServerShape {
+    Stdio(StdioShape),
+    Remote(RemoteShape),
+}
+
+#[cfg(feature = "schema")]
+/// A program Servo starts and speaks to over its standard input and output.
+#[derive(JsonSchema)]
+#[schemars(deny_unknown_fields, extend("required" = ["command"]))]
+#[expect(dead_code, reason = "only the config schema is made from it")]
+struct StdioShape {
+    /// How the server is reached. Left out, it is `stdio`.
+    #[schemars(with = "String", extend("enum" = ["stdio"]))]
+    r#type: Option<Value>,
+    #[schemars(flatten)]
+    transport: StdioKeys,
+    #[schemars(flatten)]
+    common: CommonKeys,
+}
+
+#[cfg(feature = "schema")]
+/// A server reached over Streamable HTTP, or the older HTTP+SSE transport.
+#[derive(JsonSchema)]
+#[schemars(deny_unknown_fields, extend("required" = ["type", "url"]))]
+#[expect(dead_code, reason = "only the config schema is made from it")]
+struct RemoteShape {
+    /// How the server is reached.
+    #[schemars(with = "String", extend("enum" = ["http", "sse"]))]
+    r#type: Option<Value>,
+    #[schemars(flatten)]
+    transport: RemoteKeys,
+    #[schemars(flatten)]
+    common: CommonKeys,
+}
+
+#[cfg(feature = "schema")]
+fn secret_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "properties": { "secret": { "type": "string" } },
+        "required": ["secret"],
+        "additionalProperties": false,
+    })
+}
+
+#[cfg(feature = "schema")]
+/// Names to values, each a plain string or a reference to a stored secret.
+fn values_schema(generator: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "additionalProperties": { "anyOf": [{ "type": "string" }, secret_schema(generator)] },
+    })
+}
+
+/// A key written as `null` holds a wrong value; only a key left out is missing.
+fn written<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
+}
+
+/// Read one of the key structs from an object. Their fields take any JSON value,
+/// so only a bug could make this fail.
+fn keys<T: for<'de> Deserialize<'de>>(at: &Where<'_>, value: &Value) -> Result<T, McpError> {
+    T::deserialize(value).map_err(|error| at.error("", error, "report this as a bug"))
+}
+
 /// Where a problem is, for the message that names it.
 struct Where<'a> {
     file: &'a str,
@@ -348,6 +537,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ),
         ));
     }
+    let written = entry;
     let Some(entry) = entry.as_object() else {
         return Err(at.error("", "must be an object", "write it as { \"command\": ... }"));
     };
@@ -402,7 +592,8 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     }
-    let description = match entry.get("description") {
+    let common: CommonKeys = keys(&at, written)?;
+    let description = match &common.description {
         None => None,
         Some(Value::String(text)) if !text.trim().is_empty() => {
             if text.split_whitespace().count() > MAX_DESCRIPTION_WORDS {
@@ -422,7 +613,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     };
-    let start = match entry.get("start") {
+    let start = match &common.start {
         None => Start::Lazy,
         Some(Value::String(word)) if word == "eager" => Start::Eager,
         Some(Value::String(word)) if word == "lazy" => Start::Lazy,
@@ -435,7 +626,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         }
     };
     let timeout_s =
-        match entry.get("timeout_s") {
+        match &common.timeout_s {
             None => None,
             Some(value) => Some(value.as_u64().filter(|seconds| *seconds > 0).ok_or_else(
                 || {
@@ -448,18 +639,22 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             )?),
         };
     let transport = match kind {
-        "stdio" => Transport::Stdio {
-            command: required_string(&at, entry, "command")?,
-            args: string_list(&at, entry, "args")?,
-            env: sources(&at, entry, "env", |name| {
-                CommandSpec::is_valid_env_name(name)
-                    .then_some(())
-                    .ok_or("is not a valid environment variable name")
-            })?,
-            cwd: optional_path(&at, entry, "cwd")?,
-        },
+        "stdio" => {
+            let stdio: StdioKeys = keys(&at, written)?;
+            Transport::Stdio {
+                command: required_string(&at, "command", stdio.command.as_ref())?,
+                args: string_list(&at, "args", stdio.args.as_ref())?,
+                env: sources(&at, "env", stdio.env.as_ref(), |name| {
+                    CommandSpec::is_valid_env_name(name)
+                        .then_some(())
+                        .ok_or("is not a valid environment variable name")
+                })?,
+                cwd: optional_path(&at, "cwd", stdio.cwd.as_ref())?,
+            }
+        }
         kind => {
-            let insecure = match entry.get("insecure") {
+            let remote: RemoteKeys = keys(&at, written)?;
+            let insecure = match &remote.insecure {
                 None => false,
                 Some(Value::Bool(insecure)) => *insecure,
                 Some(_) => {
@@ -470,10 +665,11 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     ));
                 }
             };
-            let url = remote_url(&at, entry, insecure)?;
-            let headers = sources(&at, entry, "headers", valid_header_name)?;
-            let oauth = entry
-                .get("oauth")
+            let url = remote_url(&at, remote.url.as_ref(), insecure)?;
+            let headers = sources(&at, "headers", remote.headers.as_ref(), valid_header_name)?;
+            let oauth = remote
+                .oauth
+                .as_ref()
                 .map(|oauth| parse_oauth(&at, oauth))
                 .transpose()?;
             if kind == "http" {
@@ -508,10 +704,10 @@ fn is_stdio_only(key: &str) -> bool {
 
 fn optional_path(
     at: &Where<'_>,
-    entry: &Map<String, Value>,
     key: &str,
+    value: Option<&Value>,
 ) -> Result<Option<PathBuf>, McpError> {
-    match entry.get(key) {
+    match value {
         None => Ok(None),
         Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.into())),
         Some(_) => Err(at.error(key, "must be a non-empty string", "write a directory path")),
@@ -522,24 +718,16 @@ fn is_remote_only(key: &str) -> bool {
     matches!(key, "url" | "headers" | "oauth" | "insecure")
 }
 
-fn required_string(
-    at: &Where<'_>,
-    entry: &Map<String, Value>,
-    key: &str,
-) -> Result<String, McpError> {
-    match entry.get(key) {
+fn required_string(at: &Where<'_>, key: &str, value: Option<&Value>) -> Result<String, McpError> {
+    match value {
         Some(Value::String(text)) if !text.trim().is_empty() => Ok(text.clone()),
         Some(_) => Err(at.error(key, "must be a non-empty string", "check its spelling")),
         None => Err(at.error(key, "is required", &format!("add {key} to the entry"))),
     }
 }
 
-fn string_list(
-    at: &Where<'_>,
-    entry: &Map<String, Value>,
-    key: &str,
-) -> Result<Vec<String>, McpError> {
-    let Some(value) = entry.get(key) else {
+fn string_list(at: &Where<'_>, key: &str, value: Option<&Value>) -> Result<Vec<String>, McpError> {
+    let Some(value) = value else {
         return Ok(Vec::new());
     };
     let items = value
@@ -568,11 +756,11 @@ fn valid_header_name(name: &str) -> Result<(), &'static str> {
 /// An object of name to value-or-secret, each name checked by `name_ok`.
 fn sources(
     at: &Where<'_>,
-    entry: &Map<String, Value>,
     key: &str,
+    value: Option<&Value>,
     name_ok: impl Fn(&str) -> Result<(), &'static str>,
 ) -> Result<BTreeMap<String, ValueSource>, McpError> {
-    let Some(value) = entry.get(key) else {
+    let Some(value) = value else {
         return Ok(BTreeMap::new());
     };
     let object = value
@@ -634,8 +822,8 @@ fn secret_reference(
     Ok(name.clone())
 }
 
-fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Result<Url, McpError> {
-    let text = required_string(at, entry, "url")?;
+fn remote_url(at: &Where<'_>, value: Option<&Value>, insecure: bool) -> Result<Url, McpError> {
+    let text = required_string(at, "url", value)?;
     let url = Url::parse(&text).map_err(|error| {
         at.error(
             "url",
@@ -667,8 +855,8 @@ fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Res
     Ok(url)
 }
 
-fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
-    let Some(oauth) = oauth.as_object() else {
+fn parse_oauth(at: &Where<'_>, written: &Value) -> Result<OAuthConfig, McpError> {
+    let Some(oauth) = written.as_object() else {
         return Err(at.error("oauth", "must be an object", "write { \"client_id\": ... }"));
     };
     const KEYS: &[&str] = &["client_id", "client_secret", "scopes", "callback_port"];
@@ -681,7 +869,8 @@ fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
             ));
         }
     }
-    let client_id = match oauth.get("client_id") {
+    let oauth: OAuthKeys = keys(at, written)?;
+    let client_id = match &oauth.client_id {
         None => None,
         Some(Value::String(id)) if !id.trim().is_empty() => Some(id.clone()),
         Some(_) => {
@@ -692,7 +881,7 @@ fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
             ));
         }
     };
-    let client_secret = match oauth.get("client_secret") {
+    let client_secret = match &oauth.client_secret {
         None => None,
         Some(Value::Object(reference)) => {
             Some(secret_reference(at, "oauth.client_secret", reference)?)
@@ -712,21 +901,13 @@ fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
             "add the client id the secret belongs to",
         ));
     }
+    // A `null` list is an empty one.
     let scopes = string_list(
-        &Where {
-            file: at.file,
-            server: at.server,
-        },
-        &Map::from_iter([(
-            "oauth.scopes".to_owned(),
-            oauth.get("scopes").cloned().unwrap_or(Value::Null),
-        )])
-        .into_iter()
-        .filter(|(_, value)| !value.is_null())
-        .collect(),
+        at,
         "oauth.scopes",
+        oauth.scopes.as_ref().filter(|scopes| !scopes.is_null()),
     )?;
-    let callback_port = match oauth.get("callback_port") {
+    let callback_port = match &oauth.callback_port {
         None => None,
         Some(value) => match value.as_u64().and_then(|port| u16::try_from(port).ok()) {
             Some(port) if port >= 1024 => Some(port),
@@ -845,7 +1026,9 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                 ));
             }
         }
-        let Some(servers) = layer.settings.get("servers") else {
+        let block = BlockKeys::deserialize(Value::Object(layer.settings.clone()))
+            .map_err(|error| McpError::config(format!("mcp: {error}"), "report this as a bug"))?;
+        let Some(servers) = block.servers else {
             continue;
         };
         let Some(servers) = servers.as_object() else {

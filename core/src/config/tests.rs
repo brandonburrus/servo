@@ -6060,7 +6060,10 @@ fn outside_a_repository_the_working_directory_holds_the_project_file() {
 
     assert_eq!(report.file, dir.path().join(".servo.json"));
     assert!(report.changed);
-    assert_eq!(read_json(&report.file), json!({"hello": {"mode": "fast"}}));
+    assert_eq!(
+        read_json(&report.file),
+        json!({"$schema": "https://getservo.dev/config.json", "hello": {"mode": "fast"}})
+    );
 }
 
 #[test]

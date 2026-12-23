@@ -36,6 +36,10 @@ impl Plugin for Btw {
         registry.slash_command(Arc::new(SideQuestion));
         Ok(())
     }
+
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object", "additionalProperties": false }))
+    }
 }
 
 #[cfg(test)]

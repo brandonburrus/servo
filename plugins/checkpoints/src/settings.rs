@@ -1,5 +1,7 @@
 //! What `checkpoints` is configured with.
 
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::{Error, PluginConfig, Result};
@@ -37,9 +39,19 @@ impl Default for Settings {
 /// The block as written, so a value of the wrong type can be refused by key name:
 /// a typed field would only say what it expected, not which setting it was.
 #[derive(Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
-struct Raw {
+pub(crate) struct Raw {
+    /// The restore points kept for a session. A new one past this drops the oldest.
+    #[cfg_attr(feature = "schema", schemars(
+        with = "Option<usize>",
+        range(min = 1, max = MAX_HISTORY_LIMIT),
+        extend("default" = DEFAULT_MAX_HISTORY)
+    ))]
     max_history: Option<Value>,
+    /// Gitignore-style patterns a checkpoint skips, on top of what the checkout
+    /// ignores: neither captured nor put back.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<String>>"))]
     exclude: Option<Value>,
 }
 
