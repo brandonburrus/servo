@@ -15,7 +15,7 @@ use servo_agent_sdk::{
     SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId,
     TurnOutcome, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput,
+    UserMessageInput, Warning,
 };
 
 use crate::git::testing::repository;
@@ -187,7 +187,7 @@ pub(crate) struct Project {
     pub(crate) root: PathBuf,
     pub(crate) session_dir: PathBuf,
     pub(crate) handle: Arc<Handle>,
-    pub(crate) warnings: Arc<Mutex<Vec<String>>>,
+    pub(crate) warnings: Arc<Mutex<Vec<Warning>>>,
     state: SessionState,
     hooks: Vec<RegisteredHook>,
     calls: Mutex<u32>,
@@ -229,8 +229,11 @@ impl Project {
         })));
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let heard = warnings.clone();
-        state.set_warner(Arc::new(move |plugin: &str, message: &str| {
-            heard.lock().unwrap().push(format!("{plugin}: {message}"));
+        state.set_warner(Arc::new(move |plugin: &str, warning: Warning| {
+            heard.lock().unwrap().push(Warning::new(
+                format!("{plugin}: {}", warning.message),
+                warning.hint,
+            ));
         }));
         let shared = Arc::new(Shared::new(Settings {
             max_history: shape.max_history,
@@ -470,7 +473,7 @@ impl Project {
         self.shadow().rows().expect("rows")
     }
 
-    pub(crate) fn warnings(&self) -> Vec<String> {
+    pub(crate) fn warnings(&self) -> Vec<Warning> {
         self.warnings.lock().unwrap().clone()
     }
 }

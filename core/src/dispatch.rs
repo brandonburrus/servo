@@ -29,7 +29,7 @@ use servo_agent_sdk::{
     CallId, CommittedPayload, Error, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE,
     METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
     QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
-    Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION,
+    Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION, Warning,
 };
 use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps};
 use subtle::ConstantTimeEq as _;
@@ -211,7 +211,7 @@ pub struct Dispatcher {
     /// Owner question handling for model calls, installed when the surface can
     /// ask a person and the session has started.
     questions: Arc<Mutex<Option<QuestionWiring>>>,
-    warnings: Mutex<Vec<String>>,
+    warnings: Mutex<Vec<Warning>>,
     /// The commands this session hosts, as the shims name them.
     commands: Mutex<Vec<String>>,
     /// The live command table, replaceable on reload.
@@ -255,7 +255,7 @@ impl fmt::Debug for QuestionWiring {
 pub struct PreparedCommands {
     table: CommandTable,
     names: Vec<String>,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     old: Vec<String>,
     bin: Option<PathBuf>,
     reloading: Arc<AtomicBool>,
@@ -493,7 +493,7 @@ impl Dispatcher {
                     "the runtime directory {} could not be made: {error}",
                     dir.display()
                 ),
-                "a session needs a place for its socket; check `$SERVO_HOME`",
+                "a session needs a place for its socket; check $SERVO_HOME",
             )
         })?;
         // The fallback root is `/tmp`, where any user can pre-create a directory
@@ -506,7 +506,7 @@ impl Dispatcher {
                     "the runtime directory {} is not private to this user: {error}",
                     dir.display()
                 ),
-                "remove it, or point `$SERVO_HOME` at a directory only you own",
+                "remove it, or point $SERVO_HOME at a directory only you own",
             )
         })?;
         // A socket file at this path is one a dead servo left: the name is minted
@@ -692,7 +692,7 @@ impl Dispatcher {
     /// Commands that would have been found on `PATH` anyway. Startup prints
     /// these: a shim that replaces `git` for one session is worth saying out loud.
     #[must_use]
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Warning> {
         self.warnings
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1697,7 +1697,7 @@ impl Server {
                 refuse(
                     id,
                     Refusal::UnknownCommand,
-                    format!("`{name}` is not a command this session hosts"),
+                    format!("{name} is not a command this session hosts"),
                 ),
             );
             return None;
@@ -2091,7 +2091,7 @@ fn precheck(line: &str, expected: &str) -> Precheck {
         Some(other) => {
             return Precheck::Malformed(
                 id,
-                format!("`{other}` is not the method this socket answers"),
+                format!("{other} is not the method this socket answers"),
             );
         }
         None => {
@@ -2145,7 +2145,7 @@ fn parse(line: &str) -> Parsed {
     if request.method != METHOD_INVOKE {
         return Parsed::Malformed(
             id,
-            format!("`{}` is not the method this socket answers", request.method),
+            format!("{} is not the method this socket answers", request.method),
         );
     }
     Parsed::Request(id, request)
@@ -2201,19 +2201,19 @@ fn invocation_for(
         let path = PathBuf::from(&params.cwd);
         if !path.is_absolute() {
             return Err(format!(
-                "the working directory `{}` is not absolute",
+                "the working directory {} is not absolute",
                 params.cwd
             ));
         }
         let metadata = std::fs::metadata(&path).map_err(|error| {
             format!(
-                "the working directory `{}` is unavailable: {error}",
+                "the working directory {} is unavailable: {error}",
                 params.cwd
             )
         })?;
         if !metadata.is_dir() {
             return Err(format!(
-                "the working directory `{}` is not a directory",
+                "the working directory {} is not a directory",
                 params.cwd
             ));
         }
@@ -2361,7 +2361,7 @@ fn check_private_dir(dir: &Path) -> io::Result<()> {
 ///
 /// Returns the commands whose name a binary on `PATH` already answers to: a shim
 /// using one of those shadows that binary inside the session.
-fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<String>> {
+fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
     crate::store::create_dir_private(bin)?;
     let exe = std::env::current_exe()?;
 
@@ -2387,9 +2387,12 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<String>> {
             std::os::unix::fs::symlink(&exe, &link)?;
         }
         if let Some(found) = find_on_path(name) {
-            warnings.push(format!(
-                "The `{name}` command shadows `{}` inside sessions",
-                found.display()
+            warnings.push(Warning::new(
+                format!(
+                    "the {name} command shadows {} inside sessions",
+                    found.display()
+                ),
+                "rename the command, or disable the plugin that hosts it in config",
             ));
         }
     }

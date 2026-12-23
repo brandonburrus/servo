@@ -118,7 +118,7 @@ impl SecretCredentialStore {
     fn store(&self) -> Result<Arc<dyn SecretStore>, AuthError> {
         self.secrets.store().ok_or_else(|| {
             AuthError::CredentialStoreError(
-                "this build has no secret store; enable the `secrets` plugin".into(),
+                "this build has no secret store; enable the secrets plugin".into(),
             )
         })
     }
@@ -573,7 +573,7 @@ async fn save_registration(
     let value = SecretValue::new(serde_json::to_string(registration).map_err(|_| {
         McpError::new(
             Kind::Request,
-            format!("mcp server `{server}` login failed: could not encode its client registration"),
+            format!("mcp server {server} login failed: could not encode its client registration"),
             "run the login again",
         )
     })?);
@@ -632,9 +632,9 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
         return Err(McpError::new(
             Kind::Config,
             format!(
-                "mcp server `{server}` has nowhere to keep a login: this build has no secret store"
+                "mcp server {server} has nowhere to keep a login: this build has no secret store"
             ),
-            "enable the `secrets` plugin, then run the login again",
+            "enable the secrets plugin, then run the login again",
         ));
     }
     let preregistered = preregistered(server, oauth, secrets).await?;
@@ -819,9 +819,9 @@ async fn bind_callback(
                 McpError::new(
                     Kind::Config,
                     format!(
-                        "mcp server `{server}` cannot listen on port {port} (`oauth.callback_port`): {error}"
+                        "mcp server {server} cannot listen on port {port} (oauth.callback_port): {error}"
                     ),
-                    "free the port, or choose another one in `oauth.callback_port`",
+                    "free the port, or choose another one in oauth.callback_port",
                 )
             });
     }
@@ -844,7 +844,7 @@ async fn bind_callback(
 /// The authorization URL announcement, with server text made safe for a terminal.
 fn login_prompt(server: &str, authorization_url: &str) -> String {
     format!(
-        "Open this URL in a browser to log in to `{}`:\n{}",
+        "Open this URL in a browser to log in to {}:\n{}",
         escape_line(server),
         escape(authorization_url)
     )
@@ -861,7 +861,7 @@ fn printable(text: &str) -> String {
 fn failed(server: &str, what: impl std::fmt::Display, hint: &str) -> McpError {
     McpError::new(
         Kind::Request,
-        format!("mcp server `{server}` login failed: {what}"),
+        format!("mcp server {server} login failed: {what}"),
         hint,
     )
 }
@@ -880,12 +880,12 @@ fn auth_error(server: &str, error: &AuthError) -> McpError {
                 "registering Servo as a client failed: {}",
                 printable(detail)
             ),
-            "if the server does not register clients itself, register one with its authorization server and set `oauth.client_id` (and `oauth.client_secret`) in the server's entry",
+            "if the server does not register clients itself, register one with its authorization server and set oauth.client_id (and oauth.client_secret) in the server's entry",
         ),
         AuthError::CredentialStoreError(detail) => failed(
             server,
             format!("the secret store failed: {}", printable(detail)),
-            "check that the `secrets` plugin is enabled and the keychain is unlocked",
+            "check that the secrets plugin is enabled and the keychain is unlocked",
         ),
         other => failed(server, printable(&other.to_string()), "run the login again"),
     }
@@ -911,7 +911,7 @@ pub(crate) fn forget(server: &str, secrets: &SecretsHandle) -> Result<bool, McpE
     if let Some(error) = failure {
         return Err(McpError::new(
             Kind::Request,
-            format!("mcp server `{server}`: could not delete its stored login: {error}"),
+            format!("mcp server {server}: could not delete its stored login: {error}"),
             "check that the secret store is available, then try again",
         ));
     }

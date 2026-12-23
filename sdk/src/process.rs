@@ -83,7 +83,7 @@ impl Executor for ProcessExecutor {
         };
 
         let child = command.spawn().map_err(|error| {
-            Error::Process(format!("could not start `{}`: {error}", spec.program))
+            Error::Process(format!("could not start {}: {error}", spec.program))
         })?;
         let pgid = child.id().map(|pid| Pid::from_raw(pid as i32));
         Ok(Box::new(ProcessChild {
@@ -179,7 +179,7 @@ impl Executor for ProcessExecutor {
                 guard,
                 pid,
                 expected,
-                "`ps` could not list the process table".to_owned(),
+                "ps could not list the process table".to_owned(),
             ));
         };
         let live: Vec<&Process> = members
@@ -225,7 +225,7 @@ impl Executor for ProcessExecutor {
                     guard,
                     pid,
                     expected,
-                    "`ps` could not confirm the group had exited".to_owned(),
+                    "ps could not confirm the group had exited".to_owned(),
                 )),
             },
             // It exited between the check and the signal, which is the outcome

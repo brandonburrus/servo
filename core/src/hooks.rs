@@ -25,10 +25,10 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::{
     CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HookOutcome,
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
-    ModelResponseInput, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
+    ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
     ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
-    UserMessageAnswer, UserMessageInput,
+    UserMessageAnswer, UserMessageInput, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -278,9 +278,17 @@ impl HookChain {
         // A plugin's warning is the session's: it goes through the same emitter, so
         // it is in the log and on the surface like any other.
         let warnings = emitter.clone();
-        state.set_warner(Arc::new(move |plugin: &str, message: &str| {
+        state.set_warner(Arc::new(move |plugin: &str, warning: Warning| {
             warnings.commit(CommittedPayload::Warning {
                 code: plugin.to_owned(),
+                message: warning.message,
+                hint: Some(warning.hint),
+            });
+        }));
+        let notices = emitter.clone();
+        state.set_noticer(Arc::new(move |kind: NoticeKind, message: &str| {
+            notices.commit(CommittedPayload::Notice {
+                kind,
                 message: message.to_owned(),
             });
         }));

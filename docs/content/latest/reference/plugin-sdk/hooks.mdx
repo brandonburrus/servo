@@ -99,8 +99,10 @@ when the host has one. From a hook, `spawn`, `context`, `context_text`, and
 `edit_context` work. The handle is `Arc<dyn SessionOps>`, which has no `ask` or
 other driving call.
 
-It also gives `warn(text)`, which commits a `session.warning` event whose `code` is the
-plugin's id, along with `session_id()`, `cwd()`, and `context_window()`. The
+It also gives `warn(message, hint)`, which commits a `session.warning` event whose
+`code` is the plugin's id, and `notice(kind, message)`, which commits a neutral
+`session.notice` for an outcome that needs no action (`NoticeKind::Compaction` is
+the current kind). It also gives `session_id()`, `cwd()`, and `context_window()`. The
 context window belongs to the model the session asks now, and is absent when
 `providers.<name>.models.<id>.context_window` is not set.
 

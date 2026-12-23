@@ -11,8 +11,9 @@ use crossterm::event::{
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome,
+    EventPayload, InvocationId, NetworkGrant, NoticeKind, QuestionId, QuestionReply, ReapOutcome,
     StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
@@ -65,8 +66,8 @@ const WHEEL: usize = 2;
 ///
 /// The mark names the kind and the tone says how much it matters, so neither has
 /// to be inferred from the words: `~` is the machine talking about itself, `?` is
-/// the surface waiting on the person, and `!` is a problem — amber while the
-/// surface carried on, red when it did not.
+/// the surface waiting on the person, `▰` is a compaction outcome, and `↵` is a
+/// harness wake.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
     /// The machine saying what it did to itself: a session started, a leftover
@@ -74,8 +75,8 @@ pub(crate) enum NoteKind {
     Remark,
     /// The surface is asking, and will not go on without an answer.
     Question,
-    /// Something to look twice at, where the surface carried on regardless.
-    Warning,
+    /// Context was compacted, or the request had nothing to do.
+    Compaction,
     /// The harness activated itself, such as when a background job settled.
     Wake,
 }
@@ -186,14 +187,13 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
-    /// A line that did not run, and what to do about it when there is a next step.
+    /// Something to look twice at, and the specific way to resolve it.
+    Warning { message: String, hint: String },
+    /// A line that did not run, and the specific way to resolve it.
     ///
-    /// Drawn with the command line's own two words, `error:` and `hint:`, so a
+    /// Drawn with the command line's own two words, `Error:` and `Hint:`, so a
     /// reader learns one vocabulary in both surfaces rather than two.
-    Failure {
-        problem: String,
-        hint: Option<String>,
-    },
+    Failure { problem: String, hint: String },
 }
 
 pub(crate) struct Tool {
@@ -812,6 +812,7 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 /// spaces to push what follows onto a row of its own.
 pub(crate) fn plain(text: &str) -> String {
     display_safe(text)
+        .replace('`', "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -1525,7 +1526,8 @@ impl App {
     fn shell(&mut self, line: String, hides: bool) -> Action {
         if hides {
             self.warning(
-                "A pasted block is part of this command, so it is shown in full: read it, then press Enter to run it",
+                "A pasted block is part of this command, so it is shown in full",
+                "read the command, then press Enter to run it",
             );
             self.input.replace(line);
             return Action::None;
@@ -1533,13 +1535,16 @@ impl App {
         let command = line.strip_prefix('!').unwrap_or(&line).trim();
         if command.is_empty() {
             self.report(
-                "there is no command after the `!`",
-                Some("type the command after it, as in `!ls`".to_owned()),
+                "there is no command after the !",
+                "type the command after it, as in !ls",
             );
             return Action::None;
         }
         if self.status.busy() {
-            self.warning("A turn is running: `!` runs a command between turns, once it has ended");
+            self.warning(
+                "A turn is running",
+                "wait for the turn to end, then run ! between turns",
+            );
             self.input.replace(line);
             return Action::None;
         }
@@ -1554,7 +1559,10 @@ impl App {
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
         if self.status.busy() {
-            self.warning("A turn is running: the editor opens between turns, once it has ended");
+            self.warning(
+                "A turn is running",
+                "wait for the turn to end, then open the editor between turns",
+            );
             return Action::None;
         }
         Action::Edit
@@ -1722,13 +1730,18 @@ impl App {
     /// The failure is printed as [`App::failed`] prints one, but no line on screen
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
-    pub(crate) fn unsent(&mut self, line: String, problem: impl Into<String>) {
+    pub(crate) fn unsent(
+        &mut self,
+        line: String,
+        problem: impl Into<String>,
+        hint: impl Into<String>,
+    ) {
         // What was said about the line goes back with it: the next Enter reads it
         // again and says it again, and a note left behind would be said twice.
         self.mention_notes.retain(|(noted, _)| *noted != line);
         self.push_block(Block::Failure {
             problem: problem.into(),
-            hint: None,
+            hint: hint.into(),
         });
         self.input.replace(line);
     }
@@ -1783,7 +1796,7 @@ impl App {
 
     /// Take what was said about `line` off this app, so it can follow the line
     /// to the app a placement move puts up.
-    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<String> {
+    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<Warning> {
         let mut notes = Vec::new();
         self.mention_notes.retain(|(noted, warnings)| {
             if noted == line {
@@ -1797,7 +1810,7 @@ impl App {
     }
 
     /// Put what was said about `line` back beside the line it belongs to.
-    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<String>) {
+    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<Warning>) {
         if !notes.is_empty() {
             self.mention_notes.push((line.to_owned(), notes));
         }

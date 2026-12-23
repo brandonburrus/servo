@@ -88,7 +88,7 @@ fn an_unknown_prefix_lists_the_defined_providers() {
     assert!(
         error
             .problem()
-            .contains("provider `nope`, which is not defined"),
+            .contains("provider nope, which is not defined"),
         "{}",
         error.problem()
     );
@@ -120,7 +120,7 @@ fn a_family_that_names_an_undefined_provider_is_an_error() {
     let error = resolve("claude-sonnet-5", &providers(&["openai"]), false, "model")
         .expect_err("anthropic is not defined");
     assert!(
-        error.problem().contains("provider `anthropic`"),
+        error.problem().contains("provider anthropic"),
         "{}",
         error.problem()
     );
@@ -146,7 +146,7 @@ fn an_empty_or_partial_model_string_names_what_is_missing() {
 
     let no_provider =
         resolve("/gpt-5", &providers(&["openai"]), false, "model").expect_err("no provider");
-    assert!(no_provider.problem().contains("no provider before the `/`"));
+    assert!(no_provider.problem().contains("no provider before the /"));
 }
 
 #[test]

@@ -9,14 +9,14 @@ reply:
           command: "mcp-broken"
           description: "List the tools of a server that cannot start"
   - assert:
-      last_tool_result: '(?s)^exit=1 .*error: mcp server `broken` .*fixture: refusing to start because FIXTURE_FAIL_START is set\nhint: '
+      last_tool_result: '(?s)^exit=1 .*error: mcp server broken .*fixture: refusing to start because FIXTURE_FAIL_START is set\nhint: '
     tool_calls:
       - name: bash
         arguments:
           command: "mcp-broken echo --text hello"
           description: "Call a tool of a server that cannot start"
   - assert:
-      last_tool_result: '(?s)^exit=1 .*error: mcp server `broken` .*fixture: refusing to start because FIXTURE_FAIL_START is set'
+      last_tool_result: '(?s)^exit=1 .*error: mcp server broken .*fixture: refusing to start because FIXTURE_FAIL_START is set'
     tool_calls:
       - name: bash
         arguments:
@@ -52,13 +52,13 @@ expect:
     - exit: 0
       stdout_contains:
         - "broken"
-        - "failed: mcp server `broken` could not be reached"
+        - "failed: mcp server broken could not be reached"
         - "ready"
     - exit: 0
       stdout_contains:
         - '"name": "broken"'
         - '"status": "failed"'
-        - '"error": "mcp server `broken` could not be reached'
+        - '"error": "mcp server broken could not be reached'
         - 'fixture: refusing to start because FIXTURE_FAIL_START is set'
         - '"status": "ready"'
     - exit: 1

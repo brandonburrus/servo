@@ -75,15 +75,15 @@ impl McpCommand {
         if name == "--grep" {
             let Some(pattern) = rest.first() else {
                 return Outcome::failed(&McpError::usage(
-                    "`--grep` needs a pattern",
-                    format!("run `mcp-{} --grep <pattern>`", self.server.name()),
+                    "--grep needs a pattern",
+                    format!("run mcp-{} --grep <pattern>", self.server.name()),
                 ));
             };
             if rest.len() > 1 {
                 return Outcome::failed(&McpError::usage(
-                    "`--grep` takes one pattern",
+                    "--grep takes one pattern",
                     format!(
-                        "quote the pattern: `mcp-{} --grep '<pattern>'`",
+                        "quote the pattern: mcp-{} --grep '<pattern>'",
                         self.server.name()
                     ),
                 ));
@@ -92,11 +92,8 @@ impl McpCommand {
         }
         if name.starts_with('-') {
             return Outcome::failed(&McpError::usage(
-                format!("`{name}` is not a tool name"),
-                format!(
-                    "run `mcp-{}` to list the server's tools",
-                    self.server.name()
-                ),
+                format!("{name} is not a tool name"),
+                format!("run mcp-{} to list the server's tools", self.server.name()),
             ));
         }
         let tools = match self.server.tools(cwd).await {
@@ -105,11 +102,8 @@ impl McpCommand {
         };
         let Some(tool) = tools.iter().find(|tool| tool.name == name.as_str()) else {
             return Outcome::failed(&McpError::usage(
-                format!(
-                    "`{name}` is not a tool of the `{}` server",
-                    self.server.name()
-                ),
-                format!("run `mcp-{}` to list its tools", self.server.name()),
+                format!("{name} is not a tool of the {} server", self.server.name()),
+                format!("run mcp-{} to list its tools", self.server.name()),
             ));
         };
         if matches!(rest, [flag] if flag == "--help" || flag == "-h") {

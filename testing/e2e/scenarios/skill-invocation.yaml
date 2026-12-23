@@ -22,7 +22,7 @@ reply:
           description: "Ask for the skill held back"
   - assert:
       messages: 6
-      last_tool_result: '(?s)error: the skill `held` can only be run by the user.*hint: ask them to type `/held`.*code=1'
+      last_tool_result: '(?s)error: the skill held can only be run by the user.*hint: ask them to type /held.*code=1'
     tool_calls:
       - name: bash
         arguments:
@@ -30,7 +30,7 @@ reply:
           description: "Ask for the held back skill through the servo command"
   - assert:
       messages: 8
-      last_tool_result: '(?s)error: the skill `held` can only be run by the user.*code=1'
+      last_tool_result: '(?s)error: the skill held can only be run by the user.*code=1'
     text: "done"
 actions:
   - run: ["run", "--json", "use the skills"]

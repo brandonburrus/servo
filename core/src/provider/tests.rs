@@ -572,7 +572,7 @@ fn a_body_that_asks_for_a_discarded_answer_is_refused_before_any_key_is_read() {
         assert!(
             error
                 .to_string()
-                .starts_with("Invalid: `n` asks for 3 answers"),
+                .starts_with("Invalid: n asks for 3 answers"),
             "{error}"
         );
     }
@@ -706,7 +706,7 @@ fn an_api_no_enabled_plugin_implements_is_refused_naming_those_that_are() {
     ] {
         let said = error.expect("no factory for the api").to_string();
         assert!(
-            said.contains("`chat_completions`") && said.contains("registered: refusing"),
+            said.contains("chat_completions") && said.contains("registered: refusing"),
             "{said}"
         );
     }

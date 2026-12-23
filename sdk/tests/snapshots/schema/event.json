@@ -1414,6 +1414,13 @@
         "code": {
           "type": "string"
         },
+        "hint": {
+          "description": "How to resolve it. Absent only on a warning written before hints\nbecame required; read such a record as a plain remark.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "message": {
           "type": "string"
         },
@@ -1425,6 +1432,26 @@
       "required": [
         "type",
         "code",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.notice"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
         "message"
       ]
     },

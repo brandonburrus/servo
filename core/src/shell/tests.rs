@@ -1675,7 +1675,7 @@ fn every_shell_failure_says_what_went_wrong_and_what_it_came_from() {
     let missing = ShellError::NoSuchDirectory(PathBuf::from("/nowhere"));
     assert_eq!(
         missing.to_string(),
-        "`/nowhere` is not a directory, so the command did not run"
+        "/nowhere is not a directory, so the command did not run"
     );
     assert!(missing.source().is_none());
 

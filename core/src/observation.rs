@@ -696,11 +696,19 @@ impl<'a> Observation<'a> {
                 .log("action", action.as_str())
                 .log("source", source.as_str())
                 .content(Some("reason"), None, || reason.as_deref()),
-            EventPayload::Warning { code, message } => new("warning", LogLevel::Warn)
+            EventPayload::Notice { kind, message } => new("session.notice", LogLevel::Info)
+                .log("kind", kind.as_str())
+                .content(Some("message"), None, || message.as_str()),
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => new("warning", LogLevel::Warn)
                 .log("code", code.as_str())
                 .content(Some("message"), Some("servo.content.message"), || {
                     message.as_str()
-                }),
+                })
+                .content(Some("hint"), None, || hint.as_deref()),
             _ => return None,
         };
         Some(observation)

@@ -62,7 +62,7 @@ fn get_reads_a_set_key_and_tells_unset_from_unknown() {
         stranger.message()
     );
     assert!(
-        stranger.message().contains("`compaction`"),
+        stranger.message().contains("compaction"),
         "{}",
         stranger.message()
     );
@@ -168,7 +168,7 @@ fn a_refused_value_leaves_the_file_and_says_nothing_was_written() {
     for (key, value, problem) in [
         ("bash.default_timeout_s", "soon", "whole number"),
         ("tui.bash_verbosity", "loud", "tui.bash_verbosity"),
-        ("compaction.auto_threshold_percent", "101", "`compaction`"),
+        ("compaction.auto_threshold_percent", "101", "compaction"),
         ("tui.bash_verbosty", "output", "not a key this build reads"),
         ("nosuch.key", "1", "neither a config key nor a plugin"),
     ] {
@@ -217,7 +217,7 @@ fn a_plugin_switch_goes_through_the_plugin_toggle() {
     );
     let not_bool = set(&sources, "compaction.disabled", "yes", no_toggle).unwrap_err();
     assert!(
-        not_bool.message().contains("takes `true` or `false`"),
+        not_bool.message().contains("takes true or false"),
         "{}",
         not_bool.message()
     );
@@ -238,8 +238,7 @@ fn a_write_that_disables_the_secret_store_a_provider_reads_its_key_from_is_refus
     let before = fs::read_to_string(&path).unwrap();
     let fail = set(&sources, "secrets", r#"{"disabled": true}"#, no_toggle).unwrap_err();
     assert!(
-        fail.message()
-            .contains("provider `mock` reads its key from"),
+        fail.message().contains("provider mock reads its key from"),
         "{}",
         fail.message()
     );
@@ -291,19 +290,19 @@ fn a_change_reports_what_it_did_and_when_it_applies() {
     };
     assert_eq!(
         report(&change(true), true),
-        "Set `bash.default_timeout_s` in `/h/config.json`\nApplies: after /reload\n"
+        "Set bash.default_timeout_s in /h/config.json\nApplies: after /reload\n"
     );
     assert_eq!(
         report(&change(false), true),
-        "`bash.default_timeout_s` already holds that value in `/h/config.json`\n"
+        "bash.default_timeout_s already holds that value in /h/config.json\n"
     );
     assert_eq!(
         report(&change(true), false),
-        "Removed `bash.default_timeout_s` in `/h/config.json`\nApplies: after /reload\n"
+        "Removed bash.default_timeout_s in /h/config.json\nApplies: after /reload\n"
     );
     assert_eq!(
         report(&change(false), false),
-        "`bash.default_timeout_s` was not set in `/h/config.json`\n"
+        "bash.default_timeout_s was not set in /h/config.json\n"
     );
     assert_eq!(plain(&json!("text")), "text");
     assert_eq!(plain(&json!(["a", 1])), r#"["a",1]"#);
@@ -345,17 +344,17 @@ fn an_edit_that_validates_is_written_and_reported_per_key() {
         )
         .unwrap();
     let said = edit(&sources, &format!("cp {}", replacement.display())).unwrap();
-    assert!(said.starts_with("Wrote `"), "{said}");
+    assert!(said.starts_with("Wrote "), "{said}");
     assert!(
-        said.contains("Applies: after /reload (`bash.default_timeout_s`)"),
+        said.contains("Applies: after /reload (bash.default_timeout_s)"),
         "{said}"
     );
     assert!(
-        said.contains("Applies: next session (`tui.bash_verbosity`)"),
+        said.contains("Applies: next session (tui.bash_verbosity)"),
         "{said}"
     );
     assert!(
-        said.contains("Applies: restart (`trust.deny_behavior`)"),
+        said.contains("Applies: restart (trust.deny_behavior)"),
         "{said}"
     );
     assert!(fs::read_to_string(&path).unwrap().contains("// edited"));
@@ -410,7 +409,7 @@ fn an_edit_that_does_not_validate_keeps_the_draft() {
     )
     .unwrap();
     assert!(
-        fixed.contains("Applies: next session (`tui.bash_verbosity`)"),
+        fixed.contains("Applies: next session (tui.bash_verbosity)"),
         "{fixed}"
     );
 }

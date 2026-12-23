@@ -137,8 +137,8 @@ impl SlashCommand for WorktreeCommand {
             "rm" | "remove" | "delete" => self.remove(services, &session, rest).await,
             _ => {
                 services.print(&format!(
-                    "`/worktree {args}` is not something it does; it takes \
-                     `[new [name] | ls | rm [name]]`"
+                    "/worktree {args} is not something it does; it takes \
+                     [new [name] | ls | rm [name]]"
                 ));
                 Ok(())
             }
@@ -180,7 +180,7 @@ impl WorktreeCommand {
             .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
             .await?;
         for warning in &opened.warnings {
-            services.print(&format!("Warning: {warning}"));
+            services.print(&format!("Warning: {}", warning.message));
         }
         let place = match opened.session.cwd() {
             Some(path) => {
@@ -190,8 +190,8 @@ impl WorktreeCommand {
                 })
                 .await?;
                 match branch {
-                    Some(branch) => format!("`{}` on `{branch}`", self.shown(&path)),
-                    None => format!("`{}`", self.shown(&path)),
+                    Some(branch) => format!("{} on {branch}", self.shown(&path)),
+                    None => self.shown(&path).to_string(),
                 }
             }
             None => "a new worktree".to_owned(),
@@ -249,14 +249,14 @@ impl WorktreeCommand {
                 entry
                     .branch
                     .as_deref()
-                    .map_or_else(|| "detached".to_owned(), |branch| format!("`{branch}`")),
+                    .map_or_else(|| "detached".to_owned(), |branch| branch.to_string()),
                 if self.manages(&entry.path) {
                     "yes"
                 } else {
                     "no"
                 },
                 held.iter()
-                    .map(|(id, pid)| format!("`{id}` (process {pid})"))
+                    .map(|(id, pid)| format!("{id} (process {pid})"))
                     .collect::<Vec<_>>()
                     .join(", "),
             ));
@@ -302,14 +302,14 @@ impl WorktreeCommand {
         };
         if dir.starts_with(&entry.path) {
             services.print(&format!(
-                "This session works in `{}`, so it cannot remove it\n\nHint: switch to another session first, with `/new` or `/resume`",
+                "This session works in {}, so it cannot remove it\n\nHint: switch to another session first, with /new or /resume",
                 self.shown(&entry.path)
             ));
             return Ok(());
         }
         if let Some((id, pid)) = held.first() {
             services.print(&format!(
-                "Session `{id}` (process {pid}) is open in `{}`, so it is not removed",
+                "Session {id} (process {pid}) is open in {}, so it is not removed",
                 self.shown(&entry.path)
             ));
             return Ok(());
@@ -367,9 +367,8 @@ impl WorktreeCommand {
                 .filter(|(_, held)| held.is_empty())
                 .collect();
             if free.is_empty() {
-                services.print(
-                    "No worktree Servo created is free to remove; `/worktree ls` lists them",
-                );
+                services
+                    .print("No worktree Servo created is free to remove; /worktree ls lists them");
                 return Ok(None);
             }
             let items = free
@@ -397,7 +396,7 @@ impl WorktreeCommand {
         };
         if chosen.is_none() {
             services.print(&format!(
-                "No worktree named `{name}` that Servo created; `/worktree ls` lists them"
+                "No worktree named {name} that Servo created; /worktree ls lists them"
             ));
         }
         Ok(chosen)
@@ -510,7 +509,7 @@ impl SlashCommand for BranchCommand {
             Ok(switched) => {
                 let tracking = switched.upstream.as_deref().map_or_else(
                     || "with no upstream".to_owned(),
-                    |up| format!("tracking `{up}`"),
+                    |up| format!("tracking {up}"),
                 );
                 let what = if switched.unchanged {
                     "Already on"
@@ -520,7 +519,7 @@ impl SlashCommand for BranchCommand {
                     "Switched to"
                 };
                 services.print(&format!(
-                    "{what} `{}` in `{}`, {tracking}",
+                    "{what} {} in {}, {tracking}",
                     switched.branch,
                     self.shown(&dir)
                 ));
@@ -539,10 +538,10 @@ impl SlashCommand for BranchCommand {
                     .unwrap_or_default();
                     let by = held
                         .first()
-                        .map(|(id, pid)| format!(", where session `{id}` (process {pid}) is open"))
+                        .map(|(id, pid)| format!(", where session {id} (process {pid}) is open"))
                         .unwrap_or_default();
                     services.print(&format!(
-                        "`{name}` is checked out in `{}`{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
+                        "{name} is checked out in {}{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
                         self.shown(&other)
                     ));
                 } else {
@@ -579,21 +578,21 @@ async fn status(
     })
     .await?;
     let Some((checkout, upstream)) = found else {
-        services.print(&format!("`{}` is not in a git checkout", shown(&dir, home)));
+        services.print(&format!("{} is not in a git checkout", shown(&dir, home)));
         return Ok(());
     };
     let mut lines = vec![match (checkout.is_linked(), checkout.main()) {
         (false, _) => format!(
-            "Working in `{}`, the main checkout",
+            "Working in {}, the main checkout",
             shown(&checkout.root, home)
         ),
         (true, Some(main)) => format!(
-            "Working in `{}`, a worktree of `{}`",
+            "Working in {}, a worktree of {}",
             shown(&checkout.root, home),
             shown(&main, home)
         ),
         (true, None) => format!(
-            "Working in `{}`, a worktree of a bare repository",
+            "Working in {}, a worktree of a bare repository",
             shown(&checkout.root, home)
         ),
     }];
@@ -617,7 +616,7 @@ async fn status(
             "Also open in this checkout, on the same branch: {}",
             others
                 .iter()
-                .map(|(id, pid)| format!("session `{id}` (process {pid})"))
+                .map(|(id, pid)| format!("session {id} (process {pid})"))
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -643,9 +642,9 @@ async fn branch_status(
     })
     .await?;
     match found {
-        None => services.print(&format!("`{}` is not in a git checkout", shown(dir, home))),
+        None => services.print(&format!("{} is not in a git checkout", shown(dir, home))),
         Some((checkout, upstream)) => services.print(&format!(
-            "{} in `{}`",
+            "{} in {}",
             head_line(&checkout, upstream.as_deref()),
             shown(&checkout.root, home)
         )),
@@ -656,14 +655,11 @@ async fn branch_status(
 fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
     match &checkout.head {
         Some(Head::Branch(branch)) => match upstream {
-            Some(upstream) => format!("On branch `{branch}`, tracking `{upstream}`"),
-            None => format!("On branch `{branch}`, with no upstream"),
+            Some(upstream) => format!("On branch {branch}, tracking {upstream}"),
+            None => format!("On branch {branch}, with no upstream"),
         },
         Some(Head::Detached(commit)) => {
-            format!(
-                "HEAD is detached at `{}`",
-                commit.get(..7).unwrap_or(commit)
-            )
+            format!("HEAD is detached at {}", commit.get(..7).unwrap_or(commit))
         }
         None => "HEAD is not on a branch".to_owned(),
     }
@@ -718,17 +714,17 @@ fn canonicalize(path: &Path) -> PathBuf {
 
 /// What to tell the person once `removed` is gone, shown as `shown`.
 fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
-    let mut said = format!("Removed `{shown}`");
+    let mut said = format!("Removed {shown}");
     match (
         &removed.branch,
         removed.branch_deleted,
         &removed.kept_because,
     ) {
-        (Some(branch), true, _) => said.push_str(&format!(" and deleted branch `{branch}`")),
+        (Some(branch), true, _) => said.push_str(&format!(" and deleted branch {branch}")),
         (Some(branch), false, Some(why)) => {
-            said.push_str(&format!("; branch `{branch}` is kept: {why}"));
+            said.push_str(&format!("; branch {branch} is kept: {why}"));
         }
-        (Some(branch), false, None) => said.push_str(&format!("; branch `{branch}` is kept")),
+        (Some(branch), false, None) => said.push_str(&format!("; branch {branch} is kept")),
         (None, _, _) => {}
     }
     said
@@ -751,7 +747,7 @@ fn plan_removal(
     }
     if branch.is_none() && !unmerged.is_empty() {
         return Err(format!(
-            "`{shown}` is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, `/branch <name>` keeps them before you remove it",
+            "{shown} is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, /branch <name> keeps them before you remove it",
             unmerged.len(),
             listed(&unmerged)
         ));
@@ -759,10 +755,10 @@ fn plan_removal(
     let branch = branch.unwrap_or("detached");
     let ignored = ignored_note(changes);
     Ok(if unmerged.is_empty() {
-        format!("Remove `{shown}` (branch `{branch}`)?{ignored}\n\nType `yes` to remove it")
+        format!("Remove {shown} (branch {branch})?{ignored}\n\nType yes to remove it")
     } else {
         format!(
-            "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{shown}`?{ignored}\n\nType `yes` to remove it",
+            "Branch {branch} has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove {shown}?{ignored}\n\nType yes to remove it",
             unmerged.len(),
             listed(&unmerged),
         )
@@ -862,13 +858,13 @@ fn capitalised(text: &str) -> String {
 fn removal_blocker(path: &str, changes: &git::Changes) -> Option<String> {
     if changes.dirty_count > 0 {
         return Some(format!(
-            "`{path}` has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
+            "{path} has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
             listed_total(&changes.dirty, changes.dirty_count, changes.truncated)
         ));
     }
     changes.truncated.then(|| {
         format!(
-            "`{path}` has too many entries to inspect completely, so it is not removed:\n\ngit's status output was cut off before every change could be listed.\n\nHint: commit or discard changes, or narrow ignored directories first"
+            "{path} has too many entries to inspect completely, so it is not removed:\n\ngit's status output was cut off before every change could be listed.\n\nHint: commit or discard changes, or narrow ignored directories first"
         )
     })
 }
@@ -908,7 +904,7 @@ fn listed_total(lines: &[String], total: usize, truncated: bool) -> String {
     let mut out: Vec<String> = lines
         .iter()
         .take(LISTED)
-        .map(|line| format!("- `{}`", line.trim()))
+        .map(|line| format!("- {}", line.trim()))
         .collect();
     let shown = lines.len().min(LISTED);
     let total = total.max(shown);

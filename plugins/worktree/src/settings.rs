@@ -62,7 +62,7 @@ impl Settings {
             // a session starts in, so the checkouts of one repository would scatter.
             if !(root.starts_with('/') || root.starts_with("~/")) {
                 return Err(Error::Invalid(format!(
-                    "worktree.root is `{root}`, which is neither absolute nor under `~/`"
+                    "worktree.root is {root}, which is neither absolute nor under ~/"
                 )));
             }
         }
@@ -84,7 +84,7 @@ impl Settings {
             Some(root) => match root.strip_prefix("~/") {
                 Some(rest) => home.map(|home| home.join(rest)).ok_or_else(|| {
                     Error::Invalid(format!(
-                        "worktree.root is `{root}`, but no home directory is set to expand `~` in"
+                        "worktree.root is {root}, but no home directory is set to expand ~ in"
                     ))
                 }),
                 None => Ok(PathBuf::from(root)),

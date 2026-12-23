@@ -48,10 +48,10 @@ impl From<Fail> for Error {
     fn from(fail: Fail) -> Self {
         match fail {
             Fail::Mcp(error) => {
-                let hint = if error.hint().contains("`servo mcp approve") {
+                let hint = if error.hint().contains("servo mcp approve") {
                     error.hint().to_owned()
                 } else {
-                    error.hint().replace("`servo mcp ", "`/mcp ")
+                    error.hint().replace("servo mcp ", "/mcp ")
                 };
                 Self::Invalid(format!("{} ({})", error.problem(), hint))
             }
@@ -106,8 +106,8 @@ impl McpSlash {
             "rm" | "remove" | "delete" => self.remove(rest, services).await,
             "login" => self.login(rest, services).await,
             other => Err(McpError::usage(
-                format!("`{other}` is not a form of `/mcp`"),
-                "the forms are `ls`, `tools <name>`, `add <name> ...`, `rm <name>`, and `login <name>`",
+                format!("{other} is not a form of /mcp"),
+                "the forms are ls, tools <name>, add <name> ..., rm <name>, and login <name>",
             )
             .into()),
         }
@@ -117,8 +117,8 @@ impl McpSlash {
     async fn tools(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
         let [name] = rest else {
             return Err(McpError::usage(
-                "`/mcp tools` takes one server name",
-                "run `/mcp ls` to see the servers",
+                "/mcp tools takes one server name",
+                "run /mcp ls to see the servers",
             )
             .into());
         };
@@ -147,7 +147,7 @@ impl McpSlash {
         let report = plugins.edit_plugin_setting(&edit).await?;
         self.mark_changed(&def.name);
         services.print(&format!(
-            "Added MCP server `{}` to `{}`; it applies after `/reload`",
+            "Added MCP server {} to {}; it applies after /reload",
             def.name,
             report.file.display()
         ));
@@ -183,7 +183,7 @@ impl McpSlash {
         })?
         .map_err(Fail::from)?;
         let mut text = format!(
-            "Removed MCP server `{name}` from `{}`; it stops after `/reload`",
+            "Removed MCP server {name} from {}; it stops after /reload",
             report.file.display()
         );
         if forgot {
@@ -199,8 +199,8 @@ impl McpSlash {
     async fn login(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
         let [name] = rest else {
             return Err(McpError::usage(
-                "`/mcp login` takes one server name",
-                "run `/mcp ls` to see the servers",
+                "/mcp login takes one server name",
+                "run /mcp ls to see the servers",
             )
             .into());
         };
@@ -224,8 +224,8 @@ impl McpSlash {
     fn ensure_unchanged(&self, name: &str) -> StdResult<(), McpError> {
         if self.changed().contains(name) {
             return Err(McpError::usage(
-                format!("`{name}` was already changed in this session"),
-                "run `/reload` so the session sees the change, then try again",
+                format!("{name} was already changed in this session"),
+                "run /reload so the session sees the change, then try again",
             ));
         }
         Ok(())
@@ -357,8 +357,8 @@ fn sort_words(
                 None => {
                     let value = rest.next().ok_or_else(|| {
                         McpError::usage(
-                            format!("`--{flag}` needs a value"),
-                            format!("write `--{flag} <value>`, or `--{flag}=<value>`"),
+                            format!("--{flag} needs a value"),
+                            format!("write --{flag} <value>, or --{flag}=<value>"),
                         )
                     })?;
                     (flag, value.clone())
@@ -378,8 +378,8 @@ fn parse_add(words: &[String]) -> StdResult<AddRequest, McpError> {
     let sorted = sort_words(words, "add", ADD_FLAGS, &["insecure"])?;
     let [name] = sorted.names.as_slice() else {
         return Err(McpError::usage(
-            "`/mcp add` takes one server name",
-            "write the name once, with the program after `--`: `/mcp add github -- github-mcp-server stdio`",
+            "/mcp add takes one server name",
+            "write the name once, with the program after --: /mcp add github -- github-mcp-server stdio",
         ));
     };
     let mut request = AddRequest::new(name);
@@ -394,14 +394,14 @@ fn parse_remove(words: &[String]) -> StdResult<(String, ConfigScope), McpError> 
     let sorted = sort_words(words, "rm", "--scope", &[])?;
     let [name] = sorted.names.as_slice() else {
         return Err(McpError::usage(
-            "`/mcp rm` takes one server name",
-            "run `/mcp ls` to see the servers",
+            "/mcp rm takes one server name",
+            "run /mcp ls to see the servers",
         ));
     };
     if !sorted.program.is_empty() {
         return Err(McpError::usage(
-            "`/mcp rm` takes no `--` and no program",
-            "name the server and, if needed, `--scope user` or `--scope project`",
+            "/mcp rm takes no -- and no program",
+            "name the server and, if needed, --scope user or --scope project",
         ));
     }
     let mut scope = None;
@@ -417,7 +417,7 @@ fn parse_remove(words: &[String]) -> StdResult<(String, ConfigScope), McpError> 
 /// The text `/mcp tools` prints for a server's tools.
 fn tools_block(name: &str, tools: &[ToolInfo]) -> String {
     if tools.is_empty() {
-        return format!("`{}` offers no tools", escape_line(name));
+        return format!("{} offers no tools", escape_line(name));
     }
     let listing = tool_listing(tools);
     let fence_len = (longest_backtick_run(&listing) + 1).max(3);
@@ -502,16 +502,16 @@ fn no_arguments(form: &str, rest: &[String]) -> StdResult<(), McpError> {
         return Ok(());
     }
     Err(McpError::usage(
-        format!("`/mcp {form}` takes no arguments"),
-        format!("run `/mcp {form}` on its own"),
+        format!("/mcp {form} takes no arguments"),
+        format!("run /mcp {form} on its own"),
     ))
 }
 
 /// The server listing as a markdown table.
 fn table(rows: &[Row]) -> String {
     if rows.is_empty() {
-        return "No MCP servers are configured\n\nAdd one with `/mcp add <name> -- <command> [args...]`, \
-                or `/mcp add <name> --url <url>` for a remote server"
+        return "No MCP servers are configured\n\nAdd one with /mcp add <name> -- <command> [args...], \
+                or /mcp add <name> --url <url> for a remote server"
             .to_owned();
     }
     let mut text = String::from(

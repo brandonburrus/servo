@@ -122,6 +122,7 @@ fn payload() -> CommittedPayload {
     CommittedPayload::Warning {
         code: "test".into(),
         message: "a warning".into(),
+        hint: Some("try again".into()),
     }
 }
 
@@ -1105,6 +1106,7 @@ fn warned(seq: u64, message: &str) -> Event {
         CommittedPayload::Warning {
             code: "test".into(),
             message: message.into(),
+            hint: Some("try again".into()),
         },
     )
 }

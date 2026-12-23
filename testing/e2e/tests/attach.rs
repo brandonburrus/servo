@@ -388,5 +388,5 @@ fn an_endpoint_refusing_a_file_points_at_the_declaration() {
     assert_eq!(hints.len(), 1, "{log:?}");
     let message = hints[0]["message"].as_str().expect("a message");
     assert!(message.contains("capabilities.parts"), "{message}");
-    assert!(message.contains("`scenario`"), "{message}");
+    assert!(message.contains("scenario"), "{message}");
 }

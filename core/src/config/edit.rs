@@ -209,8 +209,8 @@ pub fn edit_plugin_setting(
     };
     if UNEDITABLE_PLUGIN_KEYS.contains(&first.as_str()) {
         return Err(ConfigError::global(
-            format!("`{}.{first}` cannot be changed this way", edit.plugin),
-            "use `servo plugin enable|disable` for `disabled`; the other keys are the host's",
+            format!("{}.{first} cannot be changed this way", edit.plugin),
+            "use servo plugin enable|disable for disabled; the other keys are the host's",
         ));
     }
     // A plugin's block is the only thing this writes. A core root named here would
@@ -221,7 +221,7 @@ pub fn edit_plugin_setting(
     {
         return Err(ConfigError::global(
             format!(
-                "`{}` is not a plugin whose settings can be edited",
+                "{} is not a plugin whose settings can be edited",
                 edit.plugin
             ),
             "name an installed plugin; core settings are changed in the config file directly",
@@ -258,7 +258,7 @@ pub fn edit_plugin_setting(
                         "the project at {} is not trusted, so its config is not written",
                         trust.root().as_path().display()
                     ),
-                    "run `servo trust grant` in the project first",
+                    "run servo trust grant in the project first",
                 ));
             }
             let discovered = files::project_files(&sources.cwd);
@@ -273,7 +273,7 @@ pub fn edit_plugin_setting(
                             "{} is not a project file this session reads",
                             file.display()
                         ),
-                        "name a `.servo.json` from the project root down to the working directory",
+                        "name a .servo.json from the project root down to the working directory",
                     ));
                 }
                 None => root_file,

@@ -110,7 +110,7 @@ fn describe(
     let Some(registered) = set.executor(mode) else {
         return Report {
             configured_mode: mode.to_owned(),
-            unavailable_reason: Some(format!("this build has no executor for `{mode}`")),
+            unavailable_reason: Some(format!("this build has no executor for {mode}")),
             posture: None,
             available_executors,
             network: setup.sandbox.network.clone(),

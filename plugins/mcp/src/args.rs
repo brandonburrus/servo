@@ -199,8 +199,8 @@ pub(crate) fn parse(
     while let Some(token) = tokens.next() {
         let Some(flag) = token.strip_prefix("--").filter(|flag| !flag.is_empty()) else {
             return Err(McpError::usage(
-                format!("`{token}` is not a flag"),
-                "arguments are `--json '<object>'` or `--<property> <value>`; run with `--help` for the tool's flags",
+                format!("{token} is not a flag"),
+                "arguments are --json '<object>' or --<property> <value>; run with --help for the tool's flags",
             ));
         };
         let (name, inline) = match flag.split_once('=') {
@@ -211,15 +211,15 @@ pub(crate) fn parse(
             Some(value) => value,
             None => tokens.next().cloned().ok_or_else(|| {
                 McpError::usage(
-                    format!("`--{name}` needs a value"),
-                    format!("write `--{name} <value>` or `--{name}=<value>`"),
+                    format!("--{name} needs a value"),
+                    format!("write --{name} <value> or --{name}=<value>"),
                 )
             })?,
         };
         if name == "json" {
             if json.replace(value).is_some() {
                 return Err(McpError::usage(
-                    "`--json` was given twice",
+                    "--json was given twice",
                     "give the whole object once",
                 ));
             }
@@ -230,7 +230,7 @@ pub(crate) fn parse(
         };
         if set.contains_key(name) {
             return Err(McpError::usage(
-                format!("`--{name}` was given twice"),
+                format!("--{name} was given twice"),
                 "give each flag once",
             ));
         }
@@ -238,7 +238,7 @@ pub(crate) fn parse(
     }
     match json {
         Some(_) if !set.is_empty() => Err(McpError::usage(
-            "`--json` cannot be combined with property flags",
+            "--json cannot be combined with property flags",
             "put every property in the JSON object, or use only flags",
         )),
         Some(text) => whole_object(&text, stdin),
@@ -250,8 +250,8 @@ fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, 
     let source = if text == "-" {
         let bytes = stdin.filter(|bytes| !bytes.is_empty()).ok_or_else(|| {
             McpError::usage(
-                "`--json -` needs a JSON object on stdin",
-                "pipe it in, for example `echo '{}' | mcp-name tool --json -`",
+                "--json - needs a JSON object on stdin",
+                "pipe it in, for example echo '{}' | mcp-name tool --json -",
             )
         })?;
         String::from_utf8(bytes.to_vec()).map_err(|_| {
@@ -266,11 +266,11 @@ fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, 
     match serde_json::from_str::<Value>(&source) {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(McpError::usage(
-            "`--json` must be a JSON object",
-            "wrap the arguments in `{ }`",
+            "--json must be a JSON object",
+            "wrap the arguments in { }",
         )),
         Err(error) => Err(McpError::usage(
-            format!("`--json` is not valid JSON: {error}"),
+            format!("--json is not valid JSON: {error}"),
             "check the quoting; single-quote the whole object in the shell",
         )),
     }
@@ -278,18 +278,15 @@ fn whole_object(text: &str, stdin: Option<&[u8]>) -> Result<Map<String, Value>, 
 
 fn unknown_flag(name: &str, offered: &[Flag]) -> McpError {
     let hint = if offered.is_empty() {
-        "this tool takes no flags; pass its arguments with `--json '<object>'`".to_owned()
+        "this tool takes no flags; pass its arguments with --json '<object>'".to_owned()
     } else {
         let names: Vec<String> = offered
             .iter()
             .map(|flag| format!("--{}", flag.name))
             .collect();
-        format!(
-            "this tool takes {}, or `--json '<object>'`",
-            names.join(", ")
-        )
+        format!("this tool takes {}, or --json '<object>'", names.join(", "))
     };
-    McpError::usage(format!("`--{name}` is not a flag this tool takes"), hint)
+    McpError::usage(format!("--{name} is not a flag this tool takes"), hint)
 }
 
 fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
@@ -300,7 +297,7 @@ fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
             .cloned()
             .ok_or_else(|| {
                 McpError::usage(
-                    format!("`--{}` does not take `{text}`", flag.name),
+                    format!("--{} does not take {text}", flag.name),
                     format!("it takes one of {}", flag.placeholder()),
                 )
             });
@@ -311,12 +308,12 @@ fn convert(flag: &Flag, text: &str) -> Result<Value, McpError> {
         .ok_or_else(|| {
             McpError::usage(
                 format!(
-                    "`--{}` takes a {}, not `{text}`",
+                    "--{} takes a {}, not {text}",
                     flag.name,
                     flag.placeholder().trim_matches(['<', '>'])
                 ),
                 format!(
-                    "write a value of that type, for example `--{} ...`",
+                    "write a value of that type, for example --{} ...",
                     flag.name
                 ),
             )

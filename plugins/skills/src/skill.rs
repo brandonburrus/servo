@@ -47,11 +47,11 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
 
     let description = text_field(&front, "description")?.unwrap_or_default();
     if description.is_empty() {
-        return Err("`description` is missing or empty".to_owned());
+        return Err("description is missing or empty".to_owned());
     }
     if description.chars().count() > DESCRIPTION_MAX {
         return Err(format!(
-            "`description` is longer than {DESCRIPTION_MAX} characters"
+            "description is longer than {DESCRIPTION_MAX} characters"
         ));
     }
 
@@ -59,11 +59,11 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
     // skill that breaks a rule is skipped for it, not quietly loaded.
     if let Some(compatibility) = text_field(&front, "compatibility")? {
         if compatibility.is_empty() {
-            return Err("`compatibility` is empty".to_owned());
+            return Err("compatibility is empty".to_owned());
         }
         if compatibility.chars().count() > COMPATIBILITY_MAX {
             return Err(format!(
-                "`compatibility` is longer than {COMPATIBILITY_MAX} characters"
+                "compatibility is longer than {COMPATIBILITY_MAX} characters"
             ));
         }
     }
@@ -103,7 +103,7 @@ fn text_field(front: &Map<String, Value>, key: &str) -> Result<Option<String>, S
         Some(Value::String(text)) => Ok(Some(text.trim().to_owned())),
         Some(Value::Number(number)) => Ok(Some(number.to_string())),
         Some(Value::Bool(value)) => Ok(Some(value.to_string())),
-        Some(_) => Err(format!("`{key}` must be text")),
+        Some(_) => Err(format!("{key} must be text")),
     }
 }
 
@@ -120,7 +120,7 @@ fn check_metadata(front: &Map<String, Value>) -> Result<(), String> {
         {
             Ok(())
         }
-        Some(_) => Err("`metadata` must be a mapping of names to text".to_owned()),
+        Some(_) => Err("metadata must be a mapping of names to text".to_owned()),
     }
 }
 
@@ -135,7 +135,7 @@ fn flag(front: &Map<String, Value>, key: &str, default: bool) -> Result<bool, St
         Some(Value::Bool(value)) => Ok(*value),
         Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("true") => Ok(true),
         Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("false") => Ok(false),
-        Some(_) => Err(format!("`{key}` must be true or false")),
+        Some(_) => Err(format!("{key} must be true or false")),
     }
 }
 
@@ -150,7 +150,7 @@ fn split(text: &str) -> Result<(&str, &str), String> {
     let mut lines = text.split_inclusive('\n');
     let opening = lines.next().unwrap_or_default();
     if opening.trim_end() != "---" {
-        return Err("the file does not open with a `---` frontmatter line".to_owned());
+        return Err("the file does not open with a --- frontmatter line".to_owned());
     }
     let start = opening.len();
     let mut offset = start;
@@ -160,7 +160,7 @@ fn split(text: &str) -> Result<(&str, &str), String> {
         }
         offset += line.len();
     }
-    Err("the frontmatter is not closed by a `---` line".to_owned())
+    Err("the frontmatter is not closed by a --- line".to_owned())
 }
 
 fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
@@ -234,7 +234,7 @@ fn requote(yaml: &str) -> Option<String> {
                 };
                 let value = value.trim();
                 let plain =
-                    !value.is_empty() && !value.starts_with(|c: char| "\"'>|[{&*!%@`#".contains(c));
+                    !value.is_empty() && !value.starts_with(|c: char| "\"'>|[{&*!%@#".contains(c));
                 let ambiguous =
                     value.contains(": ") || value.contains(" #") || value.ends_with(':');
                 if plain && ambiguous {
@@ -254,26 +254,26 @@ fn first_line(text: &str) -> &str {
 
 fn check_name(name: &str, dir_name: &str) -> Result<(), String> {
     if name.is_empty() {
-        return Err("`name` is missing or empty".to_owned());
+        return Err("name is missing or empty".to_owned());
     }
     if name.chars().count() > NAME_MAX {
-        return Err(format!("`name` is longer than {NAME_MAX} characters"));
+        return Err(format!("name is longer than {NAME_MAX} characters"));
     }
     if !name
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        return Err("`name` may only use lowercase letters, digits, and hyphens".to_owned());
+        return Err("name may only use lowercase letters, digits, and hyphens".to_owned());
     }
     if name.starts_with('-') || name.ends_with('-') {
-        return Err("`name` may not start or end with a hyphen".to_owned());
+        return Err("name may not start or end with a hyphen".to_owned());
     }
     if name.contains("--") {
-        return Err("`name` may not contain consecutive hyphens".to_owned());
+        return Err("name may not contain consecutive hyphens".to_owned());
     }
     if name != dir_name {
         return Err(format!(
-            "`name` is `{name}` but its directory is `{dir_name}`; they must match"
+            "name is {name} but its directory is {dir_name}; they must match"
         ));
     }
     Ok(())

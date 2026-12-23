@@ -158,7 +158,7 @@ mod keys {
             };
             assert!(error.problem().contains(path), "{}", error.problem());
             assert!(
-                error.problem().contains("`temperature`"),
+                error.problem().contains("temperature"),
                 "{}",
                 error.problem()
             );
@@ -348,7 +348,7 @@ mod declared_refusals {
             error.problem()
         );
         assert!(
-            error.hint().contains("request_params") && error.hint().contains("`seed`"),
+            error.hint().contains("request_params") && error.hint().contains("seed"),
             "{}",
             error.hint()
         );
@@ -924,7 +924,7 @@ mod audio_from_the_catalog {
 
         let said = profile(&config).part_refusal("openai", "gpt-5", Part::Audio);
 
-        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+        assert!(said.contains("provider openai model gpt-5"), "{said}");
         assert!(said.contains("catalog"), "{said}");
         assert!(said.contains("audio"), "{said}");
         assert!(

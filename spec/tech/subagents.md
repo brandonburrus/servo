@@ -423,6 +423,10 @@ it does `/keybinds`, from what the session reports; another surface gets the lis
 - `/agents start [options] <task>` starts one without the model, with the options of
   `agent start`. Its answer arrives in the conversation like any other.
 
+**Inline agent messages reserve one mark.** `🝔` in a purple tone is reserved in the
+visual system for a future surface that draws agent or subagent messages inline;
+nothing emits it today and no log or protocol value carries it yet.
+
 **The parent is told when the owner steps in.** A message to an agent, a stop, or a start is
 noted at the parent's next request. The note does not start a turn.
 

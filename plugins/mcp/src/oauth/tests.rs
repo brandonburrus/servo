@@ -439,7 +439,7 @@ fn forgetting_when_the_store_fails_names_the_server() {
 
     let error = forget("linear", &secrets.handle()).expect_err("the delete fails");
 
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("keychain refused"), "{error}");
 }
 
@@ -1562,7 +1562,7 @@ async fn stored_credentials_for_an_unreachable_server_are_a_connection_error() {
     .expect("the server is down");
 
     assert_eq!(error.kind(), Kind::Connect);
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
 }
 
 /// A fake server that only lets `registered-client` authenticate, with its secret
@@ -1713,10 +1713,7 @@ async fn a_client_secret_that_is_not_stored_fails_the_login_before_the_browser_o
 
     let error = run.result.expect_err("the secret is missing");
     assert_eq!(error.kind(), Kind::MissingSecret);
-    assert!(
-        error.problem().contains("`linear-client-secret`"),
-        "{error}"
-    );
+    assert!(error.problem().contains("linear-client-secret"), "{error}");
     assert!(run.opened.is_empty() && run.announced.is_empty());
 }
 
@@ -1767,7 +1764,7 @@ async fn a_denied_login_reports_the_providers_reason_and_stores_nothing() {
 
     let error = run.result.expect_err("the person denied the login");
     assert_eq!(error.kind(), Kind::Request);
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("access_denied"), "{error}");
     assert!(error.problem().contains("the user said no"), "{error}");
     assert!(
@@ -1830,7 +1827,7 @@ async fn a_login_nobody_finishes_times_out_with_a_clear_error() {
 
     let error = run.result.expect_err("nobody approved");
     assert_eq!(error.kind(), Kind::Request);
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("timed out"), "{error}");
     assert!(
         error.hint().contains("run the login again"),
@@ -1861,9 +1858,9 @@ async fn a_callback_port_that_is_taken_is_a_config_error_naming_the_setting() {
 
     let error = run.result.expect_err("the port is in use");
     assert_eq!(error.kind(), Kind::Config);
-    assert!(error.problem().contains("`oauth.callback_port`"), "{error}");
+    assert!(error.problem().contains("oauth.callback_port"), "{error}");
     assert!(error.problem().contains(&port.to_string()), "{error}");
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(
         run.opened.is_empty(),
         "the browser is not opened for a login that cannot finish"
@@ -1920,13 +1917,9 @@ async fn without_a_secret_store_the_login_stops_first_and_names_the_secrets_plug
     .await
     .expect_err("nowhere to keep the login");
 
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("secret store"), "{error}");
-    assert!(
-        error.hint().contains("`secrets` plugin"),
-        "{}",
-        error.hint()
-    );
+    assert!(error.hint().contains("secrets plugin"), "{}", error.hint());
     assert!(!opened.load(Ordering::SeqCst));
     assert!(harness.fake.registrations.lock().unwrap().is_empty());
 }
@@ -1939,7 +1932,7 @@ async fn a_code_the_server_refuses_fails_the_login_and_stores_nothing() {
     let run = run_login(&harness, None, Duration::from_secs(10), true, approve).await;
 
     let error = run.result.expect_err("the exchange is refused");
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("invalid_grant"), "{error}");
     assert_no_secret_in(&harness.fake, &error);
     assert!(harness.secrets.raw("mcp/linear").is_none());
@@ -1988,7 +1981,7 @@ async fn a_server_that_does_not_speak_oauth_points_at_registering_a_client() {
     let run = run_login(&harness, None, Duration::from_secs(10), true, approve).await;
 
     let error = run.result.expect_err("there is nothing to register with");
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
     assert!(error.problem().contains("registering"), "{error}");
     assert!(error.hint().contains("oauth.client_id"), "{}", error.hint());
     assert!(run.opened.is_empty());
@@ -2006,7 +1999,7 @@ async fn an_unreachable_server_is_a_connection_error_on_login() {
 
     let error = run.result.expect_err("nothing listens there");
     assert_eq!(error.kind(), Kind::Connect);
-    assert!(error.problem().contains("`linear`"), "{error}");
+    assert!(error.problem().contains("linear"), "{error}");
 }
 
 #[tokio::test]
@@ -2118,11 +2111,11 @@ fn printable_folds_to_one_line_cuts_first_and_spells_controls() {
 fn login_prompt_spells_server_text_without_changing_the_clean_url() {
     assert_eq!(
         login_prompt("demo", "https://auth.example/authorize?state=1"),
-        "Open this URL in a browser to log in to `demo`:\nhttps://auth.example/authorize?state=1"
+        "Open this URL in a browser to log in to demo:\nhttps://auth.example/authorize?state=1"
     );
     let hostile = login_prompt("srv\u{1b}", "https://auth.example/\u{202e}?state=1");
     assert_eq!(
         hostile,
-        "Open this URL in a browser to log in to `srv\\u{1b}`:\nhttps://auth.example/\\u{202e}?state=1"
+        "Open this URL in a browser to log in to srv\\u{1b}:\nhttps://auth.example/\\u{202e}?state=1"
     );
 }

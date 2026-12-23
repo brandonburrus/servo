@@ -230,7 +230,7 @@ fn unavailable() -> Error {
 }
 
 fn unknown(id: &str) -> Error {
-    Error::Invalid(format!("unknown background job `{id}`"))
+    Error::Invalid(format!("unknown background job {id}"))
 }
 
 async fn in_store<T, F>(work: F) -> Result<T>
@@ -268,7 +268,7 @@ async fn persist(host: &Host, record: &Record) -> Result<()> {
     let written = in_store(move || write_record_atomic(&dir, &record)).await;
     written.map_err(|error| {
         Error::Other(format!(
-            "could not write background job `{id}` metadata: {error}"
+            "could not write background job {id} metadata: {error}"
         ))
     })
 }
@@ -928,7 +928,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
             }
             let Some(background) = host.background() else {
                 return Err(Error::Invalid(format!(
-                    "background job `{id}` has no live session host to wake on"
+                    "background job {id} has no live session host to wake on"
                 )));
             };
             let report = background
@@ -962,7 +962,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                     collect_settled(id, current, &mut settled, &mut unverified)?;
                 } else if settled.is_empty() {
                     return Err(Error::Process(format!(
-                        "background job `{id}` is still running but the session host did not arm a wake for it"
+                        "background job {id} is still running but the session host did not arm a wake for it"
                     )));
                 }
             }
@@ -1080,7 +1080,7 @@ fn collect_settled(
     }
     if current.status.is_running() {
         return Err(Error::Process(format!(
-            "background job `{id}` is still running but the session host did not arm a wake for it"
+            "background job {id} is still running but the session host did not arm a wake for it"
         )));
     }
     if !settled.iter().any(|record| record.id == current.id) {
@@ -1106,9 +1106,9 @@ fn unverified_wake_error(items: &[BackgroundUnverified]) -> Error {
         .iter()
         .map(|item| {
             if item.reason.is_empty() {
-                format!("`{}`", item.id)
+                item.id.to_string()
             } else {
-                format!("`{}` ({})", item.id, item.reason)
+                format!("{} ({})", item.id, item.reason)
             }
         })
         .collect::<Vec<_>>()
@@ -1133,7 +1133,7 @@ pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
             .as_deref()
             .unwrap_or("background jobs are unavailable in this session");
         return Err(Error::Process(format!(
-            "background job `{id}` could not be killed: {problem}"
+            "background job {id} could not be killed: {problem}"
         )));
     };
     match background.kill(id).await {

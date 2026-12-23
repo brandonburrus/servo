@@ -219,7 +219,7 @@ fn a_refusal_names_the_record_inside_escaped_lines() {
     assert!(message.contains(r"\u{1b}"), "{message}");
     assert!(message.contains(r"\u{a}"), "{message}");
     assert!(
-        message.ends_with("(`servo session ls --json` and the session's log name its events)"),
+        message.ends_with("(servo session ls --json and the session's log name its events)"),
         "{message}"
     );
 }
@@ -234,7 +234,7 @@ fn a_refused_replay_becomes_a_two_line_failure() {
     assert!(
         invalid
             .message()
-            .ends_with("is not a session id (session ids come from `servo session ls`)"),
+            .ends_with("is not a session id (session ids come from servo session ls)"),
         "{}",
         invalid.message()
     );
@@ -249,7 +249,7 @@ fn a_refused_replay_becomes_a_two_line_failure() {
     assert!(
         missing
             .message()
-            .ends_with("(`servo session ls --json` and the session's log name its events)"),
+            .ends_with("(servo session ls --json and the session's log name its events)"),
         "{}",
         missing.message()
     );

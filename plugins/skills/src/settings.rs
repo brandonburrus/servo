@@ -119,15 +119,15 @@ fn global_entry(
             return Err(unusable(
                 "global_dirs",
                 entry,
-                "names no directory under `~/`",
+                "names no directory under ~/",
             ));
         }
         return Ok(match home {
             Some(home) => Some(home.join(rest)),
             None => {
                 warnings.push(format!(
-                    "`skills.global_dirs` entry `{entry}` was skipped: this session has no home \
-                     directory to resolve `~/` against"
+                    "skills.global_dirs entry {entry} was skipped: this session has no home \
+                     directory to resolve ~/ against"
                 ));
                 None
             }
@@ -139,7 +139,7 @@ fn global_entry(
     Err(unusable(
         "global_dirs",
         entry,
-        "must be an absolute path or start with `~/`",
+        "must be an absolute path or start with ~/",
     ))
 }
 
@@ -163,14 +163,14 @@ fn project_entry(entry: &str) -> Result<PathBuf> {
         return Err(unusable(
             "project_dirs",
             entry,
-            "must stay inside the project root, so it cannot use `..`",
+            "must stay inside the project root, so it cannot use ..",
         ));
     }
     Ok(path.to_path_buf())
 }
 
 fn unusable(key: &str, entry: &str, why: &str) -> Error {
-    Error::Invalid(format!("plugin settings: `{key}` entry `{entry}` {why}"))
+    Error::Invalid(format!("plugin settings: {key} entry {entry} {why}"))
 }
 
 #[cfg(test)]

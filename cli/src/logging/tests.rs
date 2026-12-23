@@ -110,6 +110,7 @@ fn a_visible_session_claim_consumes_the_failed_log_warning() {
     emitter.commit(CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "first".to_owned(),
+        hint: None,
     });
     let events = recorder.0.lock().expect("lock");
     assert_eq!(events.len(), 2, "the event and its logging warning");

@@ -27,7 +27,7 @@ use servo_agent_sdk::{
     OutputAnnotation, PluginRef, PromptReport, PromptSize, ProviderOpaque, ReapOutcome,
     ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
     StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -247,7 +247,7 @@ pub struct SessionRefresh {
     pub approval: Option<ApprovalReport>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
     /// Runs after `session.reloaded` is committed, before the caller is answered.
     pub on_commit: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -296,19 +296,25 @@ fn reload_report(
 
 /// What a reload changed about how commands are confined, which a config edit
 /// can do without the person at the session having asked for it.
-fn confinement_changes(before: &SandboxPosture, after: &SandboxPosture) -> Vec<String> {
+fn confinement_changes(before: &SandboxPosture, after: &SandboxPosture) -> Vec<Warning> {
     let mut changes = Vec::new();
     if before.executor != after.executor {
-        changes.push(format!(
-            "the sandbox executor changed from `{}` to `{}`",
-            before.executor, after.executor
+        changes.push(Warning::new(
+            format!(
+                "the sandbox executor changed from {} to {}",
+                before.executor, after.executor
+            ),
+            "set sandbox.executor in config back to the intended executor and reload the session",
         ));
     }
     if before.network != after.network {
-        changes.push(format!(
-            "the sandbox network policy changed from `{}` to `{}`",
-            policy_line(&before.network),
-            policy_line(&after.network)
+        changes.push(Warning::new(
+            format!(
+                "the sandbox network policy changed from {} to {}",
+                policy_line(&before.network),
+                policy_line(&after.network)
+            ),
+            "set sandbox.network in config to the intended policy and reload the session",
         ));
     }
     changes
@@ -933,6 +939,7 @@ impl Session {
             emitter.commit(CommittedPayload::Warning {
                 code: "prompt_cache".to_owned(),
                 message,
+                hint: Some(CACHE_RESET_HINT.to_owned()),
             });
         }
 
@@ -1418,6 +1425,10 @@ impl Session {
         report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
         report.system_prompt_warn_limit = self.prompt.system_prompt_warn_limit();
         report.warning = self.prompt.budget_warning();
+        report.warning_hint = report
+            .warning
+            .as_ref()
+            .map(|_| crate::SYSTEM_PROMPT_WARN_HINT.to_owned());
         shared.set_prompt(report);
     }
 
@@ -1982,23 +1993,28 @@ impl Session {
         &self,
         report: &mut ReloadReport,
         cleared: Option<ReasoningEffort>,
-        confinement: Vec<String>,
+        confinement: Vec<Warning>,
         cache_causes: &[String],
     ) {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
         }
         if let Some(effort) = cleared {
-            report.warnings.push(format!(
-                "the reasoning effort `{effort}` was cleared: the reloaded model does not \
-                 declare it, so the model's configured default applies"
+            report.warnings.push(Warning::new(
+                format!(
+                    "the reasoning effort {effort} was cleared: the reloaded model does not \
+                     declare it, so the model's configured default applies"
+                ),
+                "set reasoning_effort again for a value the reloaded model supports, or \
+                 choose another model"
+                    .to_owned(),
             ));
         }
         report.warnings.extend(confinement);
         if self.settings.reasoning.caching != CacheMode::None
             && let Some(note) = cache_reset_note(cache_causes)
         {
-            report.warnings.push(note);
+            report.warnings.push(Warning::new(note, CACHE_RESET_HINT));
         }
     }
 
@@ -2335,6 +2351,10 @@ impl Session {
         self.emitter.commit(CommittedPayload::Warning {
             code: "user_message_blocked".to_owned(),
             message,
+            hint: Some(
+                "adjust or disable the blocking user_message hook, or rephrase the prompt"
+                    .to_owned(),
+            ),
         });
     }
 
@@ -2494,6 +2514,9 @@ impl Session {
                 message: format!(
                     "a command the turn left running could not be stopped: {}",
                     settled.failed.join("; ")
+                ),
+                hint: Some(
+                    "inspect the process with /jobs, stop it, or restart the session".to_owned(),
                 ),
             });
         }
@@ -2727,7 +2750,7 @@ impl Session {
                 .map(|(attachment, kind)| {
                     let blob = store.write(attachment.bytes()).map_err(|error| {
                         Error::Other(format!(
-                            "attachment `{}` could not be stored: {error}",
+                            "attachment {} could not be stored: {error}",
                             attachment.name()
                         ))
                     })?;
@@ -3177,6 +3200,9 @@ impl Session {
             self.emitter.commit(CommittedPayload::Warning {
                 code: "truncated".to_owned(),
                 message: "the reply hit the output token limit".to_owned(),
+                hint: Some(
+                    "ask for a shorter reply, or raise the model's max output tokens".to_owned(),
+                ),
             });
         }
     }
@@ -3191,24 +3217,31 @@ impl Session {
     /// the endings the loop understands. The reply and its calls are untouched:
     /// this only reports.
     fn note_ending(&self, finish: &FinishReason) {
-        let (code, message) = match finish.as_str() {
+        let (code, message, hint) = match finish.as_str() {
             FinishReason::STOP
             | FinishReason::LENGTH
             | FinishReason::TOOL_CALLS
             | FinishReason::ERROR => return,
-            FinishReason::REFUSAL => ("refusal", "the model declined the request".to_owned()),
+            FinishReason::REFUSAL => (
+                "refusal",
+                "the model declined the request".to_owned(),
+                "rephrase the request, or switch to a model that will answer it",
+            ),
             CONTENT_FILTER_FINISH => (
                 "content_filter",
                 "the endpoint's content filter ended the reply".to_owned(),
+                "rephrase the request to avoid the content filter, or use another provider",
             ),
             other => (
                 "finish_reason",
-                format!("the reply ended with `{other}`, which servo does not know"),
+                format!("the reply ended with {other}, which servo does not know"),
+                "use a model whose endpoint returns a standard finish reason",
             ),
         };
         self.emitter.commit(CommittedPayload::Warning {
             code: code.to_owned(),
             message: self.redaction.redact_text(&message),
+            hint: Some(hint.to_owned()),
         });
     }
 
@@ -3232,8 +3265,12 @@ impl Session {
         self.emitter.commit(CommittedPayload::Warning {
             code: "served_model".to_owned(),
             message: self.redaction.redact_text(&format!(
-                "the endpoint served `{model}` for the requested `{requested}`"
+                "the endpoint served {model} for the requested {requested}"
             )),
+            hint: Some(
+                "point the model setting at the intended model, or check that the provider routes to it"
+                    .to_owned(),
+            ),
         });
     }
 
@@ -3262,9 +3299,13 @@ impl Session {
             self.emitter.commit(CommittedPayload::Warning {
                 code: "prompt_cache".to_owned(),
                 message: self.redaction.redact_text(&format!(
-                    "the endpoint's backend changed (`{previous}` to `{fingerprint}`), so the \
+                    "the endpoint's backend changed ({previous} to {fingerprint}), so the \
                      cached prefix may not be reused"
                 )),
+                hint: Some(
+                    "disable prompt caching in config if the endpoint keeps switching backends, or pin the request to one backend"
+                        .to_owned(),
+                ),
             });
         }
     }
@@ -3379,7 +3420,7 @@ impl Session {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else if call.name != BASH_TOOL_NAME {
             Err(format!(
-                "unknown tool `{}`; only `{BASH_TOOL_NAME}` is available",
+                "unknown tool {}; only {BASH_TOOL_NAME} is available",
                 call.name
             ))
         } else {
@@ -3609,6 +3650,7 @@ impl Session {
                 message: "an output annotation was dropped: one call keeps no more than 16 KiB \
                           of them"
                     .to_owned(),
+                hint: Some("emit fewer or smaller output annotations from the plugin".to_owned()),
             });
         }
         kept
@@ -3734,6 +3776,8 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
 
 /// The sentence that says a provider's prompt cache starts cold, from the causes
 /// found, or nothing when there are none.
+const CACHE_RESET_HINT: &str = "keep the system prompt, model, and cache mode unchanged between requests to avoid a cache reset";
+
 fn cache_reset_note(causes: &[String]) -> Option<String> {
     (!causes.is_empty()).then(|| {
         format!(
@@ -3916,7 +3960,7 @@ fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
 fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
     match args.description.trim().is_empty() {
         true => Err(
-            "invalid arguments: `description` is required and was empty; say what the \
+            "invalid arguments: description is required and was empty; say what the \
                     command does in one plain sentence and call again"
                 .to_owned(),
         ),
@@ -3994,6 +4038,10 @@ fn report_background(emitter: &Emitter, background: &BackgroundReconciliation) {
         emitter.commit(CommittedPayload::Warning {
             code: "background_jobs".to_owned(),
             message: parts.join("; "),
+            hint: Some(
+                "inspect the job records under /jobs and restart the session if the guard directory is damaged"
+                    .to_owned(),
+            ),
         });
     }
 }

@@ -87,12 +87,12 @@ impl fmt::Display for ResponseError {
             Self::NotAResponse { seq, kind } => {
                 write!(
                     f,
-                    "the event at seq {seq} is a `{kind}`, not a `model.response`"
+                    "the event at seq {seq} is a {kind}, not a model.response"
                 )
             }
             Self::InvalidBlobRef { seq, blob } => write!(
                 f,
-                "the response at seq {seq} cites `{blob}`, which is not a `sha256:` blob reference"
+                "the response at seq {seq} cites {blob}, which is not a sha256: blob reference"
             ),
             Self::MissingBlob { seq, blob, path } => write!(
                 f,
@@ -109,7 +109,7 @@ impl fmt::Display for ResponseError {
             ),
             Self::Mismatch { seq, blob, field } => write!(
                 f,
-                "the parsed reply in blob {blob} does not match the `{field}` recorded at seq {seq}"
+                "the parsed reply in blob {blob} does not match the {field} recorded at seq {seq}"
             ),
             Self::HashMismatch {
                 seq,
@@ -117,7 +117,7 @@ impl fmt::Display for ResponseError {
                 computed,
             } => write!(
                 f,
-                "the response at seq {seq} records reply hash `{recorded}`, but its parsed reply hashes to `{computed}`"
+                "the response at seq {seq} records reply hash {recorded}, but its parsed reply hashes to {computed}"
             ),
             Self::MissingHash { seq } => write!(
                 f,
@@ -133,14 +133,14 @@ impl ResponseError {
     pub fn hint(&self) -> &'static str {
         match self {
             Self::Store(StoreError::NotFound(_) | StoreError::InvalidId(_)) => {
-                "`servo session ls` shows what is stored"
+                "servo session ls shows what is stored"
             }
             Self::Store(StoreError::Ambiguous { .. }) => "type more of the id to name one session",
             Self::Store(_) => "check that the session directory is readable",
             Self::NoSuchEvent { .. } => {
-                "`servo session ls --json` and the session's log name its events"
+                "servo session ls --json and the session's log name its events"
             }
-            Self::NotAResponse { .. } => "it is the `seq` of a `model.response` event",
+            Self::NotAResponse { .. } => "it is the seq of a model.response event",
             Self::InvalidBlobRef { .. } => {
                 "the record cites a malformed blob reference, so its reply cannot be verified"
             }

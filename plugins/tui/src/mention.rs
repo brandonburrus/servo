@@ -9,6 +9,7 @@
 //! A mention that cannot be read does not stop the line. It is sent as the words it
 //! was, and the reason is returned beside it for the surface to say.
 
+use servo_agent_sdk::Warning;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -40,7 +41,7 @@ pub(crate) struct Attachments {
     /// named.
     pub(crate) suffix: String,
     /// One sentence for each mention that was sent as the words it was.
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
 }
 
 /// A file a sent line carried, as the transcript says it.
@@ -257,8 +258,23 @@ fn escaped(body: &str) -> String {
     out
 }
 
-fn unread(written: &str, why: &Refused) -> String {
-    format!("`{written}` was sent as typed: {}", why.said())
+fn unread(written: &str, why: &Refused) -> Warning {
+    let hint = match why {
+        Refused::Missing => {
+            "check the path is relative to this workspace, or attach the file another way"
+        }
+        Refused::Outside => "name a file inside this workspace, or attach it from outside",
+        Refused::Protected => {
+            "the sandbox protects this file; mention a file it allows or change the sandbox policy"
+        }
+        Refused::Directory => "mention a file inside the directory instead of the directory itself",
+        Refused::NotText => "attach the file from outside the prompt, or mention a text file",
+        Refused::Large(_) => "mention a smaller file, or attach it from outside the prompt",
+        Refused::Over => "mention fewer or smaller files in one line, or attach them separately",
+        Refused::Changed => "mention the file again once nothing else is writing it",
+        Refused::Name => "rename the file to plain path characters, or attach it another way",
+    };
+    Warning::new(format!("{written} was sent as typed: {}", why.said()), hint)
 }
 
 /// Read `path` under `root`, if it may be: its canonical path, how the transcript

@@ -31,7 +31,7 @@ fn list(paths: &[String]) -> String {
     let shown = paths
         .iter()
         .take(LISTED)
-        .map(|path| format!("`{}`", clean(path)))
+        .map(|path| clean(path).to_string())
         .collect::<Vec<_>>()
         .join(", ");
     match paths.len().saturating_sub(LISTED) {
@@ -65,7 +65,7 @@ pub(crate) fn report(label: &str, undone: &Undone) -> String {
     }
     if !undone.outside.is_empty() {
         text.push_str(&format!(
-            "\n\nChanges made since the last checkpoint were saved first ({}), so `/undo` can bring them back.",
+            "\n\nChanges made since the last checkpoint were saved first ({}), so /undo can bring them back.",
             list(&undone.outside)
         ));
     }

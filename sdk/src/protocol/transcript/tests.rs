@@ -1,4 +1,5 @@
 use super::*;
+use crate::NoticeKind;
 use crate::protocol::{TurnId, TurnReason};
 
 #[test]
@@ -71,4 +72,16 @@ fn an_owner_question_is_held_without_its_direction_overrides() {
     assert_eq!(asked.question, "delete it?");
     assert_eq!(asked.title.as_deref(), Some("Confirm"));
     assert_eq!(asked.choices, ["No"]);
+}
+
+#[test]
+fn a_notice_enters_no_transcript_or_snapshot() {
+    let mut transcript = Transcript::new();
+    let before = transcript.snapshot();
+    transcript.apply(&EventPayload::Notice {
+        kind: NoticeKind::Compaction,
+        message: "compacted".to_owned(),
+    });
+    assert!(transcript.is_empty());
+    assert_eq!(transcript.snapshot().warnings, before.warnings);
 }

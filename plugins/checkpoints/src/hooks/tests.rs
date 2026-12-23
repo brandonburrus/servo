@@ -209,11 +209,13 @@ async fn outside_a_checkout_the_plugin_says_so_once_and_stays_off() {
     let warnings = project.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0].starts_with("checkpoints: checkpoints are off: "),
+        warnings[0]
+            .message
+            .starts_with("checkpoints: checkpoints are off: "),
         "{warnings:?}"
     );
     assert!(
-        warnings[0].contains("is not a git checkout"),
+        warnings[0].message.contains("is not a git checkout"),
         "{warnings:?}"
     );
     assert!(
@@ -260,7 +262,10 @@ async fn a_failing_snapshot_is_said_once_and_the_call_carries_on() {
     let warnings = project.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0].contains("failed") && warnings[0].contains("Later failures are not reported"),
+        warnings[0].message.contains("failed")
+            && warnings[0]
+                .message
+                .contains("Later failures are not reported"),
         "{warnings:?}"
     );
 }

@@ -813,6 +813,7 @@ async fn a_reentrant_worktree_hook_is_named_before_it_writes() {
             self.0.commit(servo_agent_sdk::CommittedPayload::Warning {
                 code: "bookkeeping".to_owned(),
                 message: "hook ran".to_owned(),
+                hint: Some("nothing to do".to_owned()),
             });
             servo_agent_sdk::HookOutcome::Continue
         }

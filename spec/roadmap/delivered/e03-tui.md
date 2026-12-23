@@ -31,16 +31,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S392** — Space every transcript block with exactly one blank page row, excluding band padding.
   - [x] **S393** — Open replies in the turn mark column, showing thought above body with duration and `Ctrl+O` expansion.
   - [x] **S398** — Draw no mark or blank row for an empty reply body while retaining any command blocks.
-  - [x] **S403** — Give notes distinct `~`, `?`, and `!` marks, with stopped turns drawn as failure blocks.
+  - [x] **S403** — Give notes distinct `~`, `?`, and dim `▰` marks, with stopped turns drawn as failure blocks.
   - [x] **S402** — Mark commands in actionable lines as one accent span while keeping piped and no-colour output plain.
   - [x] **S401** — Colour workspace marks `⤷`, `$`, and `●` in the accent tone, settling the spinner into that ink.
-  - [x] **S400** — Draw failures with `!`, `Error:`, and `Hint:` matching `servo run`; mark skipped turns alert.
+  - [x] **S400** — Draw failures with `▲ Error:` and `✦ Hint:` rows matching `servo run`; mark skipped turns alert.
   - [x] **S399** — Align every mark in one column, using `↳` for command continuation and a shared body inset.
   - [x] **S404** — Draw activity, spinner, and timing on a fixed readout row above the prompt, reserved while idle.
   - [x] **S409** — Fill the status row with focus-aware key hints chosen from the active keymap.
   - [x] **S410** — Settle replies with a filled `●` and align command output with the body column.
   - [x] **S439** — Use consistent capitalized messages and labels; refine `/help`, `/model`, `/q`, and `/plugin` output.
-  - [x] **S461** — Clear startup warnings on the first message; scope process warnings to the first session and render via `warn`.
+  - [x] **S461** — Clear startup warnings on the first message; scope process warnings to the first session and render each typed warning, hint included, via `warn`.
   - [x] **S462** — Draw loaded skills as one dim row, with `Ctrl+O` showing the underlying command.
   - [x] **S405** — Support wheel, PageUp/Down, Shift+Arrow, and Ctrl+Shift+Arrow scrolling, with mouse capture and clean release.
   - [x] **S406** — Toggle the newest expandable block with `Ctrl+O` and collapse with `Esc` without moving scroll.

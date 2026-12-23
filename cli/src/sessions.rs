@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
+use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason, Warning};
 
 use crate::args::Fail;
 use crate::out::Out;
@@ -104,17 +104,17 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         StoreError::SessionLocked { .. } => {
             "wait for that process to finish, or resume another session"
         }
-        StoreError::NotFound(_) => "`servo session ls` shows what is stored",
-        StoreError::InvalidId(_) => "session ids come from `servo session ls`",
+        StoreError::NotFound(_) => "servo session ls shows what is stored",
+        StoreError::InvalidId(_) => "session ids come from servo session ls",
         StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume {
             only_children: true,
             ..
         } => {
-            "a child session is never the latest; resume one by its id, which `servo session ls` lists, while the session that started it is still stored"
+            "a child session is never the latest; resume one by its id, which servo session ls lists, while the session that started it is still stored"
         }
-        StoreError::NothingToResume { .. } => "start one without `--resume`",
+        StoreError::NothingToResume { .. } => "start one without --resume",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Fork { refusal, .. } => match refusal {
             ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
@@ -127,7 +127,7 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
                 "the session lost a file its log cites, so it cannot be copied whole"
             }
             ForkRefusal::AbsoluteSpill { .. } => {
-                "this log predates `$SESSION` naming, so it can be resumed but not forked"
+                "this log predates $SESSION naming, so it can be resumed but not forked"
             }
         },
         StoreError::Name(_) => "give a name of one line with at least one visible character",
@@ -147,6 +147,11 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
 /// one could not be read.
 pub(crate) fn skipped_message(skipped: &Skipped) -> String {
     format!("skipped {skipped}")
+}
+
+/// A skipped session as a typed warning, carrying the remedy its store error names.
+pub(crate) fn skipped_warning(skipped: &Skipped) -> Warning {
+    Warning::new(skipped_message(skipped), hint(&skipped.error))
 }
 
 /// Print the stored sessions, newest first.
@@ -225,13 +230,13 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
     let forked = store.fork(&source, at).map_err(fail)?;
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
-        "Forked `{source}` at turn {}{} into `{}`.",
+        "Forked {source} at turn {}{} into {}.",
         forked.from.turn,
         ended(forked.reason),
         forked.id
     )))?;
     out.line(crate::style::stdout(format_args!(
-        "Resume with: `servo session resume {}`",
+        "Resume with: servo session resume {}",
         forked.id
     )))?;
     Ok(0)
@@ -247,7 +252,7 @@ pub(crate) fn rename(id: &str, name: &str) -> Result<u8, Fail> {
     let title = store.rename(&session, name).map_err(fail)?;
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
-        "Renamed `{session}` to `{title}`."
+        "Renamed {session} to {title}."
     )))?;
     Ok(0)
 }

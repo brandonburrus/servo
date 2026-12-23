@@ -441,7 +441,7 @@ async fn tools_and_login_on_an_unapproved_project_server_keep_the_terminal_appro
     for args in ["tools local", "login local"] {
         let message = refusal(typed(&slash, &said, args).await);
         assert!(
-            message.contains("`servo mcp approve local`"),
+            message.contains("servo mcp approve local"),
             "{args}: {message}"
         );
         assert!(message.contains("start a new session"), "{args}: {message}");
@@ -538,7 +538,7 @@ async fn tools_of_a_server_nothing_defines_names_the_ones_that_are_defined() {
 
     let message = refusal(typed(&slash, &said, "tools gamma").await);
 
-    assert!(message.contains("`gamma`"), "{message}");
+    assert!(message.contains("gamma"), "{message}");
     assert!(message.contains("alpha, beta"), "{message}");
 }
 
@@ -609,9 +609,9 @@ async fn adding_a_stdio_server_has_the_host_write_it_and_says_it_applies_after_a
         )]
     );
     let printed = said.printed();
-    assert!(printed.contains("Added MCP server `demo`"), "{printed}");
+    assert!(printed.contains("Added MCP server demo"), "{printed}");
     assert!(printed.contains("/home/me/.servo/config.json"), "{printed}");
-    assert!(printed.contains("after `/reload`"), "{printed}");
+    assert!(printed.contains("after /reload"), "{printed}");
 }
 
 #[tokio::test]
@@ -668,7 +668,7 @@ async fn a_name_already_defined_in_that_scope_is_refused_and_the_hint_names_this
     let message = refusal(typed(&slash, &said, "add demo -- prog").await);
 
     assert!(message.contains("already defined"), "{message}");
-    assert!(message.contains("`/mcp rm demo --scope user`"), "{message}");
+    assert!(message.contains("/mcp rm demo --scope user"), "{message}");
     assert!(!message.contains("servo mcp"), "{message}");
     assert!(said.manager.recorded().is_empty());
 }
@@ -706,7 +706,7 @@ async fn a_flag_with_no_value_is_refused_by_name() {
 
     let message = refusal(typed(&slash, &said, "add demo --env").await);
 
-    assert!(message.contains("`--env`"), "{message}");
+    assert!(message.contains("--env"), "{message}");
 }
 
 #[tokio::test]
@@ -716,7 +716,7 @@ async fn a_short_flag_is_refused_because_add_has_none() {
 
     let message = refusal(typed(&slash, &said, "add demo -e A=b -- prog").await);
 
-    assert!(message.contains("`-e`"), "{message}");
+    assert!(message.contains("-e"), "{message}");
 }
 
 #[tokio::test]
@@ -744,7 +744,7 @@ async fn a_server_changed_in_this_session_is_not_changed_again_until_a_reload() 
 
     let message = refusal(typed(&slash, &said, "add demo -- two").await);
 
-    assert!(message.contains("`demo`"), "{message}");
+    assert!(message.contains("demo"), "{message}");
     assert!(message.contains("/reload"), "{message}");
     assert_eq!(
         said.manager.recorded().len(),
@@ -806,9 +806,9 @@ async fn removing_a_server_has_the_host_delete_it_and_says_it_applies_after_a_re
         [remove_edit("demo", ConfigScope::User, None)]
     );
     let printed = said.printed();
-    assert!(printed.contains("Removed MCP server `demo`"), "{printed}");
+    assert!(printed.contains("Removed MCP server demo"), "{printed}");
     assert!(printed.contains("/home/me/.servo/config.json"), "{printed}");
-    assert!(printed.contains("after `/reload`"), "{printed}");
+    assert!(printed.contains("after /reload"), "{printed}");
 }
 
 #[tokio::test]
@@ -856,7 +856,7 @@ async fn removing_from_a_scope_that_does_not_define_it_says_where_it_is_defined(
         message.contains("not defined in the project config"),
         "{message}"
     );
-    assert!(message.contains("`--scope user`"), "{message}");
+    assert!(message.contains("--scope user"), "{message}");
     assert!(said.manager.recorded().is_empty());
 }
 
@@ -867,8 +867,8 @@ async fn removing_a_server_nothing_defines_points_at_the_listing() {
 
     let message = refusal(typed(&slash, &said, "rm ghost").await);
 
-    assert!(message.contains("`ghost`"), "{message}");
-    assert!(message.contains("`/mcp ls`"), "{message}");
+    assert!(message.contains("ghost"), "{message}");
+    assert!(message.contains("/mcp ls"), "{message}");
     assert!(!message.contains("servo mcp"), "{message}");
 }
 
@@ -884,7 +884,7 @@ async fn removing_needs_one_name_and_only_the_scope_flag() {
         refusal(typed(&slash, &said, args).await);
     }
     let message = refusal(typed(&slash, &said, "rm demo -- prog").await);
-    assert!(message.contains("`--`"), "{message}");
+    assert!(message.contains("--"), "{message}");
     assert!(said.manager.recorded().is_empty());
 }
 
@@ -1121,13 +1121,13 @@ fn an_edit_that_names_no_server_forgets_nothing() {
 fn a_login_reports_the_server_and_the_scopes_it_was_granted() {
     assert_eq!(
         login_report("linear", &["read".to_owned(), "write".to_owned()]),
-        "Logged in to `linear`\n\nGranted scopes: read, write"
+        "Logged in to linear\n\nGranted scopes: read, write"
     );
 }
 
 #[test]
 fn a_login_that_was_granted_no_scopes_does_not_name_any() {
-    assert_eq!(login_report("linear", &[]), "Logged in to `linear`");
+    assert_eq!(login_report("linear", &[]), "Logged in to linear");
 }
 
 #[tokio::test]
@@ -1147,7 +1147,7 @@ async fn logging_in_to_a_server_nothing_defines_names_the_ones_that_are_defined(
 
     let message = refusal(typed(&slash, &said, "login gamma").await);
 
-    assert!(message.contains("`gamma`"), "{message}");
+    assert!(message.contains("gamma"), "{message}");
     assert!(message.contains("alpha, beta"), "{message}");
 }
 
@@ -1263,7 +1263,7 @@ fn the_tools_block_is_the_listing_in_a_code_fence() {
 
 #[test]
 fn a_server_with_no_tools_is_said_to_offer_none() {
-    assert_eq!(tools_block("docs", &[]), "`docs` offers no tools");
+    assert_eq!(tools_block("docs", &[]), "docs offers no tools");
 }
 
 #[test]
@@ -1333,7 +1333,7 @@ fn status_and_login_reports_spell_control_and_bidi_text() {
     let report = login_report("srv\u{1b}", &["read\u{202e}".into()]);
     assert_eq!(
         report,
-        "Logged in to `srv\\u{1b}`\n\nGranted scopes: read\\u{202e}"
+        "Logged in to srv\\u{1b}\n\nGranted scopes: read\\u{202e}"
     );
 }
 

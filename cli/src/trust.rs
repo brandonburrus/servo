@@ -12,7 +12,7 @@ use servo_agent_core::{
     TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
-use servo_agent_sdk::StartupQuestion;
+use servo_agent_sdk::{StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
@@ -26,7 +26,7 @@ pub(crate) enum Decision {
     /// Open the surface with this policy, and show `warning` when one is set.
     Continue {
         policy: ProjectConfigPolicy,
-        warning: Option<String>,
+        warning: Option<Warning>,
     },
 }
 
@@ -127,7 +127,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
                     sources: sources.clone(),
                     content,
                     ask: StartupQuestion::new(
-                        format!("Project `{root}` is not trusted."),
+                        format!("Project {root} is not trusted."),
                         "Trust this project?",
                         vec!["Trust".to_owned(), "Decline".to_owned()],
                     ),
@@ -152,7 +152,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
                     sources: sources.clone(),
                     content,
                     ask: StartupQuestion::new(
-                        format!("Project `{root}` is not trusted, and its config sets {keys}."),
+                        format!("Project {root} is not trusted, and its config sets {keys}."),
                         "Trust this project and load its config?",
                         vec!["Trust".to_owned(), "Decline".to_owned()],
                     ),
@@ -185,16 +185,19 @@ fn decline(
                 }
             }
             let warning = if listed.is_empty() {
-                format!("project `{root}` is not trusted")
+                format!("project {root} is not trusted")
             } else {
                 format!(
-                    "project `{root}` is not trusted: skipped config keys {}",
+                    "project {root} is not trusted: skipped config keys {}",
                     listed.join(", ")
                 )
             };
             Ok(Decision::Continue {
                 policy,
-                warning: Some(warning),
+                warning: Some(Warning::new(
+                    warning,
+                    "run servo trust in the project directory to trust it, then restart servo",
+                )),
             })
         }
     }
@@ -205,7 +208,7 @@ pub(crate) fn run(args: TrustArgs) -> Result<u8, Fail> {
     let cwd = std::env::current_dir().map_err(|error| {
         Fail::new(
             format!("the current directory could not be read: {error}"),
-            "run `servo trust` from an existing project directory",
+            "run servo trust from an existing project directory",
         )
     })?;
     let mut out = io::stdout().lock();
@@ -241,18 +244,18 @@ fn run_with(
         TrustArgs::Grant => {
             let changed = store.grant(&content).map_err(trust_fail)?;
             let line = if changed {
-                format!("Trusted `{root}`.")
+                format!("Trusted {root}.")
             } else {
-                format!("`{root}` was already trusted.")
+                format!("{root} was already trusted.")
             };
             writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
         }
         TrustArgs::Revoke => {
             let changed = store.revoke(&root).map_err(trust_fail)?;
             let line = if changed {
-                format!("Revoked trust for `{root}`.")
+                format!("Revoked trust for {root}.")
             } else {
-                format!("`{root}` was not trusted.")
+                format!("{root} was not trusted.")
             };
             writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
         }

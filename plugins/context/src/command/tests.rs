@@ -350,8 +350,8 @@ async fn usage_names_a_refusal_for_length_and_the_command_that_makes_room() {
         .find(|line| line.contains("refused"))
         .unwrap_or_else(|| panic!("a line naming the refusal: {}", ran.out));
     assert!(line.contains("too long for the model"), "{line}");
-    assert!(line.contains("`context drop`"), "{line}");
-    assert!(line.contains("`context summarize`"), "{line}");
+    assert!(line.contains("context drop"), "{line}");
+    assert!(line.contains("context summarize"), "{line}");
     assert!(
         ran.out.contains("messages:") && ran.out.contains("msg_2"),
         "the rest of the report is unchanged: {}",

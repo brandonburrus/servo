@@ -289,7 +289,7 @@ impl Recorder {
         self.events()
             .into_iter()
             .filter_map(|event| match event.payload {
-                EventPayload::Warning { code, message } => Some((code, message)),
+                EventPayload::Warning { code, message, .. } => Some((code, message)),
                 _ => None,
             })
             .collect()
@@ -346,6 +346,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
     trace.observe(&EventPayload::Warning {
         code: "warn".into(),
         message: format!("WARNING_{suffix}"),
+        hint: Some("try again".into()),
     });
     trace.observe(&EventPayload::PluginError {
         plugin: "guard".into(),
@@ -432,6 +433,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
         trace.observe(&EventPayload::Warning {
             code: "warn".into(),
             message: "noise".into(),
+            hint: Some("try again".into()),
         });
         trace.observe(&with_effort(
             EventPayload::ReasoningChanged {
@@ -838,6 +840,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
         trace.observe(&EventPayload::Warning {
             code: "warn".into(),
             message: format!("WARNING_VISIBLE {message}"),
+            hint: Some("try again".into()),
         });
         trace.observe(&EventPayload::PluginError {
             plugin: "guard".into(),
@@ -1302,7 +1305,7 @@ async fn failed_export_warns_once_and_sessions_continue() {
     let warnings: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.payload {
-            EventPayload::Warning { code, message } => Some((code.clone(), message.clone())),
+            EventPayload::Warning { code, message, .. } => Some((code.clone(), message.clone())),
             _ => None,
         })
         .collect();

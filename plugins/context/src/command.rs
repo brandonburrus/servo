@@ -85,7 +85,7 @@ impl Command for ContextCommand {
             if let Some(id) = edit.msg_ids.iter().find(|id| pinned.contains(id)) {
                 say(
                     io.stderr(),
-                    &format!("context: {id} is pinned; unpin it first with `context unpin {id}`\n"),
+                    &format!("context: {id} is pinned; unpin it first with context unpin {id}\n"),
                 )
                 .await;
                 return Ok(1);
@@ -118,22 +118,22 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
         return if rest.is_empty() {
             Ok(Request::Usage)
         } else {
-            Err("`usage` takes no arguments".to_owned())
+            Err("usage takes no arguments".to_owned())
         };
     }
     let wants_text = verb == "summarize";
     if !matches!(verb.as_str(), "drop" | "summarize" | "pin" | "unpin") {
-        return Err(format!("`{verb}` is not a subcommand"));
+        return Err(format!("{verb} is not a subcommand"));
     }
     let (ids, text) = ids_and_text(rest, wants_text)?;
     if ids.is_empty() {
-        return Err(format!("`{verb}` needs at least one message id"));
+        return Err(format!("{verb} needs at least one message id"));
     }
     Ok(Request::Edit(match verb.as_str() {
         "drop" => ContextEdit::drop_messages(ids),
         "pin" => ContextEdit::pin(ids),
         "unpin" => ContextEdit::unpin(ids),
-        _ => ContextEdit::summarize(ids, text.ok_or("`summarize` needs --text <summary>")?),
+        _ => ContextEdit::summarize(ids, text.ok_or("summarize needs --text <summary>")?),
     }))
 }
 
@@ -155,7 +155,7 @@ fn ids_and_text(
         } else if let Some(value) = arg.strip_prefix("--text=").filter(|_| wants_text) {
             text = Some(value.to_owned());
         } else if arg.starts_with('-') {
-            return Err(format!("`{arg}` is not an option here"));
+            return Err(format!("{arg} is not an option here"));
         } else {
             ids.push(MsgId::from(arg.as_str()));
         }
@@ -201,7 +201,7 @@ fn confirmation(edit: &ContextEdit, held: &ContextInfo) -> String {
 
 /// What `usage` says when the endpoint's last answer was a refusal for length.
 const REFUSED_FOR_LENGTH: &str = "refused: the endpoint took the last request as too long for the \
-     model; make room with `context drop` or `context summarize`\n";
+     model; make room with context drop or context summarize\n";
 
 /// How full the context is, and every message an edit can name.
 fn usage(held: &ContextInfo) -> String {

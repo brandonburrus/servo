@@ -24,6 +24,7 @@ use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::status::StatusContribution;
+use crate::warning::Warning;
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -466,8 +467,8 @@ impl PluginConfig {
         }
         let keys: Vec<&str> = self.settings.keys().map(String::as_str).collect();
         Err(Error::Invalid(format!(
-            "plugin settings: this plugin takes none, but was given `{}`",
-            keys.join("`, `")
+            "plugin settings: this plugin takes none, but was given {}",
+            keys.join(", ")
         )))
     }
 }
@@ -764,10 +765,10 @@ impl Registry {
     ///
     /// The host prints it with the startup warnings and carries it into a reload's
     /// report, prefixed with the plugin's id, so a plugin never has to print.
-    pub fn warning(&mut self, message: impl Into<String>) {
+    pub fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>) {
         self.contributions.warnings.push(PluginWarning {
             plugin: self.plugin.clone(),
-            message: message.into(),
+            warning: Warning::new(message, hint),
         });
     }
 
@@ -942,17 +943,21 @@ impl Contributions {
 pub struct PluginWarning {
     /// The reporting plugin's id.
     pub plugin: String,
-    /// What it said, one line.
-    pub message: String,
+    /// What it said and how to resolve it.
+    pub warning: Warning,
 }
 
 impl PluginWarning {
-    /// `message`, from `plugin`.
+    /// `message` and `hint`, from `plugin`.
     #[must_use]
-    pub fn new(plugin: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn new(
+        plugin: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
         Self {
             plugin: plugin.into(),
-            message: message.into(),
+            warning: Warning::new(message, hint),
         }
     }
 }

@@ -102,7 +102,7 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
     for (id, status) in &event.jobs {
         input.push_str(&format!("- {id}: {}\n", describe_status(status)));
     }
-    input.push_str("Use `job list` or `job logs <id>` for details, then continue.");
+    input.push_str("Use job list or job logs <id> for details, then continue.");
     input
 }
 
@@ -244,7 +244,7 @@ impl Background {
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .cloned()
-            .ok_or_else(|| Error::Invalid(format!("unknown background job `{id}`")))
+            .ok_or_else(|| Error::Invalid(format!("unknown background job {id}")))
     }
 
     fn ensure_dirs(&self) -> io::Result<()> {
@@ -510,7 +510,7 @@ impl Background {
         let current = job.status();
         if let Some(reason) = &current.unverified {
             return Err(Error::Process(format!(
-                "background job `{id}` is unverified: {reason}"
+                "background job {id} is unverified: {reason}"
             )));
         }
         if !current.state.is_running() {
@@ -522,7 +522,7 @@ impl Background {
         let status = wait_status(&job.status, timeout).await;
         if let Some(reason) = &status.unverified {
             return Err(Error::Process(format!(
-                "background job `{id}` is unverified: {reason}"
+                "background job {id} is unverified: {reason}"
             )));
         }
         Ok(status)
@@ -538,7 +538,7 @@ impl Background {
     ) -> Result<BackgroundStatus> {
         if !cwd.is_dir() {
             return Err(Error::Invalid(format!(
-                "working directory `{}` does not exist",
+                "working directory {} does not exist",
                 cwd.display()
             )));
         }
@@ -556,7 +556,7 @@ impl Background {
         }
         let reserved = reserve.open(&guard_path).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
-                Error::Invalid(format!("background job id `{id}` is already in use"))
+                Error::Invalid(format!("background job id {id} is already in use"))
             } else {
                 Error::Process(format!("could not reserve job guard: {error}"))
             }
@@ -597,12 +597,12 @@ impl Background {
                     Ok(_) => {
                         let _ = std::fs::remove_file(&guard_path);
                         Err(Error::Process(format!(
-                            "could not create job log `{}`: {error}",
+                            "could not create job log {}: {error}",
                             log_path.display()
                         )))
                     }
                     Err(wait_error) => Err(Error::Process(format!(
-                        "could not create job log `{}`: {error}; \
+                        "could not create job log {}: {error}; \
                          the child did not stop after KILL: {wait_error}",
                         log_path.display()
                     ))),
@@ -656,12 +656,12 @@ impl Background {
         match selector {
             BackgroundWake::Job(id) => {
                 let Some(job) = jobs.get(id) else {
-                    return Err(Error::Invalid(format!("background job `{id}` is unknown")));
+                    return Err(Error::Invalid(format!("background job {id} is unknown")));
                 };
                 let status = job.status();
                 if let Some(reason) = &status.unverified {
                     return Err(Error::Process(format!(
-                        "background job `{id}` is unverified and cannot be woken on: {reason}"
+                        "background job {id} is unverified and cannot be woken on: {reason}"
                     )));
                 }
                 if !status.state.is_running() {
@@ -806,7 +806,7 @@ impl BackgroundProcesses for Background {
     async fn start(&self, id: &str, argv: &[String], cwd: &Path) -> Result<BackgroundStatus> {
         if !safe_id(id) {
             return Err(Error::Invalid(format!(
-                "background job id `{id}` is not a safe single path component"
+                "background job id {id} is not a safe single path component"
             )));
         }
         if argv.first().is_none_or(String::is_empty) {
@@ -828,7 +828,7 @@ impl BackgroundProcesses for Background {
                 || guard_path.exists();
             if exists {
                 return Err(Error::Invalid(format!(
-                    "background job id `{id}` is already in use"
+                    "background job id {id} is already in use"
                 )));
             }
             inflight.insert(id.to_owned());
@@ -889,7 +889,7 @@ impl BackgroundProcesses for Background {
         }
         let Some(signal) = job.signal.as_ref() else {
             return Err(Error::Process(format!(
-                "background job `{id}` has no process group to signal"
+                "background job {id} has no process group to signal"
             )));
         };
         let (_, _, grace) = self.config();
@@ -912,8 +912,8 @@ impl BackgroundProcesses for Background {
             return Ok(status);
         }
         Err(Error::Process(match kill_error {
-            Some(error) => format!("background job `{id}` did not stop after KILL: {error}"),
-            None => format!("background job `{id}` did not stop after KILL"),
+            Some(error) => format!("background job {id} did not stop after KILL: {error}"),
+            None => format!("background job {id} did not stop after KILL"),
         }))
     }
 
@@ -941,11 +941,11 @@ impl BackgroundProcesses for Background {
                     status.unverified = Some(reason.clone());
                 });
                 Err(Error::Process(format!(
-                    "background job `{id}` is unverified: {reason}"
+                    "background job {id} is unverified: {reason}"
                 )))
             }
             Ok(_) => Err(Error::Process(format!(
-                "background job `{id}` reported an unknown reaping outcome"
+                "background job {id} reported an unknown reaping outcome"
             ))),
             Err(error) => {
                 let reason = error.to_string();
@@ -953,7 +953,7 @@ impl BackgroundProcesses for Background {
                     status.unverified = Some(reason.clone());
                 });
                 Err(Error::Process(format!(
-                    "background job `{id}` could not be reaped: {reason}"
+                    "background job {id} could not be reaped: {reason}"
                 )))
             }
         }

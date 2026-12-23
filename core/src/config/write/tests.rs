@@ -118,8 +118,8 @@ fn setting_under_a_scalar_is_refused_naming_it() {
         Some(&json!("x")),
     )
     .unwrap_err();
-    assert!(problem.contains("`model`"), "{problem}");
-    assert!(hint.contains("unset `model`"), "{hint}");
+    assert!(problem.contains("model"), "{problem}");
+    assert!(hint.contains("unset model"), "{hint}");
     let (problem, _) = edit_text("[1]", &key(&["a"]), Some(&json!(1))).unwrap_err();
     assert!(problem.contains("JSON object"), "{problem}");
     let (problem, _) = edit_text("{ nope", &key(&["a"]), Some(&json!(1))).unwrap_err();

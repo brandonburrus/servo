@@ -86,8 +86,8 @@ fn an_empty_list_turns_its_scope_off() {
 fn a_global_entry_must_be_absolute_or_under_home() {
     let error = Dirs::resolve(&config(json!({ "global_dirs": ["skills"] }), host())).unwrap_err();
     let said = error.to_string();
-    assert!(said.contains("`global_dirs` entry `skills`"), "{said}");
-    assert!(said.contains("absolute path or start with `~/`"), "{said}");
+    assert!(said.contains("global_dirs entry skills"), "{said}");
+    assert!(said.contains("absolute path or start with ~/"), "{said}");
 }
 
 #[test]
@@ -102,11 +102,7 @@ fn a_home_entry_without_a_home_is_skipped_and_said() {
     let dirs = Dirs::resolve(&config(settings, HostContext::new())).unwrap();
     assert_eq!(dirs.global, [PathBuf::from("/opt/skills")]);
     assert_eq!(dirs.warnings.len(), 1);
-    assert!(
-        dirs.warnings[0].contains("`~/skills`"),
-        "{:?}",
-        dirs.warnings
-    );
+    assert!(dirs.warnings[0].contains("~/skills"), "{:?}", dirs.warnings);
 }
 
 #[test]
@@ -115,7 +111,7 @@ fn a_project_entry_cannot_leave_the_project() {
         let settings = json!({ "project_dirs": [entry] });
         let error = Dirs::resolve(&config(settings, host())).unwrap_err();
         assert!(
-            error.to_string().contains("`project_dirs` entry"),
+            error.to_string().contains("project_dirs entry"),
             "{entry:?}: {error}"
         );
     }

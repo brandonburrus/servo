@@ -483,7 +483,7 @@ fn a_configured_plugin_this_build_lacks_stops_startup() {
         .expect_err("a block naming no plugin is an error");
     assert!(
         fail.to_string()
-            .contains("no plugin in this build is named `not_built`"),
+            .contains("no plugin in this build is named not_built"),
         "{fail}"
     );
 }
@@ -508,8 +508,7 @@ fn a_required_plugin_cannot_be_disabled_in_the_config() {
     let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
         .expect_err("a session cannot start without it");
     assert!(
-        fail.to_string()
-            .contains("`core` plugin cannot be disabled"),
+        fail.to_string().contains("core plugin cannot be disabled"),
         "{fail}"
     );
 }
@@ -1019,10 +1018,7 @@ fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
     let (_dir, mut prepared) = configured(&[]);
     prepared.config.endpoint.api = "messages".to_owned();
     let fail = prepared.provider().err().expect("no encoder for it");
-    assert_eq!(
-        fail.to_string(),
-        "this build has no provider for `messages`"
-    );
+    assert_eq!(fail.to_string(), "this build has no provider for messages");
     assert!(
         fail.message()
             .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
@@ -1093,12 +1089,9 @@ fn an_executor_this_build_lacks_is_refused_by_name() {
     let fail = prepared
         .shell(Path::new("/work"), None, &[], None)
         .expect_err("no executor for it");
-    assert_eq!(fail.to_string(), "this build has no executor for `docker`");
+    assert_eq!(fail.to_string(), "this build has no executor for docker");
     let message = fail.message();
-    assert!(
-        message.contains("set `sandbox.mode` to one of:"),
-        "{message}"
-    );
+    assert!(message.contains("set sandbox.mode to one of:"), "{message}");
     assert!(message.contains("none"), "{message}");
 }
 
@@ -1127,8 +1120,11 @@ fn a_prompt_past_its_warn_limit_says_what_it_cost() {
     let warning =
         budget_warning(&prepared.prompt_for("/work", true)).expect("the prompt is over 4");
     assert!(
-        warning.contains("over budgets.system_prompt_warn_limit of 4"),
-        "{warning}"
+        warning
+            .message
+            .contains("over budgets.system_prompt_warn_limit of 4"),
+        "{:?}",
+        warning
     );
 
     let (_dir, prepared) = configured(&[(
@@ -1176,10 +1172,12 @@ fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
         "the base chosen for the test is not over the budget"
     );
     let warning = budget_warning(&prompt).expect("the base alone is over its budget");
-    assert!(warning.starts_with(CORE_BASE), "{warning}");
+    assert!(warning.message.starts_with(CORE_BASE), "{warning:?}");
     assert!(
-        warning.contains(&servo_agent_core::BASE_PROMPT_MAX_TOKENS.to_string()),
-        "{warning}"
+        warning
+            .message
+            .contains(&servo_agent_core::BASE_PROMPT_MAX_TOKENS.to_string()),
+        "{warning:?}"
     );
 }
 
@@ -1418,12 +1416,20 @@ fn audit_warnings_are_committed_with_the_code_and_redacted() {
 
     let captured = events.0.lock().expect("capture lock");
     let event = captured.first().expect("a committed event");
-    let servo_agent_sdk::EventPayload::Warning { code, message } = &event.payload else {
+    let servo_agent_sdk::EventPayload::Warning {
+        code,
+        message,
+        hint,
+    } = &event.payload
+    else {
         panic!("expected a warning event, got {:?}", event.payload);
     };
     assert_eq!(code, "sandbox.audit");
     assert!(!message.contains("sk-prompt-secret"), "{message}");
     assert!(message.contains("[redacted]"), "{message}");
+    let hint = hint.as_deref().expect("the warning carries a hint");
+    assert!(!hint.is_empty(), "the warning says how to resolve it");
+    assert!(!hint.contains("sk-prompt-secret"), "{hint}");
 }
 
 #[test]
@@ -1496,17 +1502,17 @@ fn a_verb_whose_plugin_is_off_says_how_to_turn_it_on() {
         (
             &["secret", "ls"][..],
             "secrets",
-            "the `secrets` plugin is disabled, so no secret store is available",
+            "the secrets plugin is disabled, so no secret store is available",
         ),
         (
             &["skill"][..],
             "skills",
-            "the `skills` plugin is off, so there are no skills to list or load",
+            "the skills plugin is off, so there are no skills to list or load",
         ),
         (
             &["usage"][..],
             "budgeting",
-            "the `budgeting` plugin is off, so there is no usage report",
+            "the budgeting plugin is off, so there is no usage report",
         ),
     ] {
         let config = format!(r#"{{"{plugin}": {{"disabled": true}}}}"#);

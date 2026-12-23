@@ -473,10 +473,10 @@ fn the_host_context_travels_with_the_plugin_settings() {
 #[test]
 fn a_warning_is_tagged_with_the_plugin_that_reported_it() {
     let mut first = Registry::new("skills");
-    first.warning("skipped `x`");
-    first.warning("skipped `y`");
+    first.warning("skipped `x`", "fix x");
+    first.warning("skipped `y`", "fix y");
     let mut second = Registry::new("jobs");
-    second.warning("slow disk");
+    second.warning("slow disk", "free space");
 
     let mut contributions = Contributions::default();
     contributions.add(first);
@@ -485,7 +485,7 @@ fn a_warning_is_tagged_with_the_plugin_that_reported_it() {
     let said: Vec<(&str, &str)> = contributions
         .warnings()
         .iter()
-        .map(|warning| (warning.plugin.as_str(), warning.message.as_str()))
+        .map(|warning| (warning.plugin.as_str(), warning.warning.message.as_str()))
         .collect();
     assert_eq!(
         said,

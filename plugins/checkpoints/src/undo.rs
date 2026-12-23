@@ -95,13 +95,13 @@ impl SlashCommand for Undo {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !args.trim().is_empty() {
-            services.print("`/undo` takes no arguments; it lists the restore points to pick from");
+            services.print("/undo takes no arguments; it lists the restore points to pick from");
             return Ok(());
         }
         // Restoring files under a running turn would change them under the model's
         // feet and race the snapshot its next call takes.
         if running(&*session).await {
-            services.print("This session is running a turn; interrupt it with Esc, then `/undo`");
+            services.print("This session is running a turn; interrupt it with Esc, then /undo");
             return Ok(());
         }
         // A fail-open checkpoint hook switched off on its own can leave the note
@@ -112,7 +112,7 @@ impl SlashCommand for Undo {
             services.print(
                 "One or more checkpoint hooks are switched off for this session because a \
                  hook failed (the plugin's error says why). Nothing was changed: the model \
-                 may not be told what an undo moved. `/resume` the session or start a new \
+                 may not be told what an undo moved. /resume the session or start a new \
                  one to turn them back on",
             );
             return Ok(());
@@ -127,7 +127,7 @@ impl SlashCommand for Undo {
         // configuration is never run.
         if !root.join(".git").exists() {
             services.print(&format!(
-                "Checkpoints are off: `{}` is not a git checkout",
+                "Checkpoints are off: {} is not a git checkout",
                 root.display()
             ));
             return Ok(());
@@ -147,7 +147,7 @@ impl SlashCommand for Undo {
             Ok(Some(shadow)) => Arc::new(shadow),
             Ok(None) => {
                 services.print(&format!(
-                    "Checkpoints are off: `{}` is not a git checkout",
+                    "Checkpoints are off: {} is not a git checkout",
                     root.display()
                 ));
                 return Ok(());

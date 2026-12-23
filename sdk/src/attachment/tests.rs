@@ -194,7 +194,7 @@ fn the_size_limit_is_inclusive() {
     );
     assert_eq!(
         error.to_string(),
-        "`file` is 33 MiB, over the 32 MiB limit for one attachment"
+        "file is 33 MiB, over the 32 MiB limit for one attachment"
     );
 }
 
@@ -205,14 +205,14 @@ fn each_refusal_names_the_file_and_what_was_wrong() {
             name: "blank.png".into()
         }
         .to_string(),
-        "`blank.png` is empty"
+        "blank.png is empty"
     );
     assert_eq!(
         AttachmentError::Unrecognized {
             name: "notes.txt".into()
         }
         .to_string(),
-        "`notes.txt` is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file"
+        "notes.txt is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file"
     );
 }
 

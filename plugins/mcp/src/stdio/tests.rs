@@ -30,9 +30,9 @@ fn a_tail_is_appended_to_the_failure_it_explains() {
 #[test]
 fn spawn_problems_name_the_program_and_the_cause() {
     let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-    assert_eq!(spawn_problem("x", &missing), "`x` was not found on PATH");
+    assert_eq!(spawn_problem("x", &missing), "x was not found on PATH");
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    assert_eq!(spawn_problem("x", &denied), "`x` is not executable");
+    assert_eq!(spawn_problem("x", &denied), "x is not executable");
     let other = std::io::Error::other("odd");
     assert!(spawn_problem("x", &other).contains("odd"));
 }

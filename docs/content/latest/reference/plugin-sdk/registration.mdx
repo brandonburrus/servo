@@ -244,7 +244,11 @@ impl Registry {
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf);
-    pub fn warning(&mut self, message: impl Into<String>);
+    pub fn warning(
+        &mut self,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    );
     pub fn into_contributions(self) -> Contributions;
 }
 ```
@@ -266,10 +270,11 @@ priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
 to repeat and must not rely on being called once per process.
 
 `warning` reports something about this plugin's contributions without failing
-startup, such as a configured item it skipped. The host prints it with the other
-startup warnings as ``the `<id>` plugin: <message>``, and a reload carries it
-into its report. Keep it to one line per kind of problem; a plugin's own listing
-is the place for detail.
+startup, such as a configured item it skipped, and takes both the message and a
+specific hint for resolving it. The host prints startup warnings as
+`<id> plugin: <message>` and carries each warning's hint with it; a reload
+carries the warning into its report. Keep it to one line per kind of problem; a
+plugin's own listing is the place for detail.
 
 A provider factory registers the `api` id that `providers.*.api` selects:
 

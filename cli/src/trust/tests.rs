@@ -144,9 +144,9 @@ fn declining_with_no_config_skips_the_project_config_and_warns() {
     };
     assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
     let warning = warning.expect("a warning names the skipped keys");
-    assert!(warning.contains("hello.mine"), "{warning}");
+    assert!(warning.message.contains("hello.mine"), "{warning:?}");
     let root = ProjectRoot::resolve(dir.path()).expect("root");
-    assert!(warning.contains(&root.to_string()), "{warning}");
+    assert!(warning.message.contains(&root.to_string()), "{warning:?}");
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(!store.status(&content).expect("status"));
@@ -172,7 +172,7 @@ fn declining_with_no_config_warns_about_every_skipped_project_key() {
     };
     assert_eq!(policy, ProjectConfigPolicy::IgnoreUntrusted);
     let warning = warning.expect("a warning names the skipped keys");
-    assert!(warning.contains("model.default"), "{warning}");
+    assert!(warning.message.contains("model.default"), "{warning:?}");
 }
 
 #[test]

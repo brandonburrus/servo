@@ -112,7 +112,7 @@ pub(crate) fn tool_list_matching(
     if matched.len() > shown {
         let _ = writeln!(
             out,
-            "\n... and {} more; run `mcp-{server} --grep <pattern>` to narrow the list",
+            "\n... and {} more; run mcp-{server} --grep <pattern> to narrow the list",
             matched.len() - shown
         );
     }

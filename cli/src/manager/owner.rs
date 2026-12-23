@@ -8,7 +8,7 @@
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{Background, SinkError, TuiConfig};
-use servo_agent_sdk::{BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle};
+use servo_agent_sdk::{BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning};
 use tokio::task::JoinHandle;
 
 use super::{Manager, Registered, failed, refusal};
@@ -21,9 +21,9 @@ use crate::hint;
 pub(crate) struct Assembled {
     pub(crate) session: Arc<dyn SessionHandle>,
     /// Each is said with `warning:` in front.
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
     /// Each is said with `servo:` in front.
-    pub(crate) shadowed: Vec<String>,
+    pub(crate) shadowed: Vec<Warning>,
     /// Where the worktree it was made in is.
     pub(crate) notes: Vec<String>,
 }
@@ -69,7 +69,7 @@ impl Unopened {
             Self::Refused(fail) | Self::Failed(fail) => fail,
             Self::Manager(error) => Fail::new(
                 error.to_string(),
-                "run it again, with `--no-worktree` if a worktree was being made",
+                "run it again, with --no-worktree if a worktree was being made",
             ),
         }
     }

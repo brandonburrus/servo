@@ -9,7 +9,7 @@ fn a_missing_git_binary_is_a_hinted_refusal() {
     assert_eq!(refusal.problem, "git is not installed");
     assert_eq!(
         refusal.hint.as_deref(),
-        Some("install git and put it on `PATH`")
+        Some("install git and put it on PATH")
     );
 }
 

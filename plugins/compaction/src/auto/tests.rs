@@ -1,10 +1,11 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use servo_agent_sdk::Warning;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ContextEdit, FaultPolicy, HookOutcome, HookPhase, HookPoint, ModelRef, RegisteredHook,
-    SessionHandle, SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
+    ContextEdit, FaultPolicy, HookOutcome, HookPhase, HookPoint, ModelRef, NoticeKind,
+    RegisteredHook, SessionHandle, SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
 };
 
 use super::*;
@@ -15,6 +16,7 @@ struct Rig {
     state: SessionState,
     ctx: SessionCtx,
     warnings: Arc<Mutex<Vec<String>>>,
+    notices: Arc<Mutex<Vec<(NoticeKind, String)>>>,
     fake: Arc<Fake>,
 }
 
@@ -29,14 +31,23 @@ fn rig_with(fake: Arc<Fake>, window: Option<u64>) -> Rig {
     state.set_session_handle(Some(handle));
     let warnings = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&warnings);
-    state.set_warner(Arc::new(move |plugin: &str, message: &str| {
-        heard.lock().unwrap().push(format!("{plugin}: {message}"));
+    state.set_warner(Arc::new(move |plugin: &str, warning: Warning| {
+        heard
+            .lock()
+            .unwrap()
+            .push(format!("{plugin}: {}", warning.message));
+    }));
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let noted = Arc::clone(&notices);
+    state.set_noticer(Arc::new(move |kind: NoticeKind, message: &str| {
+        noted.lock().unwrap().push((kind, message.to_owned()));
     }));
     let ctx = state.ctx(&SessionId::from("sess_1"), Path::new("/work"), "compaction");
     Rig {
         state,
         ctx,
         warnings,
+        notices,
         fake,
     }
 }
@@ -94,11 +105,13 @@ async fn a_context_past_the_threshold_is_compacted_and_the_person_is_told() {
 
     assert_eq!(outcome, TurnStartAnswer::Continue, "the turn runs on");
     assert!(compacted(&rig));
-    let warnings = rig.warnings.lock().unwrap();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(rig.warnings.lock().unwrap().is_empty());
+    let notices = rig.notices.lock().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, NoticeKind::Compaction);
     assert!(
-        warnings[0].starts_with("compaction: compacted 4 messages"),
-        "{warnings:?}"
+        notices[0].1.starts_with("compacted 4 messages"),
+        "{notices:?}"
     );
 }
 

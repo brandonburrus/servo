@@ -4,13 +4,13 @@ use std::sync::Mutex;
 use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::SessionView;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     HookPoint, ModelRef, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
     ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates,
     StopKind, Tier, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
+use servo_agent_sdk::{SessionView, Warning};
 
 use super::*;
 use crate::ledger::fixtures::Log;
@@ -76,8 +76,11 @@ impl Setup {
         );
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&warnings);
-        state.set_warner(Arc::new(move |plugin: &str, message: &str| {
-            heard.lock().unwrap().push(format!("{plugin}: {message}"));
+        state.set_warner(Arc::new(move |plugin: &str, warning: Warning| {
+            heard
+                .lock()
+                .unwrap()
+                .push(format!("{plugin}: {}", warning.message));
         }));
         let ctx = state.ctx(&SessionId::from(SESSION), Path::new("/work"), "budgeting");
         Rig {
@@ -166,14 +169,14 @@ fn request_of_bytes(bytes: usize) -> ModelRequest {
 }
 
 /// How a person goes on after a limit that was reached.
-const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
-                     resume the session with `servo run -r`";
+const RAISE: &str = "raise or remove the limit under budgeting.limits in your config, then \
+                     resume the session with servo run -r";
 /// Raising a cost cap does nothing for a model with no price.
-const PRICE: &str = "set a price for the model under `providers.<id>.models.<model>.pricing` or \
-                     remove `budgeting.limits.cost`, then resume the session with `servo run -r`";
+const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
+                     remove budgeting.limits.cost, then resume the session with servo run -r";
 /// Nor for a log that could not be read.
 const CHECK_LOG: &str = "check that the session log is readable, or remove the limits under \
-                         `budgeting.limits`, then resume the session with `servo run -r`";
+                         budgeting.limits, then resume the session with servo run -r";
 
 fn limit() -> StopKind {
     StopKind::new(StopKind::LIMIT)

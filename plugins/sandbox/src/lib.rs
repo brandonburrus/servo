@@ -83,7 +83,7 @@ impl ExecutorFactory for MacosExecutorFactory {
         }
         if !Path::new("/usr/bin/sandbox-exec").exists() {
             return Err(Error::Invalid(
-                "`/usr/bin/sandbox-exec` is not installed".to_owned(),
+                "/usr/bin/sandbox-exec is not installed".to_owned(),
             ));
         }
         Ok(())
@@ -166,8 +166,8 @@ impl ExecutorFactory for MacosExecutorFactory {
 fn validate_policy(policy: &NetworkPolicy) -> Result<()> {
     if policy.mode == NetworkMode::Open && !policy.deny.is_empty() {
         return Err(Error::Invalid(
-            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`; \
-             use `allowlist` to enforce deny rules, or remove the deny rules"
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode open; \
+             use allowlist to enforce deny rules, or remove the deny rules"
                 .to_owned(),
         ));
     }

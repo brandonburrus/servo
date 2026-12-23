@@ -182,7 +182,7 @@ fn a_repeated_flag_is_refused() {
 #[test]
 fn an_unknown_flag_lists_the_ones_the_tool_takes() {
     let error = parse(&schema(), &argv(&["--nope", "1"]), None).unwrap_err();
-    assert!(error.problem().contains("`--nope`"));
+    assert!(error.problem().contains("--nope"));
     assert!(error.hint().contains("--count"));
     let error = parse(&Map::new(), &argv(&["--nope", "1"]), None).unwrap_err();
     assert!(error.hint().contains("takes no flags"));
@@ -211,7 +211,7 @@ fn a_value_of_the_wrong_type_is_refused_with_the_expected_type() {
 #[test]
 fn a_value_outside_the_enum_lists_the_choices() {
     let error = parse(&schema(), &argv(&["--state", "merged"]), None).unwrap_err();
-    assert!(error.problem().contains("does not take `merged`"));
+    assert!(error.problem().contains("does not take merged"));
     assert!(error.hint().contains("<open|closed>"));
 }
 

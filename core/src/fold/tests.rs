@@ -641,6 +641,7 @@ fn failures_and_warnings_are_collected_in_order() {
             CommittedPayload::Warning {
                 code: "truncated".to_owned(),
                 message: "reply hit the token limit".to_owned(),
+                hint: Some("reduce the prompt".to_owned()),
             },
         ),
     ];
@@ -914,6 +915,7 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
             CommittedPayload::Warning {
                 code: "test".to_owned(),
                 message: "warn \u{2067}here".to_owned(),
+                hint: Some("try again".to_owned()),
             },
         ),
         committed(

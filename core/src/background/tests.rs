@@ -1617,7 +1617,7 @@ fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one()
     ] {
         assert!(prompt.contains(line), "{line:?} missing from:\n{prompt}");
     }
-    assert!(prompt.ends_with("Use `job list` or `job logs <id>` for details, then continue."));
+    assert!(prompt.ends_with("Use job list or job logs <id> for details, then continue."));
 }
 
 #[tokio::test]

@@ -165,14 +165,14 @@ impl ReplayError {
     pub fn hint(&self) -> &'static str {
         match self {
             Self::Store(StoreError::NotFound(_) | StoreError::InvalidId(_)) => {
-                "`servo session ls` shows what is stored"
+                "servo session ls shows what is stored"
             }
             Self::Store(StoreError::Ambiguous { .. }) => "type more of the id to name one session",
             Self::Store(_) => "check that the session directory is readable",
             Self::NoSuchEvent { .. } => {
-                "`servo session ls --json` and the session's log name its events"
+                "servo session ls --json and the session's log name its events"
             }
-            Self::NotARequest { .. } => "it is the `seq` of a `model.request` event",
+            Self::NotARequest { .. } => "it is the seq of a model.request event",
             Self::NoEncoder { .. } => {
                 "a request a plugin's provider encoded cannot be rebuilt or verified"
             }
@@ -194,7 +194,7 @@ impl ReplayError {
             }
             Self::Unencodable { .. } => "the recorded inputs cannot be encoded by this build",
             Self::Mismatch { .. } => {
-                "the inputs the record carries do not reproduce its bytes: the log, the blobs, or the encoder's configured `extra_body` differ from what the request was sent with, or a newer build wrote an input this one does not know"
+                "the inputs the record carries do not reproduce its bytes: the log, the blobs, or the encoder's configured extra_body differ from what the request was sent with, or a newer build wrote an input this one does not know"
             }
         }
     }
@@ -208,14 +208,11 @@ impl fmt::Display for ReplayError {
                 write!(f, "session {session} has no event {seq}")
             }
             Self::NotARequest { seq, kind } => {
-                write!(
-                    f,
-                    "the event at seq {seq} is a `{kind}`, not a `model.request`"
-                )
+                write!(f, "the event at seq {seq} is a {kind}, not a model.request")
             }
             Self::NoEncoder { seq, api } => write!(
                 f,
-                "the request at seq {seq} was encoded by `{api}`, and replay covers only the built-in `chat_completions` encoder"
+                "the request at seq {seq} was encoded by {api}, and replay covers only the built-in chat_completions encoder"
             ),
             Self::UnsupportedEncoderVersion {
                 seq,
@@ -231,7 +228,7 @@ impl fmt::Display for ReplayError {
                     .join(", ");
                 write!(
                     f,
-                    "the request at seq {seq} was encoded by `{api}` version {recorded}; this build has frozen encoders for versions {supported} and writes version {current}"
+                    "the request at seq {seq} was encoded by {api} version {recorded}; this build has frozen encoders for versions {supported} and writes version {current}"
                 )
             }
             Self::InvalidBlob { seq, field, blob } => write!(

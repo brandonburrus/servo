@@ -2,20 +2,20 @@
 source: plugins/tui/src/view/journey.rs
 expression: "journey_frames(TranscriptVerbosity::Full)"
 ---
-== 1 resumed [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
+== 1 resumed [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ├──────┼─────────────────────────────────────────────────────────┤
-   │ a    │ 1                                                       │
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
    │ quoted
 
- ! hooks failed at tool_before: a hook failed
+ ▲ Warning: hooks failed at tool_before: a hook failed
+ ✦ Hint: check the hooks configuration, or update or disable the plugin
+   if it keeps failing
 
- ! Error: sandbox refused a command: not allowed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
 
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -23,20 +23,20 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 2 idle [72x20 top=148 bottom=148 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
+== 2 idle [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ├──────┼─────────────────────────────────────────────────────────┤
-   │ a    │ 1                                                       │
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
    │ quoted
 
- ! hooks failed at tool_before: a hook failed
+ ▲ Warning: hooks failed at tool_before: a hook failed
+ ✦ Hint: check the hooks configuration, or update or disable the plugin
+   if it keeps failing
 
- ! Error: sandbox refused a command: not allowed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
 
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -44,20 +44,20 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 3 expand at the end [72x20 top=149 bottom=149 follow=true opens=Some(23) unseen=0 styles=d6ec7c118a3a7c7c]
+== 3 expand at the end [72x20 top=153 bottom=153 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ├──────┼─────────────────────────────────────────────────────────┤
-   │ a    │ 1                                                       │
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
    │ quoted
 
- ! hooks failed at tool_before: a hook failed
+ ▲ Warning: hooks failed at tool_before: a hook failed
+ ✦ Hint: check the hooks configuration, or update or disable the plugin
+   if it keeps failing
 
- ! Error: sandbox refused a command: not allowed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
 
 ╭──────────────────────────────────────────────────────────────────────╮
@@ -65,19 +65,19 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 4 collapse at the end [72x20 top=149 bottom=148 follow=true opens=Some(23) unseen=0 styles=9ac5e6804815720e]
+== 4 collapse at the end [72x20 top=153 bottom=152 follow=true opens=None unseen=0 styles=58f2423fcac3edcd]
 /work/project                                          1.2k in · 300 out
   ⋯
-   │ a    │ 1                                                       │
-   ╰──────┴─────────────────────────────────────────────────────────╯
 
-   │ quoted
+ ▲ Warning: hooks failed at tool_before: a hook failed
+ ✦ Hint: check the hooks configuration, or update or disable the plugin
+   if it keeps failing
 
- ! hooks failed at tool_before: a hook failed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! Error: sandbox refused a command: not allowed
-
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
 
 
@@ -86,13 +86,9 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 5 page up [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=66df48e9f00b9f15]
+== 5 page up [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=d7c0d779b54563f1]
 /work/project                                          1.2k in · 300 out
   ⋯
-   • first item
-   • second item
-
-   ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
    │     let answer = 42; // a comment long enough to wrap when narrow │
    │     println!("{answer}");                                         │
@@ -101,19 +97,19 @@ a/model <key hints>
 
    ╭──────┬─────────────────────────────────────────────────────────╮
    │ name │ value                                                   │
+   ├──────┼─────────────────────────────────────────────────────────┤
+   │ a    │ 1                                                       │
+   ╰──────┴─────────────────────────────────────────────────────────╯
+
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 6 page up again [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=4190f6132a37d69a]
+== 6 page up again [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=57c59caa8a4a7029]
 /work/project                                          1.2k in · 300 out
   ⋯
- ↳ step-4-2
-
- $ running step-4-3                                               ✓ 1.5s
- ↳ step-4-3
 
  ◌ Thought for 1.2s
 
@@ -122,19 +118,19 @@ a/model <key hints>
    The suite passes after the fix, with a paragraph long enough to wrap
    at every width this test draws.
 
+   • first item
+   • second item
+
+   ╭──────────────────────────────────────────────────────────── rust ─╮
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 7 expand while scrolled [72x20 top=124 bottom=149 follow=false opens=Some(23) unseen=0 styles=147793b6a905b5ce]
+== 7 expand while scrolled [72x20 top=128 bottom=153 follow=false opens=Some(23) unseen=0 styles=05e488a0a7ebcde9]
 /work/project                                          1.2k in · 300 out
   ⋯
- ↳ step-4-2
-
- $ running step-4-3                                               ✓ 1.5s
- ↳ step-4-3
 
  ◌ Thought for 1.2s
    Now summarise.
@@ -144,38 +140,18 @@ a/model <key hints>
    The suite passes after the fix, with a paragraph long enough to wrap
    at every width this test draws.
 
-╭──────────────────────────────────────────────────────────────────────╮
-│                                                                    → │
-╰──────────────────────────────────────────────────────────────────────╯
-
-a/model <key hints>
-== 8 page down in the expanded block [72x20 top=136 bottom=149 follow=false opens=Some(23) unseen=0 styles=e94fa631162cde62]
-/work/project                                          1.2k in · 300 out
-  ⋯
-
    • first item
    • second item
 
-   ╭──────────────────────────────────────────────────────────── rust ─╮
-   │ fn main() {                                                       │
-   │     let answer = 42; // a comment long enough to wrap when narrow │
-   │     println!("{answer}");                                         │
-   │ }                                                                 │
-   ╰───────────────────────────────────────────────────────────────────╯
-
-   ╭──────┬─────────────────────────────────────────────────────────╮
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 9 collapse while scrolled [72x20 top=136 bottom=148 follow=false opens=Some(23) unseen=0 styles=66df48e9f00b9f15]
+== 8 page down in the expanded block [72x20 top=140 bottom=153 follow=false opens=Some(23) unseen=0 styles=d1b2848a3a91fb4b]
 /work/project                                          1.2k in · 300 out
   ⋯
-   • first item
-   • second item
-
    ╭──────────────────────────────────────────────────────────── rust ─╮
    │ fn main() {                                                       │
    │     let answer = 42; // a comment long enough to wrap when narrow │
@@ -185,19 +161,39 @@ a/model <key hints>
 
    ╭──────┬─────────────────────────────────────────────────────────╮
    │ name │ value                                                   │
+   ├──────┼─────────────────────────────────────────────────────────┤
+   │ a    │ 1                                                       │
+   ╰──────┴─────────────────────────────────────────────────────────╯
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 10 page up to older [72x20 top=124 bottom=148 follow=false opens=Some(23) unseen=0 styles=4190f6132a37d69a]
+== 9 collapse while scrolled [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=d7c0d779b54563f1]
 /work/project                                          1.2k in · 300 out
   ⋯
- ↳ step-4-2
+   │ fn main() {                                                       │
+   │     let answer = 42; // a comment long enough to wrap when narrow │
+   │     println!("{answer}");                                         │
+   │ }                                                                 │
+   ╰───────────────────────────────────────────────────────────────────╯
 
- $ running step-4-3                                               ✓ 1.5s
- ↳ step-4-3
+   ╭──────┬─────────────────────────────────────────────────────────╮
+   │ name │ value                                                   │
+   ├──────┼─────────────────────────────────────────────────────────┤
+   │ a    │ 1                                                       │
+   ╰──────┴─────────────────────────────────────────────────────────╯
+
+
+╭──────────────────────────────────────────────────────────────────────╮
+│                                                                    → │
+╰──────────────────────────────────────────────────────────────────────╯
+
+a/model <key hints>
+== 10 page up to older [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=57c59caa8a4a7029]
+/work/project                                          1.2k in · 300 out
+  ⋯
 
  ◌ Thought for 1.2s
 
@@ -206,19 +202,19 @@ a/model <key hints>
    The suite passes after the fix, with a paragraph long enough to wrap
    at every width this test draws.
 
+   • first item
+   • second item
+
+   ╭──────────────────────────────────────────────────────────── rust ─╮
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 11 page up to older still [72x20 top=112 bottom=148 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
+== 11 page up to older still [72x20 top=116 bottom=152 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -227,19 +223,19 @@ a/model <key hints>
  ↳ step-4-1
 
  $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↳ step-4-3
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 12 expand an older block [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
+== 12 expand an older block [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -248,42 +244,19 @@ a/model <key hints>
  ↳ step-4-1
 
  $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↳ step-4-3
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 13 narrower while scrolled [48x20 top=116 bottom=216 follow=false opens=Some(20) unseen=0 styles=978ccad0142f276e]
+== 13 narrower while scrolled [48x20 top=122 bottom=167 follow=false opens=Some(22) unseen=0 styles=846faaf691db30c2]
 /work/project                  1.2k in · 300 out
   ⋯
-   ├──────┼─────────────────────────────────┤
-   │ a    │ 1                               │
-   ╰──────┴─────────────────────────────────╯
-
-   │ quoted
-
- ◆ question 4
-
- ◌ Thought for 2.5s
-
- $ running step-4-1                       ✓ 1.5s
- ↳ step-4-1
-
-╭──────────────────────────────────────────────╮
-│                                            → │
-╰──────────────────────────────────────────────╯
-
-a/model <key hints>
-== 14 taller while scrolled [48x32 top=116 bottom=204 follow=false opens=Some(21) unseen=0 styles=acc409d87c35e946]
-/work/project                  1.2k in · 300 out
-  ⋯
-   ├──────┼─────────────────────────────────┤
-   │ a    │ 1                               │
-   ╰──────┴─────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -293,28 +266,51 @@ a/model <key hints>
 
  $ running step-4-2                       ✓ 1.5s
  ↳ step-4-2
-     step-4-2 output line 1 with a tail long eno
-     ugh
-     step-4-2 output line 2 with a tail long eno
-     ugh
-     step-4-2 output line 3 with a tail long eno
-     ugh
-     step-4-2 output line 4 with a tail long eno
-     ugh
-     step-4-2 output line 5 with a tail long eno
+
+ $ running step-4-3                       ✓ 1.5s
+ ↳ step-4-3
 
 ╭──────────────────────────────────────────────╮
 │                                            → │
 ╰──────────────────────────────────────────────╯
 
 a/model <key hints>
-== 15 back to the first size [72x20 top=112 bottom=178 follow=false opens=Some(21) unseen=0 styles=4e1674872b601968]
+== 14 taller while scrolled [48x32 top=122 bottom=155 follow=false opens=Some(23) unseen=0 styles=b619185d072655e8]
+/work/project                  1.2k in · 300 out
+  ⋯
+ ◆ question 4
+
+ ◌ Thought for 2.5s
+
+ $ running step-4-1                       ✓ 1.5s
+ ↳ step-4-1
+
+ $ running step-4-2                       ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                       ✓ 1.5s
+ ↳ step-4-3
+     step-4-3 output line 1 with a tail long
+     enough
+     step-4-3 output line 2 with a tail long
+     enough
+
+ ◌ Thought for 1.2s
+
+ ● Result
+
+   The suite passes after the fix, with a
+   paragraph long enough to wrap at every width
+   this test draws.
+
+╭──────────────────────────────────────────────╮
+│                                            → │
+╰──────────────────────────────────────────────╯
+
+a/model <key hints>
+== 15 back to the first size [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -323,19 +319,19 @@ a/model <key hints>
  ↳ step-4-1
 
  $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↳ step-4-3
 
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 16 turn started behind a frozen view [72x20 top=112 bottom=180 follow=false opens=Some(21) unseen=1 styles=f4438e06f83b97d4]
+== 16 turn started behind a frozen view [72x20 top=116 bottom=156 follow=false opens=Some(22) unseen=1 styles=bf76a48cb9c359dd]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -343,20 +339,20 @@ a/model <key hints>
  $ running step-4-1                                               ✓ 1.5s
  ↳ step-4-1
 
- ↓ 1 new row · Ctrl+End to follow                                 ✓ 1.5s
+ $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↓ 1 new row · Ctrl+End to follow
  ◜ Working                                                           0ms
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 17 thought behind [72x20 top=112 bottom=183 follow=false opens=Some(21) unseen=3 styles=f9c52e9cadb23cca]
+== 17 thought behind [72x20 top=116 bottom=159 follow=false opens=Some(22) unseen=3 styles=db3804ae8ef66e00]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -364,20 +360,20 @@ a/model <key hints>
  $ running step-4-1                                               ✓ 1.5s
  ↳ step-4-1
 
- ↓ 3 new rows · Ctrl+End to follow                                ✓ 1.5s
+ $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↓ 3 new rows · Ctrl+End to follow
  ◜ Thinking                                                          0ms
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 18 reply behind [72x20 top=112 bottom=184 follow=false opens=Some(21) unseen=5 styles=c27359761832d32f]
+== 18 reply behind [72x20 top=116 bottom=160 follow=false opens=Some(22) unseen=5 styles=83a49fc502513381]
 /work/project                                          1.2k in · 300 out
   ⋯
-   ╰──────┴─────────────────────────────────────────────────────────╯
-
-   │ quoted
-
  ◆ question 4
 
  ◌ Thought for 2.5s
@@ -385,14 +381,18 @@ a/model <key hints>
  $ running step-4-1                                               ✓ 1.5s
  ↳ step-4-1
 
- ↓ 5 new rows · Ctrl+End to follow                                ✓ 1.5s
+ $ running step-4-2                                               ✓ 1.5s
+ ↳ step-4-2
+
+ $ running step-4-3                                               ✓ 1.5s
+ ↓ 5 new rows · Ctrl+End to follow
  ◜ Working                                                           0ms
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 19 jump to top [72x20 top=0 bottom=184 follow=false opens=Some(4) unseen=5 styles=57cfc1bca7a902d2]
+== 19 jump to top [72x20 top=0 bottom=160 follow=false opens=Some(4) unseen=5 styles=57cfc1bca7a902d2]
 /work/project                                          1.2k in · 300 out
 
  ◆ question 1
@@ -413,7 +413,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 20 page down from top [72x20 top=13 bottom=184 follow=false opens=Some(5) unseen=5 styles=85abbce50d658ee0]
+== 20 page down from top [72x20 top=13 bottom=160 follow=false opens=Some(5) unseen=5 styles=85abbce50d658ee0]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -434,14 +434,14 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 21 follow [72x20 top=184 bottom=184 follow=true opens=Some(28) unseen=0 styles=75cf5578cabe2bba]
+== 21 follow [72x20 top=160 bottom=160 follow=true opens=Some(28) unseen=0 styles=96462e0542bc512b]
 /work/project                                          1.2k in · 300 out
   ⋯
- ! hooks failed at tool_before: a hook failed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! Error: sandbox refused a command: not allowed
-
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
  ◆ a live question
 
@@ -455,12 +455,12 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 22 reply grows while following [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=46de7e04dcaa006c]
+== 22 reply grows while following [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=f1e5164c20d0a43c]
 /work/project                                          1.2k in · 300 out
   ⋯
- ! Error: sandbox refused a command: not allowed
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
  ◆ a live question
 
@@ -476,7 +476,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 23 resize while following [60x16 top=194 bottom=194 follow=true opens=Some(28) unseen=0 styles=ae1d2e531bfe3e1e]
+== 23 resize while following [60x16 top=171 bottom=171 follow=true opens=Some(28) unseen=0 styles=ae1d2e531bfe3e1e]
 /work/project                              1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -493,12 +493,12 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 24 resize back [72x20 top=186 bottom=186 follow=true opens=Some(28) unseen=0 styles=46de7e04dcaa006c]
+== 24 resize back [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=f1e5164c20d0a43c]
 /work/project                                          1.2k in · 300 out
   ⋯
- ! Error: sandbox refused a command: not allowed
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
  ◆ a live question
 
@@ -514,11 +514,11 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 25 reply settled [72x20 top=187 bottom=187 follow=true opens=Some(28) unseen=0 styles=2a2164ad5fb0a552]
+== 25 reply settled [72x20 top=163 bottom=163 follow=true opens=Some(28) unseen=0 styles=6379af1a6304749b]
 /work/project                                          1.2k in · 300 out
   ⋯
-
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
  ◆ a live question
 
@@ -535,7 +535,7 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 26 call being written [72x20 top=190 bottom=190 follow=true opens=Some(29) unseen=0 styles=459bd77020cbccf7]
+== 26 call being written [72x20 top=166 bottom=166 follow=true opens=Some(29) unseen=0 styles=459bd77020cbccf7]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -556,7 +556,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … cargo <key hints>
-== 27 call finished [72x20 top=191 bottom=191 follow=true opens=Some(29) unseen=0 styles=09a92e2588052288]
+== 27 call finished [72x20 top=167 bottom=167 follow=true opens=Some(29) unseen=0 styles=09a92e2588052288]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -577,7 +577,7 @@ a/model  … cargo <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 28 expand the live call [72x20 top=200 bottom=200 follow=true opens=Some(29) unseen=0 styles=31f4865775e83314]
+== 28 expand the live call [72x20 top=204 bottom=204 follow=true opens=Some(29) unseen=0 styles=31f4865775e83314]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 30 with a tail long enough to wrap
@@ -598,7 +598,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 29 page up in it [72x20 top=188 bottom=200 follow=false opens=Some(29) unseen=0 styles=2c9d47b687170da7]
+== 29 page up in it [72x20 top=192 bottom=204 follow=false opens=Some(29) unseen=0 styles=2c9d47b687170da7]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 18 with a tail long enough to wrap
@@ -619,7 +619,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 30 page up in it again [72x20 top=176 bottom=200 follow=false opens=Some(29) unseen=0 styles=ce274c5f17da4919]
+== 30 page up in it again [72x20 top=180 bottom=204 follow=false opens=Some(29) unseen=0 styles=ce274c5f17da4919]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -640,7 +640,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 31 another call behind the frozen view [72x20 top=176 bottom=203 follow=false opens=Some(29) unseen=3 styles=d0c62e4925cf02fd]
+== 31 another call behind the frozen view [72x20 top=180 bottom=207 follow=false opens=Some(29) unseen=3 styles=d0c62e4925cf02fd]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -661,7 +661,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 32 follow again [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=6351e4c27d8ecb01]
+== 32 follow again [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=6351e4c27d8ecb01]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -682,7 +682,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 33 turn finished [72x20 top=203 bottom=203 follow=true opens=Some(30) unseen=0 styles=e104ec99f89f7d77]
+== 33 turn finished [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=e104ec99f89f7d77]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -703,7 +703,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 34 expand after the turn [72x20 top=177 bottom=167 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
+== 34 expand after the turn [72x20 top=181 bottom=171 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -724,7 +724,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 35 descriptions only [72x20 top=155 bottom=145 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
+== 35 descriptions only [72x20 top=159 bottom=149 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -745,13 +745,9 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 36 page up before switching verbosity [72x20 top=133 bottom=167 follow=false opens=Some(23) unseen=0 styles=eed76567829269fd]
+== 36 page up before switching verbosity [72x20 top=137 bottom=171 follow=false opens=Some(23) unseen=0 styles=374a0cc167286feb]
 /work/project                                          1.2k in · 300 out
   ⋯
-   The suite passes after the fix, with a paragraph long enough to wrap
-   at every width this test draws.
-
-   • first item
    • second item
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
@@ -761,31 +757,31 @@ a/model <key hints>
    │ }                                                                 │
    ╰───────────────────────────────────────────────────────────────────╯
 
+   ╭──────┬─────────────────────────────────────────────────────────╮
+   │ name │ value                                                   │
+   ├──────┼─────────────────────────────────────────────────────────┤
+
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                    → │
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 37 very narrow [30x12 top=149 bottom=206 follow=false opens=Some(23) unseen=0 styles=6c1b8a1e272192b9]
+== 37 very narrow [30x12 top=153 bottom=215 follow=false opens=Some(23) unseen=0 styles=c9d3cbc81d5c1fe4]
 /work/project
   ⋯
-   The suite passes after the
-   fix, with a paragraph long
-   enough to wrap at every
-   width this test draws.
+
+   • first item
+   • second item
+
 
 ╭────────────────────────────╮
 │                          → │
 ╰────────────────────────────╯
 
 a/model <key hints>
-== 38 very tall [72x40 top=133 bottom=147 follow=false opens=Some(28) unseen=0 styles=18ae0df42a0a7673]
+== 38 very tall [72x40 top=137 bottom=151 follow=false opens=Some(28) unseen=0 styles=ed97e5f0dd3cb340]
 /work/project                                          1.2k in · 300 out
   ⋯
-   The suite passes after the fix, with a paragraph long enough to wrap
-   at every width this test draws.
-
-   • first item
    • second item
 
    ╭──────────────────────────────────────────────────────────── rust ─╮
@@ -803,11 +799,15 @@ a/model <key hints>
 
    │ quoted
 
- ! hooks failed at tool_before: a hook failed
+ ▲ Warning: hooks failed at tool_before: a hook failed
+ ✦ Hint: check the hooks configuration, or update or disable the plugin
+   if it keeps failing
 
- ! Error: sandbox refused a command: not allowed
+ ▲ Error: sandbox refused a command: not allowed
+ ✦ Hint: adjust the sandbox policy or change the command, then ask again
 
- ! an opening warning
+ ▲ Warning: an opening warning
+ ✦ Hint: resolve the opening condition and retry
 
  ◆ a live question
 

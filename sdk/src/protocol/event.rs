@@ -257,6 +257,71 @@ impl ErrorKind {
     }
 }
 
+/// What a [`EventPayload::Notice`] is about.
+///
+/// Only kinds a surface knows how to show are rendered; a surface ignores any
+/// other kind, so a new notice never breaks an older reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NoticeKind {
+    /// The context was compacted, or the request to compact it had nothing to do.
+    Compaction,
+    /// A kind this build does not know, preserved verbatim.
+    #[doc(hidden)]
+    Other(String),
+}
+
+impl NoticeKind {
+    /// Decode the wire string, keeping an unknown one.
+    #[must_use]
+    pub fn new(raw: impl Into<String>) -> Self {
+        let value = raw.into();
+        if value == "compaction" {
+            Self::Compaction
+        } else {
+            Self::Other(value)
+        }
+    }
+
+    /// The wire string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Compaction => "compaction",
+            Self::Other(raw) => raw,
+        }
+    }
+}
+
+impl Serialize for NoticeKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for NoticeKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::new)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for NoticeKind {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("NoticeKind")
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+        })
+    }
+}
+
 /// Where a committed event sits in its log, and when it was written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -582,7 +647,7 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             .ok_or_else(|| D::Error::missing_field("kind"))?;
         let kind = kind
             .as_str()
-            .ok_or_else(|| D::Error::custom("wake trigger `kind` must be a string"))?
+            .ok_or_else(|| D::Error::custom("wake trigger kind must be a string"))?
             .to_owned();
         if kind == "background_jobs" {
             let count = map
@@ -1440,6 +1505,16 @@ event_payload! {
     },
     Warning("session.warning") {
         code: String,
+        message: String,
+        /// How to resolve it. Absent only on a warning written before hints
+        /// became required; read such a record as a plain remark.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        hint: Option<String>,
+    },
+    /// Something worth noting that needs no action. Not a warning, not part of
+    /// the transcript, and it carries no hint.
+    Notice("session.notice") {
+        kind: NoticeKind,
         message: String,
     },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The

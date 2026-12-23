@@ -248,10 +248,10 @@ fn a_disabled_plugin_refuses_to_create_and_names_itself() {
     let fail = worktrees
         .create(&fixture.repo, Some("fix"))
         .expect_err("disabled");
-    assert!(fail.to_string().contains("`worktree` plugin"), "{fail}");
+    assert!(fail.to_string().contains("worktree plugin"), "{fail}");
     assert!(
         fail.message()
-            .contains("turn it on with `servo plugin enable worktree`"),
+            .contains("turn it on with servo plugin enable worktree"),
         "{}",
         fail.message()
     );

@@ -172,14 +172,14 @@ fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
 }
 
 /// How a person goes on after a limit that was reached.
-const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
-                     resume the session with `servo run -r`";
+const RAISE: &str = "raise or remove the limit under budgeting.limits in your config, then \
+                     resume the session with servo run -r";
 /// Raising a cost cap does nothing for a model with no price.
-const PRICE: &str = "set a price for the model under `providers.<id>.models.<model>.pricing` or \
-                     remove `budgeting.limits.cost`, then resume the session with `servo run -r`";
+const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
+                     remove budgeting.limits.cost, then resume the session with servo run -r";
 /// Nor for a log that could not be read.
 const CHECK_LOG: &str = "check that the session log is readable, or remove the limits under \
-                         `budgeting.limits`, then resume the session with `servo run -r`";
+                         budgeting.limits, then resume the session with servo run -r";
 
 /// Every stop here is a limit, whether reached or impossible to check: the owner
 /// set it and nothing runs past it.
@@ -302,13 +302,17 @@ impl ModelResponseHook for RecordReply {
                     .insert((model.provider.clone(), model.model.clone()))
             });
             if first {
-                ctx.warn(&format!(
-                    "{provider}/{model} reported no token usage, so budgeting.limits.tokens and \
-                     budgeting.limits.cost cannot count its replies; turns and requests are \
-                     still enforced",
-                    provider = model.provider,
-                    model = model.model,
-                ));
+                ctx.warn(
+                    &format!(
+                        "{provider}/{model} reported no token usage, so budgeting.limits.tokens and \
+                         budgeting.limits.cost cannot count its replies; turns and requests are \
+                         still enforced",
+                        provider = model.provider,
+                        model = model.model,
+                    ),
+                    "use an endpoint that reports usage for this model, or remove the token and \
+                     cost limits and rely on turns or requests",
+                );
             }
         }
         ctx.with_state(|budget: &mut Budget| {

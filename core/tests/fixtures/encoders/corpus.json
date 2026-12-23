@@ -335,10 +335,10 @@
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "5": {
-          "error": "Invalid: this encoder returns only one choice; `n` above 1 is refused"
+          "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         },
         "6": {
-          "error": "Invalid: this encoder returns only one choice; `n` above 1 is refused"
+          "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         }
       }
     },

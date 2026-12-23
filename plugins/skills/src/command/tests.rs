@@ -136,7 +136,7 @@ async fn loading_an_unknown_skill_fails_and_points_at_ls() {
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "error: no skill named `nope`\nhint: `skill ls` lists the skills this session can load\n"
+        "error: no skill named nope\nhint: skill ls lists the skills this session can load\n"
     );
 }
 
@@ -148,7 +148,7 @@ async fn loading_a_skill_that_changed_for_the_worse_fails_cleanly() {
     let (code, _, err) = run(catalog_of(vec![demo]), &["load", "demo"]).await;
     assert_eq!(code, 1);
     assert!(
-        err.starts_with("error: the skill `demo` could not be loaded:"),
+        err.starts_with("error: the skill demo could not be loaded:"),
         "{err}"
     );
 }
@@ -165,7 +165,7 @@ async fn a_bad_call_is_a_usage_error() {
         assert_eq!(code, 2, "{argv:?}");
         assert_eq!(out, "");
         assert!(err.starts_with("error: "), "{err}");
-        assert!(err.ends_with("hint: run `skill --help`\n"), "{err}");
+        assert!(err.ends_with("hint: run skill --help\n"), "{err}");
     }
 }
 
@@ -214,7 +214,7 @@ async fn ls_reports_what_was_left_out_and_why() {
     }];
     catalog.skipped = vec![Skipped {
         dir: PathBuf::from("/home/u/.agents/skills/bad"),
-        problem: "`name` is missing or empty".to_owned(),
+        problem: "name is missing or empty".to_owned(),
     }];
     catalog.withheld = Some(Withheld {
         root: PathBuf::from("/repo"),
@@ -226,11 +226,11 @@ async fn ls_reports_what_was_left_out_and_why() {
             tmp.path().join("demo").display()
         )), "{out}");
     assert!(
-        out.contains("\nskipped:\n- /home/u/.agents/skills/bad: `name` is missing or empty\n"),
+        out.contains("\nskipped:\n- /home/u/.agents/skills/bad: name is missing or empty\n"),
         "{out}"
     );
     assert!(out.contains(
-            "\nnot loaded: 3 project skill(s) under /repo, which is not trusted; run `servo trust grant` there to load them\n"
+            "\nnot loaded: 3 project skill(s) under /repo, which is not trusted; run servo trust grant there to load them\n"
         ), "{out}");
 }
 
@@ -350,7 +350,7 @@ async fn the_model_is_refused_a_skill_only_the_user_may_run_and_told_how_to_ask(
     assert_eq!(out, "", "nothing of the skill is printed");
     assert_eq!(
         err,
-        "error: the skill `user-only` can only be run by the user\nhint: ask them to type `/user-only`\n"
+        "error: the skill user-only can only be run by the user\nhint: ask them to type /user-only\n"
     );
 }
 
@@ -360,7 +360,7 @@ async fn a_skill_nobody_may_invoke_is_not_available_to_the_model() {
     let (code, out, err) = run_as(Audience::Model, limited(tmp.path()), &["load", "neither"]).await;
     assert_eq!((code, out.as_str()), (1, ""));
     assert!(
-        err.starts_with("error: the skill `neither` is not available to the model\n"),
+        err.starts_with("error: the skill neither is not available to the model\n"),
         "{err}"
     );
     assert!(

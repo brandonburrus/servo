@@ -69,7 +69,7 @@ fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
     };
     assert_eq!(
         wake_output(outcome, &redact),
-        "wake armed for 1\nexited 0\nunverified background job `3` was not armed: [redacted] why\n"
+        "wake armed for 1\nexited 0\nunverified background job 3 was not armed: [redacted] why\n"
     );
     exited.unverified = Some("token=secret".to_owned());
     let outcome = manager::WakeOutcome::Settled {

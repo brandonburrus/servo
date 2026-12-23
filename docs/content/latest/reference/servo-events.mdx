@@ -59,7 +59,8 @@ Servo when the schema is newer.
 | `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |
-| `session.warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
+| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
+| `session.notice` | Yes | `kind`, `message` (`kind: "compaction"` for a neutral compaction outcome from automatic compaction or `/compact`, including that there was nothing to compact; carries no label, hint, or warning semantics) |
 
 `model.response.blocks` is the ordered assistant reply: `AssistantBlock`
 values of `{"type":"text","text"}`, `{"type":"reasoning","text","opaque?"}`, and
@@ -68,6 +69,16 @@ carries provider metadata (a signature or encrypted reasoning payload) verbatim
 and is never interpreted by the fold. A pre-v3 `model.response` carrying `text`,
 `reasoning`, and `tool_calls` is upgraded on read to reasoning, text, and
 tool-call blocks in that order.
+
+Every `session.warning` this build writes carries a non-empty `hint`, a specific
+next step for resolving it. Historical records written before `hint` existed
+remain readable: a replayed warning with no stored hint is shown as a plain
+remark, never as a warning missing its resolution.
+
+A `session.notice` is a neutral outcome that needs no action, not a problem.
+The only current kind is `compaction`; other unknown kinds are preserved in the
+log and ignored by surfaces. Neither notices nor warnings are sent to the
+model.
 
 `reply_sha256` on `model.response` hashes Servo's canonical parsed reply: the
 same blocks, reasoning details and the field they arrived in, effective finish
@@ -90,7 +101,7 @@ reason, and command id, plus port and timestamps, with no paths, query strings,
 headers, or bodies. The same redacted record is appended to host-wide
 `<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
 directory. If that append fails, the sandbox emits a `session.warning` event with code
-`sandbox.audit` carrying a redacted message.
+`sandbox.audit` carrying a redacted message and hint.
 
 ### Tool result annotations
 
@@ -99,7 +110,8 @@ directory. If that append fails, the sandbox emits a `session.warning` event wit
 `{"plugin":"context_files","kind":"attached","data":{"paths":["sub/AGENTS.md"]}}`.
 `plugin` is the plugin whose hook recorded the entry. Strings in `data` are
 redacted, and one call records at most 16 KiB of annotations as JSON; an entry
-that does not fit is left out with a `warning` under the plugin's ID. The field
+that does not fit is left out with a `warning` under the plugin's ID, with a hint
+on how to resolve it. The field
 is omitted when empty, and annotations are never sent to a provider.
 
 ### Approvals

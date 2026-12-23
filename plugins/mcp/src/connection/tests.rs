@@ -190,7 +190,7 @@ async fn a_json_rpc_error_names_the_server_and_leaves_the_connection_usable() {
 
     assert_eq!(error.kind(), Kind::Request);
     assert!(
-        error.problem().starts_with("mcp server `fixture`: "),
+        error.problem().starts_with("mcp server fixture: "),
         "{}",
         error.problem()
     );
@@ -298,7 +298,7 @@ async fn status_reports_a_server_that_cannot_start_as_failed_with_the_reason() {
     assert_eq!(
         server.status(cwd()).await,
         Status::Failed(
-            "mcp server `fixture` could not be reached: the fixture refused to start".to_owned()
+            "mcp server fixture could not be reached: the fixture refused to start".to_owned()
         )
     );
 }
@@ -750,7 +750,7 @@ async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_n
     assert_eq!(error.kind(), Kind::Request);
     assert!(
             error.problem().contains(
-                "calling tool `slow` took longer than 120 seconds; the connection was dropped; run the command again to reconnect"
+                "calling tool slow took longer than 120 seconds; the connection was dropped; run the command again to reconnect"
             ),
             "{}",
             error.problem()
@@ -1085,7 +1085,7 @@ async fn a_secret_that_is_not_stored_fails_naming_it_and_the_command_that_stores
         .expect_err("is missing");
 
     assert_eq!(error.kind(), Kind::MissingSecret);
-    assert!(error.problem().contains("`github`") && error.problem().contains("`github-pat`"));
+    assert!(error.problem().contains("github") && error.problem().contains("github-pat"));
     assert!(error.hint().contains("servo secret set github-pat"));
 }
 
@@ -1108,7 +1108,7 @@ async fn a_secret_reference_in_a_build_without_a_store_fails_saying_so() {
             "{}",
             error.problem()
         );
-        assert!(error.hint().contains("`secrets` plugin"));
+        assert!(error.hint().contains("secrets plugin"));
     }
 }
 
@@ -1166,7 +1166,7 @@ async fn a_listing_that_never_answers_fails_after_a_minute_naming_the_server() {
     assert!(
         error
             .problem()
-            .starts_with("mcp server `fixture`: listing its tools took too long"),
+            .starts_with("mcp server fixture: listing its tools took too long"),
         "{}",
         error.problem()
     );

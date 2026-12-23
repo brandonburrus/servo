@@ -91,7 +91,7 @@ pub(super) fn narrow_project_sandbox_mode(
             return Err(ConfigError::file(
                 source,
                 format!(
-                    "sets sandbox.mode from `{}` to `none`, which weakens the sandbox",
+                    "sets sandbox.mode from {} to none, which weakens the sandbox",
                     effective
                 ),
                 "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
@@ -100,7 +100,7 @@ pub(super) fn narrow_project_sandbox_mode(
             return Err(ConfigError::file(
                 source,
                 format!(
-                    "sets sandbox.mode to `{mode}`, which changes the user's confined executor `{}`",
+                    "sets sandbox.mode to {mode}, which changes the user's confined executor {}",
                     effective
                 ),
                 "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
@@ -152,7 +152,7 @@ pub(super) fn check_project_env_allow(
                 return Err(ConfigError::file(
                     source,
                     format!(
-                        "sets sandbox.env_allow to `{pattern}`, which is not inside the user allowlist"
+                        "sets sandbox.env_allow to {pattern}, which is not inside the user allowlist"
                     ),
                     "remove it, or add it to sandbox.env_allow in ~/.servo/config.json",
                 ));
@@ -174,7 +174,7 @@ pub(super) fn narrow_project_network(
             let Some(mode) = NetworkMode::parse(text) else {
                 return Err(ConfigError::file(
                     source,
-                    format!("sandbox.network.mode is `{text}`, which is not a network mode"),
+                    format!("sandbox.network.mode is {text}, which is not a network mode"),
                     "use one of: off, allowlist, open",
                 ));
             };
@@ -188,7 +188,7 @@ pub(super) fn narrow_project_network(
         return Err(ConfigError::file(
             source,
             format!(
-                "sets sandbox.network.mode to `{text}`, which is wider than `{}`",
+                "sets sandbox.network.mode to {text}, which is wider than {}",
                 effective.mode
             ),
             "remove sandbox.network.mode from this project file, or set it in ~/.servo/config.json",
@@ -211,7 +211,7 @@ pub(super) fn narrow_project_network(
                     return Err(ConfigError::file(
                         source,
                         format!(
-                            "sets sandbox.network.allow to `{}`, which is not inside the user allowlist",
+                            "sets sandbox.network.allow to {}, which is not inside the user allowlist",
                             rule_text(rule)
                         ),
                         "remove it, or add it to sandbox.network.allow in ~/.servo/config.json",
@@ -279,8 +279,8 @@ pub(super) fn parse_project_rules(
             HostPort::parse(text).ok_or_else(|| {
                 ConfigError::file(
                     source,
-                    format!("{path} contains `{text}`, which is not a host or host:port rule"),
-                    "write `example.com`, `example.com:443`, or `*.example.com`",
+                    format!("{path} contains {text}, which is not a host or host:port rule"),
+                    "write example.com, example.com:443, or *.example.com",
                 )
             })
         })

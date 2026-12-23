@@ -1300,6 +1300,9 @@ async fn run(
                 .commit(servo_agent_sdk::CommittedPayload::Warning {
                     code: "turn.failed".to_owned(),
                     message: error.to_string(),
+                    hint: Some(
+                        "check the model and provider settings, then retry the prompt".to_owned(),
+                    ),
                 });
             (TurnReason::Error, None)
         }

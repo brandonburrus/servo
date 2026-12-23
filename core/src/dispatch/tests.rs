@@ -1904,8 +1904,9 @@ async fn a_dispatcher_says_where_it_listens_and_what_it_hosts() {
     // the session is worth saying out loud.
     let warnings = dispatcher.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("`echo`"), "{}", warnings[0]);
-    assert!(warnings[0].contains("shadows"), "{}", warnings[0]);
+    assert!(warnings[0].message.contains("echo"), "{warnings:?}");
+    assert!(warnings[0].message.contains("shadows"), "{warnings:?}");
+    assert!(!warnings[0].hint.is_empty());
 
     let env = dispatcher.shell_env();
     let path = env
@@ -2372,8 +2373,9 @@ fn a_shim_replaces_what_it_finds_and_says_which_names_it_shadows() {
         "a link pointing somewhere else is replaced"
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("`echo`"), "{}", warnings[0]);
-    assert!(warnings[0].contains("shadows"), "{}", warnings[0]);
+    assert!(warnings[0].message.contains("echo"), "{warnings:?}");
+    assert!(warnings[0].message.contains("shadows"), "{warnings:?}");
+    assert!(!warnings[0].hint.is_empty());
 
     // Installing the same shim twice keeps the link it made and says the same
     // thing about it, and a name nothing on `PATH` answers to is not called out.
@@ -2828,6 +2830,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
     fail.commit(CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "the log is gone".to_owned(),
+        hint: Some("restart the session".to_owned()),
     });
     let requests = Arc::new(OwnerRequests::default());
     let clocks = Arc::new(CallClocks::default());

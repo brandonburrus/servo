@@ -63,7 +63,7 @@ async fn a_failed_editor_is_said_and_changes_nothing() {
     assert_eq!(
         run("exit 3; true", "draft").await,
         Ok(Edited::Failed(
-            "`exit 3; true` exited with status 3".to_owned()
+            "exit 3; true exited with status 3".to_owned()
         ))
     );
     let killed = run(r#"kill -9 $$; true"#, "draft").await;

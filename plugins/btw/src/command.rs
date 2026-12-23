@@ -50,7 +50,7 @@ impl SlashCommand for SideQuestion {
     ) -> Result<()> {
         let question = args.trim();
         if question.is_empty() {
-            services.print("`/btw` needs a question: `/btw <question>`");
+            services.print("/btw needs a question: /btw <question>");
             return Ok(());
         }
         let fork = session.ephemeral_fork().await?;

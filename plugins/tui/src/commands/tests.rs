@@ -5,7 +5,7 @@ use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, PromptAdornment,
     SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin,
-    TurnOutcome,
+    TurnOutcome, Warning,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -373,9 +373,10 @@ impl SessionDriver for Fake {
             "1.0.0".into(),
         )])
         .with_slash_commands(vec!["reload".into()])
-        .with_warnings(vec![
-            "the sandbox executor changed from `macos` to `none`".into(),
-        ]))
+        .with_warnings(vec![Warning::new(
+            "the sandbox executor changed from `macos` to `none`",
+            "restart servo with the same executor policy, or keep the policy the running session has",
+        )]))
     }
 }
 
@@ -426,7 +427,7 @@ struct Manager {
 
 /// What a manager's next call hands back.
 enum Answer {
-    Opens(Arc<dyn SessionHandle>, Vec<String>),
+    Opens(Arc<dyn SessionHandle>, Vec<Warning>),
     Fails(Error),
 }
 
@@ -437,7 +438,10 @@ impl Manager {
         Self {
             opened: Mutex::new(Some(Answer::Opens(
                 Fake::ready(),
-                warnings.iter().map(|said| (*said).to_owned()).collect(),
+                warnings
+                    .iter()
+                    .map(|said| Warning::new(*said, "resolve the reported condition and try again"))
+                    .collect(),
             ))),
             ..Self::empty()
         }
@@ -458,7 +462,14 @@ impl Manager {
             listing: Mutex::new(
                 servo_agent_sdk::Listing::default()
                     .with_entries(entries)
-                    .with_warnings(warnings.iter().map(|said| (*said).to_owned()).collect()),
+                    .with_warnings(
+                        warnings
+                            .iter()
+                            .map(|said| {
+                                Warning::new(*said, "resolve the reported condition and try again")
+                            })
+                            .collect(),
+                    ),
             ),
             ..Self::empty()
         }
@@ -745,11 +756,11 @@ impl FrontendServices for Said {
             .push(markdown.to_owned());
     }
 
-    fn warn(&self, message: &str) {
+    fn warn(&self, warning: &Warning) {
         self.warned
             .lock()
             .expect("the record is not poisoned")
-            .push(message.to_owned());
+            .push(warning.message.clone());
     }
 
     async fn ask(&self, _question: &str) -> Result<String> {
@@ -871,11 +882,15 @@ fn the_prompt_page_says_what_it_costs_before_it_says_what_it_is() {
 fn the_prompt_page_carries_the_warning_and_says_when_there_are_no_tools() {
     let mut report = prompt_report();
     report.warning = Some("system prompt is about 394 tokens, over the limit".to_owned());
+    report.warning_hint = Some(
+        "lower budgets.system_prompt_warn_limit or reduce the size of the prompt contributors, then restart servo"
+            .to_owned(),
+    );
     report.tools.clear();
     let page = prompt_page(&report);
     assert!(
         page.contains(
-            "warning limit 4000\nWarning: system prompt is about 394 tokens, over the limit\n\nContributions"
+            "warning limit 4000\nWarning: system prompt is about 394 tokens, over the limit\nHint: lower budgets.system_prompt_warn_limit or reduce the size of the prompt contributors, then restart servo\n\nContributions"
         ),
         "{page}"
     );
@@ -1666,7 +1681,7 @@ fn help_of_a_command_is_that_commands_own_answer() {
     assert!(quit.contains("Other spellings: `/exit`, `/q`"), "{quit}");
     assert_eq!(
         explained(&docs, "nope"),
-        "There is no command named `/nope`; `/help` lists the ones this build has"
+        "There is no command named /nope; /help lists the ones this build has"
     );
 }
 
@@ -1749,7 +1764,7 @@ fn help_of_a_command_lists_its_subcommands_and_explains_one_by_path() {
     );
     assert_eq!(
         explained(&docs, "jobs nope"),
-        "There is no subcommand named `/jobs nope`; `/help /jobs` lists the ones it has"
+        "There is no subcommand named /jobs nope; /help /jobs lists the ones it has"
     );
 }
 
@@ -1791,7 +1806,7 @@ fn help_resolves_subcommand_aliases_under_their_parent() {
     );
     assert_eq!(
         explained(&docs, "mcp nope"),
-        "There is no subcommand named `/mcp nope`; `/help /mcp` lists the ones it has"
+        "There is no subcommand named /mcp nope; /help /mcp lists the ones it has"
     );
 }
 
@@ -2099,7 +2114,7 @@ fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
         "{said}"
     );
     assert!(
-        said.contains("| Granted by you, one run | write `/opt/out`, network access |"),
+        said.contains("| Granted by you, one run | write /opt/out, network access |"),
         "{said}"
     );
     assert!(
@@ -2123,7 +2138,7 @@ fn permissions_name_a_hook_as_the_granter() {
     );
 
     assert!(
-        said.contains("| Granted by hook, one run | write `/opt/out` |"),
+        said.contains("| Granted by hook, one run | write /opt/out |"),
         "{said}"
     );
 }
@@ -2148,7 +2163,7 @@ async fn permissions_takes_only_ls_or_list_and_says_when_there_is_no_policy() {
     let commands = builtins();
     let command = named(&commands, "permissions").expect("`/permissions` is a command");
     for (args, expected) in [
-        ("grant", "takes nothing, `ls`, or `list`"),
+        ("grant", "takes nothing, ls, or list"),
         ("ls", "no approval policy"),
         ("list", "no approval policy"),
     ] {
@@ -2281,7 +2296,7 @@ async fn a_bare_model_command_says_which_model_is_set() {
     );
     assert_eq!(
         surface.said(),
-        vec!["Model is currently set to `anthropic/claude-sonnet-5`".to_owned()]
+        vec!["Model is currently set to anthropic/claude-sonnet-5".to_owned()]
     );
 }
 
@@ -2318,7 +2333,7 @@ async fn an_idle_session_is_switched_to_the_model_it_was_told() {
 
     assert_eq!(idle.switches(), vec!["gpt-5".to_owned()]);
     assert!(
-        surface.said().iter().any(|said| said.contains("`gpt-5`")),
+        surface.said().iter().any(|said| said.contains("gpt-5")),
         "the surface did not say what it switched to: {:?}",
         surface.said()
     );
@@ -2418,7 +2433,7 @@ async fn clearing_starts_a_new_session_and_names_the_one_it_leaves() {
     assert_eq!(surface.switched(), vec!["fake".to_owned()]);
     assert_eq!(
         surface.said(),
-        vec!["The previous session is `fake`; `/resume fake` opens it again.".to_owned()]
+        vec!["The previous session is fake; /resume fake opens it again.".to_owned()]
     );
 
     let manager = Arc::new(Manager::opening(&[]));
@@ -2491,10 +2506,7 @@ async fn a_fork_is_made_opened_and_shown() {
     );
     assert_eq!(
         surface.said(),
-        vec![
-            "Forked `fake` at turn 2 into `forked`; `/resume fake` goes back to the source"
-                .to_owned(),
-        ]
+        vec!["Forked fake at turn 2 into forked; /resume fake goes back to the source".to_owned(),]
     );
 }
 
@@ -2514,7 +2526,7 @@ async fn a_session_is_renamed_with_the_words_after_the_command() {
     assert_eq!(session.renames(), vec!["parser rewrite".to_owned()]);
     assert_eq!(
         surface.said(),
-        vec!["The session is now named `parser rewrite`".to_owned()]
+        vec!["The session is now named parser rewrite".to_owned()]
     );
     assert!(surface.switched().is_empty(), "a rename keeps the session");
 }
@@ -2553,7 +2565,7 @@ async fn rename_with_no_name_says_how_it_is_used() {
     assert!(session.renames().is_empty());
     assert_eq!(
         surface.said(),
-        vec!["`/rename` takes the name to give this session: `/rename <name>`".to_owned(); 2]
+        vec!["/rename takes the name to give this session: /rename <name>".to_owned(); 2]
     );
 }
 
@@ -2591,12 +2603,12 @@ async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
 
     assert_eq!(manager.forked(), vec![ForkOpts::new("fake").at(1)]);
     assert_eq!(
-            surface.said(),
-            vec![
-                "Forked `fake` at turn 1 (interrupted) into `forked`; `/resume fake` goes back to the source"
-                    .to_owned()
-            ]
-        );
+        surface.said(),
+        vec![
+            "Forked fake at turn 1 (interrupted) into forked; /resume fake goes back to the source"
+                .to_owned()
+        ]
+    );
 }
 
 /// What `/fork` cannot do is said in the transcript, and nothing is forked or
@@ -2606,7 +2618,7 @@ async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
 async fn a_fork_that_cannot_be_made_here_says_why() {
     let commands = builtins();
     let command = named(&commands, "fork").expect("`/fork` is a command");
-    let usage = "`/fork` takes a turn counted from 1, or nothing for the latest finished turn";
+    let usage = "/fork takes a turn counted from 1, or nothing for the latest finished turn";
     let cases: [(&str, Arc<Fake>, &str); 4] = [
         ("two", Fake::worked(), usage),
         ("0", Fake::worked(), usage),
@@ -2666,7 +2678,7 @@ async fn a_fork_the_store_refuses_or_cannot_open_is_reported() {
     assert_eq!(
         surface.said(),
         vec![
-            "Forked `fake` at turn 2 into `forked`, but it could not be opened: the disk is full"
+            "Forked fake at turn 2 into forked, but it could not be opened: the disk is full"
                 .to_owned()
         ]
     );
@@ -2938,7 +2950,7 @@ async fn a_model_that_was_not_taken_is_said_rather_than_claimed() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one line was said: {said:?}");
     assert!(
-        said[0].contains("could not be switched to `a/one`"),
+        said[0].contains("could not be switched to a/one"),
         "it names what was asked for: {said:?}"
     );
     assert!(
@@ -2961,11 +2973,11 @@ async fn a_bare_effort_command_says_the_level_and_the_levels() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one line was said: {said:?}");
     assert!(
-        said[0].contains("currently set to `high`"),
+        said[0].contains("currently set to high"),
         "it names the level in effect: {said:?}"
     );
     assert!(
-        said[0].contains("`low`, `high`"),
+        said[0].contains("low, high"),
         "it names every level the model supports: {said:?}"
     );
 }
@@ -3003,7 +3015,7 @@ async fn a_supported_effort_is_set_and_reported() {
     assert_eq!(session.reasoning().effort.as_deref(), Some("medium"));
     assert_eq!(
         surface.said(),
-        vec!["The reasoning effort is now `medium`".to_owned()]
+        vec!["The reasoning effort is now medium".to_owned()]
     );
 }
 
@@ -3028,7 +3040,7 @@ async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one line was said: {said:?}");
     assert!(
-        said[0].contains("could not be set to `max`"),
+        said[0].contains("could not be set to max"),
         "it names what was asked for: {said:?}"
     );
     assert!(
@@ -3095,7 +3107,7 @@ async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one line was said: {said:?}");
     assert!(
-        said[0].contains("could not be set to `high`"),
+        said[0].contains("could not be set to high"),
         "it names what was asked for: {said:?}"
     );
     assert!(
@@ -3288,12 +3300,12 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("**Reloaded**"), "{}", said[0]);
     assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
-    assert!(said[0].contains("`core` 1.0.0"), "{}", said[0]);
-    assert!(said[0].contains("`/reload`"), "{}", said[0]);
-    assert!(
-        said[0].ends_with("**Warnings**\n\n- the sandbox executor changed from `macos` to `none`"),
-        "{}",
-        said[0]
+    assert!(said[0].contains("core 1.0.0"), "{}", said[0]);
+    assert!(said[0].contains("/reload"), "{}", said[0]);
+    assert_eq!(
+        surface.warned(),
+        vec!["the sandbox executor changed from `macos` to `none`"],
+        "{said:?}"
     );
     assert!(
         surface
@@ -3401,31 +3413,27 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
         said[0]
     );
     assert!(said[0].contains("`alpha` 1.2.3 | enabled |"), "{}", said[0]);
-    assert!(said[0].contains("commands: `run`"), "{}", said[0]);
+    assert!(said[0].contains("commands: run"), "{}", said[0]);
     assert!(
-        said[0].contains("hooks: `session.start` (normal)"),
+        said[0].contains("hooks: session.start (normal)"),
         "{}",
         said[0]
     );
-    assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
-    assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+    assert!(said[0].contains("prompts: base (0)"), "{}", said[0]);
+    assert!(said[0].contains("slash: slash"), "{}", said[0]);
     assert!(
-        said[0].contains("adornments: `banner` (above-left, 0)"),
+        said[0].contains("adornments: banner (above-left, 0)"),
         "{}",
         said[0]
     );
-    assert!(said[0].contains("statuses: `waiting` (3)"), "{}", said[0]);
-    assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
-    assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
-    assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);
-    assert!(said[0].contains("executors: `mode`"), "{}", said[0]);
-    assert!(said[0].contains("providers: `api`"), "{}", said[0]);
-    assert!(
-        said[0].contains("context policies: `policy`"),
-        "{}",
-        said[0]
-    );
-    assert!(said[0].contains("external: `ext`"), "{}", said[0]);
+    assert!(said[0].contains("statuses: waiting (3)"), "{}", said[0]);
+    assert!(said[0].contains("frontends: tui"), "{}", said[0]);
+    assert!(said[0].contains("secret stores: store"), "{}", said[0]);
+    assert!(said[0].contains("redactors: redactor"), "{}", said[0]);
+    assert!(said[0].contains("executors: mode"), "{}", said[0]);
+    assert!(said[0].contains("providers: api"), "{}", said[0]);
+    assert!(said[0].contains("context policies: policy"), "{}", said[0]);
+    assert!(said[0].contains("external: ext"), "{}", said[0]);
     assert!(said[0].contains("next session"), "{}", said[0]);
     assert!(
         said[0].contains("`beta` 1.2.3 | disabled | -"),
@@ -3438,10 +3446,10 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
         .await
         .expect("the disable runs");
     let said = surface.said();
-    assert!(said[1].contains("**Plugin `alpha`**"), "{}", said[1]);
+    assert!(said[1].contains("**Plugin alpha**"), "{}", said[1]);
     assert!(said[1].contains("disabled"), "{}", said[1]);
     assert!(
-        said[1].contains("Config: wrote `/home/me/.servo/config.json`"),
+        said[1].contains("Config: wrote /home/me/.servo/config.json"),
         "{}",
         said[1]
     );
@@ -3453,7 +3461,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
         .expect("the enable runs");
     let said = surface.said();
     assert!(said[2].contains("enabled"), "{}", said[2]);
-    assert!(said[2].contains("Run `/reload`"), "{}", said[2]);
+    assert!(said[2].contains("Run /reload"), "{}", said[2]);
 }
 
 /// A manager over a user config: it lists `entries`, answers a `get` with
@@ -3802,7 +3810,7 @@ async fn config_get_says_a_string_value_without_its_quotes() {
 
     assert_eq!(
         surface.said(),
-        vec!["`model.default` is set to `a/b`".to_owned()]
+        vec!["model.default is set to a/b".to_owned()]
     );
     assert_eq!(
         manager.calls(),
@@ -3828,7 +3836,7 @@ async fn config_get_says_any_other_value_as_compact_json() {
 
     assert_eq!(
         surface.said(),
-        vec!["`bash` is set to `{\"on\":true,\"strip\":[\"A\",\"B\"]}`".to_owned()]
+        vec!["bash is set to {\"on\":true,\"strip\":[\"A\",\"B\"]}".to_owned()]
     );
 }
 
@@ -3847,7 +3855,7 @@ async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["The user config does not set `model.default`".to_owned()]
+        vec!["The user config does not set model.default".to_owned()]
     );
 }
 
@@ -3943,10 +3951,10 @@ async fn a_set_that_applies_after_reload_says_to_run_reload() {
     assert_eq!(
         surface.said(),
         vec![
-            "**Set `model.default`**\n\n\
-                 - Config: wrote `/home/me/.servo/config.json`\n\
+            "**Set model.default**\n\n\
+                 - Config: wrote /home/me/.servo/config.json\n\
                  - Applies: after /reload\n\
-                 \nRun `/reload` to pick it up in this session."
+                 \nRun /reload to pick it up in this session."
                 .to_owned()
         ]
     );
@@ -3972,10 +3980,10 @@ async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
     assert_eq!(
         surface.said(),
         vec![
-            "**Set `tui.bash_verbosity`**\n\n\
-                 - Config: wrote `/home/me/.servo/config.json`\n\
+            "**Set tui.bash_verbosity**\n\n\
+                 - Config: wrote /home/me/.servo/config.json\n\
                  - Applies: next session\n\
-                 \nIt applies to the next session (`/new` or `/resume`)."
+                 \nIt applies to the next session (/new or /resume)."
                 .to_owned()
         ]
     );
@@ -3999,8 +4007,8 @@ async fn a_set_that_applies_after_a_restart_says_to_restart() {
     assert_eq!(
         surface.said(),
         vec![
-            "**Set `telemetry.enabled`**\n\n\
-                 - Config: wrote `/home/me/.servo/config.json`\n\
+            "**Set telemetry.enabled**\n\n\
+                 - Config: wrote /home/me/.servo/config.json\n\
                  - Applies: restart\n\
                  \nRestart servo for it to take effect."
                 .to_owned()
@@ -4026,7 +4034,7 @@ async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
 
     assert_eq!(
         surface.said(),
-        vec!["`model.default` already holds that value".to_owned()]
+        vec!["model.default already holds that value".to_owned()]
     );
 }
 
@@ -4099,10 +4107,10 @@ async fn config_unset_removes_the_key_and_says_when_that_applies() {
     assert_eq!(
         surface.said(),
         vec![
-            "**Removed `model.default`**\n\n\
-                 - Config: wrote `/home/me/.servo/config.json`\n\
+            "**Removed model.default**\n\n\
+                 - Config: wrote /home/me/.servo/config.json\n\
                  - Applies: after /reload\n\
-                 \nRun `/reload` to pick it up in this session."
+                 \nRun /reload to pick it up in this session."
                 .to_owned()
         ]
     );
@@ -4126,7 +4134,7 @@ async fn config_unset_of_a_key_that_was_not_set_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["`tui.bash_verbosity` was not set".to_owned()]
+        vec!["tui.bash_verbosity was not set".to_owned()]
     );
 }
 
@@ -4177,7 +4185,7 @@ async fn config_set_writes_while_a_turn_is_running() {
         )]
     );
     assert!(
-        surface.said()[0].starts_with("**Set `model.default`**"),
+        surface.said()[0].starts_with("**Set model.default**"),
         "{:?}",
         surface.said()
     );
@@ -4210,7 +4218,7 @@ async fn config_refuses_a_line_it_cannot_read_with_its_usage() {
         assert!(
             error
                 .to_string()
-                .contains("usage: `/config`, `/config ls`, `/config get <key>`"),
+                .contains("usage: /config, /config ls, /config get <key>"),
             "`/config {args}`: {error}"
         );
     }
@@ -4267,8 +4275,8 @@ async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
         .run("bogus", &surface, Fake::ready())
         .await
         .expect_err("bad usage");
-    assert!(error.to_string().contains("usage: `/plugin`"), "{error}");
-    assert!(error.to_string().contains("(or `list`)"), "{error}");
+    assert!(error.to_string().contains("usage: /plugin"), "{error}");
+    assert!(error.to_string().contains("(or list)"), "{error}");
     let error = plugin
         .run("enable missing", &surface, Fake::ready())
         .await
@@ -4555,7 +4563,7 @@ async fn theme_with_a_name_saves_it_and_draws_in_it() {
         vec![("theme".to_owned(), "\"light-high-contrast\"".to_owned())]
     );
     assert_eq!(surface.shown(), ["light-high-contrast"]);
-    assert_eq!(surface.said(), ["The theme is now `light-high-contrast`"]);
+    assert_eq!(surface.said(), ["The theme is now light-high-contrast"]);
 }
 
 /// A theme named only by digits would be written as a number if it were
@@ -4583,11 +4591,11 @@ async fn theme_with_an_unknown_name_changes_nothing_and_lists_the_themes() {
     assert!(surface.shown().is_empty());
     assert_eq!(surface.now(), "dark");
     for said in surface.said() {
-        assert!(said.starts_with("No theme is named `"), "{said}");
+        assert!(said.starts_with("No theme is named "), "{said}");
         assert!(
             said.ends_with(
-                "The themes are `dark`, `light`, `dark-high-contrast`, \
-                     `light-high-contrast`, `ansi`, `dusk`"
+                "The themes are dark, light, dark-high-contrast, \
+                     light-high-contrast, ansi, dusk"
             ),
             "{said}"
         );
@@ -4605,7 +4613,7 @@ async fn theme_refuses_a_file_that_does_not_load() {
     assert!(surface.shown().is_empty());
     assert_eq!(
         surface.said(),
-        ["The theme `broken` cannot be used: sets accent to `red`, not #rrggbb"]
+        ["The theme broken cannot be used: sets accent to `red`, not #rrggbb"]
     );
 }
 
@@ -4648,11 +4656,11 @@ async fn theme_says_when_something_outranks_the_saved_theme() {
     theme_command(&surface, "light").await;
     let said = surface.said();
     assert!(
-        said[0].starts_with("The theme is now `light`\n\n"),
+        said[0].starts_with("The theme is now light\n\n"),
         "{said:?}"
     );
     assert!(
-        said[0].contains("`SERVO_THEME` outranks the saved theme"),
+        said[0].contains("SERVO_THEME outranks the saved theme"),
         "{said:?}"
     );
     assert_eq!(surface.manager.writes().len(), 1, "it is still saved");
@@ -4698,7 +4706,7 @@ async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
         vec![("theme".to_owned(), "\"dusk\"".to_owned())]
     );
     assert_eq!(surface.now(), "dusk");
-    assert_eq!(surface.said(), ["The theme is now `dusk`"]);
+    assert_eq!(surface.said(), ["The theme is now dusk"]);
 }
 
 /// The list opens on the theme that is in use now, which a `/theme` earlier in
@@ -4772,7 +4780,7 @@ async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
     assert!(surface.manager.writes().is_empty());
     assert_eq!(
         surface.said(),
-        ["The theme `dark` cannot be used: shadowed by the built-in theme of the same name"]
+        ["The theme dark cannot be used: shadowed by the built-in theme of the same name"]
     );
 }
 
@@ -4806,7 +4814,7 @@ async fn theme_list_taking_a_broken_row_restores_the_original() {
     assert!(surface.manager.writes().is_empty());
     assert_eq!(
         surface.said(),
-        ["The theme `broken` cannot be used: no extends"]
+        ["The theme broken cannot be used: no extends"]
     );
 }
 

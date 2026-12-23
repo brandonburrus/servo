@@ -74,13 +74,13 @@ fn a_dashes_line_inside_the_body_is_not_a_second_frontmatter() {
 
 #[test]
 fn empty_frontmatter_names_the_missing_field() {
-    assert!(refused("---\n---\nbody").contains("`name` is missing"));
+    assert!(refused("---\n---\nbody").contains("name is missing"));
 }
 
 #[test]
 fn a_missing_or_blank_description_is_refused() {
-    assert!(refused(&skill("name: demo", "b")).contains("`description` is missing"));
-    assert!(refused(&skill("name: demo\ndescription: \"  \"", "b")).contains("`description`"));
+    assert!(refused(&skill("name: demo", "b")).contains("description is missing"));
+    assert!(refused(&skill("name: demo\ndescription: \"  \"", "b")).contains("description"));
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn an_empty_or_null_invocation_field_refuses_the_skill() {
         ));
         assert_eq!(
             problem,
-            format!("`{field}` must be true or false"),
+            format!("{field} must be true or false"),
             "{field}: {value:?}"
         );
     }
@@ -291,15 +291,12 @@ fn compatibility_and_metadata_follow_the_specification() {
             "compatibility: {}",
             "x".repeat(COMPATIBILITY_MAX + 1)
         )),
-        "`compatibility` is longer than 500 characters"
+        "compatibility is longer than 500 characters"
     );
-    assert_eq!(
-        refused_with("compatibility: ''"),
-        "`compatibility` is empty"
-    );
+    assert_eq!(refused_with("compatibility: ''"), "compatibility is empty");
     assert_eq!(
         refused_with("compatibility: [git]"),
-        "`compatibility` must be text"
+        "compatibility must be text"
     );
     for metadata in [
         "metadata: [x]",
@@ -309,7 +306,7 @@ fn compatibility_and_metadata_follow_the_specification() {
     ] {
         assert_eq!(
             refused_with(metadata),
-            "`metadata` must be a mapping of names to text",
+            "metadata must be a mapping of names to text",
             "{metadata}"
         );
     }
@@ -329,7 +326,7 @@ fn a_value_that_is_not_true_or_false_refuses_the_skill() {
         ));
         assert_eq!(
             problem,
-            format!("`{field}` must be true or false"),
+            format!("{field} must be true or false"),
             "{field}: {value}"
         );
     }
@@ -339,11 +336,11 @@ fn a_value_that_is_not_true_or_false_refuses_the_skill() {
 fn a_field_that_must_be_text_refuses_a_list_or_a_mapping() {
     assert_eq!(
         refused(&skill("name: demo\ndescription: [a, b]", "b")),
-        "`description` must be text"
+        "description must be text"
     );
     assert_eq!(
         refused(&skill("name:\n  first: demo\ndescription: d", "b")),
-        "`name` must be text"
+        "name must be text"
     );
 }
 

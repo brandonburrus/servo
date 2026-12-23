@@ -330,7 +330,7 @@ impl<'de> Deserialize<'de> for Message {
                 })
             }
             other => Err(serde::de::Error::custom(format!(
-                "unknown message role `{other}`"
+                "unknown message role {other}"
             ))),
         }
     }
@@ -602,7 +602,7 @@ impl ReasoningEffort {
         }
         if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(crate::Error::Invalid(format!(
-                "reasoning effort `{trimmed}` must be a single token without spaces"
+                "reasoning effort {trimmed} must be a single token without spaces"
             )));
         }
         Ok(Self(trimmed.to_owned()))

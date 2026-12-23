@@ -12,8 +12,8 @@ use servo_agent_sdk::{
 use super::*;
 use crate::ledger::fixtures::Log;
 
-const RAISE: &str = "raise or remove the limit under `budgeting.limits` in your config, then \
-                     resume the session with `servo run -r`";
+const RAISE: &str = "raise or remove the limit under budgeting.limits in your config, then \
+                     resume the session with servo run -r";
 
 /// The stop a limit that was reached answers with.
 fn reached_turn(reason: &str) -> TurnStartAnswer {

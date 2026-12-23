@@ -63,7 +63,7 @@ reply:
           command: "mcp-fixture nope"
           description: "Call a tool that does not exist"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*error: `nope` is not a tool of the `fixture` server\nhint: run `mcp-fixture` to list its tools'
+      last_tool_result: '(?s)^exit=2 .*error: nope is not a tool of the fixture server\nhint: run mcp-fixture to list its tools'
     text: "the fixture server answered every call"
 actions:
   - run: ["run", "--json", "use the fixture server"]

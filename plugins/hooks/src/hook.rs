@@ -304,12 +304,12 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Op
         .map(|reason| ctx.redact(reason));
     if let Some(keep_going) = map.get("continue") {
         if !keep_going.is_boolean() {
-            return Err(Error::Invalid("`continue` must be a boolean".to_owned()));
+            return Err(Error::Invalid("continue must be a boolean".to_owned()));
         }
         if keep_going.as_bool() == Some(false) {
             if !block_capable(point) {
                 return Err(Error::Invalid(
-                    "`continue: false` is only accepted on block-capable events".to_owned(),
+                    "continue: false is only accepted on block-capable events".to_owned(),
                 ));
             }
             let stop_reason = map
@@ -329,12 +329,12 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Op
         let decision = expect_string(decision, "decision")?;
         if decision != "block" {
             return Err(Error::Invalid(format!(
-                "unknown decision `{decision}`; expected `block`"
+                "unknown decision {decision}; expected block"
             )));
         }
         if !block_capable(point) {
             return Err(Error::Invalid(
-                "`decision: block` is only accepted on block-capable events".to_owned(),
+                "decision: block is only accepted on block-capable events".to_owned(),
             ));
         }
         return Ok(Some(verdict_block(
@@ -345,7 +345,7 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Op
     if let Some(specific) = map.get("hookSpecificOutput") {
         let Some(specific) = specific.as_object() else {
             return Err(Error::Invalid(
-                "`hookSpecificOutput` must be an object".to_owned(),
+                "hookSpecificOutput must be an object".to_owned(),
             ));
         };
         let permission_reason = specific
@@ -358,7 +358,7 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Op
             let permission = expect_string(permission, "permissionDecision")?;
             if !matches!(permission, "allow" | "deny" | "ask" | "defer") {
                 return Err(Error::Invalid(format!(
-                    "unknown permissionDecision `{permission}`"
+                    "unknown permissionDecision {permission}"
                 )));
             }
             if point == HookPoint::PermissionRequest {
@@ -392,7 +392,7 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Op
 fn expect_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
     value
         .as_str()
-        .ok_or_else(|| Error::Invalid(format!("`{field}` must be a string")))
+        .ok_or_else(|| Error::Invalid(format!("{field} must be a string")))
 }
 
 async fn resolve_headers(
@@ -405,7 +405,7 @@ async fn resolve_headers(
             HeaderSource::Literal(value) => value.clone(),
             HeaderSource::Secret(logical) => {
                 let store = secrets.store().ok_or_else(|| {
-                    Error::Invalid(format!("secret `{logical}` needs a secret store"))
+                    Error::Invalid(format!("secret {logical} needs a secret store"))
                 })?;
                 let lookup = logical.clone();
                 let found = tokio::task::spawn_blocking(move || store.get(&lookup))
@@ -413,7 +413,7 @@ async fn resolve_headers(
                     .map_err(|error| Error::Invalid(error.to_string()))?
                     .map_err(|error| Error::Invalid(error.to_string()))?;
                 found
-                    .ok_or_else(|| Error::Invalid(format!("secret `{logical}` not found")))?
+                    .ok_or_else(|| Error::Invalid(format!("secret {logical} not found")))?
                     .expose_secret()
                     .to_owned()
             }

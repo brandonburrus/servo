@@ -15,7 +15,6 @@ use servo_agent_core::{
     Attachment, Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
     ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
 };
-use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
     HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, PluginRuntimeView,
@@ -24,6 +23,7 @@ use servo_agent_sdk::{
     StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
     WorktreeRemoved,
 };
+use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::JoinHandle;
 
 use crate::app;
@@ -167,7 +167,7 @@ fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let warnings = listed
         .skipped
         .iter()
-        .map(sessions::skipped_message)
+        .map(sessions::skipped_warning)
         .collect();
     Listing::default()
         .with_entries(entries)
@@ -183,7 +183,7 @@ struct Settled {
     /// The sessions below the one being resumed, held until it has said what it found.
     descendants: Vec<assemble::DescendantOpen>,
     /// What the frontend is already owed, before the build adds its own.
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     /// Where the session may move before its first prompt, for `Auto`.
     deferred: Option<Deferred>,
     /// How the caller asked for the session to be opened.
@@ -197,6 +197,10 @@ struct Settled {
 fn taken(mut open: OpenSession) -> (Arc<OpenSession>, StoredLog) {
     let log = open.take_log();
     (Arc::new(open), log)
+}
+
+fn announced_key(warning: &Warning) -> String {
+    format!("{}\0{}", warning.message, warning.hint)
 }
 
 impl Manager {
@@ -324,14 +328,15 @@ impl Manager {
     }
 
     /// The process-wide warnings that have not been reported yet, each once.
-    fn unannounced(&self, warnings: Vec<String>) -> Vec<String> {
+    fn unannounced(&self, warnings: Vec<Warning>) -> Vec<Warning> {
         let said = self
             .announced
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let mut fresh: Vec<String> = Vec::new();
+        let mut fresh: Vec<Warning> = Vec::new();
         for warning in warnings {
-            if !said.contains(&warning) && !fresh.contains(&warning) {
+            let key = announced_key(&warning);
+            if !said.contains(&key) && !fresh.iter().any(|seen| announced_key(seen) == key) {
                 fresh.push(warning);
             }
         }
@@ -346,8 +351,8 @@ impl Manager {
     fn drive(
         &self,
         built: Built,
-        mut warnings: Vec<String>,
-        mut process_wide: Vec<String>,
+        mut warnings: Vec<Warning>,
+        mut process_wide: Vec<Warning>,
         workspace: String,
         deferred: Option<Deferred>,
     ) -> std::result::Result<Assembled, Unopened> {
@@ -391,7 +396,12 @@ impl Manager {
         self.announced
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .extend(fresh.into_iter().chain(shadowed.iter().cloned()));
+            .extend(
+                fresh
+                    .into_iter()
+                    .chain(shadowed.iter().cloned())
+                    .map(|warning| announced_key(&warning)),
+            );
         Ok(Assembled {
             session,
             warnings,
@@ -702,7 +712,7 @@ impl Manager {
         &self,
         opening: Opening,
         open: OpenOptions,
-        said: Option<fn(&str)>,
+        said: Option<fn(&Warning)>,
         prepare: impl FnOnce(&OpenSession) -> std::result::Result<app::Prepared, Fail> + Send + 'static,
     ) -> std::result::Result<Assembled, Unopened> {
         let Opening {
@@ -837,7 +847,7 @@ impl Manager {
         opening: Opening,
         model: Option<String>,
         open: OpenOptions,
-        said: Option<fn(&str)>,
+        said: Option<fn(&Warning)>,
     ) -> std::result::Result<Assembled, Unopened> {
         let policy = self.policy();
         let overrides = self.overrides.clone();
@@ -928,8 +938,9 @@ impl Manager {
         if let Some(effort) = carried_effort(&session.reasoning(), &opened.session.reasoning())
             && let Err(error) = opened.session.set_reasoning(Some(&effort)).await
         {
-            opened.warnings.push(format!(
-                "the reasoning effort `{effort}` was not carried into the worktree: {error}"
+            opened.warnings.push(Warning::new(
+                format!("the reasoning effort {effort} was not carried into the worktree: {error}"),
+                "set the reasoning effort again in the new worktree session, then retry",
             ));
         }
         Ok(Move::Moved {

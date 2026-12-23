@@ -290,12 +290,18 @@ async fn interrupting_a_busy_session_ends_its_turn() {
 
 #[tokio::test]
 async fn a_manager_remembers_what_it_opened() {
-    let manager = FakeManager::new(test_fold).warning("no history file");
+    let manager = FakeManager::new(test_fold).warning("no history file", "start a fresh session");
     let opened = manager
         .create(CreateOpts::none().with_model("fake/fast"))
         .await
         .unwrap();
-    assert_eq!(opened.warnings, ["no history file"]);
+    assert_eq!(
+        opened.warnings,
+        [crate::Warning::new(
+            "no history file",
+            "start a fresh session"
+        )]
+    );
     let resumed = manager
         .resume(ResumeOpts::new(ResumeTarget::Latest, "/fake"))
         .await
@@ -761,6 +767,7 @@ async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
     session.commit(CommittedPayload::Warning {
         code: "done".to_owned(),
         message: "done".to_owned(),
+        hint: Some("nothing to do".to_owned()),
     });
     let mut deltas = Vec::new();
     while let Some(item) = stream.next().await {

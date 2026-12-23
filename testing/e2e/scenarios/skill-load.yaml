@@ -21,7 +21,7 @@ reply:
           description: "Load a skill that is not there"
   - assert:
       messages: 6
-      last_tool_result: '(?s)no skill named `missing`.*code=1'
+      last_tool_result: '(?s)no skill named missing.*code=1'
     text: "loaded the skill"
 actions:
   - run: ["run", "--json", "use the demo skill"]

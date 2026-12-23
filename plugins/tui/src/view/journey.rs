@@ -236,7 +236,10 @@ impl Surface {
         app.transcript = verbosity;
         app.replay(
             history().into_iter().map(item),
-            &["an opening warning".to_owned()],
+            &[servo_agent_sdk::Warning::new(
+                "an opening warning",
+                "resolve the opening condition and retry",
+            )],
         );
         Self {
             app,

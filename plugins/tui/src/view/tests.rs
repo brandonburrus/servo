@@ -517,12 +517,15 @@ fn a_coloured_output_is_drawn_in_its_colour() {
 #[test]
 fn a_note_longer_than_the_terminal_wraps() {
     let note = format!("{}end", "z".repeat(50));
-    let blocks = vec![Block::Note {
-        kind: NoteKind::Warning,
-        text: note.clone(),
+    let blocks = vec![Block::Warning {
+        message: note.clone(),
+        hint: "check the provider configuration and retry".to_owned(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 16);
-    let shown: String = drawn.chars().filter(|c| c.is_alphanumeric()).collect();
+    let shown: String = drawn
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
     assert!(
         shown.contains(&note),
         "every character of the note is on the screen: {drawn:?}"
@@ -1976,8 +1979,8 @@ fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
         .iter()
         .map(|line| line.chars().skip(MARK).collect::<String>())
         .collect();
-    // The wrap breaks where the cells run out rather than at a word, so what
-    // reads back is the text in order without its spaces, and every row fits.
+    // The wrap breaks at words where it can, and what reads back is the text
+    // in order without its spaces, and every row fits.
     let kept: String = joined.split_whitespace().collect();
     let asked: String = prompt.split_whitespace().collect();
     assert_eq!(kept, asked);
@@ -2219,11 +2222,15 @@ fn the_branch_glyph_measures_one_cell_at_every_width() {
     // same whether a command is being described, run, or stepped away from.
     assert_eq!(Line::from("↳").width(), 1);
     assert_eq!(Line::from("$").width(), 1);
-    // A note's three marks: ASCII, so one cell each in every character-width
-    // mode, which the `·` they replaced (U+00B7, Ambiguous) was not.
-    for mark in [REMARK, ASKED, FAULT] {
-        assert!(mark.is_ascii(), "{mark:?} is ASCII");
+    // A note's marks: `~` and `?` are ASCII, `↵` and `▰` are Neutral, so each
+    // is one cell in every character-width mode, which the `·` they replaced
+    // (U+00B7, Ambiguous) was not. The fault's `▲` is Ambiguous and shares the
+    // mark column too.
+    for mark in [REMARK, ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
         assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
+    }
+    for mark in [REMARK, ASKED] {
+        assert!(mark.is_ascii(), "{mark:?} is ASCII");
     }
     // The reply's mark is cut from the same block as the turn's `\u{25c6}` and at
     // the same size, so the gutter weighs the same whether the turn is running or
@@ -2647,12 +2654,18 @@ fn a_failed_aside_says_what_failed_in_the_failure_vocabulary() {
             .find_map(|y| column(frame.row(y), text).map(|x| (x, y)))
             .unwrap_or_else(|| panic!("{text:?} is drawn"))
     };
-    let (x, y) = at("error:");
+    let (x, y) = at("Error:");
     assert_eq!(frame.hue(x, y), hue(Role::Alert), "the problem is ALERT");
-    let (mark, _) = at("! ");
+    let (mark, _) = at("▲ ");
     assert_eq!(frame.hue(mark, y), hue(Role::Alert), "so is its mark");
-    let (x, y) = at("hint:");
+    let (x, y) = at("Hint:");
     assert_eq!(frame.hue(x, y), hue(Role::Dim), "the step is DIM");
+    let (hint_mark, _) = at("✦ ");
+    assert_eq!(
+        frame.hue(hint_mark, y),
+        hue(Role::Dim),
+        "so is the hint's mark"
+    );
 }
 
 /// At forty columns the question is what gives way, before the keys do, and the
@@ -3215,23 +3228,24 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
     assert_eq!(frame.hue(settled, line), hue(Role::Accent));
 }
 
-/// A failure is the command line's shape, not a second vocabulary: the `!`
+/// A failure is the command line's shape, not a second vocabulary: the `▲`
 /// and `Error:` say what went wrong in the alert tone, and `Hint:` says what
 /// to do about it in the dim one, so the fix steps back behind the problem.
 #[test]
 fn a_failure_reads_as_an_error_and_a_hint() {
-    // ASCII, so the mark column measures the same in any char-width mode.
-    assert_eq!(Line::from("!").width(), 1);
+    // `▲` is one cell in the default width mode; its East Asian Ambiguous
+    // width can take two on terminals that widen ambiguous characters.
+    assert_eq!(Line::from("▲").width(), 1);
     let blocks = vec![
         turn("/nonesuch"),
         Block::Failure {
-            problem: "there is no `/nonesuch`".to_owned(),
-            hint: Some("/help lists what this build has".to_owned()),
+            problem: "there is no /nonesuch".to_owned(),
+            hint: "/help lists what this build has".to_owned(),
         },
     ];
     let frame = probe_at(&view(&blocks, &Status::Idle), 80, 16);
     let fault = (0..16)
-        .find(|y| frame.row(*y).contains('!'))
+        .find(|y| frame.row(*y).contains('▲'))
         .expect("the failure is marked");
     let error = (0..16)
         .find(|y| frame.row(*y).contains("Error:"))
@@ -3242,17 +3256,17 @@ fn a_failure_reads_as_an_error_and_a_hint() {
     assert_eq!(fault, error, "the mark is on the problem's line");
     assert_eq!(
         frame.row(error).trim_end(),
-        " ! Error: there is no `/nonesuch`",
+        " ▲ Error: there is no /nonesuch",
         "the words are the command line's: {}",
         frame.row(error)
     );
     assert_eq!(
         frame.row(hint).trim_end(),
-        "   Hint: /help lists what this build has",
+        " ✦ Hint: /help lists what this build has",
         "the hint hangs under the problem, in the body's column: {}",
         frame.row(hint)
     );
-    assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `!`");
+    assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `▲`");
     assert_eq!(frame.hue(0, error), hue(Role::Prose), "the margin is bare");
     let body = frame.row(error).find("Error:").expect("the word is there");
     assert_eq!(frame.hue(body, error), hue(Role::Alert));
@@ -3274,23 +3288,23 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
             kind: NoteKind::Question,
             text: "which model?".to_owned(),
         },
-        Block::Note {
-            kind: NoteKind::Warning,
-            text: "the log has a gap".to_owned(),
+        Block::Warning {
+            message: "the log has a gap".to_owned(),
+            hint: "check the session log and retry".to_owned(),
         },
         Block::Note {
             kind: NoteKind::Wake,
             text: "Servo activated from 1 background job completing".to_owned(),
         },
     ];
-    let frame = probe_at(&view(&blocks, &Status::Idle), 80, 16);
+    let frame = probe_at(&view(&blocks, &Status::Idle), 80, 20);
     let at = |words: &str| {
-        let y = (0..16)
+        let y = (0..20)
             .find(|y| frame.row(*y).contains(words))
             .unwrap_or_else(|| {
                 panic!(
                     "{words:?} is drawn: {}",
-                    drawn_at(&view(&blocks, &Status::Idle), 80, 16)
+                    drawn_at(&view(&blocks, &Status::Idle), 80, 20)
                 )
             });
         let mark = frame
@@ -3317,7 +3331,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     assert_eq!(frame.hue(body, y), hue(Role::Accent));
 
     let (mark, y, body) = at("the log has a gap");
-    assert_eq!(mark, FAULT, "a warning's mark is the problem's mark");
+    assert_eq!(mark, FAULT, "a warning's mark is `▲`");
     assert_eq!(
         frame.hue(MARK - 2, y),
         hue(Role::Warn),
@@ -3339,6 +3353,229 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
             .contains(Modifier::ITALIC),
         "a wake's words are italic"
     );
+}
+
+#[test]
+fn a_wrapped_warning_breaks_between_words_and_keeps_its_icon_and_label_once() {
+    let blocks = [Block::Warning {
+        message: "the transcript.page_up command was refused".into(),
+        hint: "run `servo help` for the available keys".into(),
+    }];
+    let rows = rows_of(&blocks[0], 32);
+    assert_eq!(
+        rows,
+        [
+            " ▲ Warning: the",
+            "   transcript.page_up command",
+            "   was refused",
+            " ✦ Hint: run servo help for the",
+            "   available keys",
+        ]
+    );
+    assert_eq!(rows.iter().filter(|row| row.contains(FAULT)).count(), 1);
+    assert_eq!(
+        rows.iter().filter(|row| row.contains("Warning:")).count(),
+        1
+    );
+    assert_eq!(rows.iter().filter(|row| row.contains(HINT)).count(), 1);
+    assert_eq!(rows.iter().filter(|row| row.contains("Hint:")).count(), 1);
+}
+
+#[test]
+fn wrapped_warning_rows_cover_the_whole_message_in_order() {
+    let message = "a warning with a transcript.page_up token that cannot fit on a narrow row";
+    let hint = "a hint whose words also wrap cleanly";
+    let rows = rows_of(
+        &Block::Warning {
+            message: message.into(),
+            hint: hint.into(),
+        },
+        18,
+    );
+    assert!(rows.iter().all(|row| cells(row) <= 18), "{rows:?}");
+    let shown: String = rows.iter().flat_map(|row| row.split_whitespace()).collect();
+    let expected: String = format!("▲ Warning: {message} ✦ Hint: {hint}")
+        .split_whitespace()
+        .collect();
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn the_wrapped_prompt_cursor_follows_the_word_aware_rows() {
+    let prompt = "hello world";
+    assert_eq!(prompt_lines(prompt, 8), ["hello ", "world"]);
+    assert_eq!(prompt_offsets(prompt, 8), [0, 6]);
+    assert_eq!(prompt_cursor(prompt, 6, 8), (1, 0));
+    assert_eq!(prompt_cursor(prompt, 8, 8), (1, 2));
+    assert_eq!(prompt_cursor("hello world\nnext", 17, 8), (2, 4));
+}
+
+#[test]
+fn wrap_keeps_every_cell_when_words_and_wide_characters_exceed_the_width() {
+    for line in ["ab 世界 cd", "averyveryverylongword", " x  y ", "12345678"] {
+        for width in [2, 3, 4, 8] {
+            let rows = wrap(line, width);
+            assert_eq!(rows.concat(), line, "{line:?} at {width}");
+            assert!(
+                rows.iter().all(|row| cells(row) <= width),
+                "{line:?} at {width}: {rows:?}"
+            );
+            assert_eq!(prompt_lines(line, width), rows);
+            let starts = prompt_offsets(line, width);
+            let shown: Vec<&str> = starts
+                .iter()
+                .enumerate()
+                .map(|(i, &start)| &line[start..starts.get(i + 1).copied().unwrap_or(line.len())])
+                .collect();
+            assert_eq!(shown, rows);
+        }
+    }
+}
+
+#[test]
+fn a_wrapped_warning_keeps_one_mark_and_has_its_hint_under_it() {
+    let message = format!("{}end", "m".repeat(70));
+    let hint = format!("{}done", "h".repeat(60));
+    let blocks = vec![Block::Warning {
+        message: message.clone(),
+        hint: hint.clone(),
+    }];
+    let frame = probe_at(&view(&blocks, &Status::Idle), 40, 24);
+    let rows: Vec<&str> = (0..24).map(|y| frame.row(y)).collect();
+    let fault_rows: Vec<usize> = (0..24).filter(|y| rows[*y].contains(FAULT)).collect();
+    assert_eq!(
+        fault_rows.len(),
+        1,
+        "a wrapped warning has one `▲`: {rows:#?}"
+    );
+    let warning_rows: Vec<usize> = (0..24).filter(|y| rows[*y].contains("Warning:")).collect();
+    assert_eq!(warning_rows, vec![fault_rows[0]]);
+    assert!(
+        rows[fault_rows[0]].starts_with(" ▲ Warning: "),
+        "{}",
+        rows[fault_rows[0]]
+    );
+    let hint_rows: Vec<usize> = (0..24).filter(|y| rows[*y].contains("Hint:")).collect();
+    assert_eq!(hint_rows.len(), 1, "the hint has one label: {rows:#?}");
+    let hint_y = hint_rows[0];
+    assert_eq!(
+        rows[hint_y].find(HINT),
+        Some(MARK - 2),
+        "the hint shares the mark column: {}",
+        rows[hint_y]
+    );
+    assert!(rows[hint_y].starts_with(" ✦ Hint: "), "{}", rows[hint_y]);
+    assert_eq!(
+        frame.hue(MARK - 2, hint_y),
+        hue(Role::Dim),
+        "the hint's mark"
+    );
+    assert_eq!(
+        frame.hue(rows[hint_y].find("Hint:").expect("the label"), hint_y),
+        hue(Role::Dim),
+        "the hint is dim"
+    );
+
+    let message_end = hint_y;
+    let shown_message: String = rows[fault_rows[0]..message_end]
+        .iter()
+        .map(|row| {
+            let row = row.trim();
+            row.split_once(": ").map_or(row, |(_, body)| body)
+        })
+        .collect();
+    assert_eq!(shown_message, message, "the wrapped message is complete");
+    for row in &rows[fault_rows[0] + 1..message_end] {
+        assert!(
+            row.starts_with(&" ".repeat(MARK)),
+            "a continuation hangs in the body column: {row:?}"
+        );
+        assert!(!row.contains(FAULT), "one mark only: {row}");
+        assert!(!row.contains("Warning:"), "one label only: {row}");
+    }
+
+    let hint_end = (hint_y + 1..24)
+        .find(|y| rows[*y].trim().is_empty())
+        .unwrap_or(24);
+    let shown_hint: String = rows[hint_y..hint_end]
+        .iter()
+        .map(|row| {
+            let row = row.trim();
+            row.split_once(": ").map_or(row, |(_, body)| body)
+        })
+        .collect();
+    assert_eq!(shown_hint, hint, "the wrapped hint is complete");
+    for row in &rows[hint_y + 1..hint_end] {
+        assert!(
+            row.starts_with(&" ".repeat(MARK)),
+            "a hint continuation hangs in the body column: {row:?}"
+        );
+        assert!(!row.contains(HINT), "one hint mark only: {row}");
+        assert!(!row.contains("Hint:"), "one hint label only: {row}");
+    }
+
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 40, 24);
+    assert_eq!(
+        drawn.chars().filter(|c| *c == FAULT).count(),
+        1,
+        "the warning's `▲` is drawn once: {drawn}"
+    );
+    assert_eq!(
+        drawn.chars().filter(|c| *c == HINT).count(),
+        1,
+        "the hint's `✦` is drawn once: {drawn}"
+    );
+    assert_eq!(
+        drawn.matches("Hint:").count(),
+        1,
+        "the hint is labelled once: {drawn}"
+    );
+}
+
+#[test]
+fn a_wrapped_compaction_note_has_one_mark_in_the_dim_tone() {
+    let text = format!("{}end", "c".repeat(60));
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Compaction,
+        text: text.clone(),
+    }];
+    let frame = probe_at(&view(&blocks, &Status::Idle), 30, 20);
+    let rows: Vec<&str> = (0..20).map(|y| frame.row(y)).collect();
+    let marked: Vec<usize> = (0..20).filter(|y| rows[*y].contains(COMPACTED)).collect();
+    assert_eq!(
+        marked.len(),
+        1,
+        "wrapped compaction keeps one `▰`: {rows:#?}"
+    );
+    assert!(
+        rows[marked[0]].starts_with(" ▰ "),
+        "the mark leads the note: {}",
+        rows[marked[0]]
+    );
+    assert_eq!(
+        frame.hue(MARK - 2, marked[0]),
+        hue(Role::Dim),
+        "the compaction mark is dim"
+    );
+    assert!(!rows.iter().any(|row| row.contains("Warning:")));
+    assert!(!rows.iter().any(|row| row.contains("Hint:")));
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 20);
+    assert_eq!(
+        drawn.chars().filter(|c| *c == COMPACTED).count(),
+        1,
+        "one mark: {drawn}"
+    );
+    let end = (marked[0]..20)
+        .find(|y| rows[*y].trim().is_empty())
+        .unwrap_or(20);
+    let shown: String = rows[marked[0]..end]
+        .iter()
+        .map(|row| {
+            let row = row.trim();
+            row.strip_prefix("▰ ").unwrap_or(row)
+        })
+        .collect();
+    assert_eq!(shown, text, "complete text: {drawn}");
 }
 
 /// A row cannot be recoloured after it is written, so the failure is decided
@@ -4643,9 +4880,9 @@ fn every_mark_shares_one_column() {
             reasoning_tokens: None,
         },
         Block::Tool(finished("ok\n")),
-        Block::Note {
-            kind: NoteKind::Warning,
-            text: "the provider said no".to_owned(),
+        Block::Warning {
+            message: "the provider said no".to_owned(),
+            hint: "check the provider status and retry".to_owned(),
         },
     ];
     let status = Status::Idle;
@@ -4665,7 +4902,7 @@ fn every_mark_shares_one_column() {
     let turn = column('◆', "run the tests");
     assert_eq!(column(FINISHED, "retry budget"), turn, "the reply's mark");
     assert_eq!(column(CALL, "run the tests"), turn, "the command's `$`");
-    assert_eq!(column(FAULT, "provider said no"), turn, "the warning's `!`");
+    assert_eq!(column(FAULT, "provider said no"), turn, "the warning's `▲`");
     // The stepped row only exists once the surface was asked for the command.
     let stepped = probe_at(&commands, 80, 20);
     let found = (0..20)
@@ -5643,7 +5880,7 @@ fn a_failure_wider_than_the_row_hangs_in_the_body_column() {
                        and the session cannot go on until it does";
     let blocks = vec![Block::Failure {
         problem: problem.to_owned(),
-        hint: Some("try the same turn again".to_owned()),
+        hint: "try the same turn again".to_owned(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 40, 20);
     let rows: Vec<&str> = drawn.lines().collect();
@@ -5657,7 +5894,7 @@ fn a_failure_wider_than_the_row_hangs_in_the_body_column() {
         rows[first]
     );
     assert!(
-        !rows[first + 1].contains('!'),
+        !rows[first + 1].contains(FAULT),
         "one mark for one failure: {:?}",
         rows[first + 1]
     );
@@ -7704,7 +7941,7 @@ fn a_frozen_view_keeps_the_mark_a_later_failure_takes_from_an_unreached_turn() {
     app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
     screen_rows(&mut app, 60);
 
-    app.failed("that did not run", None);
+    app.failed("that did not run", "check the command and try again");
     app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
     let (rows, styles, _) = framed(&mut app, (60, 20));
 
@@ -7731,7 +7968,7 @@ fn a_page_key_still_moves_a_page_after_an_unreached_turn_is_kept() {
     };
     let (mut kept, mut control) = (scrolled(), scrolled());
 
-    kept.failed("that did not run", None);
+    kept.failed("that did not run", "check the command and try again");
     kept.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
     control.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
     let after = screen_rows(&mut kept, 60);

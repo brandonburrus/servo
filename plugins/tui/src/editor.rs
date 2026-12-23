@@ -48,15 +48,15 @@ async fn edit(editor: &str, file: &Path) -> Result<Edited, String> {
         .arg(file)
         .status()
         .await
-        .map_err(|error| format!("`{editor}` could not start: {error}"))?;
+        .map_err(|error| format!("{editor} could not start: {error}"))?;
     if !status.success() {
         return Ok(Edited::Failed(match status.code() {
-            Some(code) => format!("`{editor}` exited with status {code}"),
-            None => format!("`{editor}` was stopped by a signal"),
+            Some(code) => format!("{editor} exited with status {code}"),
+            None => format!("{editor} was stopped by a signal"),
         }));
     }
     let text = std::fs::read_to_string(file)
-        .map_err(|error| format!("what `{editor}` wrote could not be read: {error}"))?;
+        .map_err(|error| format!("what {editor} wrote could not be read: {error}"))?;
     let text = text.strip_suffix('\n').unwrap_or(&text);
     Ok(Edited::Saved(
         text.strip_suffix('\r').unwrap_or(text).to_owned(),

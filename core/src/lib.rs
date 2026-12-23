@@ -104,7 +104,7 @@ pub use plugins::{
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
-    SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
+    SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,

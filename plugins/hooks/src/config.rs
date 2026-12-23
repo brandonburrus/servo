@@ -97,7 +97,7 @@ fn fail(file: &str, key: &str, problem: &str) -> Error {
     } else {
         format!("{file}: {key}")
     };
-    Error::Invalid(format!("hooks config `{place}`: {problem}"))
+    Error::Invalid(format!("hooks config {place}: {problem}"))
 }
 
 fn parse_handler(
@@ -129,7 +129,7 @@ fn parse_handler(
         fail(
             file,
             &format!("{key}.event"),
-            &format!("unknown event `{event_name}`"),
+            &format!("unknown event {event_name}"),
         )
     })?;
     let kind = string(map, "type", file, key)?;
@@ -168,7 +168,7 @@ fn parse_handler(
             return Err(fail(
                 file,
                 &format!("{key}.type"),
-                &format!("unknown type `{other}`; expected `command` or `http`"),
+                &format!("unknown type {other}; expected command or http"),
             ));
         }
     };

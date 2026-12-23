@@ -1478,7 +1478,7 @@ fn an_unknown_part_is_refused_naming_the_key_and_the_accepted_kinds() {
         provider.problem()
     );
     assert!(
-        provider.problem().contains("`video`"),
+        provider.problem().contains("video"),
         "{}",
         provider.problem()
     );
@@ -1573,7 +1573,7 @@ fn a_model_default_must_be_in_the_effective_supported_set() {
     .expect_err("unsupported default");
     assert!(
             error.problem().contains(
-                "providers.openai.models.gpt-5.default_reasoning_effort is `max`, which openai/gpt-5 does not support"
+                "providers.openai.models.gpt-5.default_reasoning_effort is max, which openai/gpt-5 does not support"
             ),
             "{}",
             error.problem()
@@ -2005,7 +2005,7 @@ fn a_header_servo_sets_itself_is_rejected() {
     let error = error(&sources, None);
     assert_eq!(
         error.problem(),
-        "provider `openai` sets the authorization header, which servo sets itself"
+        "provider openai sets the authorization header, which servo sets itself"
     );
     assert!(
         error
@@ -2150,7 +2150,7 @@ fn a_provider_no_file_or_environment_defines_offers_both_remedies() {
     assert!(
         error
             .problem()
-            .contains("provider `openai`, which is not defined"),
+            .contains("provider openai, which is not defined"),
         "{}",
         error.problem()
     );
@@ -2273,7 +2273,7 @@ fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
         .expect_err("the missing key fails on first use");
     assert!(
         fail.to_string()
-            .contains("the environment variable `OPENAI_API_KEY` is not set"),
+            .contains("the environment variable OPENAI_API_KEY is not set"),
         "{fail}"
     );
 
@@ -2282,7 +2282,7 @@ fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
     assert!(empty.credential_values_from_env(&sources.env).is_empty());
     let fail = crate::provider::resolve_key(&empty.endpoint, &sources.env, None)
         .expect_err("the empty key fails on first use");
-    assert!(fail.to_string().contains("`OPENAI_API_KEY` is not set"));
+    assert!(fail.to_string().contains("OPENAI_API_KEY is not set"));
 }
 
 #[test]
@@ -2586,7 +2586,7 @@ fn telemetry_rejects_invalid_endpoints_and_protocols() {
         ),
         (
             json!({ "endpoint": "http://localhost:4317", "protocol": "udp" }),
-            "protocol must be `grpc` or `http`",
+            "protocol must be grpc or http",
         ),
         (
             json!({ "endpoint": "http://localhost:4317/v1/traces", "protocol": "grpc" }),
@@ -2760,7 +2760,7 @@ fn logging_rejects_invalid_values_and_unknown_keys() {
     let (_dir, sources) = with_logging(json!({ "level": "verbose" }));
     let first = error(&sources, None);
     assert!(
-        first.problem().contains("logging.level is `verbose`"),
+        first.problem().contains("logging.level is verbose"),
         "{}",
         first.problem()
     );
@@ -2928,7 +2928,7 @@ fn an_override_the_schema_refuses_names_the_flag() {
 #[test]
 fn a_malformed_override_is_refused_before_anything_loads() {
     for (text, problem) in [
-        ("tui.bash_verbosity", "no `=value`"),
+        ("tui.bash_verbosity", "no =value"),
         ("=output", "empty key segment"),
         ("a b=c", "after the key"),
     ] {
@@ -3310,7 +3310,7 @@ fn a_tui_level_is_read_without_a_model_and_a_wrong_one_is_refused() {
     assert!(
         error
             .problem()
-            .contains("tui.bash_verbosity is `everything`, which is not a command level"),
+            .contains("tui.bash_verbosity is everything, which is not a command level"),
         "{}",
         error.problem()
     );
@@ -3358,7 +3358,7 @@ fn a_transcript_verbosity_is_read_and_a_wrong_one_names_both_values() {
     assert!(
         error
             .problem()
-            .contains("tui.transcript_verbosity is `summary`, which is not a transcript verbosity"),
+            .contains("tui.transcript_verbosity is summary, which is not a transcript verbosity"),
         "{}",
         error.problem()
     );
@@ -3411,7 +3411,7 @@ fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
     assert!(
         error
             .problem()
-            .contains("tui.submit_while_running is `interrupt`, which is not a submit mode"),
+            .contains("tui.submit_while_running is interrupt, which is not a submit mode"),
         "{}",
         error.problem()
     );
@@ -3651,9 +3651,7 @@ fn a_distinct_role_provider_missing_a_field_does_not_suggest_default_env_overrid
         missing.problem()
     );
     assert!(
-        missing
-            .problem()
-            .contains("provider `other` has no base_url"),
+        missing.problem().contains("provider other has no base_url"),
         "{}",
         missing.problem()
     );
@@ -3707,7 +3705,7 @@ fn a_distinct_role_with_an_unset_key_variable_loads_and_keeps_the_env_source() {
     assert!(
         missing
             .to_string()
-            .contains("the environment variable `OTHER_KEY` is not set"),
+            .contains("the environment variable OTHER_KEY is not set"),
         "{missing}"
     );
 }
@@ -3737,7 +3735,7 @@ fn an_undefined_secondary_role_provider_asks_for_config_not_default_env_override
         assert!(
             undefined_role
                 .problem()
-                .contains("provider `anthropic`, which is not defined"),
+                .contains("provider anthropic, which is not defined"),
             "{}",
             undefined_role.problem()
         );
@@ -4074,7 +4072,7 @@ fn a_provider_missing_a_field_is_told_which_one_and_where_it_goes() {
         .with_user_config(dir.path().join("home/config.json"))
         .with_env("K", "v");
     let missing = error(&sources, None);
-    assert_eq!(missing.problem(), "provider `openai` has no base_url");
+    assert_eq!(missing.problem(), "provider openai has no base_url");
     assert!(
         missing.hint().contains("providers.openai.base_url"),
         "{}",
@@ -4203,7 +4201,7 @@ fn a_network_mode_allowlist_or_rule_that_does_not_parse_names_the_key() {
     let error = load_sandbox_config(&sources).expect_err("bad mode");
     assert_eq!(
         error.problem(),
-        "sandbox.network.mode is `sometimes`, which is not a network mode"
+        "sandbox.network.mode is sometimes, which is not a network mode"
     );
     assert!(
         error.hint().contains("off, allowlist, open"),
@@ -4240,10 +4238,7 @@ fn a_network_mode_allowlist_or_rule_that_does_not_parse_names_the_key() {
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = load_sandbox_config(&sources).expect_err("bad rule");
-    assert_eq!(
-        error.problem(),
-        "`bad:port` is not a host or host:port rule"
-    );
+    assert_eq!(error.problem(), "bad:port is not a host or host:port rule");
     assert!(error.hint().contains("example.com:443"), "{}", error.hint());
 }
 
@@ -4262,7 +4257,7 @@ fn a_project_file_cannot_weaken_the_sandbox() {
     let error = error(&sources, None);
     assert_eq!(
         error.problem(),
-        "sets sandbox.mode from `macos` to `none`, which weakens the sandbox"
+        "sets sandbox.mode from macos to none, which weakens the sandbox"
     );
 }
 
@@ -4983,7 +4978,7 @@ fn open_network_mode_with_deny_rules_is_refused() {
     let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
     assert_eq!(
         error.problem(),
-        "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
+        "sandbox.network.deny cannot be enforced with sandbox.network.mode open"
     );
     assert!(error.hint().contains("allowlist"), "{}", error.hint());
 }
@@ -5004,7 +4999,7 @@ fn a_project_deny_rule_cannot_combine_with_an_open_network() {
     let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
     assert_eq!(
         error.problem(),
-        "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
+        "sandbox.network.deny cannot be enforced with sandbox.network.mode open"
     );
     assert!(error.hint().contains("allowlist"), "{}", error.hint());
 }
@@ -5056,7 +5051,7 @@ fn a_project_file_may_only_keep_or_shrink_the_user_allowlist() {
     let rejection = error(&sources, None);
     assert_eq!(
         rejection.problem(),
-        "sets sandbox.network.allow to `example.com`, which is not inside the user allowlist"
+        "sets sandbox.network.allow to example.com, which is not inside the user allowlist"
     );
 }
 
@@ -5078,7 +5073,7 @@ fn a_project_file_cannot_open_the_network_or_add_an_unreachable_rule() {
     let rejection = error(&sources, None);
     assert_eq!(
         rejection.problem(),
-        "sets sandbox.network.mode to `open`, which is wider than `allowlist`"
+        "sets sandbox.network.mode to open, which is wider than allowlist"
     );
 
     let dir = tree(&[
@@ -5097,7 +5092,7 @@ fn a_project_file_cannot_open_the_network_or_add_an_unreachable_rule() {
     let error = error(&sources, None);
     assert_eq!(
         error.problem(),
-        "sets sandbox.network.mode to `allowlist`, which is wider than `off`"
+        "sets sandbox.network.mode to allowlist, which is wider than off"
     );
 }
 
@@ -5831,7 +5826,7 @@ fn the_keys_the_host_reserves_cannot_be_edited_in_either_scope() {
                     .expect_err("a reserved key is not for a surface to write");
                 assert_eq!(
                     error.problem(),
-                    format!("`hello.{key}` cannot be changed this way"),
+                    format!("hello.{key} cannot be changed this way"),
                     "{scope:?}"
                 );
             }
@@ -6330,7 +6325,7 @@ fn a_framing_header_is_refused_for_every_api() {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(
                 error.problem(),
-                format!("provider `gateway` sets the {header} header, which servo sets itself")
+                format!("provider gateway sets the {header} header, which servo sets itself")
             );
         }
     }
@@ -6372,7 +6367,7 @@ fn a_project_cannot_swap_loosen_or_misspell_the_users_confinement() {
     let cases = [
         (
             json!({"mode": "linux"}),
-            "changes the user's confined executor `macos`",
+            "changes the user's confined executor macos",
         ),
         (
             json!({"env_allow": ["SECRET_*"]}),
@@ -6537,7 +6532,7 @@ fn a_removed_or_planned_key_is_refused_with_a_hint_naming_what_to_use() {
             "tui.components.titleline",
         ),
         (json!({"plugins": {}}), "top-level plugin key"),
-        (json!({"log": {}}), "`logging` replaced `log`"),
+        (json!({"log": {}}), "logging replaced log"),
         (json!({"executor": "none"}), "sandbox.mode"),
         (json!({"keybinds": {}}), "keybinds.json"),
         (json!({"reasoning": {}}), "default_reasoning_effort"),
@@ -6598,10 +6593,10 @@ fn a_project_cannot_widen_a_port_the_user_pinned() {
         "network": {"mode": "allowlist", "allow": ["[2001:db8::1]:443", "example.com:443"]},
     });
     for (asked, shown) in [
-        ("[2001:db8::2]:443", "`[2001:db8::2]:443`"),
-        ("[2001:db8::1]", "`[2001:db8::1]`"),
-        ("example.com:80", "`example.com:80`"),
-        ("example.com", "`example.com`"),
+        ("[2001:db8::2]:443", "[2001:db8::2]:443"),
+        ("[2001:db8::1]", "[2001:db8::1]"),
+        ("example.com:80", "example.com:80"),
+        ("example.com", "example.com"),
     ] {
         let error = project_sandbox(user.clone(), json!({"network": {"allow": [asked]}}))
             .expect_err(&format!("{asked} was accepted"));
@@ -6639,7 +6634,7 @@ fn project_files_are_listed_from_the_repository_root_down_to_the_directory() {
 #[test]
 fn a_role_set_on_the_command_line_that_cannot_resolve_still_names_the_role() {
     let (_dir, sources) = ready();
-    for (value, wanted) in [("nowhere/x", "`nowhere`"), ("noslash", "model.summarizer")] {
+    for (value, wanted) in [("nowhere/x", "nowhere"), ("noslash", "model.summarizer")] {
         let sources = sources.clone().with_override(Override {
             key: vec!["model".to_owned(), "summarizer".to_owned()],
             value: json!(value),

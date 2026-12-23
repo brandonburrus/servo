@@ -75,7 +75,7 @@ impl ProjectRoot {
         let canonical = fs::canonicalize(cwd).map_err(|error| {
             TrustError::new(
                 format!(
-                    "could not resolve the project path `{}`: {error}",
+                    "could not resolve the project path {}: {error}",
                     cwd.display()
                 ),
                 "run servo from an existing project directory",
@@ -96,7 +96,7 @@ impl ProjectRoot {
             .to_str()
             .ok_or_else(|| {
                 TrustError::new(
-                    format!("the project path `{}` is not valid UTF-8", root.display()),
+                    format!("the project path {} is not valid UTF-8", root.display()),
                     "run servo from a project path whose bytes are valid UTF-8",
                 )
             })?
@@ -112,8 +112,8 @@ impl ProjectRoot {
         let path = Path::new(value);
         if !path.is_absolute() {
             return Err(TrustError::new(
-                format!("the trust store contains a relative project root `{value}`"),
-                format!("remove `{value}` from the trust store or run `servo trust grant` again"),
+                format!("the trust store contains a relative project root {value}"),
+                format!("remove {value} from the trust store or run servo trust grant again"),
             ));
         }
         Ok(Self(path.to_path_buf()))
@@ -237,10 +237,10 @@ fn hex(bytes: &[u8]) -> String {
 fn content_error(path: &Path, error: std::io::Error) -> TrustError {
     TrustError::new(
         format!(
-            "could not read the project content at `{}`: {error}",
+            "could not read the project content at {}: {error}",
             path.display()
         ),
-        "check that the project's `.servo.json` and `SKILL.md` files and directories are readable",
+        "check that the project's .servo.json and SKILL.md files and directories are readable",
     )
 }
 
@@ -256,7 +256,7 @@ fn collect_project_files(
     if *directories > MAX_PROJECT_DIRS {
         return Err(TrustError::new(
             format!(
-                "the project at `{}` has too many directories to verify its trust content",
+                "the project at {} has too many directories to verify its trust content",
                 root.display()
             ),
             "remove generated directory trees from the project or keep the repository smaller",
@@ -287,7 +287,7 @@ fn collect_project_files(
             let relative = child_relative.to_str().ok_or_else(|| {
                 TrustError::new(
                     format!(
-                        "the project file `{}` has a path that is not valid UTF-8",
+                        "the project file {} has a path that is not valid UTF-8",
                         path.display()
                     ),
                     "rename the project path so its bytes are valid UTF-8",
@@ -408,10 +408,10 @@ impl TrustStore {
             {
                 return Err(TrustError::new(
                     format!(
-                        "the project `{}` is not trusted for its current content",
+                        "the project {} is not trusted for its current content",
                         root
                     ),
-                    format!("run `servo trust grant` in `{root}`, then approve the entry again"),
+                    format!("run servo trust grant in {root}, then approve the entry again"),
                 ));
             }
             let key = (root.0.clone(), plugin.to_owned(), entry.to_owned());
@@ -471,7 +471,7 @@ impl TrustStore {
             Err(error) => {
                 return Err(TrustError::new(
                     format!(
-                        "could not read the trust store `{}`: {error}",
+                        "could not read the trust store {}: {error}",
                         self.path.display()
                     ),
                     "check that the trust store is a readable file owned by you",
@@ -489,7 +489,7 @@ impl TrustStore {
         create_private_dir(parent).map_err(|error| {
             TrustError::new(
                 format!(
-                    "could not create the trust store directory `{}`: {error}",
+                    "could not create the trust store directory {}: {error}",
                     parent.display()
                 ),
                 "check that servo's home directory is writable by you",
@@ -504,7 +504,7 @@ impl TrustStore {
         .map_err(|error| {
             TrustError::new(
                 format!(
-                    "could not open the trust store lock `{}`: {error}",
+                    "could not open the trust store lock {}: {error}",
                     lock_path.display()
                 ),
                 "check that servo's home directory is writable by you",
@@ -513,7 +513,7 @@ impl TrustStore {
         let _lock = Flock::lock(lock_file, FlockArg::LockExclusive).map_err(|(_, error)| {
             TrustError::new(
                 format!(
-                    "could not lock the trust store `{}`: {error}",
+                    "could not lock the trust store {}: {error}",
                     self.path.display()
                 ),
                 "check that servo's home directory is writable by you",
@@ -577,7 +577,7 @@ impl TrustStore {
         if let Err(error) = crate::durable::atomic_write(&self.path, text.as_bytes()) {
             return Err(TrustError::new(
                 format!(
-                    "could not write the trust store `{}`: {error}",
+                    "could not write the trust store {}: {error}",
                     self.path.display()
                 ),
                 "check that servo's home directory is writable by you",
@@ -590,8 +590,8 @@ impl TrustStore {
 fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
     let invalid = |detail: String| {
         TrustError::new(
-            format!("the trust store `{}` is invalid: {detail}", path.display()),
-            "fix or remove the trust store; `servo trust grant` makes a valid store",
+            format!("the trust store {} is invalid: {detail}", path.display()),
+            "fix or remove the trust store; servo trust grant makes a valid store",
         )
     };
     let value: Value = serde_json::from_str(text)
@@ -602,18 +602,18 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
     let version = object
         .get("version")
         .and_then(Value::as_u64)
-        .ok_or_else(|| invalid("`version` is missing or not a whole number".to_owned()))?;
+        .ok_or_else(|| invalid("version is missing or not a whole number".to_owned()))?;
     if version == 1 {
         if let Some(key) = object
             .keys()
             .find(|key| !matches!(key.as_str(), "version" | "trusted_roots"))
         {
-            return Err(invalid(format!("unknown field `{key}`")));
+            return Err(invalid(format!("unknown field {key}")));
         }
         let entries = object
             .get("trusted_roots")
             .and_then(Value::as_array)
-            .ok_or_else(|| invalid("`trusted_roots` is missing or not an array".to_owned()))?;
+            .ok_or_else(|| invalid("trusted_roots is missing or not an array".to_owned()))?;
         for entry in entries {
             let value = entry
                 .as_str()
@@ -628,7 +628,7 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
     if version != TRUST_VERSION {
         return Err(TrustError::new(
             format!(
-                "the trust store `{}` uses version {version}, but this build supports version {TRUST_VERSION}",
+                "the trust store {} uses version {version}, but this build supports version {TRUST_VERSION}",
                 path.display()
             ),
             "upgrade servo, or remove the trust store to start over",
@@ -638,12 +638,12 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
         .keys()
         .find(|key| !matches!(key.as_str(), "version" | "trusted" | "approvals"))
     {
-        return Err(invalid(format!("unknown field `{key}`")));
+        return Err(invalid(format!("unknown field {key}")));
     }
     let entries = object
         .get("trusted")
         .and_then(Value::as_array)
-        .ok_or_else(|| invalid("`trusted` is missing or not an array".to_owned()))?;
+        .ok_or_else(|| invalid("trusted is missing or not an array".to_owned()))?;
     let mut grants = BTreeMap::new();
     for entry in entries {
         let entry = entry
@@ -653,10 +653,10 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
             .keys()
             .find(|key| !matches!(key.as_str(), "root" | "content_sha256"))
         {
-            return Err(invalid(format!("unknown field `{key}` in a trusted entry")));
+            return Err(invalid(format!("unknown field {key} in a trusted entry")));
         }
         let root = entry.get("root").and_then(Value::as_str).ok_or_else(|| {
-            invalid("a trusted entry's `root` is missing or not a string".to_owned())
+            invalid("a trusted entry's root is missing or not a string".to_owned())
         })?;
         let root = ProjectRoot::from_stored(root)
             .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
@@ -664,7 +664,7 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
             .get("content_sha256")
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                invalid("a trusted entry's `content_sha256` is missing or not a string".to_owned())
+                invalid("a trusted entry's content_sha256 is missing or not a string".to_owned())
             })?;
         if digest.len() != 64
             || !digest
@@ -672,12 +672,12 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         {
             return Err(invalid(format!(
-                "the content hash `{digest}` is not 64 lowercase hex digits"
+                "the content hash {digest} is not 64 lowercase hex digits"
             )));
         }
         if grants.contains_key(root.as_path()) {
             return Err(invalid(format!(
-                "the project root `{root}` appears more than once"
+                "the project root {root} appears more than once"
             )));
         }
         grants.insert(root.0, digest.to_owned());
@@ -686,7 +686,7 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
     if let Some(value) = object.get("approvals") {
         let entries = value
             .as_array()
-            .ok_or_else(|| invalid("`approvals` is not an array".to_owned()))?;
+            .ok_or_else(|| invalid("approvals is not an array".to_owned()))?;
         for entry in entries {
             let entry = entry
                 .as_object()
@@ -697,25 +697,25 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
                     "root" | "plugin" | "entry" | "definition_sha256"
                 )
             }) {
-                return Err(invalid(format!("unknown field `{key}` in an approval")));
+                return Err(invalid(format!("unknown field {key} in an approval")));
             }
             let root = entry.get("root").and_then(Value::as_str).ok_or_else(|| {
-                invalid("an approval's `root` is missing or not a string".to_owned())
+                invalid("an approval's root is missing or not a string".to_owned())
             })?;
             let root = ProjectRoot::from_stored(root)
                 .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
             if !grants.contains_key(root.as_path()) {
                 return Err(invalid(format!(
-                    "an approval names `{root}`, which is not a trusted project root"
+                    "an approval names {root}, which is not a trusted project root"
                 )));
             }
             let plugin = entry.get("plugin").and_then(Value::as_str).ok_or_else(|| {
-                invalid("an approval's `plugin` is missing or not a string".to_owned())
+                invalid("an approval's plugin is missing or not a string".to_owned())
             })?;
             validate_plugin(plugin)
                 .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
             let entry_name = entry.get("entry").and_then(Value::as_str).ok_or_else(|| {
-                invalid("an approval's `entry` is missing or not a string".to_owned())
+                invalid("an approval's entry is missing or not a string".to_owned())
             })?;
             validate_entry(entry_name)
                 .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
@@ -723,16 +723,14 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
                 .get("definition_sha256")
                 .and_then(Value::as_str)
                 .ok_or_else(|| {
-                    invalid(
-                        "an approval's `definition_sha256` is missing or not a string".to_owned(),
-                    )
+                    invalid("an approval's definition_sha256 is missing or not a string".to_owned())
                 })?;
             validate_sha256(definition, "the approved definition hash")
                 .map_err(|error| invalid(format!("{} ({})", error.problem(), error.hint())))?;
             let key = (root.0.clone(), plugin.to_owned(), entry_name.to_owned());
             if approvals.contains_key(&key) {
                 return Err(invalid(format!(
-                    "the project entry `{plugin}/{entry_name}` at `{root}` is approved more than once"
+                    "the project entry {plugin}/{entry_name} at {root} is approved more than once"
                 )));
             }
             approvals.insert(key, definition.to_owned());
@@ -749,8 +747,8 @@ fn validate_plugin(plugin: &str) -> Result<(), TrustError> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     {
         return Err(TrustError::new(
-            format!("the plugin id `{plugin}` is not valid for an approval"),
-            "use the plugin's short id, such as `mcp`",
+            format!("the plugin id {plugin} is not valid for an approval"),
+            "use the plugin's short id, such as mcp",
         ));
     }
     Ok(())
@@ -763,7 +761,7 @@ fn validate_entry(entry: &str) -> Result<(), TrustError> {
         || entry.chars().any(char::is_control)
     {
         return Err(TrustError::new(
-            format!("the entry name `{entry}` is not valid for an approval"),
+            format!("the entry name {entry} is not valid for an approval"),
             "use the name of one project-scoped entry",
         ));
     }
@@ -777,7 +775,7 @@ fn validate_sha256(hash: &str, what: &str) -> Result<(), TrustError> {
             .all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f'))
     {
         return Err(TrustError::new(
-            format!("{what} `{hash}` is not 64 lowercase hex digits"),
+            format!("{what} {hash} is not 64 lowercase hex digits"),
             "compute the hash from the exact definition",
         ));
     }
@@ -856,11 +854,11 @@ impl ProjectTrust {
         }
         Err(TrustError::new(
             format!(
-                "{feature} is project-scoped, but `{}` is not trusted",
+                "{feature} is project-scoped, but {} is not trusted",
                 self.root()
             ),
             format!(
-                "run `servo trust grant` in `{}` to trust its project config",
+                "run servo trust grant in {} to trust its project config",
                 self.root()
             ),
         ))

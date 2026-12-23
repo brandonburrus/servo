@@ -46,9 +46,9 @@ pub use dispatch::{
 pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
     ErrorKind, Event, EventPayload, ExecOutcome, InvocationId, LogSchema, Logged,
-    MIN_EVENT_SCHEMA_VERSION, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, Stamp,
-    StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
-    log_schema,
+    MIN_EVENT_SCHEMA_VERSION, MsgId, NoticeKind, PluginRef, ReapOutcome, ReqId, SessionId,
+    Sha256Hex, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason,
+    WakeTrigger, log_schema,
 };
 pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};

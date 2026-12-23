@@ -147,7 +147,7 @@ impl Access {
     pub(crate) fn denies_overrides(self, overrides: &[ConfigOverride]) -> Option<Fail> {
         (self == Self::AgentBash && !overrides.is_empty()).then(|| {
             Fail::new(
-                "`-c` is not available from a bash tool call",
+                "-c is not available from a bash tool call",
                 "drop the override; a run takes the config a person set",
             )
         })
@@ -182,7 +182,7 @@ impl Access {
             .iter()
             .find(|name| get(name).is_some_and(|value| !value.is_empty()))?;
         Some(Fail::new(
-            format!("`${found}` is not available from a bash tool call"),
+            format!("${found} is not available from a bash tool call"),
             "unset the variable; a run takes the config a person set",
         ))
     }
@@ -196,7 +196,7 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             approve: Some(ApprovalPolicy::Always),
             ..
         } => Some(Fail::new(
-            "`--approve always` is not available from a bash tool call",
+            "--approve always is not available from a bash tool call",
             "drop the flag; refused commands are not rerun",
         )),
         // A checkout outside the workspace is host-side work the sandbox
@@ -205,7 +205,7 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             worktree: WorktreeChoice::New(_),
             ..
         } => Some(Fail::new(
-            "`--worktree` is not available from a bash tool call",
+            "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
         )),
         _ => None,
@@ -507,7 +507,7 @@ impl From<lexopt::Error> for Fail {
             | lexopt::Error::UnexpectedArgument(_)
             | lexopt::Error::UnexpectedValue { .. }
             | lexopt::Error::ParsingFailed { .. } => {
-                "run `servo --help`, then `servo <command> --help` for its options"
+                "run servo --help, then servo <command> --help for its options"
             }
             lexopt::Error::MissingValue { .. } => "give it a value",
             lexopt::Error::NonUnicodeValue(_) | lexopt::Error::Custom(_) => {
@@ -541,8 +541,8 @@ pub(crate) fn parse_invocation(
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
-                        "`-c` takes `key=value` as text",
-                        "write it as `-c tui.bash_verbosity=output`",
+                        "-c takes key=value as text",
+                        "write it as -c tui.bash_verbosity=output",
                     )
                 })?;
                 overrides.push(ConfigOverride::parse(&text)?);
@@ -569,11 +569,11 @@ fn command(
 ) -> Result<(Command, &'static verbs::Verb), Fail> {
     let name = name
         .into_string()
-        .map_err(|_| Fail::new("a command has to be text", "run `servo --help`"))?;
+        .map_err(|_| Fail::new("a command has to be text", "run servo --help"))?;
     let Some(verb) = verbs::resolve(HelpTopic::Root, &name) else {
         return Err(Fail::new(
-            format!("`{name}` is not a command"),
-            "run `servo --help` to see the commands",
+            format!("{name} is not a command"),
+            "run servo --help to see the commands",
         ));
     };
     let mut line = Line {
@@ -607,12 +607,12 @@ pub(crate) fn group(
             let sub = value.into_string().map_err(|_| {
                 Fail::new(
                     format!("a {noun} has to be text"),
-                    format!("see `servo {path} --help`"),
+                    format!("see servo {path} --help"),
                 )
             })?;
             let Some(verb) = verbs::resolve(topic, &sub) else {
                 let named: Vec<String> = verbs::children(topic)
-                    .map(|verb| format!("`{}`", verb.name))
+                    .map(|verb| verb.name.to_string())
                     .collect();
                 let are = if only {
                     "the command is".to_owned()
@@ -620,7 +620,7 @@ pub(crate) fn group(
                     "the sub-commands are".to_owned()
                 };
                 return Err(Fail::new(
-                    format!("`{path} {sub}` is not a {noun}"),
+                    format!("{path} {sub} is not a {noun}"),
                     format!("{are} {}", verbs::series(&named, "and")),
                 ));
             };
@@ -630,13 +630,13 @@ pub(crate) fn group(
         Some(other) => {
             return Err(Fail::new(
                 other.unexpected().to_string(),
-                format!("options belong to a sub-command; see `servo {path} --help`"),
+                format!("options belong to a sub-command; see servo {path} --help"),
             ));
         }
     }
     let Some(verb) = verbs::resolve(topic, default) else {
         return Err(Fail::new(
-            format!("`servo {path}` has no `{default}` to run"),
+            format!("servo {path} has no {default} to run"),
             "this is a bug in servo",
         ));
     };
@@ -689,8 +689,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("attach") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
-                        "`--attach` takes a file",
-                        "pass the path of an image, a PDF, or a WAV or MP3 audio file, such as `--attach shot.png`",
+                        "--attach takes a file",
+                        "pass the path of an image, a PDF, or a WAV or MP3 audio file, such as --attach shot.png",
                     )
                 })?;
                 args.attach.push(PathBuf::from(value));
@@ -698,16 +698,16 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
-                        "`--bash-verbosity` takes a level",
-                        "the levels are `description`, `command`, and `output`",
+                        "--bash-verbosity takes a level",
+                        "the levels are description, command, and output",
                     )
                 })?;
                 match CommandLevel::parse(&value) {
                     Some(level) => args.commands = Some(level),
                     None => {
                         return Err(Fail::new(
-                            format!("`--bash-verbosity {value}` is not a level"),
-                            "the levels are `description`, `command`, and `output`",
+                            format!("--bash-verbosity {value} is not a level"),
+                            "the levels are description, command, and output",
                         ));
                     }
                 }
@@ -715,17 +715,17 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("effort") | Long("thinking") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
-                        "`--effort` takes a level",
+                        "--effort takes a level",
                         "pass one of the model's reasoning effort levels",
                     )
                 })?;
                 let effort = ReasoningEffort::parse(&value).map_err(|error| {
                     Fail::new(
                         format!(
-                            "`--effort {value}` is not a reasoning level: {}",
+                            "--effort {value} is not a reasoning level: {}",
                             error.message()
                         ),
-                        "pass a single level name, such as `low`, `medium`, or `high`",
+                        "pass a single level name, such as low, medium, or high",
                     )
                 })?;
                 if let Some(existing) = &args.effort
@@ -733,9 +733,9 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 {
                     return Err(Fail::new(
                         format!(
-                            "conflicting reasoning efforts were given: `{existing}` and `{effort}`"
+                            "conflicting reasoning efforts were given: {existing} and {effort}"
                         ),
-                        "pass `--effort` or `--thinking` only once",
+                        "pass --effort or --thinking only once",
                     ));
                 }
                 args.effort = Some(effort);
@@ -746,10 +746,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     .as_deref()
                     .and_then(ApprovalPolicy::parse)
                     .ok_or_else(|| {
-                        Fail::new(
-                            "`--approve` takes `never` or `always`",
-                            "pass `--approve never`",
-                        )
+                        Fail::new("--approve takes never or always", "pass --approve never")
                     })?;
                 args.approve = Some(policy);
             }
@@ -757,10 +754,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("json") => args.json = true,
             Short('m') | Long("model") => {
                 let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "`--model` takes text",
-                        "use `provider/model`, or just `model`",
-                    )
+                    Fail::new("--model takes text", "use provider/model, or just model")
                 })?;
                 args.model = Some(value);
             }
@@ -773,7 +767,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     Some(value) => Resume::Id(value.into_string().map_err(|_| {
                         Fail::new(
                             "the session id has to be text",
-                            "it comes from `servo session ls`",
+                            "it comes from servo session ls",
                         )
                     })?),
                     None => Resume::Latest,
@@ -788,7 +782,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     Some(value) => Some(value.into_string().map_err(|_| {
                         Fail::new(
                             "the worktree name has to be text",
-                            "use lowercase letters, digits, `.`, `_`, and `-`",
+                            "use lowercase letters, digits, ., _, and -",
                         )
                     })?),
                     None => None,
@@ -804,12 +798,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Value(value) => {
                 if args.task != Task::Missing {
                     return Err(Fail::new(
-                        "`run` takes one task",
-                        "quote a task with spaces, or pass `-` to read it from stdin",
+                        "run takes one task",
+                        "quote a task with spaces, or pass - to read it from stdin",
                     ));
                 }
                 let value = value.into_string().map_err(|_| {
-                    Fail::new("the task has to be text", "pass `-` to read it from stdin")
+                    Fail::new("the task has to be text", "pass - to read it from stdin")
                 })?;
                 args.task = if value == "-" {
                     Task::Stdin
@@ -822,8 +816,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     if args.resume.is_some() && matches!(args.worktree, WorktreeChoice::New(_)) {
         return Err(Fail::new(
-            "`--worktree` cannot be used with `--resume`",
-            "a resumed session keeps the directory it was started in; drop `--worktree`",
+            "--worktree cannot be used with --resume",
+            "a resumed session keeps the directory it was started in; drop --worktree",
         ));
     }
     Ok(Command::Run(args))
@@ -832,7 +826,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
 /// The refusal for asking for a worktree and for none in one run.
 fn worktree_conflict() -> Fail {
     Fail::new(
-        "`--worktree` and `--no-worktree` cannot be used together",
+        "--worktree and --no-worktree cannot be used together",
         "pass one of them",
     )
 }
@@ -860,12 +854,12 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
             Value(value) => {
                 if id.is_some() {
                     return Err(Fail::new(
-                        "`session resume` takes one session id",
-                        "the id is what `servo session ls` prints",
+                        "session resume takes one session id",
+                        "the id is what servo session ls prints",
                     ));
                 }
                 id = Some(value.into_string().map_err(|_| {
-                    Fail::new("a session id has to be text", "see `servo session ls`")
+                    Fail::new("a session id has to be text", "see servo session ls")
                 })?);
             }
             other => return Err(other.unexpected().into()),
@@ -890,7 +884,7 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
                     .filter(|turn| *turn > 0)
                     .ok_or_else(|| {
                         Fail::new(
-                            format!("`--at {}` is not a turn", value.to_string_lossy()),
+                            format!("--at {} is not a turn", value.to_string_lossy()),
                             "turns are counted from 1, in the order they ran",
                         )
                     })?;
@@ -899,12 +893,12 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
             Value(value) => {
                 if id.is_some() {
                     return Err(Fail::new(
-                        "`session fork` takes one session id",
-                        "the id is what `servo session ls` prints",
+                        "session fork takes one session id",
+                        "the id is what servo session ls prints",
                     ));
                 }
                 id = Some(value.into_string().map_err(|_| {
-                    Fail::new("a session id has to be text", "see `servo session ls`")
+                    Fail::new("a session id has to be text", "see servo session ls")
                 })?);
             }
             other => return Err(other.unexpected().into()),
@@ -912,8 +906,8 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     let id = id.ok_or_else(|| {
         Fail::new(
-            "`session fork` needs the session to copy",
-            "the id is what `servo session ls` prints",
+            "session fork needs the session to copy",
+            "the id is what servo session ls prints",
         )
     })?;
     Ok(Command::Session(SessionArgs::Fork { id, at }))
@@ -932,7 +926,7 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
-                    Fail::new("a name has to be text", "see `servo session rename --help`")
+                    Fail::new("a name has to be text", "see servo session rename --help")
                 })?;
                 if id.is_none() {
                     id = Some(text);
@@ -945,14 +939,14 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     let id = id.ok_or_else(|| {
         Fail::new(
-            "`session rename` needs the session to rename",
-            "the id is what `servo session ls` prints",
+            "session rename needs the session to rename",
+            "the id is what servo session ls prints",
         )
     })?;
     if words.is_empty() {
         return Err(Fail::new(
-            "`session rename` needs a name",
-            "`servo session rename <id> <name>`",
+            "session rename needs a name",
+            "servo session rename <id> <name>",
         ));
     }
     Ok(Command::Session(SessionArgs::Rename {
@@ -979,17 +973,17 @@ pub(crate) fn secret_named(line: &mut Line<'_>, sub: SecretSub) -> Result<Comman
                 if name.is_some() {
                     return Err(match sub {
                         SecretSub::Set => Fail::new(
-                            "`secret set` takes one name",
+                            "secret set takes one name",
                             "pass the value on stdin, not as an argument",
                         ),
                         SecretSub::Get | SecretSub::Rm => Fail::new(
-                            "`secret` takes one name",
-                            "names look like `provider/openai`; see `servo secret --help`",
+                            "secret takes one name",
+                            "names look like provider/openai; see servo secret --help",
                         ),
                     });
                 }
                 name = Some(value.into_string().map_err(|_| {
-                    Fail::new("a secret name has to be text", "see `servo secret --help`")
+                    Fail::new("a secret name has to be text", "see servo secret --help")
                 })?);
             }
             other => return Err(other.unexpected().into()),
@@ -998,16 +992,16 @@ pub(crate) fn secret_named(line: &mut Line<'_>, sub: SecretSub) -> Result<Comman
     let Some(name) = name else {
         return Err(match sub {
             SecretSub::Set => Fail::new(
-                "`secret set` needs a name",
-                "give it the logical name, such as `provider/openai`",
+                "secret set needs a name",
+                "give it the logical name, such as provider/openai",
             ),
             SecretSub::Get => Fail::new(
-                "`secret get` needs a name",
-                "give it the logical name, such as `provider/openai`",
+                "secret get needs a name",
+                "give it the logical name, such as provider/openai",
             ),
             SecretSub::Rm => Fail::new(
-                "`secret rm` needs a name",
-                "give it the logical name, such as `provider/openai`",
+                "secret rm needs a name",
+                "give it the logical name, such as provider/openai",
             ),
         });
     };
@@ -1022,11 +1016,11 @@ pub(crate) fn secret_named(line: &mut Line<'_>, sub: SecretSub) -> Result<Comman
 fn mcp_name(slot: &mut Option<String>, value: OsString, sub: &str) -> Result<(), Fail> {
     let text = value
         .into_string()
-        .map_err(|_| Fail::new("a server name has to be text", "see `servo mcp ls`"))?;
+        .map_err(|_| Fail::new("a server name has to be text", "see servo mcp ls"))?;
     if slot.replace(text).is_some() {
         return Err(Fail::new(
-            format!("`mcp {sub}` takes one server name"),
-            "pass one name from `servo mcp ls`",
+            format!("mcp {sub} takes one server name"),
+            "pass one name from servo mcp ls",
         ));
     }
     Ok(())
@@ -1035,8 +1029,8 @@ fn mcp_name(slot: &mut Option<String>, value: OsString, sub: &str) -> Result<(),
 fn mcp_needs_name(name: Option<String>, sub: &str) -> Result<String, Fail> {
     name.ok_or_else(|| {
         Fail::new(
-            format!("`mcp {sub}` needs a server name"),
-            "pass a name from `servo mcp ls`",
+            format!("mcp {sub} needs a server name"),
+            "pass a name from servo mcp ls",
         )
     })
 }
@@ -1084,14 +1078,11 @@ pub(crate) fn mcp_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpRm)),
             Long("scope") => {
                 let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "`--scope` takes `user` or `project`",
-                        "see `servo mcp rm --help`",
-                    )
+                    Fail::new("--scope takes user or project", "see servo mcp rm --help")
                 })?;
                 let parsed = parse_scope(&value).map_err(mcp_fail)?;
                 if scope.replace(parsed).is_some() {
-                    return Err(Fail::new("`--scope` was given twice", "give it once"));
+                    return Err(Fail::new("--scope was given twice", "give it once"));
                 }
             }
             Value(value) => mcp_name(&mut name, value, "rm")?,
@@ -1127,10 +1118,7 @@ pub(crate) fn mcp_add(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let flag = flag.to_owned();
                 let value = match inner.optional_value() {
                     Some(value) => value.into_string().map_err(|_| {
-                        Fail::new(
-                            "`--insecure` takes true or false",
-                            "see `servo mcp add --help`",
-                        )
+                        Fail::new("--insecure takes true or false", "see servo mcp add --help")
                     })?,
                     None => "true".to_owned(),
                 };
@@ -1139,10 +1127,7 @@ pub(crate) fn mcp_add(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long(flag) => {
                 let flag = flag.to_owned();
                 let value = inner.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        format!("`--{flag}` takes text"),
-                        "see `servo mcp add --help`",
-                    )
+                    Fail::new(format!("--{flag} takes text"), "see servo mcp add --help")
                 })?;
                 given.push((flag, value));
             }
@@ -1161,7 +1146,7 @@ pub(crate) fn mcp_add(line: &mut Line<'_>) -> Result<Command, Fail> {
                 word.to_str().map(str::to_owned).ok_or_else(|| {
                     Fail::new(
                         "the program and its arguments have to be text",
-                        "see `servo mcp add --help`",
+                        "see servo mcp add --help",
                     )
                 })
             })
@@ -1184,7 +1169,7 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("json") => {
                 if mode == DoctorArgs::Diagnostic {
                     return Err(Fail::new(
-                        "`--json` and `--diagnostic` cannot be used together",
+                        "--json and --diagnostic cannot be used together",
                         "choose one output format",
                     ));
                 }
@@ -1193,7 +1178,7 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('d') | Long("diagnostic") => {
                 if mode == DoctorArgs::Json {
                     return Err(Fail::new(
-                        "`--json` and `--diagnostic` cannot be used together",
+                        "--json and --diagnostic cannot be used together",
                         "choose one output format",
                     ));
                 }
@@ -1213,12 +1198,12 @@ pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SkillLoad)),
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
-                    Fail::new("a skill name has to be text", "see `servo skill --help`")
+                    Fail::new("a skill name has to be text", "see servo skill --help")
                 })?;
                 if name.replace(text).is_some() {
                     return Err(Fail::new(
                         "only one skill name is accepted",
-                        "pass one name from `servo skill ls`",
+                        "pass one name from servo skill ls",
                     ));
                 }
             }
@@ -1227,8 +1212,8 @@ pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     let Some(name) = name else {
         return Err(Fail::new(
-            "`skill load` needs a skill name",
-            "pass a name from `servo skill ls`",
+            "skill load needs a skill name",
+            "pass a name from servo skill ls",
         ));
     };
     Ok(Command::Skill(SkillArgs::Load { name }))
@@ -1248,11 +1233,11 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("json") => args.json = true,
             Long("session") => {
                 let id = parser.value()?.into_string().map_err(|_| {
-                    Fail::new("a session id has to be text", "see `servo session ls`")
+                    Fail::new("a session id has to be text", "see servo session ls")
                 })?;
                 if args.session.replace(id).is_some() {
                     return Err(Fail::new(
-                        "`--session` was given twice",
+                        "--session was given twice",
                         "report on one session, or leave it out for all of them",
                     ));
                 }
@@ -1261,21 +1246,21 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let text = parser.value()?.into_string().unwrap_or_default();
                 let day = Day::parse(&text).ok_or_else(|| {
                     Fail::new(
-                        format!("`--since {text}` is not a date"),
-                        "write it as YYYY-MM-DD, such as `--since 2026-12-18`",
+                        format!("--since {text} is not a date"),
+                        "write it as YYYY-MM-DD, such as --since 2026-12-18",
                     )
                 })?;
                 if args.since.replace(day).is_some() {
                     return Err(Fail::new(
-                        "`--since` was given twice",
+                        "--since was given twice",
                         "pass the one day to count from",
                     ));
                 }
             }
             Value(_) => {
                 return Err(Fail::new(
-                    "`usage` takes no arguments",
-                    "name one session with `--session <id>`; see `servo usage --help`",
+                    "usage takes no arguments",
+                    "name one session with --session <id>; see servo usage --help",
                 ));
             }
             other => return Err(other.unexpected().into()),
@@ -1298,12 +1283,12 @@ pub(crate) fn plugin_named(
             Long("json") => json = true,
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
-                    Fail::new("a plugin name has to be text", "see `servo plugin --help`")
+                    Fail::new("a plugin name has to be text", "see servo plugin --help")
                 })?;
                 if name.replace(text).is_some() {
                     return Err(Fail::new(
                         "only one plugin name is accepted",
-                        "pass one plugin id from `servo plugin ls`",
+                        "pass one plugin id from servo plugin ls",
                     ));
                 }
             }
@@ -1312,8 +1297,8 @@ pub(crate) fn plugin_named(
     }
     let Some(name) = name else {
         return Err(Fail::new(
-            format!("`plugin {verb}` needs a plugin name"),
-            "pass a plugin id from `servo plugin ls`",
+            format!("plugin {verb} needs a plugin name"),
+            "pass a plugin id from servo plugin ls",
         ));
     };
     Ok(Command::Plugin(command(name, json)))
@@ -1332,10 +1317,10 @@ pub(crate) fn config_key(
             Value(value) => {
                 let text = value
                     .into_string()
-                    .map_err(|_| Fail::new("a key has to be text", "see `servo config --help`"))?;
+                    .map_err(|_| Fail::new("a key has to be text", "see servo config --help"))?;
                 if key.replace(text).is_some() {
                     return Err(Fail::new(
-                        format!("`config {verb}` takes one key"),
+                        format!("config {verb} takes one key"),
                         "quote a key segment that holds a space",
                     ));
                 }
@@ -1345,8 +1330,8 @@ pub(crate) fn config_key(
     }
     let key = key.ok_or_else(|| {
         Fail::new(
-            format!("`config {verb}` needs a key"),
-            "name one, such as `tui.bash_verbosity`",
+            format!("config {verb} needs a key"),
+            "name one, such as tui.bash_verbosity",
         )
     })?;
     Ok(Command::Config(command(key)))
@@ -1358,7 +1343,7 @@ pub(crate) fn config_set(line: &mut Line<'_>) -> Result<Command, Fail> {
         value.into_string().map_err(|_| {
             Fail::new(
                 "a key and a value have to be text",
-                "see `servo config set --help`",
+                "see servo config set --help",
             )
         })
     };
@@ -1374,7 +1359,7 @@ pub(crate) fn config_set(line: &mut Line<'_>) -> Result<Command, Fail> {
             if let Some(extra) = parser.raw_args()?.next() {
                 return Err(Fail::new(
                     format!(
-                        "`config set` takes one value, but `{}` came after it",
+                        "config set takes one value, but {} came after it",
                         extra.to_string_lossy()
                     ),
                     "quote a value with spaces, such as '[\"A\", \"B\"]'",
@@ -1396,12 +1381,12 @@ pub(crate) fn config_set(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     Err(match key {
         None => Fail::new(
-            "`config set` needs a key and a value",
-            "such as `servo config set tui.bash_verbosity output`",
+            "config set needs a key and a value",
+            "such as servo config set tui.bash_verbosity output",
         ),
         Some(key) => Fail::new(
-            format!("`config set {key}` needs a value"),
-            "pass the value after the key; `servo config unset` removes a key",
+            format!("config set {key} needs a value"),
+            "pass the value after the key; servo config unset removes a key",
         ),
     })
 }
@@ -1410,7 +1395,7 @@ pub(crate) fn config_set(line: &mut Line<'_>) -> Result<Command, Fail> {
 fn inspect_subjects() -> String {
     let named: Vec<String> = std::iter::once("--system-prompt")
         .chain(verbs::children(HelpTopic::SessionInspect).map(|verb| verb.name))
-        .map(|name| format!("`{name}`"))
+        .map(|name| name.to_string())
         .collect();
     format!("the subjects are {}", verbs::series(&named, "and"))
 }
@@ -1419,8 +1404,8 @@ pub(crate) fn session_inspect(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
-            "`session inspect` needs a subject",
-            format!("{}; see `servo session inspect --help`", inspect_subjects()),
+            "session inspect needs a subject",
+            format!("{}; see servo session inspect --help", inspect_subjects()),
         ));
     };
     match arg {
@@ -1443,10 +1428,10 @@ pub(crate) fn session_inspect(line: &mut Line<'_>) -> Result<Command, Fail> {
         Value(value) => {
             let subject = value
                 .into_string()
-                .map_err(|_| Fail::new("an inspect subject has to be text", "try `request`"))?;
+                .map_err(|_| Fail::new("an inspect subject has to be text", "try request"))?;
             let Some(verb) = verbs::resolve(HelpTopic::SessionInspect, &subject) else {
                 return Err(Fail::new(
-                    format!("`session inspect {subject}` is not a subject"),
+                    format!("session inspect {subject} is not a subject"),
                     inspect_subjects(),
                 ));
             };
@@ -1472,7 +1457,7 @@ pub(crate) fn inspect_event(line: &mut Line<'_>) -> Result<Command, Fail> {
             Value(value) => positionals.push(value.into_string().map_err(|_| {
                 Fail::new(
                     "arguments have to be text",
-                    "see `servo session inspect --help`",
+                    "see servo session inspect --help",
                 )
             })?),
             Long("json") if response => json = true,
@@ -1482,14 +1467,14 @@ pub(crate) fn inspect_event(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     let [session, seq] = <[String; 2]>::try_from(positionals).map_err(|_| {
         Fail::new(
-            format!("`session inspect {subject}` takes a session and a seq"),
-            "both come from `servo session ls --json`",
+            format!("session inspect {subject} takes a session and a seq"),
+            "both come from servo session ls --json",
         )
     })?;
     let seq = seq.parse().map_err(|_| {
         Fail::new(
-            format!("`{seq}` is not an event number"),
-            format!("it is the `seq` of a `{event}` event"),
+            format!("{seq} is not an event number"),
+            format!("it is the seq of a {event} event"),
         )
     })?;
     let inspect = if response {
@@ -2208,21 +2193,21 @@ pub(crate) fn help_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         let name = match arg {
             Value(value) => value
                 .into_string()
-                .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
+                .map_err(|_| Fail::new("arguments have to be text", "see servo --help"))?,
             other => return Err(other.unexpected().into()),
         };
         topic = match verbs::resolve(topic, &name) {
             Some(verb) => verb.topic,
             None if topic == HelpTopic::Root => {
                 return Err(Fail::new(
-                    format!("`{name}` is not a command"),
-                    "the commands are listed by `servo --help`",
+                    format!("{name} is not a command"),
+                    "the commands are listed by servo --help",
                 ));
             }
             None => {
                 return Err(Fail::new(
-                    format!("`{name}` is not a subject of the command before it"),
-                    "see `servo --help` for the commands that take a subject",
+                    format!("{name} is not a subject of the command before it"),
+                    "see servo --help for the commands that take a subject",
                 ));
             }
         };

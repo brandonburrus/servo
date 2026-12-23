@@ -4,14 +4,14 @@ use crate::compact::fake::{Fake, Summarizer, conversation};
 #[tokio::test]
 async fn a_compaction_reports_what_it_replaced() {
     let session = Fake::new(conversation(), Summarizer::Answers("so far".to_owned()));
-    let text = report(&*session).await;
+    let text = report(&*session).await.expect("compacts");
     assert!(text.starts_with("compacted 4 messages"), "{text}");
 }
 
 #[tokio::test]
 async fn a_failure_says_so_and_that_nothing_changed() {
     let session = Fake::new(conversation(), Summarizer::Fails("no route".to_owned()));
-    let text = report(&*session).await;
+    let text = report(&*session).await.expect_err("fails");
     assert!(
         text.contains("changed nothing") && text.contains("no route"),
         "{text}"
@@ -24,7 +24,12 @@ async fn a_session_with_nothing_older_says_there_is_nothing_to_compact() {
     let mut info = conversation();
     info.entries.truncate(2);
     let session = Fake::new(info, Summarizer::Answers("x".to_owned()));
-    assert!(report(&*session).await.contains("nothing to compact"));
+    assert!(
+        report(&*session)
+            .await
+            .expect("nothing to do")
+            .contains("nothing to compact")
+    );
 }
 
 #[tokio::test]
@@ -35,7 +40,7 @@ async fn a_blocked_compaction_reports_the_block_reason_as_such() {
             reason: "freeze window".to_owned(),
         };
 
-    let text = report(&*session).await;
+    let text = report(&*session).await.expect("blocked is not a failure");
 
     assert!(text.contains("freeze window"), "{text}");
     assert!(text.contains("blocked"), "{text}");

@@ -518,7 +518,7 @@ fn approval_refuses_an_untrusted_project_a_user_server_and_an_unknown_name() {
     workspace.trust();
     for (name, expected, hint) in [
         ("mine", "defined in user config", "always approved"),
-        ("absent", "no MCP server named `absent`", "servo mcp ls"),
+        ("absent", "no MCP server named absent", "servo mcp ls"),
     ] {
         let ran = invoke(
             &workspace,
@@ -594,7 +594,7 @@ fn tools_of_a_server_nothing_defines_is_a_usage_error_naming_the_ones_that_are()
 
     let message = ran.code.expect_err("refused").message();
 
-    assert!(message.contains("`nope`"), "{message}");
+    assert!(message.contains("nope"), "{message}");
     assert!(message.contains("ghost"), "{message}");
 }
 
