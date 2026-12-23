@@ -2,6 +2,104 @@
 
 ## 2026-12-22
 
+- CI has a required `Spec` job that runs `task spec:check`: spec lint, the roadmap checks, and strict
+  OKF validation. They leave `task invariants`, and so `Lint`.
+- Corrected the new designs after a review of the pull request that adds them. `roadmap.py` refuses a
+  requirement that names an undefined ID and two files for one epic, and never offers a retired ID.
+  A read-only `git` command and a plain `sed` edit cannot run a project's script, a repository's
+  filters run in the sandbox for agents and forks, and an update of a host's file cannot make its host
+  look dead. An agent's worktree with an ignored file in it stays, and so does what the agent started
+  from. An open session drops only the kinds in `session.storage.trim`. The older contracts for
+  stored sessions in [sessions](tech/sessions.md) and [surfaces](tech/surfaces.md) now point to the
+  specs that replaced them.
+- Merged `main` with the code review remediation (`F122`, `F123`, `E12`). The split roadmap keeps its
+  order and takes the shorter slice texts by ID. Two decisions from this branch are renumbered, since
+  `main` holds ADR-0057 and ADR-0058: provider APIs is
+  [ADR-0063](adr/0063-provider-apis-and-thinking.md) and `auto` permissions is
+  [ADR-0064](adr/0064-auto-refuses-first.md). `spec-lint.py` reads the split files too.
+- The owner approved the [sessions screen](tech/sessions-screen.md) (`F139`), in `M9` with detached
+  sessions, opened by `servo -s` too. `/sessions` replaces `/resume`, which stays as a second name, and switching
+  sessions no longer asks. Added `S581` to `S584`.
+- The owner approved the session library (`F23`): the planned [session library](tech/session-library.md) spec.
+  Search covers every project and needs no index, and deleting is final after a yes or no, which
+  replaces the typed name in `S283`. Added `S580`.
+- The owner approved two designs that were waiting, brought in line with the ones approved since. Model discovery
+  ([ADR-0053](adr/0053-discover-models-and-capabilities.md), `F126`) lists models only when the owner
+  does something that needs it, and has a rule for each value that sources disagree on. Voice input
+  ([voice](tech/voice.md), [ADR-0055](adr/0055-local-voice-input.md), `F128`) runs in the terminal
+  with a helper process, its key toggles or is held, and its trial has limits to pass.
+- Added detached sessions (`F136`) as `M9` by owner decision, after permissions, with the session
+  connection (`F65`) moved up to it. [Milestones](roadmap/milestones.md) `M9` to `M17` became `M10`
+  to `M18`. The owner approved the planned [detached sessions](tech/detached-sessions.md) spec, with
+  [ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends ADR-0005 and ADR-0036. Retired
+  `F30` and `F70`, since attaching shows a live session. Later work on it: attaching over SSH
+  (`F137`) and cloud sessions (`F138`).
+- The owner approved the storage and memory limits design (`F135`): the planned [storage](tech/storage.md) spec and
+  [ADR-0061](adr/0061-storage-is-trimmed-before-sessions.md), which amends ADR-0011 and ADR-0034.
+  `session.storage` replaces the reserved `session.storage_limit`, with `16GiB` as the default.
+  Moved `S443` there and added `S566` to `S569`.
+- The owner approved the first part of session management (`F8`, `F34`): the planned
+  [fork worktrees](tech/fork-worktrees.md) and [named shells](tech/named-shells.md) specs, with
+  [ADR-0059](adr/0059-forks-get-a-worktree.md) and
+  [ADR-0060](adr/0060-named-shells-are-saved-state.md), which replaces decision `A3`. The planned
+  `session` parameter of `bash` is `shell`. Added `S563` and `S564`, and parked typing into programs
+  as `F134`.
+- The owner approved the `auto` permissions design (`F124`): the planned [auto permissions](tech/auto-permissions.md)
+  spec and [ADR-0064](adr/0064-auto-refuses-first.md), which amends ADR-0034, ADR-0054, and ADR-0063:
+  a flagged command is refused before the owner is asked. Added `S560` to `S562`, and moved the
+  measurement (`S521`) to the new `F133` in the harness evals.
+- The owner approved the providers design (`F9`, `F103`, `F127`): the planned [provider setup](tech/provider-setup.md)
+  and [provider APIs](tech/provider-apis.md) specs and
+  [ADR-0063](adr/0063-provider-apis-and-thinking.md), which amends ADR-0004 and ADR-0011. Google
+  gets two APIs, `interactions` and `generate_content`. Rewrote the slices and the `M10` gate,
+  adding `S553` to `S559`.
+- The owner approved the agent visibility design (`F125`, `F91`): the planned [agent visibility](tech/visibility.md)
+  spec. Rewrote both features' slices and the `M9` gate, adding `S551` and `S552`. The planned
+  `--max-turns` is `--max-requests`, as on `agent start`.
+- The owner approved the permissions design (`F38`): the planned [permissions](tech/permissions.md) spec, with file
+  rules added to [ADR-0054](adr/0054-command-permissions.md), and answers that belong to the
+  session and survive a resume. Rewrote the `F38` slices and the `M8` gate, adding `S546` to
+  `S550`.
+- The owner approved the subagents design (`F54`): the planned [subagents](tech/subagents.md) spec and
+  [ADR-0056](adr/0056-subagents-are-background-jobs.md), which amends ADR-0029 and ADR-0036.
+  Rewrote the `F54` slices and the `M7` gate to match, adding `S539` to `S545`. The roadmap
+  no longer names a cross-tool standard for agent files, because none was found.
+- Reordered the [roadmap](ROADMAP.md) by owner decision: subagents, command permissions,
+  agent visibility, providers, session management, hardening and release, desktop and web,
+  automations, plugin RPC and clients, workflows, then platforms.
+  [Milestones](roadmap/milestones.md) are renumbered `M1` to `M17` in that order, with
+  `M1` to `M6` delivered. From the old numbers: turn control `M6` is `M5`, budgets `M15` is
+  `M6`, subagents stay `M7`, providers `M8` is `M10`, session operations `M10` is `M11`,
+  distribution and performance `M5` is `M12`, desktop `M14` is `M13`, extensions `M9` is
+  `M15`, automation and review `M13` is `M16`, and portability `M16` is `M17`. The old
+  `M17` is split between `M13` and `M15`. `M8`, `M9`, and `M14` are new. Added `F124` to `F132`. Dropped
+  `/init` (`F99`), prompt templates (`F96`), and the FreeHand comparison (`F63`) with its
+  PRD metric; folded named agents (`F97`) into `F54`. Updated the PRD, architecture,
+  journeys, open questions, quality, and config.
+- A trusted project may add `ask` and `deny` rules or a stricter permission mode, and never
+  loosen one ([ADR-0054](adr/0054-command-permissions.md)). Recorded programmatic tool
+  calling and cross-session memory as deferred
+  [open questions](product/open-questions.md).
+- Proposed [ADR-0054](adr/0054-command-permissions.md): permission modes `all`, `auto`,
+  and `manual`, and a map from command globs to `allow`, `ask`, or `deny`, matched against each
+  command in a parsed shell tree and inherited by subagents, where the strictest match wins instead of the first. Proposed
+  [ADR-0055](adr/0055-local-voice-input.md) and the planned [voice](tech/voice.md) spec:
+  local transcription into the prompt field. Nothing is built. Updated the planned part
+  of [config](tech/config.md).
+- Proposed [ADR-0053](adr/0053-discover-models-and-capabilities.md), which amends
+  ADR-0041: models, capabilities, and effort levels are read from what an endpoint
+  publishes and from more of the models.dev catalog, and a paid probe runs only when the
+  owner asks. Nothing is built, so the config and provider specs are unchanged. The
+  numbers 0042 to 0052 are held by the review remediation branch.
+- Split the [roadmap](ROADMAP.md) into an index and one file per epic under
+  [roadmap/](roadmap/index.md), with open and delivered features apart, so a reader
+  loads only the part it needs. No deliverable text changed. `scripts/roadmap.py`
+  generates the index tables, and `task spec:validate` checks them. The
+  configuration ownership notes moved to
+  [config](tech/config.md#config-keys-by-roadmap-feature).
+- Corrected roadmap drift. The MCP elicitation slice is `S510`, because `S478` had
+  been issued twice. `S474`, `S476`, and `S477` are checked, and `F33` and `F52` with
+  them: the btw, checkpoints, and jobs plugins are on crates.io as of 0.10.0.
 - CI no longer runs evals or builds the musl binary: the `evals` workflow and the
   `Invariants` job are removed until the evaluation suite is built out. `macOS`
   and `Docs` are now required checks, and runs on `main` are never cancelled.

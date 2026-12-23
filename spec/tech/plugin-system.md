@@ -969,11 +969,13 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
 | `mcp` | servo-agent-plugin-mcp | `mcp-<server>` commands (one per configured server), session lifecycle hooks that start and stop the connections, `/mcp` slash command ([MCP client](mcp.md)) |
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
-| `agents` | servo-plugin-agents | `agent` command (subagents) |
+| `agents` | servo-agent-plugin-agents | `agent`, `/agents`, and agent definitions ([subagents](subagents.md)) |
 | `btw` | servo-agent-plugin-btw | `/btw` slash command: a question asked of an ephemeral fork and shown in an aside |
 | `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates only when a `budgeting.limits` key is set; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
-| `anthropic`, `openai-responses` | own crates | Providers |
+| `anthropic`, `openai`, `google` | servo-agent-plugin-anthropic, -openai, -google | The `messages`, `responses`, and `interactions` with `generate_content` APIs ([provider APIs](provider-apis.md)) |
+| `reviewer`, `systemone` | servo-agent-plugin-reviewer, -systemone | The reviewer for the `auto` permission mode, and the API that decision models such as Jev speak ([auto permissions](auto-permissions.md)) |
+| `commands` | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `external` | servo-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command
@@ -1123,7 +1125,7 @@ context unpin <id>...                   withdraw a pin
   | More than `max_history` restore points | The oldest rows are dropped when a new one is recorded, and their content is pruned at session end. |
 
 - **Sessions.** A resume reopens the same session directory, so its rows are still listed. A fork does not copy `plugins/` ([sessions](sessions.md#forks)), so a fork starts with none.
-- **Ceilings.** A note for the model is lost if the session ends before its next message. The first snapshot hashes every non-ignored file, once per session (upgrade path: seed the shadow index from the checkout's index). The checkpoint hooks override the gating-point default to `FailOpen`, so a hook that exceeds its timeout turns only itself off for the session, `hooks_active` answers `false` for the plugin, and the model is not told what an undo moved; other hooks and plugins stay active. `max_history` bounds rows, not bytes: one huge non-ignored file stays on disk until its row is dropped and the session ends (a byte cap waits on `session.storage_limit`, `S443`). `/undo` is recorded in the shadow repository and the next user message, not as a log event. The write protection exists only under the `macos` executor.
+- **Ceilings.** A note for the model is lost if the session ends before its next message. The first snapshot hashes every non-ignored file, once per session (upgrade path: seed the shadow index from the checkout's index). The checkpoint hooks override the gating-point default to `FailOpen`, so a hook that exceeds its timeout turns only itself off for the session, `hooks_active` answers `false` for the plugin, and the model is not told what an undo moved; other hooks and plugins stay active. `max_history` bounds rows, not bytes: one huge non-ignored file stays on disk until its row is dropped and the session ends (a byte cap is planned as `session.storage.session_limit` in [storage](storage.md), `S443`). `/undo` is recorded in the shadow repository and the next user message, not as a log event. The write protection exists only under the `macos` executor.
 
 ### `hello` command (fixture)
 

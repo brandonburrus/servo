@@ -99,11 +99,13 @@ refactor, and needs an ADR in `spec/adr/`.
 task setup            # toolchain, cargo tools, uv sync
 task check            # fast type-check
 task verify:changed   # fmt + clippy + nextest for the crates the diff touches
-task verify           # local gate: fmt, audits, invariants, lint, tests (CI also runs coverage floors, macOS, docs)
+task verify           # local gate: fmt, audits, invariants, spec, lint, tests (CI also runs coverage floors, macOS, docs)
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
-task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
+task spec:check       # every spec check, as the Spec CI job runs them (needs uv)
+task spec:validate    # OKF conformance and roadmap checks (needs PyYAML)
+task spec:roadmap     # rewrite the tables in spec/ROADMAP.md, print the next free IDs
 task spec:lint        # roadmap IDs, checkboxes, relative links, and line length
 task docs:check       # Astro types, docs tooling tests, build, and link check
 task docs:config      # rewrite the config reference tables from core/src/config/schema.rs
@@ -119,25 +121,26 @@ full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
-jobs (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`, `macOS`, and
-`Docs`); a newer push cancels only a pull request's earlier run, so every commit
+jobs (`Format`, `Lint`, `Spec`, `Dependency audit`, `Test`, `End-to-end`, `macOS`,
+and `Docs`); a newer push cancels only a pull request's earlier run, so every commit
 on `main` is tested. `Lint` runs `task invariants`, so the
-no-default-features check, strict spec validation, script tests/lint, and eval
-tests/lint gate every PR. Actions are SHA-pinned, checkouts keep no
-credentials, cargo commands use `--locked`, and a weekly advisories workflow
-runs `cargo deny check advisories` (`dependabot.yml` updates dependencies weekly).
-The ruleset on `main` requires `Format`, `Lint`,
+no-default-features check, script tests/lint, and eval tests/lint gate every PR.
+`Spec` runs `task spec:check`, which `task verify` also runs. Actions are
+SHA-pinned, checkouts keep no credentials, cargo commands use `--locked`, and a
+weekly advisories workflow runs `cargo deny check advisories` (`dependabot.yml`
+updates dependencies weekly).
+The ruleset on `main` requires `Format`, `Lint`, `Spec`,
 `Test`, `End-to-end`, `macOS`, and `Docs`; `Dependency audit` runs but does not
-block a merge. The coverage job is the test job: the suite
-runs once, under instrumentation, and the floors are enforced from that one run.
+block a merge. The coverage job is the test job: the suite runs once, under
+instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
 reproduces it, and new code is expected to arrive with the tests that keep its
 crate above its floor. `servo-agent-fixture-plugin` is the one crate reported without
 a floor: it is installed only by tests. A change that touches only `spec/` runs
-`task spec:validate` and no Rust gate. A change that touches only `docs/` runs
+`task spec:check` and no Rust gate. A change that touches only `docs/` runs
 `task docs:check` and no Rust gate; if it also moves the spec, run
-`task spec:validate` too. Frozen editions under `docs/content/versions/` are
+`task spec:check` too. Frozen editions under `docs/content/versions/` are
 never edited after archiving.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
@@ -184,7 +187,11 @@ gitignored.
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
   nothing; do not leave a panicking placeholder.
-- Feature work has a deliverable ID in `spec/ROADMAP.md` before it reaches
+- `spec/ROADMAP.md` is an index with generated tables; the features are in
+  `spec/roadmap/open/` and `spec/roadmap/delivered/`, one file per epic. Read the
+  index and the one file you need, not the directory. After editing a file there,
+  run `task spec:roadmap`; a finished feature's block moves to `delivered/`.
+- Feature work has a deliverable ID in `spec/roadmap/` before it reaches
   `main`. If it is outside the Terminal MVP milestone, say so in the PR
   description.
 - Update the spec in the same change that makes it false, whether or not the

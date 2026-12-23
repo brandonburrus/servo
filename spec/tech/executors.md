@@ -16,7 +16,7 @@ Sandboxing is the executor's job, not the tool's. A different sandbox is a diffe
 
 ## Executors and sandboxing
 
-An executor is the spawn primitive. The shell manager implements fresh, persistent, and job semantics on top of it, so the sandbox applies uniformly ([ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md)).
+An executor is the spawn primitive. The shell manager implements fresh and named calls and jobs on top of it, so the sandbox applies uniformly ([ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md)).
 
 ```rust
 pub trait Executor: Send + Sync {

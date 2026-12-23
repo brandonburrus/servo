@@ -1,0 +1,229 @@
+---
+type: Technical Spec
+title: Sessions screen
+description: "The planned /sessions screen: every running session and this project's saved ones in one place, with previews, answers, approvals, new sessions, and switching without stopping anything."
+tags: [spec, tech, sessions, tui]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# Sessions screen
+
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+
+Once sessions run without a terminal, the owner needs one place that says what is running, what needs
+them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
+[searching](session-library.md#finding-a-session), starting, and switching happen.
+
+The owner approved the commands, flags, keys, and config keys below. A change to one goes back to the
+owner before it is built.
+
+## The screen
+
+```
+Sessions                                              4 running · 1 needs you
+
+ > Type to search
+
+ Needs you
+ > Billing export         ~/billing    Run `git push origin main`?         4m
+ Working
+   Rate limiter           ~/api        Running the integration tests      12m   2 agents
+   Dependency update      ~/web        Thinking                            1m
+ Finished
+   Docs cleanup           ~/docs       Updated 14 pages and fixed the...   3h
+ Saved in ~/api
+   Fix flaky login test                Last used 3 days ago
+   Session store rewrite               Last used Nov 28
+
+ Enter open   → preview   Ctrl+N new   Ctrl+X stop   Ctrl+K more
+```
+
+- **Sessions of every project that matter now come first**: `Needs you`, `Working`, then `Finished`, and
+  `Idle` for those that are open and have nothing to do. In the first two, the one that has waited or
+  worked longest is first. In the others, the latest is.
+- **`Finished` holds what ended while nobody was attached**, failures included, until the owner opens it
+  or marks it as seen, for at most 7 days. Its host may have ended long ago. Without this, a task
+  that was started in another project would vanish from the screen 10 minutes after it was done.
+- **Then this project's saved sessions**, the most recently used first. A project is a repository with
+  all of its worktrees, so a session that got one is still found here. `Tab` changes between this
+  project and all of them, also for a search. Archived sessions appear only in a search.
+- **The line for each session costs nothing to make.** It is the question that waits, else the
+  description of the command that runs, which the model writes for every command, else the first words
+  of the last reply, or the error. No model is asked for a summary.
+- **Agents are not listed**, only counted. They belong to their session, and `/agents` shows them there.
+- **A session held by a plain `servo run` or an older Servo** has no host to ask. It is among the saved
+  ones, and opening it says which process holds it.
+- The screen updates itself within two seconds. The selected row stays selected when others move.
+
+### Getting there
+
+| From | How |
+|---|---|
+| A session | `/sessions`, or `Ctrl+G` |
+| The shell | `servo -s`, or `servo --sessions`. It always opens this screen, whatever `tui.start` says and whether anything is running |
+| The shell | `servo session` on a terminal. In a pipe, and from a `bash` call, it lists sessions as today |
+| Plain `servo` | A new session as today, with a line such as `4 sessions running, 1 needs you: /sessions` |
+
+`Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
+first, and then does the same.
+
+`servo -s` takes no other flag. Without a terminal it exits `2` and names `servo session ls`, and from a
+`bash` call it is refused.
+
+`"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
+user-only. `/resume` stays as a second name for `/sessions`, and `/sessions <id>` opens that session at
+once, as `/resume <id>` does today.
+
+## Opening and switching
+
+`Enter` opens the selected session: a running one is attached to, and a saved one is resumed. If its
+project is not trusted, or its config has changed since, that is asked first, as when Servo starts
+there. The check has to take any folder, where today it covers only the one Servo was started in.
+
+**Switching never stops anything and never asks.** The session that was left goes on, as after
+`/detach`, and an empty one ends by itself after 10 minutes. This replaces the rule in
+[detached sessions](detached-sessions.md#leaving-and-coming-back) that leaving through `/resume` asked
+as `/quit` does. `/new` and `/fork` leave a session the same way, also during a turn.
+
+- **A line says what was left running**, such as `Rate limiter goes on: 1 turn, 1 job. /sessions`.
+- **Unsent text and attachments stay with their session** for as long as the terminal is open, and are
+  there again when it comes back.
+- A session that was never used ends at once and leaves nothing.
+
+## Preview
+
+`→` at the end of the search text opens a panel for the selected session, under the list.
+
+```
+ Billing export     ~/billing     claude-opus-5-6 high     $0.84     manual
+
+ I've finished the export and all 41 tests pass. The branch is ready to push.
+ ──────────────────────────────────────────────────────────────
+ Run this command?   the rule "git push": "ask"
+   git push origin main
+ > No     Once     This session
+```
+
+- **It shows** the last reply, the command that runs with the end of its output, queued messages, and
+  below them either a message field or the question that waits.
+- **The message field** sends to that session. `Enter` queues the message for after the turn or steers
+  the turn, by the same setting as in the session. `@` files work. A slash command or `!` needs the
+  session open, and the panel says so. A half-written message stays with its session.
+- **A question takes the place of the message field**, the oldest first, with a count when there are
+  more. It is the same box as in the session, with the same choices, glob editing included, and the
+  agent that asked. `No` is selected first.
+- **Nothing is approved with a part out of view.** When the box does not fit, the panel says so, and
+  `Enter` opens the session instead.
+- **A saved session** shows its last messages. Sending one a message starts it again.
+
+**Keys in the panel belong to what is in it.** The arrows move within the question or the text, `Esc`
+goes back to the list, and only there do they move between sessions.
+
+- **A question never takes over a key press.** One that arrives while the owner is writing waits, with a
+  line that says so, until `Ctrl+Y`, as in the session. A new question starts at `No` and ignores
+  `Enter` for half a second.
+- An answer names the question it was for, and is refused if that one is gone.
+
+**Looking changes nothing.** A preview is a kind of client of its own: it may send and answer, but
+it does not count as somebody being attached. It does not keep a host alive, does not start or
+stop the clock of `session.on_ask_detached`, and does not change what happens when the terminal
+closes. Two things take it into account: this terminal does not notify about the session it shows,
+and a time limit does not run out on a question that is on the screen.
+
+## Starting a session
+
+`Ctrl+N` opens a field for a task, with the folder beside it:
+
+```
+ New session in ~/api        Tab folder
+
+ > Update the changelog for the last three releases
+
+ Enter start here in the background     Ctrl+Enter start and open     Esc cancel
+```
+
+- **The folder** is this project, or one picked from the projects of earlier sessions, or a typed path.
+- It starts as `servo run --detach` does, with the config of that folder: its model, mode, and
+  `worktree.auto`. Flags this terminal was started with, such as `-m`, do not carry over. Its
+  environment does, `PATH` included, as for anything started from here.
+- A folder that is not trusted asks first.
+- An error, such as a missing key, is shown and the text stays in the field. One that comes later puts
+  the session in `Finished`, with the error as its line.
+- `Alt+Enter` does the same as `Ctrl+Enter`, which some terminals do not report.
+
+## Other actions
+
+- **`Ctrl+X`** stops a running session. It asks when the session is not empty.
+- **`Ctrl+K`** opens a list with the rest: rename, and mark as seen. The features that archive, export,
+  keep, and [delete](session-library.md#deleting) sessions add their own entries. What does not fit the
+  session's state is left out.
+
+Letters go to the search field, so only a few keys act. They are a `sessions` context in the keybinds
+file.
+
+## How it knows
+
+- **The list is read from [host files](detached-sessions.md#finding-and-starting-a-host)** and from the
+  stored sessions. A host file also holds the session's line and its number of agents, redacted. A
+  change of state is written at once, and a change of the line at most once a second. The screen reads
+  the folder every second while it is open.
+- **What was seen is kept** in the session's `storage.json`, as a time.
+- **Only the preview connects to a host**, one at a time, after the selection has rested for 150
+  ms. So a list of fifty sessions opens no connections. Only then can it be known that a host does
+  not answer, and the panel says so.
+- The screen runs in the client. It needs no session of its own, so `servo session` starts no host.
+
+## Failure modes
+
+| Failure | What happens |
+|---|---|
+| A host ends or crashes while selected | The row moves to the saved ones, or says that it crashed |
+| Someone answers in another terminal first | The box goes away and says so |
+| A saved session cannot be read | It is left out and counted at the bottom, as in `servo session ls` |
+| The terminal is small | In a narrow one the folder goes first, then the time. With fewer than 20 rows, the panel takes the place of the list |
+
+## Performance targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| Opening with 50 running and 5,000 saved sessions | At most 150 ms | In-process test |
+| A change of state shows | At most 2 s | End-to-end test |
+| Opening a preview | p95 at most 200 ms after the selection rests | End-to-end test |
+| Processor use while open with 50 sessions | At most 1% of one core | `scripts/tui-bench.py` |
+
+These are goals until it is built.
+
+## Testing
+
+End-to-end tests must cover every row. They are the acceptance test for `F139`.
+
+| Area | Cases |
+|---|---|
+| The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; agents counted; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
+| Its line | A question, a command, a reply, a failure; a secret in each |
+| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
+| Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
+| Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
+| Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |
+| Starting | Here and in another folder; not trusted; a missing key; a failure later; start and open; `-m` not carried over |
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| One screen replaces `/resume` | Finding, watching, and switching are one task |
+| Running sessions of every project are shown | One that needs the owner must not hide in another project |
+| Switching never asks | Nothing is lost, since the session goes on |
+| Commands can be approved from the list | Owner's choice. The box is never shortened, and never takes a key meant for something else |
+| Looking at a session changes nothing | Moving through a list must not answer, stop, or keep anything |
+| Finished work stays until it is seen | It was started to be read later |
+| No summaries by a model | Commands already describe themselves, and a summary would cost money for every session |
+
+## Out of scope
+
+- **Sessions on other machines** (`F137`). They can join this list later.
+- **Pull requests in the list.** Revisit with `F95`.
+- **Acting on several sessions at once**, except `servo session stop --all`.
+- **Changing the order by hand.** Archiving and search come first.

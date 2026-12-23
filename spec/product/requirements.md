@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 Each area states what must be true for the area to be considered done. Slices that deliver them are in the [roadmap](../ROADMAP.md).
 
 These criteria describe intended behavior, not implementation status. Use the
-[deliverable checklist](../ROADMAP.md#deliverables) to see what is implemented.
+[deliverable index](../ROADMAP.md#deliverables) to see what is implemented.
 
 ## Agent loop with a single bash tool
 - Serves: interactive session, headless task.

@@ -54,8 +54,8 @@ revisit conditions distinguish settled contracts from assumptions to test.
 | # | Assumption | Why | Reverse if |
 |---|---|---|---|
 | A1 | Background jobs are a `job` **command** from the jobs plugin (shipped, [ADR-0036](adr/0036-session-owned-background-jobs.md)). They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
-| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
-| A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
+| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. | A plugin needs separated streams |
+| A3 | Replaced on 2026-12-22 by [ADR-0060](adr/0060-named-shells-are-saved-state.md): a named shell is a folder and exported variables that Servo keeps between fresh processes, so a timeout loses only the changes of the command that timed out. | An approved path, the sandbox profile, and a call's token belong to one process | Interactive programs (`F134`) are taken up |
 | A4 | Requests are logged as **hash + recipe** (message count and id hash, params, reasoning effort, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching ([Providers](tech/providers.md#providers)). Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
 | A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, OpenTelemetry SDK with OTLP export (gRPC via tonic, HTTP via reqwest) behind core's default-on `otlp` feature, sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
@@ -70,7 +70,7 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Desktop app, planned] -->|wire-protocol RPC<br/>transport TBD| SERVE[serve frontend, planned]
+  DESK[Desktop app, planned] -->|session connection| SERVE[session host, planned]
   TUI --> CORE
   RUN --> CORE
   SERVE --> CORE
@@ -96,7 +96,7 @@ flowchart LR
 
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
-| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), `ProcessExecutor`, the `SessionHandle`, `Sessions`, `SessionControl`, and `SessionSurfaces` traits with the admin traits and `EventSink`, and the ratatui-free palette with its five built-in themes. | serde |
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session connection operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), `ProcessExecutor`, the `SessionHandle`, `Sessions`, `SessionControl`, and `SessionSurfaces` traits with the admin traits and `EventSink`, and the ratatui-free palette with its five built-in themes. | serde |
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing (OTLP exporter behind the default-on `otlp` feature) | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
@@ -144,11 +144,11 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Session RPC protocol** (planned): exposes session operations over a wire-protocol RPC whose transport, framing, and wire format are chosen later; clients do not depend on stdio.
+- **Session connection** (planned): lets a surface in another process drive a session over a private Unix socket ([detached sessions](tech/detached-sessions.md#the-connection)).
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests.
-The complete session RPC operation types and in-process transport loopback are
+The complete session connection types and in-process transport loopback are
 planned, not an existing out-of-process session transport.
 
 ## Decisions
@@ -159,7 +159,7 @@ planned, not an existing out-of-process session transport.
 | Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
-| Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
+| Process model | One process per session, apart from its terminal once [detached sessions](tech/detached-sessions.md) ship | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
@@ -169,9 +169,9 @@ planned, not an existing out-of-process session transport.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Minimal prompt underperforms FreeHand on the subset | Medium | High: the premise | Compare the eval baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
+| Minimal prompt underperforms on the benchmark subset | Medium | High: the premise | Compare each run with the recorded baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
-| Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
+| A named shell carries a variable that changes what a later command runs | Medium | Medium | Exported functions and `BASH_ENV` are dropped, and the read-only list applies only when every changed variable is known to be harmless ([named shells](tech/named-shells.md)). |
 | Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
 | FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
 | Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |

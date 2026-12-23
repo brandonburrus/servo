@@ -1,0 +1,47 @@
+---
+type: Roadmap
+title: "E2 CLI: open"
+description: "Unfinished features and slices of the CLI epic."
+tags: [spec, roadmap]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# E2 — CLI: open
+
+**Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
+
+- [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`) ([spec](../../tech/provider-setup.md))
+  - [ ] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
+  - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
+  - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
+  - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
+  - [ ] **S361** — Give the surface the same operations with `/provider`, applying a change to the open session.
+  - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
+  - [ ] **S363** — Refuse provider definitions lacking a build implementation or colliding with configured names.
+  - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
+- [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
+  - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
+  - [ ] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.
+  - [ ] **S60** — Export a session as Markdown, or as its events with `--json`, without changing it, with the secrets Servo knows removed.
+  - [ ] **S61** — Archive a session with its agents, hiding it from lists until it is used again.
+  - [ ] **S283** — Delete a session with its agents for good after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.
+- [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
+  - [ ] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
+  - [ ] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
+  - [ ] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/session keep`.
+  - [ ] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
+  - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
+- [ ] **F100 — Local automations (proposed)** (M15) (P3)
+  - [ ] **S337** — Define automations as inspectable schedule-plus-prompt data that wakes an existing session.
+  - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
+  - [ ] **S339** — Add `servo automation` and `/automation` lifecycle commands, recording every run as session events.
+  - [ ] **S340** — Bound automation permissions, limits, and missed-run reporting, requiring an ADR for timer-driven wakes.
+- [ ] **F91 — Headless run contract extensions** (M10) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs))
+  - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
+  - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
+  - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
+- [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`)
+  - [ ] **S269** — Route bare `servo`, `servo app`, and `servo web` to their surfaces, reporting unavailable surfaces with fixes.
+  - [ ] **S358** — Launch the desktop app from `servo app`, reusing the CLI session store and reporting missing dependencies.

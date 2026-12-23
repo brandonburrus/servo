@@ -1,0 +1,115 @@
+---
+type: Roadmap
+title: "E1 Core Agent Harness: delivered"
+description: "Finished features and slices of the Core Agent Harness epic."
+tags: [spec, roadmap]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# E1 — Core Agent Harness: delivered
+
+**Index**: [Roadmap](../../ROADMAP.md) · **Open**: [e01-core.md](../open/e01-core.md)
+
+- [x] **F1 — Conversation loop** (M1) ([loop tests](../../../testing/testkit/tests/loop.rs), [tool schema](../../../sdk/src/protocol/tool.rs))
+  - [x] **S1** — Offer only `bash`, requiring `command` and `description` with optional `dir` and `timeout`.
+  - [x] **S2** — Run calls in order; return malformed calls as tool errors and continue.
+- [x] **F2 — Chat Completions provider** (M1) ([implementation](../../../core/src/provider/chat_completions.rs), [scenarios](../../../testing/e2e/tests/scenarios.rs))
+  - [x] **S3** — Accept named OpenAI-compatible endpoints and encode the same canonical request deterministically.
+  - [x] **S4** — Stream Chat Completions by default, translating SSE into deltas; `--no-stream` decodes whole JSON.
+  - [x] **S5** — Record retries before the first delta; stream breaks commit received text and report an error.
+- [x] **F3 — Durable session storage** (M1) ([store](../../../core/src/store.rs), [resume tests](../../../testing/testkit/tests/resume.rs))
+  - [x] **S6** — Append and sync `events.jsonl` before broadcasting committed events; keep `model.delta` and `tool.output` transient. Store blobs and output in owner-only locations.
+  - [x] **S7** — Use `lock` to enforce one writer and rebuild the atomic `meta.json` cache from `events.jsonl` when it is stale or missing.
+  - [x] **S8** — Repair and report a torn tail, reject complete corrupt records without truncating them, and retain all completed messages.
+  - [x] **S9** — Restore tool-call/result pairing on interruption or resume; stop with an error if the event log cannot be written.
+  - [x] **S411** — Create a session at its first message; delete directories left empty on clean close.
+- [x] **F4 — Session control** (M1) ([actor](../../../core/src/actor.rs), [handle tests](../../../testing/testkit/tests/actor.rs))
+  - [x] **S10** — Expose `SessionHandle::send`, `interrupt`, `wait_idle`, `snapshot`, and `subscribe` with event replay.
+  - [x] **S11** — Stop queued work on close, release subscribers, and report failed turns without treating partial output as success.
+  - [x] **S12** — Apply `SessionHandle::set_model` between turns. Commit `model.changed` only after model resolution, and resume on the last model unless explicitly overridden.
+  - [x] **S268** — Share `Sessions::{create,resume,list,models,close}` across frontends, including open-time warnings and workspace-filtered listing.
+- [x] **F15 — Request and response records** (M2) ([session](../../../core/src/session.rs), [blob tests](../../../testing/testkit/tests/loop.rs))
+  - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
+  - [x] **S38** — Record the parsed reply with its `model.response` (inline with its SHA-256 since schema v4), without claiming it is the raw provider wire response.
+- [x] **F16 — Opt-in operational tracing** (M2) ([telemetry](../../../core/src/telemetry.rs), [telemetry tests](../../../core/src/telemetry.rs))
+  - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
+  - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
+  - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
+- [x] **F13 — Secrets plugin** (M3) ([plugin](../../../plugins/secrets/src/lib.rs), [store](../../../plugins/secrets/src/store.rs), [redaction](../../../plugins/secrets/src/redact.rs), [CLI](../../../cli/src/secrets.rs))
+  - [x] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics. ([key resolution](../../../core/src/provider/mod.rs), [E2E](../../../testing/e2e/scenarios/secrets-provider.yaml))
+  - [x] **S273** — Store provider keys and MCP OAuth tokens in the OS keychain, never config, logs, or diagnostics. ([CLI](../../../cli/src/secrets.rs), [store](../../../plugins/secrets/src/store.rs))
+  - [x] **S274** — Redact detected secrets from command output, tool results, and attachments before the model sees them. ([redaction](../../../plugins/secrets/src/redact.rs), [E2E](../../../testing/e2e/scenarios/secrets-redaction.yaml))
+  - [x] **S275** — Keep storage and redaction in a removable plugin and document what disabling it leaves uncovered. ([plugin](../../../plugins/secrets/src/lib.rs), [disabled E2E](../../../testing/e2e/scenarios/secrets-disabled.yaml), [README](../../../README.md), [quality](../../tech/quality.md))
+  - [x] **S454** — Mark tool-spawned commands with `SERVO_BASH=1`; hide and refuse interactive commands when set. ([shell](../../../core/src/shell.rs), [CLI access](../../../cli/src/args.rs))
+  - [x] **S478** — Read no keychain secret at startup: provider credentials and MCP credentials are resolved only when a request or connection needs them, present environment credential values only seed redaction, and starting Servo never asks the person to unlock the OS keychain unless a session's first operation actually needs a secret. ([lazy startup](../../adr/0039-lazy-keychain-and-plugin-statuses.md))
+  - [x] **S479** — Share the OS keychain wait state process-wide across stores created by reloads and other loaders, so a surface polling the set it started with sees an unlock another set is waiting on. ([wait state](../../../plugins/secrets/src/store.rs))
+  - [x] **S480** — Contribute `Waiting for OS Keychain...` as a `keychain` live status while the store is blocked, and let plugins register live statuses (`F121`). ([status](../../../plugins/secrets/src/lib.rs))
+- [x] **F87 — Reasoning effort control** (M3) (after `F2`, `S12`) ([config](../../../core/src/config/types.rs), [session](../../../core/src/session.rs), [encoder](../../../core/src/provider/chat_completions.rs), [TUI](../../../plugins/tui/src/commands.rs))
+  - [x] **S277** — Keep one reasoning level per turn and encode it in the provider field without changing the transcript.
+  - [x] **S278** — Support `servo run --effort` and `--thinking` to override the stored model reasoning level.
+  - [x] **S279** — Carry the level across resume, apply a mid-session change only between turns, and commit it after the encoder accepts it.
+  - [x] **S280** — Add `/effort` and `/thinking` to show or change the per-model reasoning level during idle turns.
+  - [x] **S391** — Carry reasoning as its own event and delta so surfaces show thinking separately from answer text.
+- [x] **F11 — Compaction plugin** (M4) (after `F10`) ([plugin](../../../plugins/compaction/src/lib.rs), [E2E](../../../testing/e2e/tests/tui.rs), [scenarios](../../../testing/e2e/scenarios/compaction.yaml))
+  - [x] **S29** — Ship optional automatic compaction as a removable plugin before `core.edits`, skipping unknown context windows.
+  - [x] **S366** — `/compact` summarizes on demand through the `S29` policy, refusing on failure without discarding turns. ([plugin](../../../plugins/compaction/src/lib.rs), [spec](../../tech/plugin-system.md))
+  - [x] **S30** — Preserve pinned context and expose the resulting edits for inspection through `context usage`.
+  - [x] **S456** — Fall back to the cached models.dev catalog for context windows, refreshed daily in the background.
+- [x] **F10 — Model-managed context** (M4) (after `S129`) ([ADR-0019](../../adr/0019-model-managed-context-by-edits-and-priority-selection.md), [plugin](../../../plugins/context/src/lib.rs), [policy](../../../sdk/src/context.rs), [E2E](../../../testing/e2e/scenarios/context.yaml))
+  - [x] **S26** — Report context use and model limit via `context usage` and bounded tool-result meters.
+  - [x] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
+  - [x] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
+  - [x] **S239** — Use `context pin <ids>` to protect context and `context unpin <ids>` to reverse a pin through an `unpin` edit.
+  - [x] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
+- [x] **F102 — Prompt caching** (M4) (after `F10`) ([providers](../../tech/providers.md#providers), [config](../../../core/src/config/types.rs), [encoder](../../../core/src/provider/chat_completions.rs), [prefix E2E](../../../testing/e2e/scenarios/prompt-cache-prefix.yaml))
+  - [x] **S346** — Keep the cached prompt prefix byte-identical across turns, tool rounds, and resume. ([E2E](../../../testing/e2e/scenarios/prompt-cache-prefix.yaml), [assertion](../../../testing/e2e/src/common/mock.rs))
+  - [x] **S347** — Place explicit provider cache markers within provider limits, advancing them as the transcript grows. ([encoder](../../../core/src/provider/chat_completions.rs), [replay](../../../core/src/replay.rs), [E2E](../../../testing/e2e/scenarios/cache-modes.yaml))
+  - [x] **S348** — Configure caching per endpoint and model profile as `prefix`, `markers`, or `none`. ([config](../../../core/src/config/types.rs), [E2E](../../../testing/e2e/scenarios/cache-modes.yaml))
+  - [x] **S349** — Record cache-read and cache-write token counts on usage events, with surfaces following the ease rule. ([decode](../../../core/src/provider/chat_completions.rs), [inspect](../../../cli/src/inspect.rs), [E2E](../../../testing/e2e/scenarios/cache-usage.yaml))
+  - [x] **S350** — Ensure cache hits affect only cost and latency, never model-visible content or behavior. ([session](../../../core/src/session.rs))
+  - [x] **S351** — Warn when a prefix rewrite or resume invalidates prompt caching, unless caching is `none`. ([session](../../../core/src/session.rs), [context](../../../plugins/context/src/command.rs), [compaction](../../../plugins/compaction/src/compact.rs), [E2E](../../../testing/e2e/scenarios/cache-resume.yaml))
+- [x] **F88 — Turn steering** (M5) (P2) (after `S10`) ([inbox](../../../core/src/steer.rs), [loop](../../../core/src/session.rs), [actor](../../../core/src/actor.rs), [actor tests](../../../testing/testkit/tests/actor.rs), [resume test](../../../testing/testkit/tests/resume.rs))
+  - [x] **S281** — Add steering that delivers input to a running turn and persists it as a steered user message.
+  - [x] **S282** — Reject steering after a reply commits and answer whether input was steered or queued.
+- [x] **F5 — Child session API** (M5) ([assembly](../../../cli/src/child.rs), [child scenarios](../../../testing/e2e/tests/scenarios.rs))
+  - [x] **S13** — Return a `Spawned` handle and first reply from `SessionHandle::spawn`, refusing reentrant parent calls.
+  - [x] **S14** — Record `child.spawned`; give children separate logs, tokens, resolved model and workspace, and narrower grants.
+  - [x] **S15** — Preserve depth and effective grants through resume; refuse a resume whose lineage cannot establish the grant.
+- [x] **F6 — Nested cancellation and recovery** (M5) (after `F5`, `F32`) ([ADR-0027](../../adr/0027-settle-descendants-on-resume.md), [interrupt chain](../../../core/src/dispatch.rs), [crash scenarios](../../../testing/e2e/scenarios/child-crash.yaml))
+  - [x] **S16** — Propagate interruption to a child turn the parent is waiting on. ([dispatcher](../../../core/src/dispatch.rs), [child](../../../core/src/child.rs), [TUI E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S17** — Settle descendants after a crash through the nearest resumed ancestor rather than reporting them stopped. ([ADR-0027](../../adr/0027-settle-descendants-on-resume.md), [recovery](../../../core/src/recover.rs), [assembly](../../../cli/src/assemble.rs), [crash scenarios](../../../testing/e2e/scenarios/child-crash.yaml))
+- [x] **F7 — Durable user forks** (M7) (after `F3`, `F5`, `F37`) ([store](../../../core/src/store.rs), [cut](../../../core/src/fork.rs), [CLI](../../../cli/src/sessions.rs), [TUI](../../../plugins/tui/src/commands.rs), [scenario](../../../testing/e2e/scenarios/session-fork.yaml), [E2E](../../../testing/e2e/tests/fork.rs), [rename scenario](../../../testing/e2e/scenarios/session-rename.yaml), [title E2E](../../../testing/e2e/tests/title.rs), [titler](../../../core/src/titler.rs), [spec](../../tech/sessions.md#forks))
+  - [x] **S18** — Fork a finished turn into an independent resumable session, copying records, blobs, and outputs.
+  - [x] **S19** — Record fork lineage and show it in listings and the resume picker; forks use their own lock.
+  - [x] **S20** — Refuse forks of unfinished, started, incomplete, or missing-file sessions before creating anything.
+  - [x] **S365** — Add `servo session fork` and `/fork` to start and switch to a fork at a finished turn.
+  - [x] **S470** — Add `/rename` and `servo session rename` to commit a validated session name without changing activity.
+  - [x] **S458** — Auto-title new sessions through the summarizer role, best effort and skipped for resumed or child sessions.
+- [x] **F101 — Automatic worktrees** (M7) ([ADR-0028](../../adr/0028-worktree-plugin.md), [plugin](../../../plugins/worktree/src/lib.rs), [E2E](../../../testing/e2e/tests/worktree.rs), [TUI E2E](../../../testing/e2e/tests/tui.rs), `worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface`)
+  - [x] **S341** — Detect Git checkouts and worktrees, reporting main checkout, branch, and branch ownership without writing. ([git.rs](../../../plugins/worktree/src/git.rs), [commands.rs](../../../plugins/worktree/src/commands.rs))
+  - [x] **S342** — Add `servo run --worktree[=NAME]` to create and resume a per-session worktree and branch. ([ADR-0028](../../adr/0028-worktree-plugin.md), [run.rs](../../../cli/src/run.rs), [worktree.rs](../../../cli/src/worktree.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
+  - [x] **S368** — Add `/worktree [new|ls|rm]` showing the current worktree, branch, and removal risks. ([commands.rs](../../../plugins/worktree/src/commands.rs))
+  - [x] **S369** — Add `/branch [name]` to report, create, or switch branches without stranding uncommitted work. ([commands.rs](../../../plugins/worktree/src/commands.rs))
+  - [x] **S343** — Remove worktrees only on request, never force-removing, deleting branches only when safely merged. ([worktree.rs](../../../cli/src/worktree.rs))
+  - [x] **S344** — Show the session worktree and branch in the TUI and `servo session ls`. ([sessions.rs](../../../cli/src/sessions.rs), [frontend.rs](../../../plugins/tui/src/frontend.rs))
+  - [x] **S457** — With `worktree.auto`, lazily create worktrees for new top-level sessions, leaving non-git directories in place. ([manager.rs](../../../cli/src/manager.rs))
+- [x] **F14 — Image and document inputs** (M11) (P3) ([attachments](../../../core/src/attachment.rs), [session](../../../core/src/session.rs), [encoder](../../../core/src/provider/chat_completions.rs), [CLI](../../../cli/src/run.rs), [TUI](../../../plugins/tui/src/view.rs), [E2E](../../../testing/e2e/tests/attach.rs))
+  - [x] **S35** — Accept image attachments, store their media type and blob, and restore them on resume. ([attachments](../../../core/src/attachment.rs), [session](../../../core/src/session.rs), [fork](../../../core/src/fork.rs), [replay](../../../core/src/replay.rs), [spec](../../tech/sessions.md))
+  - [x] **S36** — Send images through supporting encoders and report unsupported inputs explicitly with one warning. ([encoder](../../../core/src/provider/chat_completions.rs), [spec](../../tech/providers.md))
+  - [x] **S276** — Accept PDF documents, storing and delivering them or reporting the unsupported case.
+  - [x] **S471** — Add repeatable `servo run --attach <path>` validating images, PDFs, and WAV or MP3 recordings before session creation. ([args](../../../cli/src/args.rs), [run](../../../cli/src/run.rs), [E2E](../../../testing/e2e/tests/attach.rs), [spec](../../tech/surfaces.md))
+  - [x] **S472** — Draw attachment rows in user turns so live and resumed sessions show submitted files. ([row](../../../plugins/tui/src/view.rs), [fold](../../../plugins/tui/src/app.rs), [design](../../DESIGN.md))
+- [x] **F104 — Local diagnostic log** (M6) (P4) (after `F16`, `F90`)
+  - [x] **S374** — Write redacted local logs to `~/.servo/logs/servo.log` at the configured level. ([logging](../../../core/src/logging.rs), [logging tests](../../../core/src/logging.rs))
+  - [x] **S375** — Rotate the log daily, retaining seven files and degrading to no file with one warning.
+  - [x] **S376** — Report the log path, size, and next rotation in `servo doctor`.
+- [x] **F12 — Budgeting plugin** (M6) (after `F10`, `F15`) ([ADR-0029](../../adr/0029-publish-the-budgeting-plugin.md), [plugin](../../../plugins/budgeting/src/lib.rs), [pricing](../../../sdk/src/pricing.rs), [narrowing](../../../core/src/plugins.rs), [exit code](../../../cli/src/run.rs), [usage](../../../cli/src/usage.rs), [E2E](../../../testing/e2e/tests/usage.rs), [scenarios](../../../testing/e2e/scenarios/budget-cost.yaml))
+  - [x] **S31** — Price tokens from explicit provider and model pricing, user-only, and stop cost limits before unpriced requests. ([pricing](../../../sdk/src/pricing.rs), [config](../../../core/src/config/types.rs), [E2E](../../../testing/e2e/scenarios/budget-cost.yaml), [unpriced](../../../testing/e2e/scenarios/budget-unpriced.yaml))
+  - [x] **S32** — Enforce configured session turn, request, token, and cost limits with predictive stopping and narrowed project overrides. ([plugin](../../../plugins/budgeting/src/lib.rs), [narrowing](../../../core/src/config/mod.rs), [requests](../../../testing/e2e/scenarios/budget-requests.yaml), [resume](../../../testing/e2e/scenarios/budget-resume.yaml), [cost](../../../testing/e2e/scenarios/budget-cost.yaml), [project](../../../testing/e2e/scenarios/budget-project.yaml), [fail closed](../../../testing/e2e/scenarios/budget-failclosed.yaml))
+  - [x] **S33** — Stop through hooks, record the budget reason, and return headless exit code `4` for budgeting stops. ([exit code](../../../cli/src/run.rs), [E2E](../../../testing/e2e/scenarios/budget-requests.yaml))
+  - [x] **S328** — Have `servo usage` report daily and per-model turns, requests, tokens, and cost from stored logs. ([command](../../../cli/src/usage.rs), [report](../../../plugins/budgeting/src/usage.rs), [E2E](../../../testing/e2e/tests/usage.rs))
+  - [x] **S329** — Make usage report scope explicit: current session inside one, local history outside, with `--session` override. ([command](../../../cli/src/usage.rs), [E2E](../../../testing/e2e/tests/usage.rs))
+- [x] **F118 — Automatic model pricing** (M6) (after `F12`, `F102`) ([prices](../../../sdk/src/pricing.rs), [catalog](../../../core/src/config/models_dev.rs), [cost](../../../plugins/budgeting/src/cost.rs), [report](../../../plugins/budgeting/src/usage.rs))
+  - [x] **S447** — Infer model prices, cache rates, and context tiers from the cached models.dev catalog when unstated. ([prices](../../../sdk/src/pricing.rs), [catalog](../../../core/src/config/models_dev.rs), [cost](../../../plugins/budgeting/src/cost.rs), [E2E](../../../testing/e2e/scenarios/budget-catalog.yaml))
+  - [x] **S468** — Configure cache rates and include cache pricing in budgets and owner-visible usage reports. ([ADR-0029](../../adr/0029-publish-the-budgeting-plugin.md), [cost](../../../plugins/budgeting/src/cost.rs), [report](../../../plugins/budgeting/src/usage.rs), [config](../../../core/src/config/types.rs), [prices](../../../sdk/src/pricing.rs), [E2E](../../../testing/e2e/tests/usage.rs))

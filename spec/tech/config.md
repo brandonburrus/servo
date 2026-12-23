@@ -402,7 +402,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions.rules` and the `session` keys this build does not read
-  (`session.storage_limit`) get hints naming their owning slices, and
+  (`session.storage`) get hints naming their owning slices, and
   capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
   provider/model `capabilities`, provider/model `pricing`, provider/model
@@ -491,6 +491,17 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
   key would not change it. `ThemeAdmin::theme(name)` returns the resolved `Theme`
   or refuses.
 
+## Config keys by roadmap feature
+
+Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`),
+the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
+(`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
+`skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds
+the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`) adds `compaction.auto` and `compaction.auto_threshold_percent` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in
+`$SERVO_HOME/trust.json`, not in config; config adds only the user-only
+`trust.deny_behavior` (`quit` default or `no_config`) that selects what the TUI
+does after the TUI's startup trust question is declined, and project layers reject it.
+
 ## Future config structure
 
 The shapes below are the agreed target for slices that have not shipped. Keys not
@@ -505,15 +516,20 @@ owning roadmap item; they are not accepted early.
     "decision": "openai/gpt-5-mini"
   },
 
-  // PLANNED F38/S107 — user-only. Bash is the only model-facing tool, so rules
-  // match commands (no `tool` field or per-tool matrix). Ordered first-match
-  // rules never widen sandbox containment. `approval.headless` already ships.
+  // PLANNED F38/S107 — a project may only restrict. Each key is a command glob
+  // (ADR-0054): it names a command, and anything may follow. The strictest match
+  // wins, subagents inherit it, and nothing here widens sandbox containment.
+  // `approval.headless` already ships. `mode` is "all" (default), "auto", or "manual".
   "permissions": {
-    "rules": [
-      { "command": "cargo *", "decision": "allow" },
-      { "command": "git push *", "decision": "ask" },
-      { "command": "rm -rf *", "decision": "deny" }
-    ]
+    "mode": "all",
+    "commands": {
+      "cargo test": "allow",
+      "git push": "ask",
+      "rm": "deny"
+    },
+    // A path glob: a plain value covers writing.
+    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
+    "read_only_commands": true
   },
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
@@ -618,12 +634,9 @@ owning roadmap item; they are not accepted early.
     "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
-  // PLANNED S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
-  // 1000) and IEC (KiB/MiB/GiB/TiB, powers of 1024) size strings, case-insensitive
-  // for the prefix (`"10mb"` and `"100KiB"` are valid). Bare byte numbers are
-  // rejected. Proposed default: "32GiB".
+  // PLANNED F135: storage.md has every key and default.
   "session": {
-    "storage_limit": "32GiB"
+    "storage": { "limit": "16GiB" }
   },
 
   "tui": {
@@ -650,8 +663,8 @@ owning roadmap item; they are not accepted early.
 
   // `auto_title` ships (default true): the first message of a new session is
   // sent to the `model.summarizer` role (the default model when unset) for a
-  // few-word title. PLANNED S443 — `storage_limit` is a size string such as
-  // "32GiB"; it is rejected with a hint until the code that reads it ships.
+  // few-word title. PLANNED F135: `storage` ([storage](storage.md)) is
+  // rejected with a hint until the code that reads it ships.
   "session": { "auto_title": true },
   "telemetry": {
     "otlp": {
@@ -690,10 +703,15 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F38`): ordered command-centric `permissions.rules`
-  (`{ command, decision: allow|ask|deny }`, no `tool` field). First match wins,
-  provenance is shown, and `/permissions` says which first-match entry decided
-  and from which config source; rules never widen sandbox containment.
+- **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
+  (`all`, `auto`, `manual`) and `permissions.commands`, a map from a command glob to
+  `allow`, `ask`, or `deny`, where the strictest match wins. `permissions.files` does the
+  same for path globs. Subagents inherit all of it, and none of it widens sandbox
+  containment. [Permissions](permissions.md) is the full contract. A trusted project may add `ask` and `deny` entries or
+  a stricter mode, never an `allow` entry or a looser one. This replaces the planned
+  `permissions.rules` list, which today's build still names in its hint.
+- **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
+  plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential
   references. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both
@@ -707,11 +725,10 @@ Future domains, owned by existing roadmap slices, are:
   pricing is configured (`F118`/`S447`), on the catalog fetch and cache that `S456`
   ships for context windows, with explicit values always winning, a local cache with
   refresh, and offline/failure behavior that never blocks a request.
-- **Session** (`F23`/`S443`): `session.storage_limit`. The
-  storage limit grammar is a non-negative number followed by a case-insensitive
+- **Session** (`F135`): `session.storage`, with its keys in [storage](storage.md). A
+  size is a non-negative number followed by a case-insensitive
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
-  (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
-  proposed default is `"32GiB"`.
+  (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected.
 - **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `jobs.max_log_bytes` ships
   with background jobs (`F33`): an unsigned integer from `0` through `u64::MAX`,
   default `52428800` (50 MiB), absent or `null` using the default; another type or an
