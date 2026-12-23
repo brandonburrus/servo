@@ -338,6 +338,36 @@ fn duplicate_properties_edit_and_remove_the_effective_last_property() {
     assert_eq!(files::parse_jsonc(&nested).unwrap(), Some(json!({"a": {}})));
 }
 
+/// The CST keeps a number as text, so it takes one the config parser cannot
+/// hold. The nightly fuzz run found the first case.
+#[test]
+fn an_edit_refuses_a_number_the_config_parser_cannot_hold() {
+    for text in [
+        "8918998908988889E89198909",
+        r#"{"a": 1e999}"#,
+        r#"{"tui": {"bash_verbosity": 1, "other": [-1e999]}}"#,
+        "\u{feff}{\"a\": 1e999}",
+    ] {
+        for value in [None, Some(json!("output"))] {
+            let (problem, _) = edit_text(text, &key(&["tui", "bash_verbosity"]), value.as_ref())
+                .expect_err("the document cannot be read back");
+            assert!(problem.contains("is not valid JSONC"), "{problem}");
+            assert!(problem.contains("number out of range"), "{problem}");
+        }
+    }
+}
+
+#[test]
+fn an_edit_keeps_the_largest_number_the_config_parser_holds() {
+    let text = r#"{"a": 1.7976931348623157e308, "b": 1}"#;
+    let removed = unset(text, &["b"]);
+    assert!(removed.contains("1.7976931348623157e308"), "{removed}");
+    assert_eq!(
+        files::parse_jsonc(&removed).unwrap(),
+        Some(json!({"a": f64::MAX}))
+    );
+}
+
 use proptest::prelude::*;
 
 fn json_value() -> impl Strategy<Value = Value> {
