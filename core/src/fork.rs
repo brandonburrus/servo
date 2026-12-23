@@ -273,6 +273,11 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::CommandFinished { .. }
         | EventPayload::ApprovalRequested { .. }
         | EventPayload::ApprovalResolved { .. }
+        | EventPayload::PermissionRequested { .. }
+        | EventPayload::PermissionResolved { .. }
+        | EventPayload::PermissionRemembered { .. }
+        | EventPayload::PermissionForgotten { .. }
+        | EventPayload::PermissionModeChanged { .. }
         | EventPayload::QuestionRequested { .. }
         | EventPayload::QuestionResolved { .. }
         | EventPayload::Warning { .. }

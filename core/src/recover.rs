@@ -15,7 +15,8 @@ use std::borrow::Cow;
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, CallId, CommittedPayload, Event, EventPayload,
-    InvocationId, MsgId, QuestionId, QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
+    InvocationId, MsgId, PERMISSIONS_ID, PermissionDecision, PermissionId, QuestionId,
+    QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
 };
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -158,6 +159,10 @@ impl Descendant {
 const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command. servo ended \
     before the request to rerun it was answered, so it was not rerun. What it did \
     before the refusal happened.";
+
+/// Why a call is refused when servo ended while the owner was asked about it.
+const UNANSWERED_PERMISSION_NOTE: &str = "servo ended before the owner answered. Nothing on the \
+    line ran";
 
 /// What a call reads when servo ended while its question was still pending.
 const UNANSWERED_QUESTION_NOTE: &str = "servo ended before the question was answered, so no \
@@ -402,6 +407,13 @@ fn turn_recovery(
         });
     }
 
+    // A permission nobody gave is a refusal. This runs for a finished turn too,
+    // because a background job can ask after its turn is over.
+    let waiting = unanswered_permissions(&in_flight);
+    recovery
+        .repair
+        .extend(waiting.iter().map(refused_permission));
+
     if finished {
         return recovery;
     }
@@ -476,7 +488,11 @@ fn turn_recovery(
     // not.
     let note = running.as_ref().map(|running| {
         // Waiting on an answer, the command had already exited.
-        if pending.iter().any(|(_, call)| *call == running) {
+        if pending.iter().any(|(_, call)| *call == running)
+            || waiting
+                .iter()
+                .any(|open| open.rerun && open.call_id == Some(running))
+        {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
         } else if pending_questions.iter().any(|(_, call)| *call == running) {
             Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
@@ -495,7 +511,21 @@ fn turn_recovery(
         .and(running.as_ref())
         .and_then(|running| unanswered.iter().position(|call| call == running));
 
+    let mut never_started: Vec<&CallId> = waiting
+        .iter()
+        .filter(|open| !open.started)
+        .filter_map(|open| open.call_id)
+        .collect();
     for (index, call) in unanswered.into_iter().enumerate() {
+        if let Some(at) = never_started.iter().position(|waited| **waited == call) {
+            never_started.remove(at);
+            recovery.repair.push(CommittedPayload::ToolVetoed {
+                call_id: call,
+                plugin: PERMISSIONS_ID.to_owned(),
+                reason: UNANSWERED_PERMISSION_NOTE.to_owned(),
+            });
+            continue;
+        }
         // A call that never started produced nothing, and a call the log says
         // started but nobody can settle gets the note above instead of an empty
         // result. Everything else is the same synthesized interrupt the live path
@@ -531,6 +561,53 @@ fn turn_recovery(
         stopped_by: None,
     });
     recovery
+}
+
+/// One permission question the log never answers.
+struct OpenPermission<'a> {
+    id: &'a PermissionId,
+    call_id: Option<&'a CallId>,
+    /// The line had run once and was stopped at a guarded file.
+    rerun: bool,
+    /// The call it belongs to was running, whether or not its line was the one
+    /// asked about: a Servo command inside it can ask as well.
+    started: bool,
+}
+
+fn unanswered_permissions<'a>(events: &[&'a Event]) -> Vec<OpenPermission<'a>> {
+    let mut open: Vec<OpenPermission<'a>> = Vec::new();
+    let mut running: Vec<&CallId> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::ToolStarted { call_id, .. } => running.push(call_id),
+            EventPayload::ToolFinished { call_id, .. } => running.retain(|id| *id != call_id),
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id,
+                rerun,
+                ..
+            } => open.push(OpenPermission {
+                id: permission_id,
+                call_id: call_id.as_ref(),
+                rerun: *rerun,
+                started: call_id.as_ref().is_some_and(|id| running.contains(&id)),
+            }),
+            EventPayload::PermissionResolved { permission_id, .. } => {
+                open.retain(|asked| asked.id != permission_id);
+            }
+            _ => {}
+        }
+    }
+    open
+}
+
+fn refused_permission(open: &OpenPermission<'_>) -> CommittedPayload {
+    CommittedPayload::PermissionResolved {
+        permission_id: open.id.clone(),
+        answer: PermissionDecision::Deny,
+        by: ApprovalBy::Policy,
+        reason: Some("servo ended before the owner answered".to_owned()),
+    }
 }
 
 fn payloads(events: &[Event]) -> impl Iterator<Item = &EventPayload> {
@@ -810,6 +887,7 @@ fn counter_of(event: &Event) -> u64 {
             req_id.as_str()
         }
         EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
+        EventPayload::PermissionRequested { permission_id, .. } => permission_id.as_str(),
         EventPayload::QuestionRequested { question_id, .. } => question_id.as_str(),
         EventPayload::ShellStarted { shell_id, .. } => shell_id.as_str(),
         _ => return 0,

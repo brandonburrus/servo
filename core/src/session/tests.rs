@@ -42,11 +42,8 @@ async fn a_truncated_output_that_was_not_saved_is_still_truncated() {
     let outcome = shell
         .run(
             super::ShellCall {
-                call_id: "call_test",
-                command: "for i in $(seq 1 100); do echo line $i; done",
-                dir: None,
                 timeout_s: Some(30),
-                grant: None,
+                ..super::ShellCall::new("call_test", "for i in $(seq 1 100); do echo line $i; done")
             },
             &CancellationToken::new(),
         )
@@ -2826,11 +2823,8 @@ async fn a_command_hands_its_output_to_a_frontend_without_recording_it() {
     )
     .run_with(
         super::ShellCall {
-            call_id: "call_live",
-            command: "printf 'a\\nb\\n'",
-            dir: None,
             timeout_s: Some(30),
-            grant: None,
+            ..super::ShellCall::new("call_live", "printf 'a\\nb\\n'")
         },
         &CancellationToken::new(),
         Some(&tap),

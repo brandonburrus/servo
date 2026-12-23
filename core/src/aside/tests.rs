@@ -1334,13 +1334,7 @@ async fn the_shell_a_fork_carries_starts_no_process() {
 
     let outcome = shell
         .run(
-            crate::ShellCall {
-                call_id: "call_1",
-                command: &format!("touch {}", marker.display()),
-                dir: None,
-                timeout_s: None,
-                grant: None,
-            },
+            crate::ShellCall::new("call_1", &format!("touch {}", marker.display())),
             &CancellationToken::new(),
         )
         .await;

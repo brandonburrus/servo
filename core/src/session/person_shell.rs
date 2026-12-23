@@ -68,13 +68,7 @@ impl Session {
 
         let pass = self.redaction.pass();
         let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
-        let call = ShellCall {
-            call_id: shell_id.as_str(),
-            command,
-            dir: None,
-            timeout_s: None,
-            grant: None,
-        };
+        let call = ShellCall::new(shell_id.as_str(), command);
         let mut outcome = self
             .shell
             .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())

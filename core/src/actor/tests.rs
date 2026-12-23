@@ -57,6 +57,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -251,6 +252,7 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -278,6 +280,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted)),
         calls,
         fanout: Some(Fanout::new(
@@ -640,6 +643,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -672,6 +676,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         aside: AsideSeed::default(),
         published: Default::default(),
     };
@@ -719,6 +724,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         )),
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     assert!(
@@ -778,6 +784,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
             idle
         }),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let refused = driven.system_prompt().await.expect_err("nothing published");
@@ -826,6 +833,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         )),
         idle: Arc::new(idle),
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     let inspection = driven
@@ -876,6 +884,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         )),
         idle,
         approvals: Arc::default(),
+        permissions: Arc::default(),
     };
 
     driven.rename("  a name ").await.expect("a rename");
@@ -901,6 +910,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -928,6 +938,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -955,6 +966,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -982,6 +994,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -2667,6 +2680,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         aside: AsideSeed::default(),
         published: Default::default(),
         approvals: Arc::default(),
+        permissions: Arc::default(),
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(

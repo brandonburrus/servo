@@ -1740,6 +1740,7 @@ fn extract_permissions(
         headless,
         roots: allowed_roots,
         hosts: allowed_hosts,
+        ..PermissionsConfig::default()
     })
 }
 

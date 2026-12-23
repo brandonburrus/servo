@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
-    CallId, Capabilities, Denial, Error, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
+    CallId, Capabilities, Denial, Error, Executor, ExitStatus, FileAccess, Grant, Reaped, Signal,
+    SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
@@ -425,6 +426,30 @@ pub struct ShellCall<'a> {
     pub timeout_s: Option<u64>,
     /// What this one run is allowed beyond the executor's policy.
     pub grant: Option<&'a Grant>,
+    /// How the executor's file rules apply to this run. `None` holds them all.
+    pub files: Option<&'a FileAccess>,
+    /// Report what the sandbox refused even when the command succeeded, because
+    /// `rm guarded || true` hides the refusal it ran into.
+    pub watch_files: bool,
+    /// Variables this run gets in place of the shell's own of the same name.
+    pub env: &'a [(String, String)],
+}
+
+impl<'a> ShellCall<'a> {
+    /// Run `command` as `call_id`, in the workspace, for the default time.
+    #[must_use]
+    pub fn new(call_id: &'a str, command: &'a str) -> Self {
+        Self {
+            call_id,
+            command,
+            dir: None,
+            timeout_s: None,
+            grant: None,
+            files: None,
+            watch_files: false,
+            env: &[],
+        }
+    }
 }
 
 /// Why the manager stopped a command itself.
@@ -653,6 +678,15 @@ impl Shell {
         }
     }
 
+    /// The `PATH` this shell's commands are found on.
+    pub(crate) fn path(&self) -> Option<&str> {
+        self.env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.as_str())
+    }
+
     /// The session's background process service, when this shell belongs to a
     /// session.
     #[must_use]
@@ -815,7 +849,14 @@ impl Shell {
         let duration = clock.map_or_else(|| started.elapsed(), CallClock::elapsed);
 
         let outcome = self
-            .outcome(&mut child, capture, (status, stopped), duration, cwd)
+            .outcome(
+                &mut child,
+                capture,
+                (status, stopped),
+                duration,
+                cwd,
+                call.watch_files,
+            )
             .await;
         // The record is the last thing the call lets go of: everything else it
         // does has finished, so a killed servo that finds the record still here
@@ -826,6 +867,14 @@ impl Shell {
         // and recovery's no-verdict note is what covers it.
         child.disarm();
         Ok(outcome)
+    }
+
+    /// The shell's environment, with `own` in place of the variables it names.
+    fn env_for(&self, own: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env = self.env.clone();
+        env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
+        env.extend(own.iter().cloned());
+        env
     }
 
     /// Spawn the call's `bash` in `cwd` and record its process group.
@@ -843,9 +892,10 @@ impl Shell {
             .spawn(
                 SpawnSpec::new("bash", cwd.to_path_buf())
                     .with_args(vec!["-c".to_owned(), call.command.to_owned()])
-                    .with_env(self.env.clone())
+                    .with_env(self.env_for(call.env))
                     .with_command_id(Some(call.call_id.to_owned()))
-                    .with_grant(call.grant.cloned()),
+                    .with_grant(call.grant.cloned())
+                    .with_files(call.files.cloned().unwrap_or_default()),
             )
             .map_err(ShellError::Executor)?;
         // The record is written as the very first thing after `spawn` returns:
@@ -861,6 +911,7 @@ impl Shell {
     }
 
     /// What a command that has exited or been stopped reports.
+    #[allow(clippy::too_many_arguments)]
     async fn outcome(
         &self,
         child: &mut Supervisor,
@@ -868,6 +919,7 @@ impl Shell {
         (status, stopped): (ExitStatus, Option<Stop>),
         duration: Duration,
         cwd: PathBuf,
+        watch_files: bool,
     ) -> Outcome {
         let finished = capture.finish().await;
         let view = finished.view;
@@ -875,7 +927,7 @@ impl Shell {
         let output_warning = finished.warning;
         // The shell is told where the file is; the model is told how to name it.
         let named = output_path.as_deref().map(|path| self.named(path));
-        let denials = if stopped.is_none() && !status.success() {
+        let denials = if stopped.is_none() && (watch_files || !status.success()) {
             child.denials().await
         } else {
             Vec::new()

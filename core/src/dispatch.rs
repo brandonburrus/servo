@@ -803,6 +803,16 @@ impl Dispatcher {
         }
     }
 
+    /// The commands this session hosts, by the name a line calls each by.
+    pub(crate) fn hosted(&self) -> BTreeMap<String, Arc<dyn Command>> {
+        self.table
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(name, (_, command))| (name.clone(), Arc::clone(command)))
+            .collect()
+    }
+
     /// The environment the session's shell runs with, so a command is reachable
     /// by name and a shim knows where to connect.
     #[must_use]
