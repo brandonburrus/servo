@@ -164,6 +164,13 @@ impl Screen {
         self.agents().iter().find(|agent| agent.id == id)
     }
 
+    /// The agent that started `id`, when one did and it has ended. Its own agents
+    /// cannot go on without it.
+    fn ended_above(&self, id: &str) -> Option<&AgentInfo> {
+        let (above, _) = id.rsplit_once('.')?;
+        self.agent(above).filter(|agent| !agent.state.is_live())
+    }
+
     /// The agents below `id` that are still at work.
     fn live_below(&self, id: &str) -> usize {
         let prefix = format!("{id}.");
@@ -751,7 +758,7 @@ impl Notice {
 
 /// What a message to an agent will meet, while it has no turn to show. What the
 /// person can do comes first, because the reason after it can be any length.
-fn standing(agent: &AgentInfo) -> Option<String> {
+fn standing(screen: &Screen, agent: &AgentInfo) -> Option<String> {
     let meets = match agent.state {
         AgentState::Running => return None,
         // Its conversation is empty, so this is the only place that says what it is for.
@@ -761,12 +768,17 @@ fn standing(agent: &AgentInfo) -> Option<String> {
                 agent.task
             ));
         }
-        AgentState::Limited => "A message is refused while its limit holds",
-        _ => "A message puts it back to work",
+        state => match screen.ended_above(&agent.id) {
+            Some(above) => format!("A message is refused until agent {} goes on", above.id),
+            None if state == AgentState::Limited => {
+                "A message is refused while its limit holds".to_owned()
+            }
+            None => "A message puts it back to work".to_owned(),
+        },
     };
     Some(match &agent.reason {
         Some(reason) => format!("{meets}{DOT}{reason}"),
-        None => meets.to_owned(),
+        None => meets,
     })
 }
 
@@ -812,7 +824,7 @@ fn draw_opened(
         Some(notice) => Some((notice.text.clone(), notice.role())),
         None => agent
             .filter(|_| !opened.app.status.busy())
-            .and_then(standing)
+            .and_then(|agent| standing(screen, agent))
             .map(|said| (said, Role::Dim)),
     };
     let said = said.map(|(text, role)| {

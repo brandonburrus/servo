@@ -390,6 +390,21 @@ async fn an_interrupted_agent_is_not_drawn_as_working() {
     assert!(!frame.contains("Working"), "{frame}");
 }
 
+/// Nobody would read what it answers, so core refuses the message.
+#[tokio::test(start_paused = true)]
+async fn an_agent_whose_own_starter_has_ended_says_which_one_goes_first() {
+    let tree = FakeTree::of([
+        agent("3", "lead", AgentState::Finished),
+        agent("3.1", "helper", AgentState::Finished),
+    ]);
+    let mut surface = Surface::over(&tree).await;
+    surface.press(KeyCode::Down);
+    surface.press(KeyCode::Enter);
+    surface
+        .until("A message is refused until agent 3 goes on")
+        .await;
+}
+
 /// A log that is gone is said once, and is asked for again when the agent changes.
 #[tokio::test(start_paused = true)]
 async fn a_conversation_that_cannot_be_read_says_why() {
