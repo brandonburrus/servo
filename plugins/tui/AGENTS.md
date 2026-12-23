@@ -27,7 +27,8 @@ gotcha there unless it spans files.
 - **Boxes are modal.** While the answer box, the owner question or the force-stop
   question is up, `App::handle` gives it every key and `App::paste` keeps pastes
   out of the prompt, so Ctrl+C never reaches the turn behind it. A new box needs
-  both, and a `fixed` key that closes it.
+  both, and a `fixed` key that closes it. It also decides what the wheel does: in
+  `App::wheel_box`, or in its own loop in `surface.rs`.
 - **Say what changed in the transcript.** `mark(from)` when blocks come, go or
   move, `touch(at)` for one changed in place, and `preserve(at)` before changing
   a settled block that leaves the view frozen. A miss shows stale rows.

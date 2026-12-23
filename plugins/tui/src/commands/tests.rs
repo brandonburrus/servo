@@ -4902,3 +4902,36 @@ async fn theme_list_that_cannot_save_restores_the_original() {
         ["The theme could not be saved: the file is read-only"]
     );
 }
+
+/// The flag asks for help only where a subcommand name could stand.
+#[test]
+fn a_help_flag_right_after_the_command_names_its_help() {
+    let docs = vec![
+        doc("new", "", "Start again").with_aliases(vec!["clear".to_owned()]),
+        doc("jobs", "[list | kill]", "Jobs").with_subcommands(vec![
+            doc("kill", "<id>", "Stop one").with_aliases(vec!["stop".to_owned()]),
+        ]),
+    ];
+    let asked = |name: &str, args: &str| help_path(&docs, name, args);
+
+    assert_eq!(asked("new", "--help").as_deref(), Some("new"));
+    assert_eq!(asked("new", "-h").as_deref(), Some("new"));
+    assert_eq!(asked("clear", "-h").as_deref(), Some("new"));
+    assert_eq!(asked("jobs", "kill --help").as_deref(), Some("jobs kill"));
+    assert_eq!(asked("jobs", "stop -h 12").as_deref(), Some("jobs kill"));
+}
+
+/// A flag further along the line is part of the text the command was given.
+#[test]
+fn a_help_flag_inside_the_arguments_is_left_to_the_command() {
+    let docs = vec![
+        doc("btw", "<question>", "Ask aside"),
+        doc("jobs", "[kill]", "Jobs").with_subcommands(vec![doc("kill", "<id>", "Stop one")]),
+    ];
+
+    assert_eq!(help_path(&docs, "btw", "what does --help do"), None);
+    assert_eq!(help_path(&docs, "jobs", "kill 3 --help"), None);
+    assert_eq!(help_path(&docs, "btw", "--helpful"), None);
+    assert_eq!(help_path(&docs, "btw", ""), None);
+    assert_eq!(help_path(&docs, "nonesuch", "--help"), None);
+}

@@ -3138,3 +3138,56 @@ async fn a_cancelled_command_that_showed_no_progress_is_named() {
     };
     assert_eq!(text, "/stall was cancelled; nothing was changed");
 }
+
+/// A command that records that it ran.
+struct Runs(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl SlashCommand for Runs {
+    fn name(&self) -> &str {
+        "runs"
+    }
+
+    fn summary(&self) -> &str {
+        "records that it ran"
+    }
+
+    fn echoed(&self) -> bool {
+        false
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// `--help` prints the command's page under the line that asked, and the command
+/// itself does not run, even one that keeps its line off the screen otherwise.
+#[tokio::test]
+async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    shared.replace_slash_commands(vec![entry(Runs(Arc::clone(&ran)))]);
+    let session = Taking::named("s") as Arc<dyn SessionHandle>;
+
+    echo(&shared, "/runs -h");
+    slash(&shared, &session, "/runs -h").await;
+
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    let app = shared.app();
+    assert!(
+        matches!(
+            &app.blocks[..],
+            [Block::User { text, .. }, Block::Output(page)]
+                if text == "/runs -h" && page.starts_with("**`/runs`**")
+        ),
+        "{:?}",
+        app.blocks.len()
+    );
+}

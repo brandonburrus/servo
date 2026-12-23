@@ -347,6 +347,9 @@ pub(crate) struct Settled {
     pub(crate) high: usize,
     /// Whether this draw actually showed the force-stop question.
     pub(crate) force_stop_shown: bool,
+    /// The first row of the box that took the field's place to be answered, which
+    /// is where the wheel starts moving that box rather than the transcript.
+    pub(crate) answer_top: Option<u16>,
 }
 
 impl Default for Settled {
@@ -362,6 +365,7 @@ impl Default for Settled {
             unseen: 0,
             high: 0,
             force_stop_shown: false,
+            answer_top: None,
         }
     }
 }
@@ -420,6 +424,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
 
     draw_title(frame, layout[0], view);
     let mut settled = draw_transcript(frame, layout[1], view);
+    settled.answer_top = modal.then_some(layout[5].y);
     draw_dock(frame, layout[2], view);
     draw_activity(frame, layout[3], view);
     if let Some(open) = &view.menu {
@@ -1471,6 +1476,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         unseen,
         high,
         force_stop_shown: false,
+        answer_top: None,
     }
 }
 

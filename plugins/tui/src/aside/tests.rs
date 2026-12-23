@@ -426,3 +426,18 @@ fn an_edge_with_no_keys_is_the_question_alone() {
         "{said}"
     );
 }
+
+/// The wheel is the box's only while there is more of the answer than it shows.
+#[test]
+fn the_wheel_scrolls_an_answer_that_overflows_and_no_other() {
+    let mut open = overflowing(30, 10);
+    assert_eq!(open.wheel(true, 2), Some(true));
+    assert_eq!(open.top(), 2);
+    assert_eq!(open.wheel(false, 2), Some(true));
+    assert_eq!(
+        open.wheel(false, 2),
+        Some(false),
+        "held at the top, not passed on"
+    );
+    assert_eq!(overflowing(5, 10).wheel(true, 2), None);
+}

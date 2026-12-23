@@ -91,6 +91,15 @@ impl Picker {
         self.follow();
     }
 
+    /// Whether a row lies beyond the cursor that way: what the wheel moves onto,
+    /// which unlike a key does not wrap from one end to the other.
+    pub(crate) fn has_row(&self, down: bool) -> bool {
+        match down {
+            true => self.window.picked + 1 < self.rows.len(),
+            false => self.window.picked > 0,
+        }
+    }
+
     /// Scroll the box until the row the cursor is on is inside it.
     pub(crate) fn follow(&mut self) {
         let room = self.room.max(1);

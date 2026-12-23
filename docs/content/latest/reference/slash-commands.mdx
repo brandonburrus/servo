@@ -59,6 +59,10 @@ explains the `list` subcommand; that view spells the command's full usage. A
 command with subcommands lists them in a **Subcommands** table with each full
 spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
 
+`--help` or `-h` right after a command opens the same page without running it, as
+in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
+text, so `/btw what does --help do` asks the model.
+
 `/quit` exits the terminal interface and closes the session the same way a
 finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
 
