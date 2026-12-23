@@ -14,6 +14,8 @@ with `Registry::command`.
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     fn requires_owner(&self) -> bool { false }
+    fn starts(&self, argv: &[String]) -> Option<usize> { None }
+    async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
     async fn help(&self, invocation: Invocation, io: CommandIo) -> Result<Option<i32>> {
         Ok(None)
@@ -26,6 +28,9 @@ A headless or child session has no owner, so it omits the command from its
 prompt index, `PATH` shims, and dispatcher catalog, and a direct invocation is
 refused. Owner capability is an explicit frontend capability, independent of
 approval policy. The core `ask-user` command is owner-only.
+
+`starts` and `effect` tell the permission check about a command; see
+[What a command says about permission](#what-a-command-says-about-permission).
 
 `CommandSpec::new(name, summary, help)` requires a name matching
 `^[a-z][a-z0-9-]{1,31}$` (2 to 32 characters). The summary is at most 60 words
@@ -43,10 +48,18 @@ itself an unlisted variable.
 
 `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and `SERVO_BASH=1` always
 come from the host, never from the caller, so in-process and external commands
-see the same session wiring as `bash`.
+see the same session wiring as `bash`. The token is the one held by whatever
+invoked the command, so what an external command starts speaks for that caller.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`,
-`session: Option<Arc<dyn SessionOps>>`, and `cancel: CancellationToken`.
+`session: Option<Arc<dyn SessionOps>>`, `call_id: Option<CallId>`, and
+`cancel: CancellationToken`.
+
+`call_id` is the `bash` call the command was invoked from, while that call runs. A
+command that starts a background job passes it on in
+`BackgroundStart::with_origin` to `BackgroundProcesses::start_for`, so the job may
+touch the files the owner allowed for the call.
+
 `env` is the filtered environment. `CommandIo::stdout()` and `stderr()` are
 async writers. Return the exit code; the shim forwards it.
 `CommandIo::ask_question(request: &QuestionRequest)` asks the session's owner
@@ -89,6 +102,42 @@ the shim's stdout and stderr as they go and record `command.invoked` and
 `command.finished` in the event log. A question can be asked only while a hosted
 command runs inside a live owner-capable model `bash` call; its reply never
 approves a sandbox rerun, and an approval decision never answers it.
+
+## What a command says about permission
+
+The host holds every command to the owner's
+[permission entries and mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs),
+by its name and arguments, and checks it again when a script invokes it. Two
+methods let a command say more. Neither can lift an `ask` or `deny` entry.
+
+`starts(argv)` answers where the command that this one runs begins in `argv`, so
+an entry for the inner command holds here too. `job start -- npm install` answers
+`Some(2)`, and the line is also checked as `npm install`. `None`, the default,
+says that it starts nothing. The host asks for every line, so the method only
+reads `argv`.
+
+`effect(argv)` answers what these arguments can change. The host asks in the
+`manual` mode, when no entry, answer, or built-in list settled the command:
+
+| `CommandEffect` | Meaning in `manual` |
+|---|---|
+| `Session` | Nothing beyond the session, such as listing its jobs. It runs without a question. |
+| `Acts` (default) | Something outside the session, or the command cannot say. The owner is asked. |
+
+`effect` is async and may take a moment, such as connecting to a server to read a
+tool's tags. It must not do what the command does.
+
+```rust
+async fn effect(&self, argv: &[String]) -> CommandEffect {
+    match argv.first().map(String::as_str) {
+        None | Some("list" | "logs") => CommandEffect::Session,
+        _ => CommandEffect::Acts,
+    }
+}
+```
+
+An external command cannot override either method, so it is treated as one that
+starts nothing and acts.
 
 ## Help computed when asked
 

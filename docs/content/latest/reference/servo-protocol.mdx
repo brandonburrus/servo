@@ -35,9 +35,16 @@ One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
 message per line. The socket is owner-only (`0600`). At most 64 connections are
 served at once; a connection beyond the cap is closed without a frame, and an
 idle connection is closed if its request line does not arrive within 5 seconds. Closing the session aborts the connections still open.
-Every request carries the session `token`, whose value is in `SERVO_TOKEN`. The
-token is checked before the rest of the request is decoded, and one token covers
+Every request carries a `token`, whose value is in `SERVO_TOKEN`. The token is
+checked before the rest of the request is decoded, and any valid token reaches
 every command the session exposes.
+
+Each `bash` call, background job, and `!` command gets a token of its own, and
+what it starts inherits it. The session uses the token to tell which of them an
+invocation belongs to, for the record and for
+[permission](#permission). A token outlives its holder, but an invocation made
+with it then belongs to no call. Neither does one from a process that the holder
+did not start.
 
 ### `command.invoke` (client → server, request)
 
@@ -72,6 +79,19 @@ invocation is refused before the command is spawned. `stdin_b64` is non-null onl
 when the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both
 cap it at 8 MiB, and the shim refuses larger input locally with exit `2`.
 
+#### Permission
+
+A script can invoke a command that no line showed, so the session checks each
+invocation against the owner's permissions:
+
+| The token belongs to | Result |
+|---|---|
+| A running call that already settled this command, or a running `!` command | It runs. |
+| A running call or job that did not | It is decided now. A question pauses the call's timeout. |
+| A call, job, or `!` command that has ended | It is decided now, and refused if it would need a question. |
+
+A refusal is `-32003` with the reason. A lone `--help` or `-h` is never checked.
+
 ### `command.output` (server → client, notification)
 
 ```json
@@ -91,9 +111,9 @@ shim that is not reading.
 | Code | Meaning | Shim behavior |
 |---|---|---|
 | `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
-| `-32001` | Token mismatch | `servo: the session token does not match`, exit `126` |
+| `-32001` | The session gave out no such token | `servo: the session token does not match`, exit `126` |
 | `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
-| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted) | stderr message, exit `1` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), or was refused for want of permission | stderr message, exit `1` |
 | `-32004` | Session closing | stderr message, exit `75` |
 
 If the socket is missing, the shim prints

@@ -72,7 +72,7 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `Interrupt` | `interrupt` | When a running turn is interrupted. |
 | `PreCompaction` | `pre_compaction` | Before manual or automatic compaction. |
 | `PostCompaction` | `post_compaction` | After a compaction commits a change. |
-| `PermissionRequest` | `permission_request` | Before an approval request reaches the owner or headless policy. |
+| `PermissionRequest` | `permission_request` | Before a request reaches the owner or headless policy: a command that needs permission (`kind` is `command.permission`) or a rerun the sandbox made necessary (`sandbox.escalation`). |
 | `WorktreeCreate` | `worktree_create` | Before a session worktree is created. |
 | `WorktreeRemove` | `worktree_remove` | Before a worktree is removed. |
 | `PreModelSwitch` | `pre_model_switch` | Before a model switch is applied. |
@@ -87,8 +87,8 @@ The first eight points have a typed trait. Every other point reaches only a
 A `ConfiguredHook` answers with a `HookOutcome`, which is `#[non_exhaustive]`:
 `Continue`, `Stop { reason }` (ends the turn with reason `stopped`, naming the
 plugin and reason in the `stopped_by` of `turn.finished`), `Deny { reason }` (refuses the tool call, permission request, or
-elicitation), `Allow { reason }` (grants only the narrow offered capability once
-at a permission request), `Ask { reason }` (escalates to the owner at a
+elicitation), `Allow { reason }` (at a permission request, lets the line run once,
+or grants only the narrow offered capability once for a rerun), `Ask { reason }` (escalates to the owner at a
 permission or elicitation request), and `Block { reason }` (stops at an
 operation boundary without ending the turn).
 
@@ -152,7 +152,8 @@ At `TurnStart` and `ModelRequest`, `stop_for(kind, reason, hint)` builds a `Stop
 that also says what it was for and how to go on, both recorded in the
 `stopped_by` of `turn.finished`. `StopKind` is an open string: `servo run` exits
 `4` for `StopKind::LIMIT`, `1` for `StopKind::HOOK_FAULT`, which is also the kind
-of a stop made for a faulted fail-closed hook, and `0` for any other. A plain
+of a stop made for a faulted fail-closed hook, `5` for `StopKind::PERMISSION`,
+which the host uses for `--on-ask fail`, and `0` for any other. A plain
 `stop(reason)` has no kind.
 
 A plugin hook's fault follows its `fault_policy()`: gating points (`TurnStart`,
@@ -167,6 +168,14 @@ the action continue. The first fault per plugin emits `plugin.error{plugin,
 point, message}`; later faults from it do not repeat the event. Cancellation is
 not a fault: the copy is dropped, no event is emitted, and the hook returns
 `Continue` while the caller's cancellation check decides the turn's outcome.
+
+At `PermissionRequest` the payload's `kind` says what is asked, `approval_id` holds
+the id of the request, and `call_id` the call. For `command.permission`
+(`COMMAND_PERMISSION_KIND`), `detail` is the
+[`permission.requested`](/reference/servo-events/#permissions) record and `offer`
+is absent. The hook runs only for a line that would be asked about, so it never
+sees one an entry denies. For `sandbox.escalation`, `detail` is the escalation and
+`offer` the narrow grant, when there is one.
 
 A configured handler fails open: an error from it is ignored for that
 invocation, and a panic or timeout turns off only that handler until `/reload`.

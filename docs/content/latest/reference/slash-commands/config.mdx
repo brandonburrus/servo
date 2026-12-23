@@ -33,6 +33,9 @@ value of `"true"` is the string `true`. Setting `<plugin>.disabled` is the same
 change as [`/plugin enable` or `disable`](/reference/slash-commands/plugin/),
 with the same refusals.
 
+Put a part of a key that holds a space in double quotes:
+`/config unset permissions.commands."git push"`.
+
 `/config` never applies a change to the running session itself. Pick it up as
 the report says: run [`/reload`](/reference/slash-commands/reload/), open a new
 session with `/new`, or restart Servo. To edit the whole file in an editor, run

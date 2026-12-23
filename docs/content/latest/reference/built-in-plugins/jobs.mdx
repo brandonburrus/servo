@@ -58,6 +58,22 @@ bookkeeping on top of the host's service:
   instead of a user message. Unverified jobs cannot be woken on, and an already
   stopped job prints its final status instead of arming a watch.
 
+## Permission
+
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+can name `job` like any command, and it holds when a script calls `job` too.
+
+- `job start -- npm install` is checked as `job start` and as `npm install`, so
+  an entry for either decides it.
+- In `manual`, `job start` needs permission. `job list`, `logs`, `wake`, and
+  `kill` touch only the session and run without a question.
+- A job may touch the guarded files that were allowed for the call that started
+  it. When the sandbox stops a job at another file an `ask` entry guards, no
+  question is raised, because a job is not run a second time. The command inside
+  it fails as for any refused file.
+- A job runs with a token of its own. A Servo command it invokes is decided while
+  the job runs, with a question if one is needed.
+
 ## Settings
 
 ```jsonc title="~/.servo/config.json"

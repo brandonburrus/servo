@@ -79,8 +79,9 @@ servo session fork <id> --at 2
 ```
 
 Turns count from 1 in the order they ran. The fork keeps the earlier
-conversation, its model and reasoning effort, context edits, and question
-history. A pending question in the copy is marked cancelled. The original is
+conversation, its model and reasoning effort, permission mode, context edits, and
+question history. What you allowed for the session is not copied, so the fork asks
+again. A pending question in the copy is marked cancelled. The original is
 untouched and can keep running.
 
 Checkpoints stay with the session that made them, so a fork starts without its

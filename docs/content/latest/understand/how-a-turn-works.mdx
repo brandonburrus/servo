@@ -19,8 +19,8 @@ docs have somewhere to land.
    resumes, or reloads.
 3. **The model replies.** Text streams to your terminal as it arrives. A reply
    may end there, or it may include one or more commands to run.
-4. **Servo runs the commands.** Each command goes through the session's
-   executor, which decides what it can read, write, and reach. Its output
+4. **Servo runs the commands.** Servo first checks whether each command may run,
+   and may ask you. The command then goes through the session's executor, which decides what it can read, write, and reach. Its output
    becomes a result the model sees on the next request.
 5. **The cycle repeats or ends.** Servo asks the model again with the results
    until a reply has no commands, the turn is interrupted, a limit stops it, or
@@ -72,7 +72,11 @@ what you added on its next request. See
 command waits while the question is open. The answer reaches the model as the
 command's output, not as approval. Interrupting the turn cancels the question.
 
-**A command is refused.** When the sandbox blocks part of a command, Servo can
+**A command needs your permission.** An entry in your config or the `manual` mode
+can make Servo ask before a command starts. Nothing on the line runs until you
+answer, and a refusal reaches the model as that command's result.
+
+**The sandbox refuses a command.** When the sandbox blocks part of a command, Servo can
 ask you to approve running it once. An approved rerun still produces one result
 for the model. [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
 covers the choices.

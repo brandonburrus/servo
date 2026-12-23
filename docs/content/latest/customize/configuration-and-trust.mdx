@@ -19,7 +19,7 @@ Settings are applied from the broadest source to the most specific:
 | 2 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
 | 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_THEME` | The default model, provider endpoint, credential source, and theme. |
 | 4 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
-| 5 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | The default model role or command verbosity for one run. |
+| 5 (highest) | `-m` or `--model`, `--bash-verbosity LEVEL`, and `--permissions` on `servo run`; `--permissions` on bare `servo` | The default model role, command verbosity, or permission mode. |
 
 Outside a git repository, Servo checks only the working directory for
 `.servo.json`. A resumed session reads project files from its stored working
@@ -68,6 +68,11 @@ A project `.servo.json` can set:
   `sandbox.network.mode`, add an allowed destination outside your list, remove
   your deny or `read_deny` entries, or add an environment variable your
   `env_allow` does not cover. Its deny rules are added to yours.
+- `permissions`, only to restrict. A project can add `ask` and `deny` entries for
+  commands and files, choose the `manual` mode, and turn the read-only list off.
+  Its entries are added to yours and never replace one. An `allow` entry or a
+  looser mode is refused, and `permissions.approval` stays yours. See
+  [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
   or erase a limit or turn predictive stopping off. Your own `-c` overrides are
@@ -79,7 +84,7 @@ A project `.servo.json` can set:
 Security settings stay user-only even for a trusted project: `providers`
 (including `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`,
 `pricing`, and `caching`), `telemetry`, `logging`, `experimental`, `trust.*`,
-`permissions.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
+`permissions.approval.*`, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`, and
 `tui.submit_while_running`, plus the host-owned `disabled` and `hook_timeout_s`
 on plugins and hooks. `theme` is user-only too, so a repository cannot change
 how your terminal looks.

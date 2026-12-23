@@ -28,7 +28,7 @@ command available in your build, including commands added by plugins.
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
 | `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs, read one's log, or kill one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
-| `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
+| `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all` or `manual`, or take back an answer with `forget` |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
 | `/inspect` | Look through the session's messages and the records behind them |

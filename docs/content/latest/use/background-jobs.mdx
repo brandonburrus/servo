@@ -27,6 +27,12 @@ numbers assigned in increasing order.
 Output goes to a private log in the session directory. Add `--name` to label a
 job in lists. A name is only a label. An ID names one job within its session.
 
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+for the command after `--` holds for the job too: with `"npm install": "ask"`,
+Servo asks before `job start -- npm install`. A job that runs into a file you
+guard with an `ask` entry fails there on macOS, because Servo does not run a job
+twice. A file you already allowed for the session is open to the job.
+
 ## Check on jobs
 
 | Command | What it does |
