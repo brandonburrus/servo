@@ -693,6 +693,28 @@ fn a_link_planted_in_the_repository_is_not_written_through() {
     );
 }
 
+/// An agent works in a worktree so that the files of the checkout stay as they are.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_planted_for_a_branch_does_not_reach_the_checkouts_own_files() {
+    in_world(
+        "a_link_planted_for_a_branch_does_not_reach_the_checkouts_own_files",
+        "macos",
+        |world| {
+            let before = read(&world.project, "README");
+            let logs = world.project.join(".git/logs/refs/heads/agents");
+            std::fs::create_dir_all(&logs).expect("mkdir");
+            std::os::unix::fs::symlink(world.project.join("README"), logs.join("parser"))
+                .expect("link");
+            world
+                .prepare(&spec("parser"), &world.project)
+                .expect_err("refused");
+            assert_eq!(read(&world.project, "README"), before);
+            assert_eq!(world.branches(), "");
+        },
+    );
+}
+
 /// What is granted for the recording is a folder a command can swap for a link.
 #[cfg(target_os = "macos")]
 #[test]

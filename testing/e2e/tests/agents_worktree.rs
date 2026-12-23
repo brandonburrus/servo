@@ -249,7 +249,11 @@ fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
     let tip = workspace.git(&["rev-parse", "agents/parser"]);
     assert_eq!(
         told.take(),
-        format!("git cherry-pick {}..{}", start.trim(), tip.trim())
+        format!(
+            "git -c core.useReplaceRefs=false cherry-pick {}..{}",
+            start.trim(),
+            tip.trim()
+        )
     );
 
     commit(&workspace, "mine", "mine\n");

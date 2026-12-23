@@ -265,7 +265,7 @@ fn commits_after_head_are_taken_by_picking_them() {
         [
             "Its work is on branch agents/parser: 2 commits and 2 changed files.".to_owned(),
             format!(
-                "To take only its work, run: git cherry-pick {}..{}",
+                "To take only its work, run: git -c core.useReplaceRefs=false cherry-pick {}..{}",
                 held.start,
                 tip.trim()
             ),
@@ -281,6 +281,30 @@ fn commits_after_head_are_taken_by_picking_them() {
     assert_eq!(read(&world.repo, "one"), "1\n");
     assert_eq!(read(&world.repo, "two"), "2\n");
     assert_eq!(read(&world.repo, "mine"), "m\n");
+}
+
+/// A ref can put one commit in the place of another, and an agent can write one.
+#[test]
+fn a_commit_put_in_the_place_of_the_work_is_not_taken() {
+    for dirty in [false, true] {
+        let world = World::new();
+        if dirty {
+            world.write("draft", "d\n");
+        }
+        let held = world.start("parser");
+        let path = world.open(&held);
+        commit(&path, "one", "1\n", "one");
+        let left = world.end(&held, false);
+        let tip = run(&path, &["rev-parse", "HEAD"]);
+        commit(&path, "other", "o\n", "other");
+        let other = run(&path, &["rev-parse", "HEAD"]);
+        run(&path, &["replace", tip.trim(), other.trim()]);
+
+        assert_eq!(left.files, ["one"]);
+        take(&left, &world.repo);
+        assert_eq!(read(&world.repo, "one"), "1\n");
+        assert!(!world.repo.join("other").exists(), "{:?}", left.facts);
+    }
 }
 
 /// The owner's own changes are in what the agent started from, so taking the branch

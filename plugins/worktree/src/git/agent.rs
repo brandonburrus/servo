@@ -38,13 +38,18 @@ const MARK: &str = "servo is making or removing this worktree";
 
 /// What every git command run for an agent is told. Nothing here waits for a person,
 /// and nothing goes on by itself afterwards.
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 6] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
+    NOT_REPLACED,
     "commit.gpgSign=false",
     "log.showSignature=false",
     "maintenance.auto=false",
 ];
+
+/// Has git read the commit it is asked for. An agent can write a ref that puts another
+/// one in its place.
+const NOT_REPLACED: &str = "core.useReplaceRefs=false";
 
 /// Why a worktree is not removed, as the end of a sentence about it.
 const UNCOMMITTED: &str = "holds changes that could not be committed";
@@ -897,14 +902,14 @@ impl<'a> Tree<'a> {
         // By whole ids: a command can make a tag of the branch's name or of a short id,
         // which git would take first, and can move the branch once this has been read.
         let take = if picks {
-            format!("git cherry-pick {range}")
+            format!("git -c {NOT_REPLACED} cherry-pick {range}")
         } else {
             let root = quoted(source);
             // Without the flag, the owner's `apply.whitespace` can change the work or
             // refuse it.
             format!(
-                "git -C {root} diff-tree -p --binary {start} {tip} | git -C {root} apply \
-                 --whitespace=nowarn"
+                "git -C {root} -c {NOT_REPLACED} diff-tree -p --binary {start} {tip} | \
+                 git -C {root} apply --whitespace=nowarn"
             )
         };
         left.facts

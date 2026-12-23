@@ -530,7 +530,7 @@ fn an_undelivered_result_still_names_the_branch_its_work_is_on() {
         notice.contains("Its work is on branch agents/builder: 1 commit and 1 changed file."),
         "{notice}"
     );
-    assert!(notice.contains("git cherry-pick "), "{notice}");
+    assert!(notice.contains(" cherry-pick "), "{notice}");
     let answers = told(request, "user").pop().expect("the answers");
     assert!(answers.contains("it is built"), "{answers}");
     assert!(answers.contains("Files changed:\nbuilt.txt"), "{answers}");

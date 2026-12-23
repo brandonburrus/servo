@@ -37,6 +37,16 @@ const GIT_CONFIG: [&str; 5] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
+/// What git writes in a repository to change a ref.
+const REFS: [&str; 6] = [
+    "refs",
+    "logs",
+    "packed-refs",
+    "packed-refs.lock",
+    "packed-refs.new",
+    "reftable",
+];
+
 /// What working on the worktree of an agent takes.
 struct Ground {
     worktrees: Worktrees,
@@ -111,8 +121,9 @@ impl Drop for Unclaimed {
 
 impl Ground {
     /// A shell whose commands can write what those of a session in `workspace` can, and
-    /// what is below `more`.
-    fn confined(&self, workspace: &Path, more: Option<&Path>) -> Result<Confined, Fail> {
+    /// what is at or below each of `more`. Without a workspace they can write only that
+    /// and temporary files.
+    fn confined(&self, workspace: Option<&Path>, more: &[PathBuf]) -> Result<Confined, Fail> {
         let failed = |error: std::io::Error| {
             Fail::new(
                 format!("no temporary directory could be made for git: {error}"),
@@ -128,6 +139,7 @@ impl Ground {
         let dir = scratch.path().canonicalize().map_err(failed)?;
         let tmp = dir.join(SESSION_TMP_DIR);
         std::fs::create_dir(&tmp).map_err(failed)?;
+        let workspace = workspace.unwrap_or(&tmp);
         let paths = SandboxPaths {
             cwd: workspace.to_path_buf(),
             ..self.paths.clone()
@@ -140,23 +152,30 @@ impl Ground {
         settings.env_allow.clone_from(&self.sandbox.env_allow);
         settings.env_allow.extend(GIT_CONFIG.map(str::to_owned));
         settings.temp_dir = Some(tmp.clone());
-        // A command can replace this folder with a link, and the grant must not follow.
+        // A command can replace one of these with a link, and the grant must not follow.
         let write = more
-            .filter(|more| more.symlink_metadata().is_ok_and(|more| more.is_dir()))
+            .iter()
+            .filter(|more| !more.is_symlink())
             .map(|more| more.to_string_lossy().into_owned());
         Ok(Confined {
             shell: Shell::with_env(executor, settings, self.env.iter().cloned()),
             // A granted command takes what it left running with it when it ends, which
             // is wanted here even when nothing more is granted.
-            grant: Grant::Capabilities(Capabilities::new(write.into_iter().collect(), None)),
+            grant: Grant::Capabilities(Capabilities::new(write.collect(), None)),
             tmp,
             _scratch: scratch,
         })
     }
 
-    /// A shell whose commands can write the refs of the repository `checkout` is in.
+    /// A shell whose commands can write the refs of the repository `checkout` is in, and
+    /// not its files: an agent can put a link to one of them where git keeps a ref's log.
     fn refs(&self, checkout: &Path) -> Result<Confined, Fail> {
-        self.confined(checkout, None)
+        let shared = Checkout::detect(checkout).map(|checkout| checkout.common_dir);
+        let refs: Vec<PathBuf> = shared
+            .iter()
+            .flat_map(|shared| REFS.map(|name| shared.join(name)))
+            .collect();
+        self.confined(None, &refs)
     }
 
     /// Take back what a start made.
@@ -180,12 +199,12 @@ impl Ground {
         let trust = self.worktrees.source_trust(source)?;
         // A session below the top of its checkout cannot write there, and what is
         // recorded has to go somewhere. An agent in a worktree can write it as well.
-        let checkout = Checkout::detect(source);
-        let objects = checkout
-            .as_ref()
-            .map(|checkout| checkout.common_dir.join("objects"));
-        let confined = self.confined(parent_cwd, objects.as_deref())?;
-        let refs = self.refs(checkout.as_ref().map_or(source, |checkout| &checkout.root))?;
+        let objects: Vec<PathBuf> = Checkout::detect(source)
+            .iter()
+            .map(|checkout| checkout.common_dir.join("objects"))
+            .collect();
+        let confined = self.confined(Some(parent_cwd), &objects)?;
+        let refs = self.refs(source)?;
         let started = agent::start(
             source,
             &root,
@@ -246,7 +265,7 @@ impl Ground {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
-            .confined(&path, None)
+            .confined(Some(&path), &[])
             .and_then(|confined| {
                 tree.fill(&path, &|line| confined.run(line))
                     .map_err(refused)
@@ -275,7 +294,7 @@ impl Ground {
             let trusted = path
                 .as_deref()
                 .and_then(|path| ProjectRoot::resolve(path).ok());
-            let confined = path.as_deref().map(|path| self.confined(path, None));
+            let confined = path.as_deref().map(|path| self.confined(Some(path), &[]));
             let refs = self.refs(Path::new(&held.source));
             let left = tree.end(
                 agent::Sandboxes {
