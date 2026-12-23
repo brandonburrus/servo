@@ -438,11 +438,7 @@ impl PluginSet {
                     .iter()
                     .map(|registered| registered.item().api())
                     .collect();
-                let hint = if api == "messages" {
-                    "the Anthropic-compatible messages encoder is planned with the Anthropic \
-                     provider plugin (F9 / S23); this build implements chat_completions only"
-                        .to_owned()
-                } else if known.is_empty() {
+                let hint = if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
                 } else {
                     format!("registered apis: {}", known.join(", "))
@@ -2332,7 +2328,7 @@ impl Plugin for CorePlugin {
         Manifest::new(
             "core",
             env!("CARGO_PKG_VERSION"),
-            "The agent loop, the built-in provider and executor, and the system prompt",
+            "The agent loop, the built-in providers and executor, and the system prompt",
         )
     }
 
@@ -2343,6 +2339,7 @@ impl Plugin for CorePlugin {
         config.expect_no_settings()?;
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));

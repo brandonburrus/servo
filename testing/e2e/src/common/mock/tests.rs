@@ -4,7 +4,7 @@ use axum::http::HeaderMap;
 
 use super::Assert;
 
-use super::{Reply, expand_dates, http_date, respond};
+use super::{Reply, answer, expand_dates, http_date, respond};
 
 fn body_of(response: axum::response::Response) -> String {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -37,7 +37,7 @@ fn a_failure_with_no_body_of_its_own_says_scenario_failure() {
         status: Some(500),
         ..Reply::default()
     };
-    let body = body_of(respond(&reply, false));
+    let body = body_of(respond(&reply, false, answer));
     assert_eq!(body, r#"{"error":{"message":"scenario failure"}}"#);
 }
 
@@ -49,7 +49,7 @@ fn a_failure_carries_the_error_body_and_headers_the_scenario_names() {
         headers: [("retry-after-ms".to_owned(), "1500".to_owned())].into(),
         ..Reply::default()
     };
-    let response = respond(&reply, false);
+    let response = respond(&reply, false, answer);
     assert_eq!(response.status(), 429);
     assert_eq!(response.headers()["retry-after-ms"], "1500");
     assert_eq!(
@@ -67,7 +67,7 @@ fn a_whole_reply_carries_a_refusal_the_ending_and_the_served_fields() {
         headers: [("x-extra".to_owned(), "yes".to_owned())].into(),
         ..Reply::default()
     };
-    let response = respond(&reply, false);
+    let response = respond(&reply, false, answer);
     assert_eq!(response.headers()["x-extra"], "yes");
     let body: serde_json::Value = serde_json::from_str(&body_of(response)).expect("json");
     assert_eq!(body["choices"][0]["message"]["refusal"], "I cannot help");
@@ -86,7 +86,7 @@ fn a_streamed_reply_carries_the_refusal_in_pieces_and_the_served_fields_in_each_
         served: Some(served()),
         ..Reply::default()
     };
-    let body = body_of(respond(&reply, true));
+    let body = body_of(respond(&reply, true, answer));
     let chunks = chunks(&body);
     let refusal: String = chunks
         .iter()
