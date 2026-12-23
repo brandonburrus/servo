@@ -1,17 +1,5 @@
 use super::*;
 
-/// The first line of a message, shortened, or nothing if it is empty.
-pub(super) fn first_text(content: &[ContentPart]) -> Option<String> {
-    let text = content.iter().find_map(|part| match part {
-        ContentPart::Text { text } => Some(text.as_str()),
-        _ => None,
-    })?;
-    // Cleaned before a line is picked: one that draws as nothing is not a title.
-    let text = display_safe(text);
-    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
-    Some(shorten(first))
-}
-
 /// Read and repair the log, then rebuild the index from it.
 ///
 /// The lock comes in already held: [`SessionStore::open`] and
@@ -198,22 +186,10 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
         EventPayload::SessionReloaded { api: Some(api), .. } => {
             meta.api = safe_string(api.clone());
         }
-        EventPayload::UserMessage { content, .. } => {
-            if meta.title.is_none() {
-                meta.title = first_text(content);
-            }
-        }
-        // Not activity: renaming an old session does not make it the one a
-        // bare resume picks, so `updated_at` is left where it was. A person's
-        // name stays whatever the summarizer says later, and a generated name
-        // that lost that race is not the title.
-        EventPayload::SessionRenamed { title, generated } => {
-            if !*generated {
-                *named = true;
-                meta.title = Some(safe_string(title.clone()));
-            } else if !*named {
-                meta.title = Some(safe_string(title.clone()));
-            }
+        // Not activity: renaming an old session does not make it the one a bare resume
+        // picks, so `updated_at` is left where it was.
+        EventPayload::UserMessage { .. } | EventPayload::SessionRenamed { .. } => {
+            retitle(&mut meta.title, named, &event.payload);
         }
         EventPayload::TurnStarted { .. } => {
             meta.status = SessionStatus::Active;

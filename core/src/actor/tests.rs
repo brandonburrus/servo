@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use tokio_util::sync::CancellationToken;
 
+use super::Queue;
 use super::{
     Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
     serve_while_running,
@@ -188,7 +189,7 @@ fn a_turn_with_nothing_waiting_on_it_ends_open() {
 /// then runs on the replacement.
 #[test]
 fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::SetModel {
@@ -217,7 +218,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
 /// one asked for while a turn runs waits for that turn to end.
 #[test]
 fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::SetReasoning {
@@ -302,7 +303,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
 /// held for later.
 #[test]
 fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Shell {
@@ -335,7 +336,7 @@ fn an_interrupt_during_a_command_cancels_it() {
         &cancel,
         &std::sync::atomic::AtomicU8::new(0),
         &Ids::new(),
-        &mut std::collections::VecDeque::new(),
+        &mut Queue::default(),
         &Steering::default(),
         &Idle::default(),
     );
@@ -422,7 +423,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
         &mut session,
         &Ids::new(),
         &mut mailbox,
-        &mut std::collections::VecDeque::new(),
+        &mut Queue::default(),
         &idle,
         &Steering::default(),
     )
@@ -1013,7 +1014,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let idle = Idle::default();
     idle.begin(); // the running turn's own count
     idle.begin(); // the one `steer` took before asking the actor
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
@@ -1034,7 +1035,8 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
         servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
     );
     assert_eq!(idle.busy(), 1, "only the running turn is still counted");
-    assert_eq!(steering.pop(), Some(said("use the v2 api")));
+    let waiting = steering.pop().expect("it is in the inbox");
+    assert_eq!(waiting.input, Input::new("use the v2 api"));
 }
 
 /// Once the running turn has decided its last reply, an input has nowhere to
@@ -1047,7 +1049,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let idle = Idle::default();
     idle.begin();
     idle.begin();
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
@@ -2688,7 +2690,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     );
     idle.finish(None);
 
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Reload { reply },
@@ -2718,7 +2720,7 @@ fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
     let idle = Idle::default();
     idle.begin();
     idle.begin();
-    let mut queue = std::collections::VecDeque::new();
+    let mut queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {

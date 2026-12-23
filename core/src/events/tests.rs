@@ -1139,3 +1139,216 @@ fn restoring_no_history_changes_nothing() {
     assert_eq!(fanout.committed(), vec![warned(1, "only")]);
     assert_eq!(fanout.snapshot().warnings, ["only"]);
 }
+
+fn asked(text: &str) -> CommittedPayload {
+    CommittedPayload::UserMessage {
+        msg_id: "msg_1".into(),
+        content: vec![servo_agent_sdk::ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        steered: false,
+    }
+}
+
+fn started(turn: u32) -> CommittedPayload {
+    CommittedPayload::TurnStarted {
+        turn_id: format!("turn_{turn}").into(),
+    }
+}
+
+fn finished(turn: u32) -> CommittedPayload {
+    CommittedPayload::TurnFinished {
+        turn_id: format!("turn_{turn}").into(),
+        reason: servo_agent_sdk::TurnReason::Completed,
+        stopped_by: None,
+    }
+}
+
+/// Commit `turns` turns of four events each: a message, a start, a warning, an end.
+fn commit_turns(emitter: &Emitter, turns: std::ops::RangeInclusive<u32>) {
+    for turn in turns {
+        emitter.commit(asked("go"));
+        emitter.commit(started(turn));
+        emitter.commit(payload());
+        emitter.commit(finished(turn));
+    }
+}
+
+fn seqs(events: &[Event]) -> Vec<u64> {
+    events.iter().filter_map(Event::seq).collect()
+}
+
+/// The `seq` of each event the stream has ready, with `None` for one that has none.
+async fn ready(events: &mut EventStream) -> Vec<Option<u64>> {
+    let mut seen = Vec::new();
+    while let Some(Some(item)) = futures::FutureExt::now_or_never(events.next()) {
+        match item {
+            StreamItem::Event { event, .. } => seen.push(event.seq()),
+            other => panic!("nothing was lost: {other:?}"),
+        }
+    }
+    seen
+}
+
+/// The page, what is under way, and the stream meet with nothing missed between them
+/// and nothing given twice.
+#[tokio::test]
+async fn a_watcher_is_given_one_moment_and_then_what_follows_it() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=1);
+    emitter.transient(transient_payload());
+    let mut watched = fanout.watch(WatchFrom::Newest(100)).expect("it is live");
+    assert_eq!(seqs(&watched.moment.page.events), [1, 2, 3, 4]);
+    assert!(!watched.moment.page.more);
+    assert_eq!(watched.moment.position, 4);
+    assert_eq!(
+        watched.moment.live,
+        [Event::transient(transient_payload())],
+        "the piece that is in no log"
+    );
+    assert_eq!(ready(&mut watched.events).await, []);
+    emitter.transient(transient_payload());
+    emitter.commit(asked("more"));
+    assert_eq!(ready(&mut watched.events).await, [None, Some(5)]);
+}
+
+#[test]
+fn a_page_starts_where_a_turn_does() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=5);
+    // Six events back from the end is inside the fourth turn, whose message is 13.
+    let page = fanout
+        .watch(WatchFrom::Newest(6))
+        .expect("it is live")
+        .moment
+        .page;
+    assert_eq!(seqs(&page.events), (13..=20).collect::<Vec<_>>());
+    assert!(page.more);
+}
+
+#[test]
+fn pages_read_backwards_cover_the_log_once() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=5);
+    let mut pages = Vec::new();
+    let mut before = u64::MAX;
+    loop {
+        let page = fanout.history(before, 6);
+        before = page.events[0].seq().expect("a page holds committed events");
+        pages.push(seqs(&page.events));
+        if !page.more {
+            break;
+        }
+    }
+    pages.reverse();
+    assert_eq!(pages.concat(), (1..=20).collect::<Vec<_>>());
+    assert!(pages.len() > 1, "the log is more than one page: {pages:?}");
+}
+
+#[test]
+fn a_page_of_a_very_long_turn_starts_at_a_request() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    emitter.commit(asked("go"));
+    emitter.commit(started(1));
+    for _ in 0..20 {
+        emitter.commit(request());
+        emitter.commit(payload());
+        emitter.commit(payload());
+    }
+    let page = fanout.history(u64::MAX, 7);
+    assert!(
+        matches!(
+            page.events[0].payload,
+            EventPayload::ModelRequest { attempt: 1, .. }
+        ),
+        "{:?}",
+        page.events[0]
+    );
+    assert!(page.events.len() >= 7 && page.events.len() < 11);
+}
+
+fn request() -> CommittedPayload {
+    serde_json::from_value(serde_json::json!({
+        "type": "model.request", "turn_id": "turn_1", "req_id": "req_1", "attempt": 1,
+        "provider": "p", "api": "a", "encoder_version": 1, "model": "m",
+        "message_count": 1, "message_ids_hash": 0, "params": {},
+        "system_prompt_sha256": "0", "body_sha256": "0", "body_len": 1,
+    }))
+    .expect("a request")
+}
+
+#[test]
+fn a_page_before_the_first_event_is_empty() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=1);
+    assert_eq!(fanout.history(1, 10), HistoryPage::default());
+    assert_eq!(fanout.history(0, 10), HistoryPage::default());
+}
+
+#[tokio::test]
+async fn a_watcher_that_was_here_before_is_given_what_it_missed() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=2);
+    let mut watched = fanout.watch(WatchFrom::After(6)).expect("it is live");
+    assert_eq!(seqs(&watched.moment.page.events), [7, 8]);
+    assert!(watched.moment.page.more);
+    emitter.commit(payload());
+    assert_eq!(ready(&mut watched.events).await, [Some(9)]);
+}
+
+#[test]
+fn a_position_the_session_never_reached_is_refused() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=1);
+    let refused = fanout
+        .watch(WatchFrom::After(5))
+        .expect_err("there is no 5");
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+    assert!(fanout.watch(WatchFrom::After(4)).is_ok());
+}
+
+#[tokio::test]
+async fn a_watcher_of_a_session_that_ended_is_given_all_of_it() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=1);
+    fanout.release();
+    let mut watched = fanout.watch(WatchFrom::Newest(10)).expect("it is kept");
+    assert_eq!(watched.moment.position, 4);
+    assert!(watched.events.next().await.is_none(), "nothing follows");
+}
+
+#[test]
+fn a_session_with_nothing_in_it_can_be_watched() {
+    let watched = fanout(8).watch(WatchFrom::Newest(0)).expect("it is live");
+    assert_eq!(watched.moment, Moment::default());
+}
+
+#[test]
+fn the_title_is_a_persons_name_before_a_generated_one_before_the_first_message() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    let renamed = |title: &str, generated| CommittedPayload::SessionRenamed {
+        title: title.to_owned(),
+        generated,
+    };
+    assert_eq!(fanout.title(), None);
+    emitter.commit(asked("fix the build\nplease"));
+    assert_eq!(fanout.title().as_deref(), Some("fix the build"));
+    emitter.commit(renamed("Build fix", true));
+    assert_eq!(fanout.title().as_deref(), Some("Build fix"));
+    emitter.commit(renamed("mine", false));
+    emitter.commit(renamed("Another guess", true));
+    assert_eq!(fanout.title().as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_restored_history_brings_its_title() {
+    let stored = fanout(8);
+    emitter_over(&stored).commit(asked("the old question"));
+    let resumed = fanout(8);
+    resumed.restore_history(stored.committed());
+    assert_eq!(resumed.title().as_deref(), Some("the old question"));
+}

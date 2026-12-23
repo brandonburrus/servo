@@ -14,9 +14,11 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use servo_agent_sdk::{ContentPart, Input, Result, TurnId};
+use servo_agent_sdk::{ContentPart, Input, QueueId, Result, TurnId};
+
+use crate::queue::Board;
 
 /// Input accepted for the running turn.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +27,8 @@ pub(crate) struct Steered {
     pub(crate) input: Input,
     /// The parts citing its files, checked and stored before it was accepted.
     pub(crate) files: Vec<ContentPart>,
+    /// What a surface is told it waits as, once it is in the inbox.
+    pub(crate) listed: Option<QueueId>,
 }
 
 impl Steered {
@@ -33,6 +37,7 @@ impl Steered {
         Self {
             input,
             files: Vec::new(),
+            listed: None,
         }
     }
 }
@@ -42,6 +47,8 @@ impl Steered {
 pub(crate) struct Steering {
     inbox: Arc<Mutex<Inbox>>,
     check: Option<Check>,
+    /// The list a surface sees, once the task that drives the session has made one.
+    board: Arc<OnceLock<Board>>,
 }
 
 /// Whether the session's model, as it is now, takes an input's files.
@@ -73,6 +80,31 @@ impl Steering {
     pub(crate) fn checking(mut self, check: Check) -> Self {
         self.check = Some(check);
         self
+    }
+
+    /// Say on `board` when an input is read. The first board given is kept.
+    pub(crate) fn post_on(&self, board: Board) {
+        let _ = self.board.set(board);
+    }
+
+    /// The running turn has read `listed`, or refused it, so it waits no longer.
+    pub(crate) fn settled(&self, listed: Option<&QueueId>) {
+        if let (Some(board), Some(id)) = (self.board.get(), listed) {
+            board.settled(id);
+        }
+    }
+
+    /// Take back the input listed as `id`, when the turn has not read it.
+    pub(crate) fn take(&self, id: &QueueId) -> Option<Steered> {
+        match &mut *self.inbox() {
+            Inbox::Open { pending, .. } => {
+                let at = pending
+                    .iter()
+                    .position(|steered| steered.listed.as_ref() == Some(id))?;
+                pending.remove(at)
+            }
+            Inbox::Closed => None,
+        }
     }
 
     /// Check an accepted input once more, in the task that owns the session: its

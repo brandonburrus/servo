@@ -12,14 +12,15 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
-    EventStream, Input, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, ReplyEnd, Result,
-    SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, TurnOutcome,
-    WakeTrigger,
+    Activity, BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason,
+    Error, EventStream, HistoryPage, Input, ModelInfo, QuestionId, QuestionReply, QueueId,
+    ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError, SessionHandle, SessionOps,
+    SessionRef, Spawned, TurnOutcome, WakeTrigger, WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -31,6 +32,7 @@ use crate::aside::AsideSeed;
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
+use crate::queue::Board;
 use crate::session::Approvals;
 use crate::session::{Ids, Session, check_attachments, keep_attachments};
 use crate::steer::{Steered, Steering};
@@ -74,6 +76,11 @@ enum Call {
     Shell {
         command: String,
         reply: oneshot::Sender<Result<CallId>>,
+    },
+    /// Take back a message nobody has read.
+    TakeQueued {
+        id: QueueId,
+        reply: oneshot::Sender<Result<Input>>,
     },
     /// End the session, and stop driving it.
     End {
@@ -225,6 +232,12 @@ pub(crate) fn launch(
             deliver_wake(&calls, &idle, &event);
         })));
     }
+    let board = {
+        let hosted = Arc::clone(&hosted);
+        Board::telling(session.emitter().clone(), move |text| {
+            hosted.redact_text(text)
+        })
+    };
     // On the session's own runtime even when a child is being built from a
     // command, which runs on the invocation runtime: the driver of that child is
     // the session, so it is supervised where the parent's close and the watcher
@@ -236,6 +249,7 @@ pub(crate) fn launch(
         mailbox,
         Arc::clone(&idle),
         fanout.clone(),
+        board,
         shutdown_children,
         interrupt,
     ));
@@ -334,6 +348,18 @@ impl SessionRef for Driven {
     fn approval_report(&self) -> Option<ApprovalReport> {
         Some(self.approvals.report())
     }
+
+    fn title(&self) -> Option<String> {
+        self.fanout.as_ref().and_then(|fanout| fanout.title())
+    }
+
+    fn activity(&self) -> Activity {
+        let state = self.idle.state();
+        Activity::default()
+            .with_busy(state.busy > 0)
+            .with_ended(state.ended)
+            .with_last(state.last.clone())
+    }
 }
 
 /// The answer a finished turn gave, with how that answer ended.
@@ -367,7 +393,11 @@ impl Driven {
             .into_iter()
             .map(|(part, ..)| part)
             .collect();
-        Ok(Steered { input, files })
+        Ok(Steered {
+            input,
+            files,
+            listed: None,
+        })
     }
 
     /// Ask, keeping how the answer ended: a child's opening turn reports
@@ -547,6 +577,30 @@ impl SessionDriver for Driven {
             .ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))
     }
 
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        self.fanout
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))?
+            .watch(from)
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.fanout
+            .as_ref()
+            .map(|fanout| fanout.history(before, limit))
+            .ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))
+    }
+
+    async fn take_queued(&self, id: &QueueId) -> Result<Input> {
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        let id = id.clone();
+        if self.calls.send(Call::TakeQueued { id, reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+
     // Through the hosted handle, not the mailbox: the session's task owns the
     // transcript while a turn runs, and the context a command reads is what the
     // session published for exactly that reason. A frontend asking while idle
@@ -683,6 +737,65 @@ struct Pending {
     answer: Option<mpsc::UnboundedSender<Result<Answered>>>,
     /// The caller of the send that opens this turn, waiting for it to start.
     start: Option<oneshot::Sender<Result<TurnId>>>,
+    /// What a surface is told the message waits as. A turn nobody typed, and one that
+    /// starts at once, is not listed and cannot be taken back.
+    listed: Option<QueueId>,
+}
+
+/// The turns waiting to run, and the list a surface sees of them.
+#[derive(Default)]
+struct Queue {
+    turns: VecDeque<Pending>,
+    board: Board,
+}
+
+impl Deref for Queue {
+    type Target = VecDeque<Pending>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.turns
+    }
+}
+
+impl DerefMut for Queue {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.turns
+    }
+}
+
+/// Give back the message listed as `id`, from the queue or from the running turn's
+/// inbox, wherever it still waits.
+fn take_back(
+    id: &QueueId,
+    queue: &mut Queue,
+    steering: &Steering,
+    idle: &Idle,
+    reply: oneshot::Sender<Result<Input>>,
+) {
+    // Nobody would get the message, so it is left to run.
+    if reply.is_closed() {
+        return;
+    }
+    let at = queue
+        .iter()
+        .position(|pending| pending.listed.as_ref() == Some(id));
+    let taken = match at.and_then(|at| queue.remove(at)) {
+        Some(pending) => {
+            idle.finish(None);
+            Some(pending.input)
+        }
+        // Input in the inbox holds no count: the turn it was for has its own.
+        None => steering.take(id).map(|steered| steered.input),
+    };
+    let _ = reply.send(match taken {
+        Some(input) => {
+            queue.board.settled(id);
+            Ok(input)
+        }
+        None => Err(Error::Invalid(format!(
+            "message {id} is no longer waiting: the session has read it, or it was taken back"
+        ))),
+    });
 }
 
 /// Who supplied the input a queued turn will run.
@@ -697,12 +810,7 @@ enum TurnSource {
 }
 
 /// Queue a turn and hand its id back at once.
-fn enqueue(
-    input: Input,
-    ids: &Ids,
-    queue: &mut VecDeque<Pending>,
-    reply: oneshot::Sender<Result<TurnId>>,
-) {
+fn enqueue(input: Input, ids: &Ids, queue: &mut Queue, reply: oneshot::Sender<Result<TurnId>>) {
     let turn = queued(input, ids, queue, TurnSource::User);
     let _ = reply.send(Ok(turn));
 }
@@ -712,7 +820,7 @@ fn enqueue(
 fn enqueue_next(
     input: Input,
     ids: &Ids,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
     queue.push_back(Pending {
@@ -721,6 +829,7 @@ fn enqueue_next(
         source: TurnSource::User,
         answer: None,
         start: Some(reply),
+        listed: None,
     });
 }
 
@@ -729,7 +838,7 @@ fn enqueue_next(
 fn enqueue_steered(
     input: Input,
     ids: &Ids,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     reply: oneshot::Sender<Result<Delivery>>,
 ) {
     let turn = queued(input, ids, queue, TurnSource::User);
@@ -737,21 +846,28 @@ fn enqueue_steered(
 }
 
 /// Put `input` at the back of the queue and name the turn it will run as.
-fn queued(input: Input, ids: &Ids, queue: &mut VecDeque<Pending>, source: TurnSource) -> TurnId {
+fn queued(input: Input, ids: &Ids, queue: &mut Queue, source: TurnSource) -> TurnId {
     let turn = TurnId::from(ids.next("turn"));
+    let listed = matches!(source, TurnSource::User).then(|| {
+        let message = queue.board.describe(&input);
+        let id = message.id.clone();
+        queue.board.queued(message, turn.clone());
+        id
+    });
     queue.push_back(Pending {
         turn: turn.clone(),
         input,
         source,
         answer: None,
         start: None,
+        listed,
     });
     turn
 }
 
 /// Queue a turn the session woke itself for. Its idle count was taken before
 /// the call was sent, so it is not taken again here.
-fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &mut VecDeque<Pending>) {
+fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &mut Queue) {
     let _ = queued(
         Input::new(input),
         ids,
@@ -766,7 +882,7 @@ fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &mut VecD
 fn enqueue_ask(
     task: String,
     ids: &Ids,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     reply: mpsc::UnboundedSender<Result<Answered>>,
 ) {
     let turn = TurnId::from(ids.next("turn"));
@@ -776,6 +892,7 @@ fn enqueue_ask(
         source: TurnSource::User,
         answer: Some(reply),
         start: None,
+        listed: None,
     });
 }
 
@@ -909,6 +1026,7 @@ async fn drive(
     mut calls: mpsc::UnboundedReceiver<Call>,
     idle: Arc<Idle>,
     fanout: Option<Arc<Fanout>>,
+    board: Board,
     shutdown_children: bool,
     interrupt: Option<CancellationToken>,
 ) -> Option<Error> {
@@ -920,7 +1038,10 @@ async fn drive(
         fanout: fanout.clone(),
         background: session.background(),
     };
-    let mut queue: VecDeque<Pending> = VecDeque::new();
+    let mut queue = Queue {
+        turns: VecDeque::new(),
+        board: board.clone(),
+    };
     let seed = session.aside_seed();
     let steering = session
         .steering()
@@ -928,6 +1049,7 @@ async fn drive(
             Some(seed) => check_attachments(&seed.settings, &input.attachments).map(drop),
             None => Ok(()),
         }));
+    steering.post_on(board);
     // The calls a running turn has to answer after it, held here rather than in
     // the turn: a turn that unwinds would take its own queue with it, and a close
     // waiting in it would be dropped before `end` could answer it. Its caller
@@ -1024,7 +1146,7 @@ async fn turns(
     session: &mut Session,
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     steering: &Steering,
     interrupt: Option<&CancellationToken>,
@@ -1152,7 +1274,7 @@ async fn run(
     pending: Pending,
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     steering: &Steering,
     interrupt: Option<&CancellationToken>,
@@ -1163,11 +1285,20 @@ async fn run(
         source,
         answer,
         start,
+        listed,
     } = pending;
-    if let Some(reply) = start {
+    if start.is_some() || listed.is_some() {
         let started = turn.clone();
+        let board = queue.board.clone();
         session.on_turn_started(move |outcome| {
-            let _ = reply.send(outcome.map(|()| started));
+            // Listed until now, so that a message is always somewhere a surface can see
+            // it: what follows the start is the message itself.
+            if let Some(id) = &listed {
+                board.settled(id);
+            }
+            if let Some(reply) = start {
+                let _ = reply.send(outcome.map(|()| started));
+            }
         });
     }
     let cancel = CancellationToken::new();
@@ -1297,7 +1428,8 @@ async fn run(
     } else {
         steering.close()
     };
-    for Steered { input, .. } in steered.into_iter().rev() {
+    let mut requeued = Vec::new();
+    for Steered { input, listed, .. } in steered.into_iter().rev() {
         let turn_id = TurnId::from(ids.next("turn"));
         session
             .emitter()
@@ -1306,14 +1438,18 @@ async fn run(
                 turn_id: turn_id.clone(),
             });
         idle.begin();
+        requeued.extend(listed.clone().map(|id| (id, turn_id.clone())));
         queue.push_front(Pending {
             turn: turn_id,
             input,
             source: TurnSource::User,
             answer: None,
             start: None,
+            listed,
         });
     }
+    requeued.reverse();
+    queue.board.requeued(requeued);
     let (reason, stopped_by) = match &outcome {
         Ok(ran) => (ran.reason, ran.stopped_by.clone()),
         Err(error) => {
@@ -1425,7 +1561,7 @@ fn serve_while_running(
     cancel: &CancellationToken,
     cancel_source: &std::sync::atomic::AtomicU8,
     ids: &Ids,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     steering: &Steering,
     idle: &Idle,
 ) -> Option<Call> {
@@ -1447,11 +1583,17 @@ fn serve_while_running(
                 let _ = reply.send(Err(error));
                 return None;
             }
+            let message = queue.board.describe(&input.input);
+            let input = Steered {
+                listed: Some(message.id.clone()),
+                ..input
+            };
             match steering.offer(input) {
                 // The running turn will read it, and it already holds the count that
                 // keeps the session busy, so the one `steer` took is released: a
                 // waiter has no turn of its own to wait for.
                 Ok(turn) => {
+                    queue.board.steered(message, turn.clone());
                     idle.finish(None);
                     let _ = reply.send(Ok(Delivery::Steered(turn)));
                 }
@@ -1465,6 +1607,10 @@ fn serve_while_running(
         // the turn behind the one running, and the answer is what that turn said.
         Call::Ask { task, reply } => {
             enqueue_ask(task, ids, queue, reply);
+            None
+        }
+        Call::TakeQueued { id, reply } => {
+            take_back(&id, queue, steering, idle, reply);
             None
         }
         // Ending the session also stops the turn it is in the middle of, because
@@ -1549,7 +1695,7 @@ async fn serve_idle(
     session: &mut Session,
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     steering: &Steering,
 ) -> Served {
@@ -1622,6 +1768,10 @@ async fn serve_idle(
                 Served::Continue
             }
         },
+        Call::TakeQueued { id, reply } => {
+            take_back(&id, queue, steering, idle, reply);
+            Served::Continue
+        }
         call => serve(call, session, ids, queue).await,
     }
 }
@@ -1634,7 +1784,7 @@ async fn hold<T>(
     cancel: &CancellationToken,
     ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     steering: &Steering,
 ) -> (T, bool) {
@@ -1681,7 +1831,7 @@ async fn finish_idle(
     mailbox: &mut Mailbox<'_>,
     session: &mut Session,
     ids: &Ids,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     steering: &Steering,
     left: bool,
@@ -1722,12 +1872,7 @@ async fn finish_idle(
 }
 
 /// Answer a call with the session idle, which is the only time it can be driven.
-async fn serve(
-    call: Call,
-    session: &mut Session,
-    ids: &Ids,
-    queue: &mut VecDeque<Pending>,
-) -> Served {
+async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &mut Queue) -> Served {
     match call {
         Call::Send { input, reply } => {
             if queue.is_empty() {
@@ -1778,6 +1923,13 @@ async fn serve(
             let _ = reply.send(Err(busy()));
             Served::Continue
         }
+        // Answered by `serve_idle` too, which has the inbox to look in.
+        Call::TakeQueued { id, reply } => {
+            let _ = reply.send(Err(Error::Invalid(format!(
+                "message {id} cannot be taken back now"
+            ))));
+            Served::Continue
+        }
         // The end itself is run by `end`, which owns the child-first order and is
         // also the path a dropped mailbox takes.
         Call::End { reason, reply } => Served::End(Closing {
@@ -1807,7 +1959,7 @@ async fn end(
     mut session: Session,
     closing: Closing,
     children: &Children,
-    queue: &mut VecDeque<Pending>,
+    queue: &mut Queue,
     idle: &Idle,
     shutdown_children: bool,
 ) -> Option<Error> {
@@ -1824,6 +1976,7 @@ async fn end(
     while queue.pop_front().is_some() {
         idle.finish(None);
     }
+    queue.board.clear();
     let ended = teardown(&mut session, closing.reason, children, shutdown_children).await;
     idle.note_failure(session.log_failure());
     // The session is over, so what a frontend still holds of it -- its read

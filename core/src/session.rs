@@ -1459,8 +1459,8 @@ impl Session {
         let Some(shared) = &self.context_share else {
             return;
         };
-        let tools: Vec<PromptSize> = self
-            .request_tools()
+        let definitions = self.request_tools();
+        let tools: Vec<PromptSize> = definitions
             .iter()
             .map(|tool| {
                 let bytes = serde_json::to_vec(tool).map_or(0, |json| json.len());
@@ -1483,6 +1483,7 @@ impl Session {
             .map(|size| PromptSize::new(size.id.clone(), size.bytes, size.tokens))
             .collect();
         report.tools = tools;
+        report.definitions = definitions;
         report.total_tokens = self.prompt.total_tokens();
         report.base_tokens = self.prompt.base_tokens();
         report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
@@ -2904,11 +2905,13 @@ impl Session {
                     self.emitter.commit(CommittedPayload::SteerRefused {
                         turn_id: turn_id.clone(),
                     });
+                    self.turn.steering.settled(steered.listed.as_ref());
                     self.warn_blocked_user_message(&verdict);
                     return Some(verdict);
                 }
             }
             self.record_user_message(text, steered.files, true);
+            self.turn.steering.settled(steered.listed.as_ref());
         }
         None
     }

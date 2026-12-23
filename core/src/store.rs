@@ -32,9 +32,9 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
-    BlobRef, ChildKind, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, EventPayload,
-    Forked, ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
-    TurnReason, display_safe,
+    BlobRef, ChildKind, CommittedPayload, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked,
+    ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
+    TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -44,7 +44,7 @@ use crate::fold::safe_string;
 use crate::fork::{ForkRefusal, cited_blobs, cited_prompt, cut};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
-use crate::title::{NameRefusal, chosen_title, shorten};
+use crate::title::{NameRefusal, chosen_title, retitle};
 
 pub(crate) use servo_agent_sdk::REAPED_FILE;
 pub use servo_agent_sdk::RUN_DIR;

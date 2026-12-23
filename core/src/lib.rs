@@ -36,6 +36,7 @@ mod observation;
 mod plugins;
 mod prompt;
 mod provider;
+mod queue;
 mod reasoning_details;
 mod recover;
 mod redact;

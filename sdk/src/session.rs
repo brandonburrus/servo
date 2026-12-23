@@ -261,6 +261,12 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// What a listing calls the session: the name a person gave it, else a generated
+    /// one, else the first line of its first message. A handle that cannot say, and a
+    /// session with nothing in it, answers `None`.
+    fn title(&self) -> Option<String> {
+        None
+    }
     /// Whether the session is working now, and how its last turn ended.
     ///
     /// Unlike [`wait_idle`](SessionDriver::wait_idle) it never waits. A handle that
