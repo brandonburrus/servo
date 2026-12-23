@@ -324,7 +324,16 @@ fn component(name: &str, attrs: &[(&str, &str)], inner: &str, children: &[String
         "Folder" if children.is_empty() => named("/"),
         "Folder" => format!("{}\n{}", named("/"), prefixed(&children.join("\n"), "  ")),
         "File" => named(""),
-        "TuiMock" => blocks(&[attr("label"), Some(inner), attr("caption")]),
+        "TuiMock" => {
+            // What is typed at the prompt is often the whole of the example.
+            let prompt = attr("prompt").map(|prompt| format!("**Prompt:** {prompt}"));
+            blocks(&[
+                attr("label"),
+                Some(inner),
+                prompt.as_deref(),
+                attr("caption"),
+            ])
+        }
         "TuiTurn" => format!("**You:** {inner}"),
         "TuiReply" => format!("**Servo:** {inner}"),
         "TuiCommand" => {

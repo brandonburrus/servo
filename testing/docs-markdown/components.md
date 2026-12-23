@@ -59,6 +59,8 @@ npm test -- "todo"
 
 **Servo:** They pass.
 
+**Prompt:** Run them again.
+
 The transcript shows each command.
 
 | Executor | `macos` |

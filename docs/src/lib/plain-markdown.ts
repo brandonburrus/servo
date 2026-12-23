@@ -218,8 +218,11 @@ function component(name: string, attrs: Attrs, inner: string, children: string[]
       return children.length === 0 ? named('/') : `${named('/')}\n${prefixed(children.join('\n'), '  ')}`;
     case 'File':
       return named('');
-    case 'TuiMock':
-      return blocks([attr('label'), inner, attr('caption')]);
+    case 'TuiMock': {
+      // What is typed at the prompt is often the whole of the example.
+      const prompt = attr('prompt');
+      return blocks([attr('label'), inner, prompt && `**Prompt:** ${prompt}`, attr('caption')]);
+    }
     case 'TuiTurn':
       return `**You:** ${inner}`;
     case 'TuiReply':

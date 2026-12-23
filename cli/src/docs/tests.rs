@@ -48,6 +48,26 @@ fn the_list_names_every_page_that_is_not_hidden_in_reading_order() {
     };
     assert!(at("start/what-is-servo") < at("use/sessions"));
     assert!(at("use/sessions") < at("reference/commands/run"));
+    // A page's children follow it, whatever their own order among themselves.
+    let names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    let overview = names
+        .iter()
+        .position(|name| *name == "reference/commands")
+        .expect("the overview is listed");
+    let children = names
+        .iter()
+        .filter(|name| name.starts_with("reference/commands/"))
+        .count();
+    assert!(children > 1);
+    assert!(
+        names[overview + 1..=overview + children]
+            .iter()
+            .all(|name| name.starts_with("reference/commands/")),
+        "{names:?}"
+    );
     assert!(
         !text.contains("\nreference/help "),
         "a hidden page is listed"

@@ -3,6 +3,8 @@
 
 mod markdown;
 
+use std::collections::BTreeMap;
+
 use crate::args::{DocsArgs, Fail};
 use crate::out::Out;
 use markdown::Page;
@@ -41,7 +43,8 @@ pub(crate) fn run(args: DocsArgs) -> Result<u8, Fail> {
     }
 }
 
-/// Every page, parsed, in reading order.
+/// Every page, parsed, in reading order: the site's navigation, where a page's
+/// `order` places it among its siblings and its children follow it.
 fn manual() -> Vec<(&'static str, Page)> {
     let group = |name: &str| {
         let first = name.split('/').next().unwrap_or_default();
@@ -51,7 +54,21 @@ fn manual() -> Vec<(&'static str, Page)> {
         .iter()
         .map(|(name, source)| (*name, Page::parse(source)))
         .collect();
-    manual.sort_by_key(|(name, page)| (group(name), page.order, *name));
+    let places: BTreeMap<&str, (u32, String)> = manual
+        .iter()
+        .map(|(name, page)| (*name, (page.order, page.title.clone())))
+        .collect();
+    manual.sort_by_cached_key(|(name, _)| {
+        // Where each page above this one comes among its siblings, then itself.
+        let path: Vec<_> = name
+            .match_indices('/')
+            .map(|(at, _)| &name[..at])
+            .chain([*name])
+            .filter_map(|page| places.get_key_value(page))
+            .map(|(page, (order, title))| (*order, title.clone(), *page))
+            .collect();
+        (group(name), path)
+    });
     manual
 }
 
