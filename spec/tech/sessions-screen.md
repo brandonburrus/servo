@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Sessions screen
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Once sessions run without a terminal, the owner needs one place that says what is running, what needs
 them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
-Every command, key, and config key below is a proposal until the owner approves this spec.
+The owner approved the commands, flags, keys, and config keys below. A change to one goes back to the
+owner before it is built.
 
 ## The screen
 
@@ -61,11 +62,15 @@ Sessions                                              4 running · 1 needs you
 | From | How |
 |---|---|
 | A session | `/sessions`, or `Ctrl+G` |
+| The shell | `servo -s`, or `servo --sessions`. It always opens this screen, whatever `tui.start` says and whether anything is running |
 | The shell | `servo session` on a terminal. In a pipe, and from a `bash` call, it lists sessions as today |
 | Plain `servo` | A new session as today, with a line such as `4 sessions running, 1 needs you: /sessions` |
 
 `Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
 first, and then does the same.
+
+`servo -s` takes no other flag. Without a terminal it exits `2` and names `servo session ls`, and from a
+`bash` call it is refused.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
 user-only. `/resume` stays as a second name for `/sessions`, and `/sessions <id>` opens that session at
@@ -198,7 +203,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F139`.
 |---|---|
 | The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; agents counted; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
 | Its line | A question, a command, a reply, a failure; a secret in each |
-| Getting there | Each way; from a pipe and a `bash` call; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
+| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
 | Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |

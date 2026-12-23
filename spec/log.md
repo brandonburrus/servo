@@ -2,10 +2,10 @@
 
 ## 2026-12-22
 
-- Designed the [sessions screen](tech/sessions-screen.md) (`F139`) by owner decision, in `M9` with
-  detached sessions. `/sessions` replaces `/resume`, which stays as a second name, and switching
+- The owner approved the [sessions screen](tech/sessions-screen.md) (`F139`), in `M9` with detached
+  sessions, opened by `servo -s` too. `/sessions` replaces `/resume`, which stays as a second name, and switching
   sessions no longer asks. Added `S581` to `S584`.
-- Designed the session library (`F23`): the planned [session library](tech/session-library.md) spec.
+- The owner approved the session library (`F23`): the planned [session library](tech/session-library.md) spec.
   Search covers every project and needs no index, and deleting is final after a yes or no, which
   replaces the typed name in `S283`. Added `S580`.
 - The owner approved two designs that were waiting, brought in line with the ones approved since. Model discovery

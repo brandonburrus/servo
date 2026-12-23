@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Sessions pile up, and today they can only be listed by folder and opened. This spec adds finding one by
 what was said in it, writing one to a file, hiding it, and deleting it. Limits on space are in
 [storage](storage.md).
 
-Every command, flag, and key below is a proposal until the owner approves this spec.
+The owner approved the commands, flags, and keys below. A change to one goes back to the owner before
+it is built.
 
 ## Commands
 
