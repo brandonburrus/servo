@@ -30,7 +30,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F138 — Cloud sessions (proposed)** (M18) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
 - [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0063](../../adr/0063-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
-  - [ ] **S23** — Run a session through a built-in Anthropic Messages provider (`messages`), sending a model's thinking back only while the conversation before it is what was sent, by a digest in the log.
+  - [x] **S23** — Run a session through a built-in Anthropic Messages provider (`messages`), sending a model's thinking back only while the conversation before it is what was sent, by a digest in the log.
   - [ ] **S24** — Run a session through a built-in OpenAI Responses provider (`responses`), sending the whole conversation each time and storing nothing on the server.
   - [ ] **S553** — Run a session through a built-in Google Interactions provider (`interactions`), storing nothing on the server.
   - [ ] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.

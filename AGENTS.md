@@ -116,7 +116,7 @@ reference tables from `core/src/config/schema.rs`). What CI requires and why is 
 
 | Path | Crate | Role |
 |---|---|---|
-| `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
+| `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in providers and executor |
 | `sdk/` | `servo-agent-sdk` | Feature-gated wire types, plugin contract, host surface, palette, and `testing` fakes |
 | `cli/` | `servo-agent` | The `servo` binary; `tui` and `otlp` are default-on features |
 | `plugins/<name>/` | `servo-agent-plugin-<name>` | One built-in plugin each; `plugins/tui/` is `servo-agent-tui` |

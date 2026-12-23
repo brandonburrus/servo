@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider APIs
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. `messages` is built, the others are not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
 
-Core speaks `chat_completions`. Four more APIs are built into it behind the same
+Core speaks `chat_completions` and `messages`. Three more APIs will be built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
 caching, and file support. A plugin can still add another.
 
@@ -100,14 +100,16 @@ dropping signatures there would fail the next request. Both keep all of their th
 
 ## `messages`
 
-- **Version**: `anthropic-version: 2026-10-21`. The key goes in `x-api-key`.
+- **Version**: `anthropic-version: 2026-10-21`. The key goes in `x-api-key`. This version has no
+  `temperature`, `top_p`, `top_k`, or `seed`, so a configured one is refused before anything is sent.
 - **System prompt**: top-level `system`. **Developer messages** are user text that opens by
   saying it comes from Servo and not from the owner. Claude's own `role: "system"` messages do
   not fit: they must follow a user message and come before a reply, and Servo's usually open a
   turn, right after a reply.
 - **User text next to tool results** goes in the same user message, after the results.
 - **Thinking**: `thinking: { type: "adaptive", display: "summarized" }`, since newer models hide
-  the text otherwise. Models that take only a token budget (Claude 4.5) run without thinking.
+  the text otherwise. Models that take only a token budget (Claude 4.5 and older, told by the model
+  ID) run without thinking. `extra_body.thinking` wins over both, and `null` sends none.
 - **Effort**: `output_config.effort`.
 - **Output limit**: `max_tokens` is required. It is `request.max_completion_tokens` if set, else
   the most the model allows as listed by the provider or the catalog, else 8,192. The number is
@@ -116,10 +118,13 @@ dropping signatures there would fail the next request. Both keep all of their th
   the end of the conversation, and one before the newest reply, where the previous request
   ended. The last is needed because a cache lookup reaches back only 20 blocks, and one turn can
   add more. `caching.ttl` is `5m` or `1h`.
+- **Calls from another provider**: a character that Claude refuses in a call ID becomes `_`, and an
+  ID that repeats gets a number, in the call and its result alike. Arguments that are not a JSON
+  object are sent as `{"invalid_arguments": "<raw>"}`, so one bad call does not block the session.
 - **Files**: images and PDFs as `image` and `document` blocks. Audio is refused.
 - **Structured answers**: `output_config.format`.
 - **Endings**: `refusal` is a refusal. `max_tokens` and `model_context_window_exceeded` are cut
-  off.
+  off. `schema_enforcement_failed` is an error, so the calls in that reply never run.
 
 ## `responses`
 
@@ -201,7 +206,7 @@ provider is redacted and has control characters removed before it is shown.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| Encoding a conversation of 200,000 tokens | At most 20 ms for each API | Criterion bench |
+| Encoding a conversation of 200,000 tokens | At most 20 ms for each API | Criterion bench `encode/200k_tokens` in `core/benches/encode.rs` |
 
 ## Testing
 

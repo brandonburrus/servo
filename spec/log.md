@@ -7,6 +7,8 @@
   and `systemone`. `S23` takes the thinking rule for `messages` from `S554`.
 - Nothing in the plan tests against a real provider. `S555` and `task test:live` are gone, and the
   owner tries each API by hand.
+- Core speaks the Anthropic Messages API (`messages`, `S23`). [Provider APIs](tech/provider-apis.md#messages)
+  now also says how it sends calls that another provider's model made and which settings it refuses.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or
