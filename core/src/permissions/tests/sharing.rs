@@ -1,0 +1,562 @@
+//! The policy a session shares, and what becomes of a refusal.
+
+use std::sync::{Arc, Mutex};
+
+use servo_agent_sdk::{
+    CommandGlob, CommittedPayload, Denial, Event, EventPayload, FileAccess, FileRule, ForkedFrom,
+    PathGlob, PermissionAccess, PermissionMode, PermissionModeSource, PermissionPattern,
+    PermissionVerdict, SessionId,
+};
+
+use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
+use crate::permissions::{Inherited, Permissions, Policy, Remembered, Surroundings, sort_refused};
+use crate::plugins::RedactionBoundary;
+use crate::session::Identity;
+use crate::{Emitter, EventSink};
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<Event>>>);
+
+impl EventSink for Log {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        self.0.lock().expect("log").push(event);
+        Ok(())
+    }
+}
+
+impl Log {
+    fn events(&self) -> Vec<Event> {
+        self.0.lock().expect("log").clone()
+    }
+}
+
+fn rule(glob: &str, verdict: PermissionVerdict) -> CommandRule {
+    CommandRule {
+        glob: CommandGlob::parse(glob).expect("a glob"),
+        verdict,
+        source: Some("config.json".to_owned()),
+    }
+}
+
+fn file(glob: &str, access: PermissionAccess, verdict: PermissionVerdict) -> GuardedFile {
+    GuardedFile {
+        rule: FileRule::new(PathGlob::parse(glob).expect("a glob"), access, verdict),
+        source: None,
+    }
+}
+
+fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
+    payloads
+        .into_iter()
+        .enumerate()
+        .map(|(index, payload)| {
+            Event::committed(index as u64 + 1, "2026-12-23T10:00:00Z".to_owned(), payload)
+        })
+        .collect()
+}
+
+fn created(forked_through: Option<u64>) -> CommittedPayload {
+    let mut created: CommittedPayload = serde_json::from_value(serde_json::json!({
+        "type": "session.created",
+        "schema_version": servo_agent_sdk::EVENT_SCHEMA_VERSION,
+        "session_id": "sess_1",
+        "cwd": "/",
+        "model": "m",
+        "provider": "p",
+        "api": "chat_completions",
+        "executor": "none",
+        "servo_version": "0",
+        "plugins": [],
+        "system_prompt_sha256": "0",
+        "system_prompt_blob": "sha256:0",
+    }))
+    .expect("a created record");
+    if let (CommittedPayload::SessionCreated { forked_from, .. }, Some(seq)) =
+        (&mut created, forked_through)
+    {
+        *forked_from = Some(ForkedFrom::new(SessionId::from("sess_0"), 1, seq));
+    }
+    created
+}
+
+fn remembered(pattern: &str) -> CommittedPayload {
+    CommittedPayload::PermissionRemembered {
+        kind: servo_agent_sdk::PermissionKind::Command,
+        pattern: pattern.to_owned(),
+        access: None,
+    }
+}
+
+fn answers(permissions: &Permissions) -> Vec<String> {
+    permissions
+        .report(false)
+        .answers
+        .into_iter()
+        .map(|answer| answer.pattern)
+        .collect()
+}
+
+#[test]
+fn a_log_gives_back_the_answers_and_the_mode_it_holds() {
+    let events = numbered(vec![
+        created(None),
+        CommittedPayload::PermissionModeChanged {
+            mode: PermissionMode::Manual,
+        },
+        remembered("git push"),
+        remembered("npm install"),
+        remembered("npm install"),
+        CommittedPayload::PermissionForgotten {
+            kind: Some(servo_agent_sdk::PermissionKind::Command),
+            pattern: Some("git push".to_owned()),
+            access: None,
+        },
+        CommittedPayload::PermissionRemembered {
+            kind: servo_agent_sdk::PermissionKind::File,
+            pattern: "/work/a".to_owned(),
+            access: Some(PermissionAccess::Write),
+        },
+        // Neither can be read, so neither allows anything.
+        remembered(""),
+        CommittedPayload::PermissionRemembered {
+            kind: servo_agent_sdk::PermissionKind::File,
+            pattern: "/work/b".to_owned(),
+            access: None,
+        },
+    ]);
+    let permissions = Permissions::default();
+    permissions.restore(Remembered::from_events(&events));
+
+    assert_eq!(answers(&permissions), ["npm install", "/work/a"]);
+    let report = permissions.report(false);
+    assert_eq!(report.mode, PermissionMode::Manual);
+    assert_eq!(report.mode_source, PermissionModeSource::Session);
+
+    let mut cleared = events;
+    cleared.extend(
+        numbered(vec![CommittedPayload::PermissionForgotten {
+            kind: None,
+            pattern: None,
+            access: None,
+        }])
+        .into_iter()
+        .map(|event| match event.payload {
+            EventPayload::PermissionForgotten { .. } => Event::committed(
+                99,
+                String::new(),
+                CommittedPayload::PermissionForgotten {
+                    kind: None,
+                    pattern: None,
+                    access: None,
+                },
+            ),
+            _ => event,
+        }),
+    );
+    permissions.restore(Remembered::from_events(&cleared));
+    assert!(answers(&permissions).is_empty());
+}
+
+#[test]
+fn a_fork_keeps_its_sources_mode_and_none_of_its_answers() {
+    let events = numbered(vec![
+        created(Some(3)),
+        CommittedPayload::PermissionModeChanged {
+            mode: PermissionMode::Manual,
+        },
+        remembered("git push"),
+        remembered("npm install"),
+    ]);
+    let permissions = Permissions::default();
+    permissions.restore(Remembered::from_events(&events));
+
+    assert_eq!(answers(&permissions), ["npm install"], "its own answer");
+    assert_eq!(permissions.policy().mode, PermissionMode::Manual);
+}
+
+#[test]
+fn a_mode_chosen_before_the_first_message_waits_for_the_log() {
+    let log = Log::default();
+    let emitter = Emitter::new(Arc::new(log.clone()));
+    let identity = Identity::pending();
+    let permissions = Permissions::default();
+    permissions.record_in(
+        emitter.clone(),
+        identity.clone(),
+        RedactionBoundary::default(),
+    );
+
+    permissions
+        .choose(PermissionMode::Manual)
+        .expect("a mode is chosen");
+    assert!(log.events().is_empty(), "nothing names the session yet");
+    assert!(permissions.in_use());
+
+    identity.seal(vec![created(None)]);
+    assert!(identity.ensure_created(&emitter));
+    permissions.settle();
+    permissions.settle();
+    permissions
+        .choose(PermissionMode::Manual)
+        .expect("the same mode is no change");
+
+    let modes = log
+        .events()
+        .iter()
+        .filter(|event| matches!(event.payload, EventPayload::PermissionModeChanged { .. }))
+        .count();
+    assert_eq!(modes, 1);
+}
+
+#[test]
+fn forgetting_takes_back_one_spelling_or_all_and_says_how_many() {
+    let permissions = Permissions::default();
+    permissions
+        .remember(&[
+            PermissionPattern::command("git push"),
+            PermissionPattern::file("/work/a", PermissionAccess::Read),
+            PermissionPattern::file("/work/a", PermissionAccess::Write),
+        ])
+        .expect("remembered");
+
+    assert_eq!(permissions.forget(Some("git  push")).expect("ok"), 1);
+    assert_eq!(permissions.forget(Some("git push")).expect("ok"), 0);
+    assert_eq!(permissions.forget(Some("/work/a")).expect("ok"), 2);
+    assert_eq!(permissions.forget(None).expect("ok"), 0);
+    assert!(
+        permissions
+            .remember(&[PermissionPattern::command("")])
+            .is_err()
+    );
+}
+
+#[test]
+fn an_always_entry_holds_until_a_reload_reads_the_file() {
+    let manual = PermissionsConfig {
+        mode: PermissionMode::Manual,
+        ..PermissionsConfig::default()
+    };
+    let permissions = Permissions::new(&manual);
+    permissions
+        .add_entries(&[
+            PermissionPattern::command("npm install"),
+            PermissionPattern::file("/a", PermissionAccess::Read),
+        ])
+        .expect("added");
+    assert_eq!(
+        permissions.policy().commands.len(),
+        1,
+        "files are not added"
+    );
+
+    permissions
+        .choose(PermissionMode::All)
+        .expect("the owner may be looser");
+    permissions.configure(&manual);
+    let policy = permissions.policy();
+    assert!(policy.commands.is_empty());
+    assert_eq!(
+        policy.mode,
+        PermissionMode::All,
+        "a reload keeps the choice"
+    );
+}
+
+#[test]
+fn a_nested_run_gets_no_more_than_the_session_that_started_it() {
+    let parent = Permissions::new(&PermissionsConfig {
+        mode: PermissionMode::Manual,
+        commands: vec![
+            rule("cargo test", PermissionVerdict::Allow),
+            rule("git push", PermissionVerdict::Deny),
+        ],
+        files: vec![file(
+            "migrations/**",
+            PermissionAccess::Write,
+            PermissionVerdict::Ask,
+        )],
+        ..PermissionsConfig::default()
+    });
+    parent
+        .remember(&[PermissionPattern::command("npm install")])
+        .expect("remembered");
+    let handed: Inherited = serde_json::from_str(
+        &serde_json::to_string(&parent.inherited("/work".as_ref())).expect("it crosses a socket"),
+    )
+    .expect("and is read back");
+    assert_eq!(handed.mode(), PermissionMode::Manual);
+
+    let own = PermissionsConfig {
+        mode: PermissionMode::All,
+        commands: vec![
+            rule("rm", PermissionVerdict::Allow),
+            rule("curl", PermissionVerdict::Ask),
+            rule("git push", PermissionVerdict::Deny),
+        ],
+        files: vec![file(
+            "keys/**",
+            PermissionAccess::Read,
+            PermissionVerdict::Deny,
+        )],
+        ..PermissionsConfig::default()
+    };
+    let nested = Permissions::under(handed.clone(), &own, "/work".as_ref()).expect("a policy");
+    let policy = nested.policy();
+    let commands: Vec<&str> = policy
+        .commands
+        .iter()
+        .map(|rule| rule.glob.as_str())
+        .collect();
+    assert_eq!(commands, ["cargo test", "git push", "curl"]);
+    assert_eq!(policy.mode, PermissionMode::Manual);
+    assert_eq!(policy.mode_source, PermissionModeSource::Parent);
+    assert_eq!(policy.file_rules().len(), 2);
+    assert_eq!(answers(&nested), ["npm install"]);
+
+    // The session it resumes was given an answer and a looser mode of its own.
+    nested.restore(Remembered::from_events(&numbered(vec![
+        created(None),
+        CommittedPayload::PermissionModeChanged {
+            mode: PermissionMode::All,
+        },
+        remembered("rm -rf"),
+    ])));
+    assert_eq!(answers(&nested), ["npm install"]);
+    assert_eq!(nested.policy().mode, PermissionMode::Manual);
+    assert!(nested.choose(PermissionMode::All).is_err());
+
+    // A project can still be stricter than the caller.
+    let loose = Permissions::default().inherited("/work".as_ref());
+    let strict = Permissions::under(
+        loose,
+        &PermissionsConfig {
+            mode: PermissionMode::Manual,
+            project_mode: Some((PermissionMode::Manual, ".servo.json".to_owned())),
+            ..PermissionsConfig::default()
+        },
+        "/work".as_ref(),
+    )
+    .expect("a policy");
+    assert_eq!(strict.policy().mode, PermissionMode::Manual);
+}
+
+/// A run a command starts in another folder is still held to the files its caller
+/// guards in its own.
+#[test]
+fn a_nested_run_elsewhere_guards_its_callers_checkout_too() {
+    let ask = PermissionVerdict::Ask;
+    let parent = Permissions::new(&PermissionsConfig {
+        files: vec![
+            file("migrations/**", PermissionAccess::Write, ask),
+            file("**/*.pem", PermissionAccess::Read, PermissionVerdict::Deny),
+            file("/etc/hosts", PermissionAccess::Write, ask),
+            file("~/.ssh", PermissionAccess::Read, ask),
+            file("docs/**", PermissionAccess::Write, PermissionVerdict::Allow),
+        ],
+        ..PermissionsConfig::default()
+    });
+    let files = |workspace: &str| -> Vec<String> {
+        let handed = parent.inherited("/work".as_ref());
+        Permissions::under(handed, &PermissionsConfig::default(), workspace.as_ref())
+            .expect("a policy")
+            .policy()
+            .files
+            .iter()
+            .map(|file| file.rule.pattern.to_string())
+            .collect()
+    };
+    let own = [
+        "migrations/**",
+        "**/*.pem",
+        "/etc/hosts",
+        "~/.ssh",
+        "docs/**",
+    ];
+    assert_eq!(files("/work"), own);
+    let elsewhere = files("/other");
+    assert_eq!(elsewhere[..own.len()], own);
+    assert_eq!(
+        elsewhere[own.len()..],
+        ["/work/migrations/**", "/work/**/*.pem"]
+    );
+}
+
+#[test]
+fn a_policy_is_in_use_only_when_something_could_be_stopped() {
+    let with = |commands, files, mode| {
+        Policy::of(&PermissionsConfig {
+            commands,
+            files,
+            mode,
+            ..PermissionsConfig::default()
+        })
+    };
+    let allow = vec![rule("ls", PermissionVerdict::Allow)];
+    assert!(!with(allow.clone(), Vec::new(), PermissionMode::All).in_use());
+    assert!(with(allow.clone(), Vec::new(), PermissionMode::Manual).in_use());
+    assert!(!with(allow, Vec::new(), PermissionMode::Manual).guards());
+
+    let ask = vec![file("a", PermissionAccess::Read, PermissionVerdict::Ask)];
+    let policy = with(Vec::new(), ask, PermissionMode::All);
+    assert!(policy.in_use() && policy.guards() && policy.asks_about_files());
+    let deny = vec![file("a", PermissionAccess::Read, PermissionVerdict::Deny)];
+    assert!(!with(Vec::new(), deny, PermissionMode::All).asks_about_files());
+}
+
+#[test]
+fn refusals_are_sorted_by_who_can_allow_them() {
+    let policy = Policy::of(&PermissionsConfig {
+        files: vec![
+            file(
+                "migrations/**",
+                PermissionAccess::Write,
+                PermissionVerdict::Ask,
+            ),
+            file("**/*.pem", PermissionAccess::Read, PermissionVerdict::Deny),
+        ],
+        ..PermissionsConfig::default()
+    });
+    let around = Surroundings {
+        dir: "/work".into(),
+        checkout: "/work".into(),
+        workspace: "/work".into(),
+        ..Surroundings::default()
+    };
+    let denials = [
+        Denial::new("file-write-create", "/work/migrations/1.sql"),
+        Denial::new("file-write-create", "/work/migrations/1.sql"),
+        // Moving the folder would free what is in it.
+        Denial::new("file-write-unlink", "/work/migrations"),
+        Denial::new("file-read-data", "/work/migrations/1.sql"),
+        Denial::new("file-write-unlink", "/work/key.pem"),
+        Denial::new("network-outbound", "example.test:443"),
+        Denial::new("file-write-create", "/opt/x"),
+    ];
+    let sorted = sort_refused(&denials, &policy, &around, &FileAccess::default());
+
+    let asked: Vec<&str> = sorted
+        .asks
+        .iter()
+        .filter_map(|item| item.path.as_deref())
+        .collect();
+    assert_eq!(asked, ["/work/migrations/1.sql", "/work/migrations"]);
+    assert!(sorted.denied);
+    let others: Vec<&str> = sorted
+        .others
+        .iter()
+        .map(|denial| denial.target.as_str())
+        .collect();
+    assert_eq!(
+        others,
+        ["/work/migrations/1.sql", "example.test:443", "/opt/x"]
+    );
+}
+
+#[test]
+fn a_refused_move_is_every_entrys_whose_files_it_would_take_away() {
+    let both = |verdict| {
+        vec![
+            file("keys/*", PermissionAccess::Read, verdict),
+            file("keys/*", PermissionAccess::Write, verdict),
+            file("db/**/*.sql", PermissionAccess::Write, verdict),
+            file("**/*.pem", PermissionAccess::Write, verdict),
+        ]
+    };
+    let policy = Policy::of(&PermissionsConfig {
+        files: both(PermissionVerdict::Ask),
+        ..PermissionsConfig::default()
+    });
+    let around = Surroundings {
+        dir: "/other/src".into(),
+        checkout: "/other".into(),
+        workspace: "/work".into(),
+        ..Surroundings::default()
+    };
+    let sort = |operation: &str, target: &str| {
+        let sorted = sort_refused(
+            &[Denial::new(operation, target)],
+            &policy,
+            &around,
+            &FileAccess::default(),
+        );
+        assert_eq!(sorted.others.is_empty(), !sorted.asks.is_empty());
+        sorted
+            .asks
+            .iter()
+            .filter_map(|item| item.access)
+            .collect::<Vec<_>>()
+    };
+    let (read, write) = (PermissionAccess::Read, PermissionAccess::Write);
+
+    // Removing a file that is guarded both ways needs both.
+    assert_eq!(sort("file-write-unlink", "/work/keys/a"), [read, write]);
+    assert_eq!(sort("file-write-data", "/work/keys/a"), [write]);
+    assert_eq!(sort("file-read-data", "/work/keys/a"), [read]);
+    // Both checkouts count, and so does a folder on the way to the files.
+    assert_eq!(sort("file-write-unlink", "/other/db"), [write]);
+    assert_eq!(sort("file-write-unlink", "/work/db/sub"), [write]);
+    assert_eq!(sort("file-clone", "/work/keys"), [read, write]);
+    // These are refused for another reason.
+    assert!(sort("file-write-create", "/work/db/sub/a.txt").is_empty());
+    assert!(sort("file-write-unlink", "/work/src/.git").is_empty());
+    assert!(sort("network-outbound", "/work/keys/a").is_empty());
+}
+
+/// Something else stopped a file the owner allowed, such as a folder the sandbox
+/// lets nobody write in, and the owner's answer cannot settle that.
+#[test]
+fn a_file_the_command_was_let_past_is_not_asked_about_again() {
+    let policy = Policy::of(&PermissionsConfig {
+        files: vec![
+            file("/notes/**", PermissionAccess::Write, PermissionVerdict::Ask),
+            file(
+                "/notes/kept",
+                PermissionAccess::Write,
+                PermissionVerdict::Deny,
+            ),
+        ],
+        ..PermissionsConfig::default()
+    });
+    let past = FileAccess::enforced(vec![FileRule::new(
+        PathGlob::literal("/notes".as_ref()),
+        PermissionAccess::Write,
+        PermissionVerdict::Allow,
+    )]);
+    let around = Surroundings::default();
+    let sort = |target: &str| {
+        let denial = Denial::new("file-write-create", target);
+        sort_refused(&[denial], &policy, &around, &past)
+    };
+
+    let other = sort("/notes/a");
+    assert!(other.asks.is_empty() && !other.denied);
+    assert_eq!(other.others.len(), 1);
+    assert!(
+        sort("/notes/kept").denied,
+        "a deny holds whatever is allowed"
+    );
+}
+
+/// A command can bury the refusal of a guarded file under more than are kept.
+#[test]
+fn refusals_that_were_not_kept_might_be_a_guarded_file() {
+    let guarded = Policy::of(&PermissionsConfig {
+        files: vec![file(
+            "keys/**",
+            PermissionAccess::Read,
+            PermissionVerdict::Deny,
+        )],
+        ..PermissionsConfig::default()
+    });
+    let dropped = [Denial::new("refusals-dropped", "")];
+    let sort = |policy: &Policy| {
+        sort_refused(
+            &dropped,
+            policy,
+            &Surroundings::default(),
+            &FileAccess::default(),
+        )
+    };
+    assert!(sort(&guarded).denied);
+    assert!(!sort(&Policy::default()).denied);
+}

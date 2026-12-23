@@ -1,17 +1,33 @@
 //! Holding every part of a line against a policy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Command, PermissionCause, PermissionItem, PermissionMode, PermissionVerdict,
+    Command, CommandGlob, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
+    PermissionVerdict,
 };
 
-use super::line::{LineCommand, Reading, read};
+use super::builtins::BUILTINS;
+use super::entries::{Entries, Name};
+use super::files;
+use super::git;
+use super::line::{LineCommand, Reading};
+use super::links::Links;
 use super::policy::{Allowed, Policy};
+use super::read_only::{Standing, standing};
+use super::reader::{read_command, read_line};
+use super::runs::program;
+use super::suggest::suggested;
+use super::tools::Tools;
+
+/// Why `servo` is refused when what tells it who started it is gone. An entry
+/// could not say so, since it sees only the command's words.
+const SERVO_ENV: &str = "a rule of Servo's own: a line that runs `servo` leaves its `SERVO_` \
+                         variables alone";
 
 /// Where a line runs, and what of it Servo can look up.
 #[derive(Clone, Default)]
@@ -20,6 +36,9 @@ pub(crate) struct Surroundings {
     pub(crate) dir: PathBuf,
     /// The root of the checkout that holds it.
     pub(crate) checkout: PathBuf,
+    /// The root of the checkout the session works in, which is another one when
+    /// the line runs elsewhere.
+    pub(crate) workspace: PathBuf,
     pub(crate) home: Option<PathBuf>,
     /// Every other folder the line's commands can write under.
     pub(crate) writable: Vec<PathBuf>,
@@ -97,82 +116,255 @@ impl Examined {
 /// Decide `line`. It may block for as long as reading the line does, so a caller
 /// on a runtime runs it on a blocking thread.
 pub(crate) fn examine(line: &str, policy: &Policy, around: &Surroundings) -> Examined {
-    let commands = match read(line) {
-        Reading::Read(commands) => commands,
-        Reading::Unreadable(why) => {
-            let asked = policy.mode == PermissionMode::Manual || policy.guards();
-            return Examined {
-                unreadable: asked.then_some(why),
-                ..Examined::clear()
-            };
-        }
-    };
-    decide(&commands, policy, around)
+    decide(&read_line(line, around), policy, around)
 }
 
 /// Decide a Servo command as it was invoked, where every word is known.
 pub(crate) fn examine_command(argv: &[String], policy: &Policy, around: &Surroundings) -> Examined {
-    let command = LineCommand {
-        words: argv.iter().cloned().map(Some).collect(),
-        span: None,
-    };
-    decide(&[command], policy, around)
+    decide(&read_command(argv, around), policy, around)
 }
 
-fn decide(commands: &[LineCommand], policy: &Policy, _around: &Surroundings) -> Examined {
-    let mut examined = Examined::clear();
-    for command in commands {
-        examined.commands.push(command.words.clone());
-        let Some((verdict, cause)) = against(command, policy) else {
-            continue;
-        };
-        let mut item = PermissionItem::command(command.words.clone(), verdict, cause);
-        if let Some((start, end)) = command.span {
-            item = item.at(start, end);
-        }
-        if let Some(Some(name)) = command.words.first() {
-            item = item.suggesting(name.clone());
-        }
-        examined.items.push(item);
+fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined {
+    let links = Links::default();
+    let check = Check {
+        policy,
+        around,
+        entries: Entries::new(policy),
+        tools: Tools::new(around, &links),
+        reading,
+    };
+    let asked = policy.mode == PermissionMode::Manual || policy.guards();
+    let unreadable = reading
+        .unreadable
+        .clone()
+        .or_else(|| check.shadowed().then(|| SHADOWED.to_owned()));
+    let mut examined = Examined {
+        unreadable: unreadable.filter(|_| asked),
+        ..Examined::clear()
+    };
+    let reads = check.reads_only();
+    let mut asked = HashSet::new();
+    for command in &reading.commands {
+        check.command(command, &reads, &mut asked, &mut examined);
     }
+    examined
+        .items
+        .extend(files::check(reading, policy, around, &links));
     examined
 }
 
-/// What stands against one command, by the first row of the table that applies.
-fn against(command: &LineCommand, policy: &Policy) -> Option<(PermissionVerdict, PermissionCause)> {
-    let entry = |verdict| {
-        policy
+const SHADOWED: &str = "it gives a command it uses another meaning";
+
+/// What the built-in list says about each command of a line.
+#[derive(Default)]
+struct Reads {
+    standings: Vec<Standing>,
+    /// `git` counts, where the list has it.
+    git: bool,
+}
+
+/// Holds what was read from one line against the policy.
+struct Check<'a> {
+    policy: &'a Policy,
+    around: &'a Surroundings,
+    entries: Entries<'a>,
+    tools: Tools<'a>,
+    reading: &'a Reading,
+}
+
+impl Check<'_> {
+    /// The commands on the built-in list, as they stand in this line. Empty when
+    /// the list decides nothing.
+    fn reads_only(&self) -> Reads {
+        let mut reads = Reads::default();
+        if self.policy.mode != PermissionMode::Manual
+            || !self.policy.read_only_commands
+            || self.reading.assigns
+        {
+            return reads;
+        }
+        let standings: Vec<Standing> = self
+            .reading
             .commands
             .iter()
-            .find(|rule| rule.verdict == verdict && rule.glob.touches(&command.words))
-            .map(|rule| {
-                (
-                    verdict,
-                    PermissionCause::entry(rule.glob.as_str(), rule.source.clone()),
-                )
+            .map(|command| standing(command, &self.tools))
+            .collect();
+        // The settings that make git safe hold for the whole line, so nothing else
+        // on it may be a command they could change.
+        reads.git = self.around.confined
+            && self.reading.unreadable.is_none()
+            && standings.contains(&Standing::Git)
+            && standings.iter().zip(&self.reading.commands).all(
+                |(standing, command)| match standing {
+                    Standing::ReadOnly => true,
+                    Standing::Git => self.trusts_git(command),
+                    Standing::Ordinary => self.settled_servo_command(command),
+                },
+            );
+        reads.standings = standings;
+        reads
+    }
+
+    fn trusts_git(&self, command: &LineCommand) -> bool {
+        git::folders(&command.words[1..], &command.places)
+            .iter()
+            .all(|folder| {
+                folder
+                    .as_ref()
+                    .is_some_and(|folder| git::trusts(folder, self.around, &self.tools))
             })
-    };
-    if let Some(denied) = entry(PermissionVerdict::Deny) {
-        return Some(denied);
     }
-    if policy
-        .answers
-        .iter()
-        .any(|answer| matches!(answer, Allowed::Command(glob) if glob.covers(&command.words)))
-    {
-        return None;
+
+    /// Whether a command is one of Servo's that an entry or an answer lets run.
+    fn settled_servo_command(&self, command: &LineCommand) -> bool {
+        self.around.hosted.contains_key(command.name())
+            && self.against(command, &command.argv()).is_none()
     }
-    if let Some(asked) = entry(PermissionVerdict::Ask) {
-        return Some(asked);
+
+    /// Whether the line gives a function the name of a command it then uses. What
+    /// is said about the command would not be about what runs.
+    fn shadowed(&self) -> bool {
+        self.reading.functions.iter().any(|name| {
+            self.reading
+                .commands
+                .iter()
+                .any(|command| command.name() == name)
+                && (BUILTINS.contains(&name.as_str())
+                    || self.around.hosted.contains_key(name)
+                    || self.tools.on_path(name).is_some())
+        })
     }
-    let allowed = policy
-        .commands
-        .iter()
-        .any(|rule| rule.verdict == PermissionVerdict::Allow && rule.glob.covers(&command.words));
-    (!allowed && policy.mode == PermissionMode::Manual).then(|| {
-        (
-            PermissionVerdict::Ask,
-            PermissionCause::mode(policy.mode, None),
-        )
-    })
+
+    /// Add what stands against one command. `asked` are the ones already added,
+    /// since the same command twice is one question.
+    fn command(
+        &self,
+        command: &LineCommand,
+        reads: &Reads,
+        asked: &mut HashSet<(PermissionVerdict, Vec<Option<String>>)>,
+        examined: &mut Examined,
+    ) {
+        let words = command.argv();
+        let stands = self.against(command, &words);
+        let at = examined.commands.len();
+        examined.commands.push(words.clone());
+        let Some((verdict, cause)) = stands else {
+            return;
+        };
+        if matches!(cause, PermissionCause::Mode { .. }) {
+            match reads.standings.get(at) {
+                Some(Standing::ReadOnly) => return,
+                Some(Standing::Git) if reads.git => {
+                    examined.hardened_git = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !asked.insert((verdict, words.clone())) {
+            return;
+        }
+        let mut item = PermissionItem::command(words, verdict, cause);
+        if let Some((start, end)) = command.span() {
+            item = item.at(start, end);
+        }
+        if verdict == PermissionVerdict::Ask {
+            item.suggested = self.suggested(command, &item.words);
+        }
+        if let Some(argv) = self.speaks_for_itself(command, &item) {
+            examined.unsettled.push(Unsettled {
+                item: examined.items.len(),
+                name: command.name().to_owned(),
+                argv,
+            });
+        }
+        examined.items.push(item);
+    }
+
+    /// What stands against one command, by the first row of the table that
+    /// applies.
+    fn against(
+        &self,
+        command: &LineCommand,
+        words: &[Option<String>],
+    ) -> Option<(PermissionVerdict, PermissionCause)> {
+        let policy = self.policy;
+        if command.servo_env && program(command.name()) == "servo" && policy.in_use() {
+            return Some((PermissionVerdict::Deny, PermissionCause::guard(SERVO_ENV)));
+        }
+        let name = Name::of(command.name());
+        let entry = |verdict| {
+            self.entries
+                .about(&name, verdict)
+                .find(|rule| rule.glob.touches(words))
+                .map(|rule| {
+                    (
+                        verdict,
+                        PermissionCause::entry(rule.glob.as_str(), rule.source.clone()),
+                    )
+                })
+        };
+        if let Some(denied) = entry(PermissionVerdict::Deny) {
+            return Some(denied);
+        }
+        if policy.answers.iter().any(
+            |answer| matches!(answer, Allowed::Command(glob) if self.covers(glob, command, words)),
+        ) {
+            return None;
+        }
+        if let Some(asked) = entry(PermissionVerdict::Ask) {
+            return Some(asked);
+        }
+        let allowed = self
+            .entries
+            .about(&name, PermissionVerdict::Allow)
+            .any(|rule| self.covers(&rule.glob, command, words));
+        (!allowed && policy.mode == PermissionMode::Manual).then(|| {
+            let source = match &policy.mode_source {
+                PermissionModeSource::Config(file) => Some(file.clone()),
+                _ => None,
+            };
+            (
+                PermissionVerdict::Ask,
+                PermissionCause::mode(policy.mode, source),
+            )
+        })
+    }
+
+    /// Whether a glob allows a command. One that names `cargo` does not allow
+    /// `./x/cargo`, which could be anything.
+    fn covers(&self, glob: &CommandGlob, command: &LineCommand, words: &[Option<String>]) -> bool {
+        let names_path = glob
+            .as_str()
+            .split(' ')
+            .next()
+            .is_some_and(|name| name.contains('/'));
+        glob.covers(words)
+            && (names_path
+                || !command.name().contains('/')
+                || self.tools.is_itself(command.name(), &command.places))
+    }
+
+    fn suggested(&self, command: &LineCommand, words: &[Option<String>]) -> Option<String> {
+        let written = command.name();
+        // The short name covers the real file, and only that.
+        let name = match written.rsplit_once('/') {
+            Some((_, last)) if self.tools.is_itself(written, &command.places) => last,
+            _ => written,
+        };
+        suggested(name, words)
+    }
+
+    /// The arguments of a Servo command that only the mode asks about, when they
+    /// are all known. It can then say itself whether it does anything.
+    fn speaks_for_itself(
+        &self,
+        command: &LineCommand,
+        item: &PermissionItem,
+    ) -> Option<Vec<String>> {
+        let undecided = matches!(item.cause, PermissionCause::Mode { .. });
+        (undecided && self.around.hosted.contains_key(command.name()))
+            .then(|| item.words[1..].iter().cloned().collect())
+            .flatten()
+    }
 }

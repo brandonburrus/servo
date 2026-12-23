@@ -1,19 +1,22 @@
 //! The policy a session and everything it started share, as the owner changes it.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    CommittedPayload, Event, EventPayload, PermissionEntry, PermissionKind, PermissionMode,
-    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
+    CommittedPayload, Event, EventPayload, FileRule, PermissionMode, PermissionModeSource,
+    PermissionPattern, PermissionReport, PermissionVerdict, Result,
 };
 
+use super::inherit::{Inherited, InheritedEntry};
 use super::policy::{Allowed, Policy};
+use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::events::Emitter;
 use crate::plugins::RedactionBoundary;
-use crate::session::Identity;
+use crate::session::{Identity, Refusal, checkout_of};
 
 /// What a log says the owner chose for the session it belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,14 +51,11 @@ impl Remembered {
                     pattern,
                     access,
                 } if own => {
-                    let pattern = match (kind, access) {
-                        (PermissionKind::File, Some(access)) => {
-                            PermissionPattern::file(pattern.clone(), *access)
-                        }
-                        _ => PermissionPattern::command(pattern.clone()),
-                    };
+                    let mut spelled = PermissionPattern::command(pattern.clone());
+                    spelled.kind = *kind;
+                    spelled.access = *access;
                     // One that cannot be read allows nothing.
-                    if let Ok(allowed) = Allowed::read(&pattern)
+                    if let Ok(allowed) = Allowed::read(&spelled)
                         && !remembered.answers.contains(&allowed)
                     {
                         remembered.answers.push(allowed);
@@ -88,6 +88,9 @@ struct Journal {
 }
 
 struct State {
+    /// What the session that started this run allows it, for a nested run. It is
+    /// a ceiling: nothing this run's own config, flags, or log say goes past it.
+    parent: Option<Inherited>,
     /// What config asks for. A reload replaces it.
     configured: Policy,
     /// Entries the owner added with "always", in force until the next reload
@@ -110,6 +113,8 @@ pub struct Permissions {
     state: Mutex<State>,
     /// Whether a question nobody can answer ends the run.
     ends_run: AtomicBool,
+    /// The first one that did, from a command inside a call that is still running.
+    unanswered: Mutex<Option<Refusal>>,
 }
 
 impl fmt::Debug for Permissions {
@@ -130,9 +135,21 @@ impl Permissions {
     /// What `config` asks for, before the owner has chosen anything.
     #[must_use]
     pub fn new(config: &PermissionsConfig) -> Self {
-        let configured = Policy::of(config);
+        Self::starting(None, Policy::of(config))
+    }
+
+    /// What a nested run may do: what `parent` may, less whatever `config` asks
+    /// about or refuses.
+    pub fn under(parent: Inherited, config: &PermissionsConfig, workspace: &Path) -> Result<Self> {
+        let parent = parent.read_from(&checkout_of(workspace, workspace));
+        let configured = Policy::under(&parent, config)?;
+        Ok(Self::starting(Some(parent), configured))
+    }
+
+    fn starting(parent: Option<Inherited>, configured: Policy) -> Self {
         Self {
             state: Mutex::new(State {
+                parent,
                 policy: Arc::new(configured.clone()),
                 configured,
                 added: Vec::new(),
@@ -142,6 +159,7 @@ impl Permissions {
                 journal: None,
             }),
             ends_run: AtomicBool::new(false),
+            unanswered: Mutex::new(None),
         }
     }
 
@@ -153,6 +171,25 @@ impl Permissions {
 
     pub(crate) fn ends_run(&self) -> bool {
         self.ends_run.load(Ordering::Relaxed)
+    }
+
+    /// Hold a refusal that ends the run until the call it happened in returns.
+    pub(crate) fn note_unanswered(&self, refusal: Refusal) {
+        if refusal.unanswered && self.ends_run() {
+            self.unanswered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert(refusal);
+        }
+    }
+
+    /// The refusal that ends the run, if one was noted. It stays noted: a child's
+    /// ends its parent's turn as well.
+    pub(crate) fn unanswered(&self) -> Option<Refusal> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -181,17 +218,67 @@ impl Permissions {
     /// Take up what the session's log says the owner chose.
     pub(crate) fn restore(&self, remembered: Remembered) {
         let mut state = self.state();
-        state.chosen = remembered.mode;
-        state.answers = remembered.answers;
+        if state.parent.is_some() {
+            // Answers given in this session are not the caller's to use, and the
+            // stricter mode of the two holds.
+            state.chosen = remembered.mode.filter(|mode| *mode > state.configured.mode);
+        } else {
+            state.chosen = remembered.mode;
+            state.answers = remembered.answers;
+        }
         state.rebuild();
     }
 
     /// Take what a reloaded config asks for.
     pub fn configure(&self, config: &PermissionsConfig) {
         let mut state = self.state();
-        state.configured = Policy::of(config);
+        let Ok(configured) = state.configured_by(config) else {
+            return;
+        };
+        state.configured = configured;
         state.added.clear();
         state.rebuild();
+    }
+
+    /// The files a sandbox guards for this session, as `config` would leave them.
+    #[must_use]
+    pub fn file_rules(&self, config: &PermissionsConfig) -> Vec<FileRule> {
+        self.state()
+            .configured_by(config)
+            .map(|policy| policy.file_rules())
+            .unwrap_or_default()
+    }
+
+    /// The files a sandbox guards for this session as it stands.
+    #[must_use]
+    pub fn current_file_rules(&self) -> Vec<FileRule> {
+        self.policy().file_rules()
+    }
+
+    /// Whether anything could be refused or asked about.
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        self.policy().in_use()
+    }
+
+    /// What a nested run started from here may do.
+    pub(crate) fn inherited(&self, checkout: &Path) -> Inherited {
+        let policy = self.policy();
+        Inherited {
+            mode: policy.mode,
+            entries: policy
+                .entries()
+                .into_iter()
+                .map(|entry| InheritedEntry {
+                    pattern: entry.pattern,
+                    verdict: entry.verdict,
+                    source: entry.source,
+                })
+                .collect(),
+            answers: policy.answers.iter().map(Allowed::pattern).collect(),
+            read_only_commands: policy.read_only_commands,
+            checkout: checkout.to_path_buf(),
+        }
     }
 
     /// Choose the mode for this session, and record it.
@@ -200,10 +287,20 @@ impl Permissions {
         if state.chosen == Some(mode) {
             return Ok(());
         }
+        if state.parent.is_some() {
+            state.refuse_looser(mode)?;
+        }
         state.chosen = Some(mode);
         state.unrecorded = true;
         state.rebuild();
         state.record_mode()
+    }
+
+    /// Choose a mode for a run a command started, which can only tighten what it is
+    /// in: its caller's mode, a project's, or the one its own log holds.
+    pub fn choose_stricter(&self, mode: PermissionMode) -> Result<()> {
+        self.state().refuse_looser(mode)?;
+        self.choose(mode)
     }
 
     /// Record a mode that was chosen before the session had a log.
@@ -303,31 +400,35 @@ impl Permissions {
             .project_mode
             .clone()
             .filter(|(mode, _)| *mode != policy.mode);
-        report.entries = policy
-            .commands
-            .iter()
-            .map(|rule| {
-                PermissionEntry::new(
-                    PermissionPattern::command(rule.glob.as_str()),
-                    rule.verdict,
-                    rule.source.clone(),
-                )
-            })
-            .chain(policy.files.iter().map(|file| {
-                PermissionEntry::new(
-                    PermissionPattern::file(file.rule.pattern.as_str(), file.rule.access),
-                    file.rule.verdict,
-                    file.source.clone(),
-                )
-            }))
-            .collect();
+        report.entries = policy.entries();
         report.answers = policy.answers.iter().map(Allowed::pattern).collect();
+        if policy.read_only_commands {
+            report.read_only_commands = read_only::names();
+        }
         report.files_enforced = files_enforced;
         report
     }
 }
 
 impl State {
+    fn refuse_looser(&self, mode: PermissionMode) -> Result<()> {
+        let current = self.policy.mode;
+        if mode >= current {
+            return Ok(());
+        }
+        Err(servo_agent_sdk::Error::Invalid(format!(
+            "this session is in {}, and a run started from another session cannot make it looser",
+            current.as_str()
+        )))
+    }
+
+    fn configured_by(&self, config: &PermissionsConfig) -> Result<Policy> {
+        match &self.parent {
+            Some(parent) => Policy::under(parent, config),
+            None => Ok(Policy::of(config)),
+        }
+    }
+
     fn rebuild(&mut self) {
         let mut policy = self.configured.clone();
         if let Some(mode) = self.chosen {
@@ -335,7 +436,7 @@ impl State {
             policy.mode_source = PermissionModeSource::Session;
         }
         policy.commands.extend(self.added.iter().cloned());
-        policy.answers.clone_from(&self.answers);
+        policy.answers.extend(self.answers.iter().cloned());
         self.policy = Arc::new(policy);
     }
 

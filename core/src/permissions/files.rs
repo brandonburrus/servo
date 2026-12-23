@@ -1,0 +1,690 @@
+//! Holding the paths a line writes out against the file rules.
+//!
+//! This is the half of a file rule that can ask before anything runs. The sandbox
+//! has the other half, so a path that is known only when the line runs is left to
+//! it.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use servo_agent_sdk::{
+    PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionCause, PermissionItem,
+    PermissionVerdict,
+};
+
+use super::disk::{Disk, Found};
+use super::examine::Surroundings;
+use super::git;
+use super::line::{LineCommand, Places, Reading, Span, Text, Word};
+use super::links::{Links, plain};
+use super::policy::{Allowed, Policy};
+use super::runs::program;
+use super::walk::moved;
+
+/// How many files of one word are asked about one by one.
+const MOST_ITEMS: usize = 20;
+
+const READ: PermissionAccess = PermissionAccess::Read;
+const WRITE: PermissionAccess = PermissionAccess::Write;
+
+/// Ask about, or refuse, the files a line names.
+pub(super) fn check(
+    reading: &Reading,
+    policy: &Policy,
+    around: &Surroundings,
+    links: &Links,
+) -> Vec<PermissionItem> {
+    if policy.files.is_empty() {
+        return Vec::new();
+    }
+    let mut files = Files {
+        policy,
+        around,
+        rules: Rules::read(policy, around, links),
+        disk: Disk::new(),
+        links,
+        items: Vec::new(),
+    };
+    for command in &reading.commands {
+        if program(command.name()) == "mkdir" {
+            for word in operands(&command.words[1..], "mZ").0 {
+                for folder in moved(&command.places, word.known()).into_iter().flatten() {
+                    files.disk.will_have(plain(&folder));
+                }
+            }
+        }
+    }
+    for command in &reading.commands {
+        files.command(command);
+    }
+    for redirect in &reading.redirects {
+        files.word(&redirect.target, &redirect.places, redirect.access, false);
+    }
+    files.items
+}
+
+struct Files<'a> {
+    policy: &'a Policy,
+    around: &'a Surroundings,
+    rules: Arc<Rules>,
+    disk: Disk,
+    links: &'a Links,
+    items: Vec<PermissionItem>,
+}
+
+/// One thing found about a path.
+#[derive(Clone, Copy)]
+struct Finding {
+    verdict: PermissionVerdict,
+    /// Which of the policy's files says so.
+    rule: usize,
+}
+
+impl Files<'_> {
+    fn command(&mut self, command: &LineCommand) {
+        // A program is a file that is read too, when it is named as one.
+        if command.name().contains('/') {
+            self.word(&command.words[0], &command.places, READ, false);
+        }
+        for word in &command.words[1..] {
+            let parts = inside(word);
+            // `--file=x` is itself a file only when there is one of that name.
+            let exists = |text: &str| {
+                command
+                    .places
+                    .iter()
+                    .flatten()
+                    .any(|place| place.join(text).symlink_metadata().is_ok())
+            };
+            if parts.is_empty() || word.known().is_some_and(exists) {
+                self.word(word, &command.places, READ, false);
+            }
+            for part in parts {
+                self.word(&part, &command.places, READ, false);
+            }
+        }
+        for target in written(command, &self.disk) {
+            self.word(&target.word, &target.places, WRITE, target.deep);
+        }
+    }
+
+    /// Hold every path a word can be against the rules.
+    fn word(&mut self, word: &Word, places: &Places, access: PermissionAccess, deep: bool) {
+        if !self.rules.guard(self.policy, access) {
+            return;
+        }
+        let mut found: Vec<(PathBuf, Finding)> = Vec::new();
+        for place in places {
+            let paths = match (&word.text, place) {
+                (Text::Known(text), _) if text.is_empty() => continue,
+                (Text::Known(text), Some(place)) => vec![place.join(text)],
+                (Text::Known(text), None) if text.starts_with('/') => vec![PathBuf::from(text)],
+                (Text::Pattern(pattern), Some(place)) => self.disk.matches(pattern, place),
+                (Text::Pattern(pattern), None) if pattern.starts_with('/') => {
+                    self.disk.matches(pattern, Path::new("/"))
+                }
+                _ => continue,
+            };
+            for path in paths {
+                if let Some(finding) = self.path(&path, access, deep) {
+                    found.push((plain(&path), finding));
+                }
+            }
+        }
+        if found.len() > MOST_ITEMS
+            && let Some(folder) = shared_folder(&found)
+            && let Some((_, strictest)) = found.iter().max_by_key(|(_, finding)| finding.verdict)
+        {
+            self.item(&folder, access, strictest, word.at);
+            return;
+        }
+        for (path, finding) in &found {
+            self.item(path, access, finding, word.at);
+        }
+    }
+
+    /// What the rules say about one path, by the first row that applies.
+    fn path(&mut self, path: &Path, access: PermissionAccess, deep: bool) -> Option<Finding> {
+        let written = plain(path);
+        let real = self.links.follow(path);
+        let mut strictest: Option<Finding> = None;
+        let mut take = |finding: Finding| {
+            if strictest
+                .as_ref()
+                .is_none_or(|before| finding.verdict > before.verdict)
+            {
+                strictest = Some(finding);
+            }
+        };
+        for (rule, matcher) in self.rules.guards(self.policy, access) {
+            let verdict = self.policy.files[rule].rule.verdict;
+            let stands = |path: &Path| {
+                matcher.is_match(path)
+                    && (verdict == PermissionVerdict::Deny || !self.rules.answered(path, access))
+            };
+            if stands(&written) || real != written && stands(&real) {
+                take(Finding { verdict, rule });
+            } else if deep {
+                match self.held(&real, matcher, &stands) {
+                    Found::Yes => take(Finding { verdict, rule }),
+                    // Nobody knows that it holds one, so it is not refused.
+                    Found::Unsure => take(Finding {
+                        verdict: PermissionVerdict::Ask,
+                        rule,
+                    }),
+                    Found::No => {}
+                }
+            }
+        }
+        strictest
+    }
+
+    /// Whether a folder holds a file that `stands` names, looking only where the
+    /// rule can have one.
+    fn held(&self, folder: &Path, matcher: &PathMatcher, stands: &dyn Fn(&Path) -> bool) -> Found {
+        let mut unsure = false;
+        for start in matcher.starts() {
+            let root = if start.starts_with(folder) {
+                start.as_path()
+            } else if folder.starts_with(start) {
+                folder
+            } else {
+                continue;
+            };
+            match self.disk.holds(root, stands) {
+                Found::Yes => return Found::Yes,
+                Found::Unsure => unsure = true,
+                Found::No => {}
+            }
+        }
+        if unsure { Found::Unsure } else { Found::No }
+    }
+
+    fn item(&mut self, path: &Path, access: PermissionAccess, finding: &Finding, at: Option<Span>) {
+        let rule = &self.policy.files[finding.rule];
+        let text = path.display().to_string();
+        let cause = PermissionCause::entry(rule.rule.pattern.as_str(), rule.source.clone());
+        let mut item = PermissionItem::file(text.clone(), access, finding.verdict, cause);
+        if let Some((start, end)) = at {
+            item = item.at(start, end);
+        }
+        if finding.verdict == PermissionVerdict::Ask && self.names_itself(path, &text) {
+            item = item.suggesting(text);
+        }
+        let same =
+            |other: &&mut PermissionItem| other.path == item.path && other.access == item.access;
+        match self.items.iter_mut().find(same) {
+            Some(before) if before.verdict >= item.verdict => {}
+            Some(before) => *before = item,
+            None => self.items.push(item),
+        }
+    }
+
+    /// Whether a path written as a glob names that path and no other.
+    fn names_itself(&self, path: &Path, text: &str) -> bool {
+        !text.contains('*')
+            && PathGlob::parse(text)
+                .and_then(|glob| glob.resolve(&places(self.around)))
+                .is_ok_and(|matcher| matcher.is_match(path))
+    }
+}
+
+fn places(around: &Surroundings) -> PathPlaces<'_> {
+    PathPlaces::new(&around.checkout, around.home.as_deref(), &around.writable)
+}
+
+/// The rules and the answers about files, read against the disk.
+struct Rules {
+    key: RulesKey,
+    /// Each rule that can ask or refuse, by its place in the policy.
+    guards: Vec<(usize, PathMatcher)>,
+    answers: Vec<(PermissionAccess, PathMatcher)>,
+}
+
+/// Everything [`Rules`] are read from, apart from where links lead.
+#[derive(PartialEq, Eq)]
+struct RulesKey {
+    guards: Vec<(usize, String)>,
+    answers: Vec<(String, PermissionAccess)>,
+    checkout: PathBuf,
+    workspace: PathBuf,
+    home: Option<PathBuf>,
+    writable: Vec<PathBuf>,
+}
+
+/// The rules of the last few lines. Reading them takes longer than everything else
+/// about a line, and they rarely change from one to the next.
+static READ_RULES: Mutex<Vec<Arc<Rules>>> = Mutex::new(Vec::new());
+const MOST_READ: usize = 4;
+
+impl Rules {
+    fn read(policy: &Policy, around: &Surroundings, links: &Links) -> Arc<Self> {
+        let key = RulesKey {
+            guards: policy
+                .files
+                .iter()
+                .enumerate()
+                .filter(|(_, file)| file.rule.verdict != PermissionVerdict::Allow)
+                .map(|(index, file)| (index, file.rule.pattern.as_str().to_owned()))
+                .collect(),
+            answers: policy
+                .answers
+                .iter()
+                .filter_map(|answer| match answer {
+                    Allowed::File(glob, access) => Some((glob.as_str().to_owned(), *access)),
+                    Allowed::Command(_) => None,
+                })
+                .collect(),
+            checkout: around.checkout.clone(),
+            workspace: around.workspace.clone(),
+            home: around.home.clone(),
+            writable: around.writable.clone(),
+        };
+        let mut read = READ_RULES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(rules) = read
+            .iter()
+            .find(|rules| rules.key == key && rules.still_hold(links))
+        {
+            return Arc::clone(rules);
+        }
+        let places = places(around);
+        // A line run in another checkout still reaches the session's own.
+        let own = PathPlaces::new(&around.workspace, around.home.as_deref(), &around.writable);
+        let elsewhere = around.workspace.is_absolute() && around.workspace != around.checkout;
+        // A rule that cannot be read stopped the start, unless a folder has gone
+        // odd since. The sandbox still has it then.
+        let guards = policy
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| file.rule.verdict != PermissionVerdict::Allow)
+            .flat_map(|(index, file)| {
+                let pattern = &file.rule.pattern;
+                let relative = elsewhere && !pattern.as_str().starts_with(['/', '~']);
+                [Some(&places), relative.then_some(&own)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |places| Some((index, pattern.resolve(places).ok()?)))
+            })
+            .collect();
+        let answers = policy
+            .answers
+            .iter()
+            .filter_map(|answer| match answer {
+                Allowed::File(glob, access) => Some((*access, glob.resolve(&places).ok()?)),
+                Allowed::Command(_) => None,
+            })
+            .collect();
+        let rules = Arc::new(Self {
+            key,
+            guards,
+            answers,
+        });
+        read.retain(|other| other.key != rules.key);
+        if read.len() >= MOST_READ {
+            read.remove(0);
+        }
+        read.push(Arc::clone(&rules));
+        rules
+    }
+
+    /// Whether every link the rules were read through still leads where it did.
+    fn still_hold(&self, links: &Links) -> bool {
+        self.guards
+            .iter()
+            .map(|(_, matcher)| matcher)
+            .chain(self.answers.iter().map(|(_, matcher)| matcher))
+            .all(|matcher| {
+                let starts = matcher.starts();
+                starts
+                    .iter()
+                    .all(|start| starts.contains(&links.follow(start)))
+            })
+    }
+
+    /// Whether a rule is about this kind of access at all.
+    fn guard(&self, policy: &Policy, access: PermissionAccess) -> bool {
+        self.guards(policy, access).next().is_some()
+    }
+
+    fn guards<'b>(
+        &'b self,
+        policy: &'b Policy,
+        access: PermissionAccess,
+    ) -> impl Iterator<Item = (usize, &'b PathMatcher)> {
+        self.guards
+            .iter()
+            .filter(move |(index, _)| policy.files[*index].rule.access == access)
+            .map(|(index, matcher)| (*index, matcher))
+    }
+
+    /// Whether the owner allowed this for the session.
+    fn answered(&self, path: &Path, access: PermissionAccess) -> bool {
+        self.answers
+            .iter()
+            .any(|(allowed, matcher)| *allowed == access && matcher.is_match(path))
+    }
+}
+
+/// The folder all of these are in.
+fn shared_folder(found: &[(PathBuf, Finding)]) -> Option<PathBuf> {
+    let (first, _) = found.first()?;
+    first
+        .ancestors()
+        .skip(1)
+        .find(|folder| found.iter().all(|(path, _)| path.starts_with(folder)))
+        .map(Path::to_path_buf)
+}
+
+/// Paths a word can hold behind something else: `--file=x`, `-fx`, `if=x`, `@x`.
+fn inside(word: &Word) -> Vec<Word> {
+    let Some(text) = word.known() else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    if text.starts_with('-')
+        && !text.starts_with("--")
+        && let Some(value) = text.char_indices().nth(2).map(|(at, _)| &text[at..])
+    {
+        parts.push(value);
+    }
+    if let Some((_, value)) = text.split_once('=') {
+        parts.push(value);
+    }
+    if text.starts_with('@') {
+        parts.push(text);
+    }
+    parts
+        .into_iter()
+        .map(|part| part.strip_prefix('@').unwrap_or(part))
+        .map(|part| Word::new(Text::Known(part.to_owned()), word.at))
+        .collect()
+}
+
+/// A path a command writes.
+struct Target {
+    word: Word,
+    places: Places,
+    /// What is under it goes too.
+    deep: bool,
+}
+
+/// How the commands known to write take their words.
+fn written(command: &LineCommand, disk: &Disk) -> Vec<Target> {
+    let words = &command.words[1..];
+    let each = |operands: Vec<Word>, deep: bool| -> Vec<Target> {
+        operands
+            .into_iter()
+            .map(|word| Target {
+                word,
+                places: command.places.clone(),
+                deep,
+            })
+            .collect()
+    };
+    let has = |names: &[&str]| {
+        words.iter().filter_map(Word::known).any(|word| {
+            names.iter().any(|name| match name.strip_prefix("--") {
+                Some(_) => word.starts_with(name),
+                None => {
+                    word.starts_with('-')
+                        && !word.starts_with("--")
+                        && word.contains(name.trim_start_matches('-'))
+                }
+            })
+        })
+    };
+    match program(command.name()).as_str() {
+        "rm" => each(operands(words, "").0, true),
+        "touch" => each(operands(words, "dtrA").0, false),
+        "truncate" => each(operands(words, "sr").0, false),
+        "mkdir" => each(operands(words, "mZ").0, false),
+        "rmdir" | "tee" => each(operands(words, "").0, false),
+        // The first word is the mode or the owner, which names no file.
+        "chmod" | "chown" => each(operands(words, "").0, has(&["-R", "--recursive"])),
+        "dd" => {
+            let outputs = words
+                .iter()
+                .filter_map(|word| {
+                    let path = word.known()?.strip_prefix("of=")?;
+                    Some(Word::new(Text::Known(path.to_owned()), word.at))
+                })
+                .collect();
+            each(outputs, false)
+        }
+        "sed" if edits_in_place(words) => each(operands(words, "efl").0, false),
+        "mv" => {
+            let (mut all, into) = operands(words, "tS");
+            let to_last = into.is_none();
+            let mut targets = put(command, &all, into, disk);
+            if to_last {
+                all.pop();
+            }
+            targets.extend(each(all, true));
+            targets
+        }
+        "cp" => {
+            let (all, into) = operands(words, "tS");
+            put(command, &all, into, disk)
+        }
+        // A hard link is another name for what it links, so that is written too.
+        "ln" => {
+            let (mut all, into) = operands(words, "tS");
+            let here = Word::new(Text::Known(".".to_owned()), None);
+            let into = into.or_else(|| (all.len() == 1).then_some(here));
+            let to_last = into.is_none();
+            let mut targets = put(command, &all, into, disk);
+            if to_last {
+                all.pop();
+            }
+            targets.extend(each(all, false));
+            targets
+        }
+        "install" => {
+            let (all, into) = operands(words, "tSmogBfT");
+            if has(&["-d", "--directory"]) {
+                each(all, false)
+            } else {
+                put(command, &all, into, disk)
+            }
+        }
+        "rsync" => {
+            let (mut all, _) = operands(words, "efTBM");
+            // The other machine's files are its own.
+            let remote = |word: &Word| {
+                word.lead()
+                    .split_once(':')
+                    .is_some_and(|(host, _)| !host.contains('/'))
+            };
+            if all.last().is_some_and(remote) {
+                return Vec::new();
+            }
+            for word in &mut all {
+                if remote(word) {
+                    let name = word.lead().rsplit([':', '/']).next().unwrap_or_default();
+                    word.text = Text::Known(name.to_owned());
+                }
+            }
+            let mut targets = put(command, &all, None, disk);
+            if has(&["--delete"]) {
+                targets.extend(each(
+                    all.into_iter().next_back().into_iter().collect(),
+                    true,
+                ));
+            }
+            targets
+        }
+        "git" => git_writes(command),
+        _ => Vec::new(),
+    }
+}
+
+/// What `git` writes in the working tree.
+fn git_writes(command: &LineCommand) -> Vec<Target> {
+    let Some((subcommand, at)) = git::subcommand(&command.words[1..]) else {
+        return Vec::new();
+    };
+    let deep = match subcommand {
+        "add" => false,
+        "rm" | "mv" | "restore" | "checkout" | "clean" => true,
+        _ => return Vec::new(),
+    };
+    let places = git::folders(&command.words[1..], &command.places);
+    let mut paths = operands(&command.words[1 + at + 1..], "bBes").0;
+    if subcommand == "clean" && paths.is_empty() {
+        paths.push(Word::new(Text::Known(".".to_owned()), command.words[0].at));
+    }
+    paths
+        .into_iter()
+        .map(|mut word| {
+            // Git matches a pattern itself, when the shell was kept from it.
+            if let Text::Known(text) = &word.text
+                && text.contains(['*', '?', '['])
+            {
+                word.text = Text::Pattern(text.clone());
+            }
+            Target {
+                word,
+                places: places.clone(),
+                deep,
+            }
+        })
+        .collect()
+}
+
+/// Where a command that puts files somewhere writes them: under its last word when
+/// that is a folder, or else at it.
+fn put(command: &LineCommand, all: &[Word], into: Option<Word>, disk: &Disk) -> Vec<Target> {
+    let (to, from) = match &into {
+        Some(into) => (into, all),
+        None => match all.split_last() {
+            Some((to, from)) if !from.is_empty() => (to, from),
+            _ => return Vec::new(),
+        },
+    };
+    let itself = Target {
+        word: to.clone(),
+        places: command.places.clone(),
+        deep: false,
+    };
+    let Some(folder) = to.known() else {
+        return vec![itself];
+    };
+    let under = moved(&command.places, Some(folder));
+    let is_folder = into.is_some()
+        || from.len() > 1
+        || folder.ends_with('/')
+        || under
+            .iter()
+            .flatten()
+            .any(|place| disk.is_folder(&plain(place)));
+    if !is_folder {
+        return vec![itself];
+    }
+    let mut targets = Vec::new();
+    for word in from {
+        for name in landing(word, &command.places, disk) {
+            targets.push(Target {
+                word: Word::new(name, to.at),
+                places: under.clone(),
+                deep: true,
+            });
+        }
+    }
+    targets
+}
+
+/// The names what `word` stands for gets in the folder it is put in.
+fn landing(word: &Word, places: &Places, disk: &Disk) -> Vec<Text> {
+    let known = |name: &str| Text::Known(name.to_owned());
+    match &word.text {
+        // `a/.` and `a/` are what the folder holds, to `cp` and to `rsync`.
+        Text::Known(path) if path.ends_with('/') || path.ends_with("/.") || path == "." => {
+            let mut names: Vec<Text> = places
+                .iter()
+                .flatten()
+                .flat_map(|place| disk.names(&place.join(path)))
+                .map(Text::Known)
+                .collect();
+            // Whether `a/` is the folder or what it holds depends on which `cp`.
+            if path.ends_with('/') {
+                names.extend(
+                    Path::new(path)
+                        .file_name()
+                        .and_then(|name| name.to_str().map(known)),
+                );
+            }
+            names
+        }
+        Text::Known(path) => Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(known)
+            .into_iter()
+            .collect(),
+        Text::Pattern(pattern) => places
+            .iter()
+            .flatten()
+            .flat_map(|place| disk.matches(pattern, place))
+            .filter_map(|path| path.file_name()?.to_str().map(known))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The words of a command that are not options, and the folder `-t` names. A
+/// letter in `valued` takes the next word when nothing is attached to it.
+fn operands(words: &[Word], valued: &str) -> (Vec<Word>, Option<Word>) {
+    let mut operands = Vec::new();
+    let mut into = None;
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let Some(option) = word
+            .known()
+            .filter(|text| text.starts_with('-') && text.len() > 1)
+        else {
+            operands.push(word.clone());
+            continue;
+        };
+        if option == "--" {
+            operands.extend(words.cloned());
+            break;
+        }
+        if let Some(long) = option.strip_prefix("--") {
+            if let Some(folder) = long.strip_prefix("target-directory=") {
+                into = Some(Word::new(Text::Known(folder.to_owned()), word.at));
+            } else if long == "target-directory" {
+                into = words.next().cloned();
+            }
+            continue;
+        }
+        let letters = &option[1..];
+        let Some(at) = letters.find(|letter| valued.contains(letter)) else {
+            continue;
+        };
+        let attached = &letters[at + 1..];
+        let value = if attached.is_empty() {
+            words.next().cloned()
+        } else {
+            Some(Word::new(Text::Known(attached.to_owned()), word.at))
+        };
+        if letters[at..].starts_with('t') && valued.contains("tS") {
+            into = value;
+        }
+    }
+    (operands, into)
+}
+
+/// Whether `sed` is told to write its files back.
+fn edits_in_place(words: &[Word]) -> bool {
+    words.iter().filter_map(Word::known).any(|word| {
+        word.starts_with("--in-place")
+            || word.strip_prefix('-').is_some_and(|letters| {
+                letters
+                    .chars()
+                    // The rest of these is a script or a file.
+                    .take_while(|letter| !matches!(letter, 'e' | 'f' | 'l' | '-'))
+                    .any(|letter| matches!(letter, 'i' | 'I'))
+            })
+    })
+}

@@ -1,9 +1,11 @@
 //! What a line is held against: entries, a mode, and the owner's answers.
 
 use servo_agent_sdk::{
-    CommandGlob, PathGlob, PermissionAccess, PermissionKind, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionVerdict, Result,
+    CommandGlob, FileRule, PathGlob, PermissionAccess, PermissionEntry, PermissionKind,
+    PermissionMode, PermissionModeSource, PermissionPattern, PermissionVerdict, Result,
 };
+
+use super::inherit::Inherited;
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 
@@ -68,6 +70,88 @@ impl Policy {
         }
     }
 
+    /// The policy of a run another session's command started: that session's,
+    /// with this run's own restrictions added.
+    ///
+    /// Its config can hold an `allow`, or a mode, that the calling session does
+    /// not have, because the owner can be stricter there. Only what narrows is
+    /// taken, and of the modes only a project's: the owner's own is already in
+    /// what the calling session answers with.
+    pub(crate) fn under(parent: &Inherited, config: &PermissionsConfig) -> Result<Self> {
+        let own = Self::of(config);
+        let mut policy = Self {
+            mode: parent.mode,
+            mode_source: PermissionModeSource::Parent,
+            project_mode: own.project_mode,
+            commands: Vec::new(),
+            files: Vec::new(),
+            read_only_commands: parent.read_only_commands && own.read_only_commands,
+            answers: Vec::new(),
+        };
+        if let Some((mode, source)) = &policy.project_mode
+            && *mode > policy.mode
+        {
+            policy.mode = *mode;
+            policy.mode_source = PermissionModeSource::Config(source.clone());
+        }
+        for entry in &parent.entries {
+            match Allowed::read(&entry.pattern)? {
+                Allowed::Command(glob) => policy.commands.push(CommandRule {
+                    glob,
+                    verdict: entry.verdict,
+                    source: entry.source.clone(),
+                }),
+                Allowed::File(pattern, access) => policy.files.push(GuardedFile {
+                    rule: FileRule::new(pattern, access, entry.verdict),
+                    source: entry.source.clone(),
+                }),
+            }
+        }
+        for answer in &parent.answers {
+            policy.answers.push(Allowed::read(answer)?);
+        }
+        let narrows = |verdict| verdict != PermissionVerdict::Allow;
+        for rule in own.commands {
+            if narrows(rule.verdict) && !policy.commands.contains(&rule) {
+                policy.commands.push(rule);
+            }
+        }
+        for file in own.files {
+            if narrows(file.rule.verdict) && !policy.files.contains(&file) {
+                policy.files.push(file);
+            }
+        }
+        Ok(policy)
+    }
+
+    /// Every entry, as it is reported.
+    pub(crate) fn entries(&self) -> Vec<PermissionEntry> {
+        let commands = self.commands.iter().map(|rule| {
+            PermissionEntry::new(
+                PermissionPattern::command(rule.glob.as_str()),
+                rule.verdict,
+                rule.source.clone(),
+            )
+        });
+        let files = self.files.iter().map(|file| {
+            PermissionEntry::new(
+                PermissionPattern::file(file.rule.pattern.as_str(), file.rule.access),
+                file.rule.verdict,
+                file.source.clone(),
+            )
+        });
+        commands.chain(files).collect()
+    }
+
+    /// The files a sandbox guards while a command runs.
+    pub(crate) fn file_rules(&self) -> Vec<FileRule> {
+        self.files
+            .iter()
+            .map(|file| file.rule.clone())
+            .filter(|rule| rule.verdict != PermissionVerdict::Allow)
+            .collect()
+    }
+
     /// Whether anything could be refused or asked about. Until something can, a
     /// line is not read at all, so a session that sets no permissions runs as it
     /// would without the check.
@@ -78,6 +162,14 @@ impl Policy {
                 .commands
                 .iter()
                 .any(|rule| rule.verdict != PermissionVerdict::Allow)
+    }
+
+    /// Whether an entry asks about a file, which a command can then run into
+    /// without failing.
+    pub(crate) fn asks_about_files(&self) -> bool {
+        self.files
+            .iter()
+            .any(|file| file.rule.verdict == PermissionVerdict::Ask)
     }
 
     /// Whether an entry could ask about or refuse something, which is when a

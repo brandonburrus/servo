@@ -77,6 +77,11 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 windows-native-keyring-store = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 axum = "0.8"
+# Reads a `bash` line into a syntax tree for the permission check, which decides
+# every command in it before any of it runs. Only read with: the line itself is
+# still run by `bash`. Pinned exactly, because a change in how it reads a line is
+# a change in what the check sees.
+brush-parser = "=0.5.0"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
 base64 = "0.23"

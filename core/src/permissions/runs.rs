@@ -1,0 +1,612 @@
+//! What a command runs besides itself.
+//!
+//! A wrapper is looked through by reading its own options, because the command it
+//! starts is wherever those end. When that cannot be told, neither can what runs.
+
+use servo_agent_sdk::NAMES_IGNORE_CASE;
+
+use super::find::{FindWord, read_find};
+use super::line::{Text, Word};
+use super::options::{Given, Grammar, leading};
+use super::walk::{Flow, Scope, Stdin, Walker, add_place, is_name, is_number, moved};
+
+const UNCLEAR: &str = "what a command starts cannot be told";
+const INPUT: &str = "a shell takes its script from its input";
+
+const EXEC: Grammar = Grammar {
+    flags: "cl",
+    valued: "a",
+    ..Grammar::NONE
+};
+const COMMAND: Grammar = Grammar {
+    flags: "pvV",
+    ..Grammar::NONE
+};
+const TIME: Grammar = Grammar {
+    flags: "aphlvq",
+    valued: "fo",
+    long: "append portability verbose quiet format= output=",
+    ..Grammar::NONE
+};
+const NICE: Grammar = Grammar {
+    valued: "n",
+    long: "adjustment=",
+    digits: true,
+    ..Grammar::NONE
+};
+const TIMEOUT: Grammar = Grammar {
+    flags: "fpv",
+    valued: "ks",
+    long: "kill-after= signal= foreground preserve-status verbose",
+    ..Grammar::NONE
+};
+const ENV: Grammar = Grammar {
+    flags: "i0v",
+    valued: "uCPSa",
+    long: "ignore-environment null debug unset= chdir= split-string= argv0= block-signal? \
+           default-signal? ignore-signal? list-signal-handling",
+    ..Grammar::NONE
+};
+const SUDO: Grammar = Grammar {
+    flags: "ABbEeHiKklNnPSsVv",
+    valued: "CDgpRrTtUu",
+    long: "askpass background bell close-from= chdir= preserve-env? edit group= set-home login \
+           remove-timestamp reset-timestamp list non-interactive preserve-groups prompt= chroot= \
+           role= stdin shell type= command-timeout= other-user= user= validate version no-update",
+    ..Grammar::NONE
+};
+const XARGS: Grammar = Grammar {
+    flags: "0oprtx",
+    valued: "adEIJLnPRSs",
+    attached: "eil",
+    long: "null arg-file= delimiter= eof? replace? max-lines? max-args= max-procs= max-chars= \
+           no-run-if-empty verbose interactive exit open-tty show-limits process-slot-var=",
+    ..Grammar::NONE
+};
+
+/// Settings of `set` that change nothing about how a line is read, by letter and
+/// by name. The rest turn on aliases, history, or another shell's rules.
+const SET_LETTERS: &str = "abefhmnptuvxCEPT";
+const SET_NAMES: [&str; 12] = [
+    "allexport",
+    "errexit",
+    "errtrace",
+    "functrace",
+    "monitor",
+    "noclobber",
+    "noexec",
+    "noglob",
+    "notify",
+    "nounset",
+    "pipefail",
+    "verbose",
+];
+/// The same for `shopt`.
+const SHOPT_NAMES: [&str; 10] = [
+    "dotglob",
+    "failglob",
+    "globstar",
+    "huponexit",
+    "inherit_errexit",
+    "lastpipe",
+    "nocaseglob",
+    "nocasematch",
+    "nullglob",
+    "sourcepath",
+];
+
+/// The program a command's name runs: its last part, in the letters files are
+/// compared in.
+pub(super) fn program(name: &str) -> String {
+    let last = match name.rsplit('/').next() {
+        Some(last) if !last.is_empty() => last,
+        _ => name,
+    };
+    if NAMES_IGNORE_CASE {
+        last.to_lowercase()
+    } else {
+        last.to_owned()
+    }
+}
+
+/// Whether `name` is a setting that leaves reading a line as it is.
+pub(super) fn is_plain_setting(name: &str) -> bool {
+    name == "xtrace" || SET_NAMES.contains(&name)
+}
+
+pub(super) fn is_plain_shopt(name: &str) -> bool {
+    SHOPT_NAMES.contains(&name)
+}
+
+pub(super) fn are_plain_letters(letters: &str) -> bool {
+    letters.chars().all(|letter| SET_LETTERS.contains(letter))
+}
+
+impl Walker<'_> {
+    /// Take in a command, and everything it starts.
+    pub(super) fn run(&mut self, words: Vec<Word>, scope: &Scope, stdin: &Stdin) -> Flow {
+        let Some(name) = words.first().and_then(Word::known).map(str::to_owned) else {
+            self.fail("a command's name is known only when it runs");
+            return Flow::stay(scope);
+        };
+        // `time -- rm x` runs `rm` in some shells, and no program has such a name.
+        if name.starts_with('-') {
+            self.fail("a command's name looks like an option");
+        }
+        if !self.spend(words.len()) {
+            return Flow::stay(scope);
+        }
+        self.record(words.clone(), scope);
+        let program = program(&name);
+        let rest = &words[1..];
+        let Some(inner) = self.deeper(scope) else {
+            return Flow::stay(scope);
+        };
+        match program.as_str() {
+            "cd" | "pushd" | "popd" if name == program => {
+                return self.change_folder(&program, rest, scope);
+            }
+            // These two run what follows in the shell itself.
+            "command" => return self.command_builtin(rest, &inner, stdin),
+            "builtin" => return self.after(rest, 0, &inner, stdin),
+            "eval" => return self.eval(rest, &inner),
+            "exec" => self.exec(rest, inner, stdin),
+            "nohup" => self.simple_wrapper(rest, &Grammar::NONE, &inner, stdin),
+            "time" => self.simple_wrapper(rest, &TIME, &inner, stdin),
+            "nice" => self.simple_wrapper(rest, &NICE, &inner, stdin),
+            "timeout" => self.timeout(rest, &inner, stdin),
+            "env" => self.env(rest.to_vec(), inner, stdin),
+            "sudo" => self.sudo(rest, inner, stdin),
+            "xargs" => self.xargs(rest, &inner),
+            "find" => self.find(rest, &inner, stdin),
+            "trap" => self.trap(rest, &inner),
+            "bash" | "sh" | "dash" => self.shell(&program, rest, &inner, stdin),
+            "zsh" | "ksh" | "mksh" | "ash" | "rbash" | "fish" | "csh" | "tcsh" | "yash" => {
+                self.other_shell(rest);
+            }
+            _ => self.check_builtin(&program, rest, scope),
+        }
+        self.start_hosted(&program, rest, scope);
+        Flow::stay(scope)
+    }
+
+    /// Run what is left of `rest` from `at` on, past a `--`.
+    fn after(&mut self, rest: &[Word], at: usize, scope: &Scope, stdin: &Stdin) -> Flow {
+        let mut rest = rest.get(at..).unwrap_or_default();
+        if at == 0 && rest.first().and_then(Word::known) == Some("--") {
+            rest = &rest[1..];
+        }
+        if rest.is_empty() {
+            return Flow::stay(scope);
+        }
+        self.run(rest.to_vec(), scope, stdin)
+    }
+
+    /// The options in front of what a wrapper starts, and where that is.
+    fn wrapped(&mut self, rest: &[Word], grammar: &Grammar) -> Option<(Vec<Given>, usize)> {
+        let read = leading(rest, grammar);
+        if read.is_none() {
+            self.fail(UNCLEAR);
+        }
+        read
+    }
+
+    fn simple_wrapper(&mut self, rest: &[Word], grammar: &Grammar, scope: &Scope, stdin: &Stdin) {
+        if let Some((_, at)) = self.wrapped(rest, grammar)
+            && at < rest.len()
+        {
+            self.run(rest[at..].to_vec(), scope, stdin);
+        }
+    }
+
+    fn command_builtin(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) -> Flow {
+        match self.wrapped(rest, &COMMAND) {
+            // `-v` only says what the name is.
+            Some((options, at)) if at < rest.len() && !has(&options, &["v", "V"]) => {
+                self.run(rest[at..].to_vec(), scope, stdin)
+            }
+            _ => Flow::stay(scope),
+        }
+    }
+
+    fn exec(&mut self, rest: &[Word], mut scope: Scope, stdin: &Stdin) {
+        let Some((options, at)) = self.wrapped(rest, &EXEC) else {
+            return;
+        };
+        scope.servo_env |= has(&options, &["c"]);
+        if at < rest.len() {
+            self.run(rest[at..].to_vec(), &scope, stdin);
+        }
+    }
+
+    fn timeout(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) {
+        let Some((_, at)) = self.wrapped(rest, &TIMEOUT) else {
+            return;
+        };
+        match rest.get(at) {
+            Some(duration) if duration.text == Text::Number || duration.is_operand() => {
+                self.after(rest, at + 1, scope, stdin);
+            }
+            Some(_) => self.fail(UNCLEAR),
+            None => {}
+        }
+    }
+
+    fn env(&mut self, mut rest: Vec<Word>, mut scope: Scope, stdin: &Stdin) {
+        // `-S` puts more words in front, options among them.
+        loop {
+            if !self.spend(rest.len() + 1) {
+                return;
+            }
+            let Some((options, mut at)) = self.wrapped(&rest, &ENV) else {
+                return;
+            };
+            let mut split = None;
+            for given in &options {
+                let value = given.value.as_ref();
+                match given.name.as_str() {
+                    "i" | "ignore-environment" => scope.servo_env = true,
+                    "u" | "unset" => {
+                        let name = value.map(Word::lead).unwrap_or_default();
+                        scope.servo_env |= name.starts_with("SERVO_");
+                    }
+                    "C" | "chdir" => {
+                        scope.places = moved(&scope.places, value.and_then(Word::known));
+                    }
+                    "S" | "split-string" => {
+                        let Some(words) = value.and_then(Word::known).and_then(split_string) else {
+                            self.fail(UNCLEAR);
+                            return;
+                        };
+                        split = Some(words);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(words) = split {
+                let words = words
+                    .into_iter()
+                    .map(|word| Word::new(Text::Known(word), None));
+                rest = words.chain(rest.drain(at..)).collect();
+                continue;
+            }
+            while let Some(word) = rest.get(at) {
+                if word.known() == Some("-") {
+                    scope.servo_env = true;
+                } else if let Some((name, _)) = word.lead().split_once('=') {
+                    scope.servo_env |= self.set(name, false);
+                } else {
+                    break;
+                }
+                at += 1;
+            }
+            if at < rest.len() {
+                self.run(rest[at..].to_vec(), &scope, stdin);
+            }
+            return;
+        }
+    }
+
+    fn sudo(&mut self, rest: &[Word], mut scope: Scope, stdin: &Stdin) {
+        let Some((options, mut at)) = self.wrapped(rest, &SUDO) else {
+            return;
+        };
+        // It starts a command with an environment of its own.
+        scope.servo_env = true;
+        while let Some((name, _)) = rest.get(at).and_then(|word| word.lead().split_once('=')) {
+            self.set(name, false);
+            at += 1;
+        }
+        if has(&options, &["e", "edit", "l", "list"]) {
+            return;
+        }
+        if at < rest.len() {
+            self.run(rest[at..].to_vec(), &scope, stdin);
+        } else if has(&options, &["i", "s", "login", "shell"]) {
+            self.fail(INPUT);
+        }
+    }
+
+    fn xargs(&mut self, rest: &[Word], scope: &Scope) {
+        let Some((options, at)) = self.wrapped(rest, &XARGS) else {
+            return;
+        };
+        if at >= rest.len() {
+            return;
+        }
+        let mut replaced = None;
+        let mut appends = true;
+        for given in &options {
+            let value = given.value.as_ref().map_or("{}", |value| value.lead());
+            match given.name.as_str() {
+                "I" | "i" | "replace" => {
+                    replaced = Some((value.to_owned(), false));
+                    appends = false;
+                }
+                "J" => replaced = Some((value.to_owned(), true)),
+                _ => {}
+            }
+        }
+        let mut words = rest[at..].to_vec();
+        if let Some((mark, many)) = replaced {
+            for word in &mut words {
+                replace(word, &mark, many);
+            }
+        }
+        if appends {
+            words.push(Word::new(Text::Many, None));
+        }
+        self.run(words, scope, &Stdin::Elsewhere);
+    }
+
+    fn find(&mut self, rest: &[Word], scope: &Scope, stdin: &Stdin) {
+        let Some(read) = read_find(rest) else {
+            self.fail(UNCLEAR);
+            return;
+        };
+        for word in read {
+            let FindWord::Starts {
+                mut command,
+                together,
+                in_folder,
+            } = word
+            else {
+                continue;
+            };
+            for word in &mut command {
+                replace(word, "{}", together);
+            }
+            let scope = if in_folder {
+                scope.at(vec![None])
+            } else {
+                scope.clone()
+            };
+            self.run(command, &scope, stdin);
+        }
+    }
+
+    fn eval(&mut self, rest: &[Word], scope: &Scope) -> Flow {
+        let rest = match rest.first().and_then(Word::known) {
+            Some("--") => &rest[1..],
+            _ => rest,
+        };
+        let texts: Option<Vec<&str>> = rest.iter().map(Word::known).collect();
+        let Some(texts) = texts else {
+            self.fail("it evaluates text that is known only when it runs");
+            return Flow::stay(scope);
+        };
+        self.code(&texts.join(" "), scope, false)
+    }
+
+    /// Read text that is not in the line as written.
+    fn code(&mut self, text: &str, scope: &Scope, sh: bool) -> Flow {
+        let scope = Scope {
+            base: None,
+            ..scope.clone()
+        };
+        self.text(text, &scope, sh)
+    }
+
+    fn trap(&mut self, rest: &[Word], scope: &Scope) {
+        let rest = match rest.first().and_then(Word::known) {
+            Some("--") => &rest[1..],
+            Some(option) if option.starts_with('-') && option != "-" => return,
+            _ => rest,
+        };
+        // With one word it only names a signal.
+        let [text, _, ..] = rest else {
+            return;
+        };
+        match text.known() {
+            Some("-") => {}
+            Some(text) => {
+                self.code(text, scope, false);
+            }
+            None => self.fail("it evaluates text that is known only when it runs"),
+        }
+    }
+
+    /// A shell that reads as bash does, or nearly.
+    fn shell(&mut self, program: &str, rest: &[Word], scope: &Scope, stdin: &Stdin) {
+        let mut runs_text = false;
+        let mut from_input = false;
+        let mut at = 0;
+        while let Some(word) = rest.get(at) {
+            let Some(option) = word.known() else {
+                if word.is_operand() {
+                    break;
+                }
+                self.fail(UNCLEAR);
+                return;
+            };
+            if !option.starts_with(['-', '+']) {
+                break;
+            }
+            at += 1;
+            match option {
+                "-" | "--" => break,
+                "--version" | "--help" => return,
+                "--norc" | "--noprofile" | "--login" | "--verbose" | "--noediting" => continue,
+                _ if option.starts_with("--") => {
+                    self.fail(UNCLEAR);
+                    return;
+                }
+                _ => {}
+            }
+            for letter in option[1..].chars() {
+                let named = match letter {
+                    'c' => {
+                        runs_text = true;
+                        true
+                    }
+                    's' => {
+                        from_input = true;
+                        true
+                    }
+                    'l' => true,
+                    'o' | 'O' => {
+                        let name = rest.get(at).and_then(Word::known).unwrap_or_default();
+                        at += 1;
+                        if letter == 'o' {
+                            is_plain_setting(name)
+                        } else {
+                            is_plain_shopt(name)
+                        }
+                    }
+                    letter => SET_LETTERS.contains(letter),
+                };
+                if !named {
+                    self.fail("a shell is started with settings that change how it reads");
+                    return;
+                }
+            }
+        }
+        let sh = program != "bash";
+        let operand = rest.get(at);
+        if runs_text {
+            match operand.map(Word::known) {
+                Some(Some(text)) => {
+                    self.code(text, scope, sh);
+                }
+                Some(None) => self.fail("a shell is given text that is known only when it runs"),
+                None => {}
+            }
+        } else if let Some(script) = operand.filter(|_| !from_input) {
+            self.expect_script(script);
+        } else {
+            match stdin {
+                Stdin::Text(script) if script.known().is_some() => {
+                    let text = script.known().unwrap_or_default().to_owned();
+                    self.code(&text, scope, sh);
+                }
+                _ => self.fail(INPUT),
+            }
+        }
+    }
+
+    /// A shell whose text the parser would misread.
+    fn other_shell(&mut self, rest: &[Word]) {
+        match rest.first() {
+            Some(word) if matches!(word.known(), Some("--version" | "--help")) => {}
+            Some(script) if script.is_operand() && script.known() != Some("-") => {
+                self.expect_script(script);
+            }
+            _ => self.fail("it runs text in a shell that is not read here"),
+        }
+    }
+
+    /// A script is a program like any other, unless it comes from the line.
+    pub(super) fn expect_script(&mut self, script: &Word) {
+        let path = script.lead();
+        if path.is_empty() || path.starts_with("/dev/") || path.starts_with("/proc/") {
+            self.fail(INPUT);
+        }
+    }
+
+    /// Take in the command a Servo command starts, by its own word for where that
+    /// is.
+    fn start_hosted(&mut self, program: &str, rest: &[Word], scope: &Scope) {
+        let Some(command) = self.setting.hosted.get(program).cloned() else {
+            return;
+        };
+        // A word nobody knows yet still has a place, and is no divider.
+        let argv: Vec<String> = rest
+            .iter()
+            .map(|word| word.known().unwrap_or("\u{fffd}").to_owned())
+            .collect();
+        if let Some(at) = command.starts(&argv)
+            && at < rest.len()
+            && let Some(scope) = self.deeper(scope)
+        {
+            self.run(rest[at..].to_vec(), &scope, &Stdin::Inherited);
+        }
+    }
+
+    fn change_folder(&mut self, program: &str, rest: &[Word], scope: &Scope) -> Flow {
+        let operand = rest.iter().find(|word| {
+            word.known()
+                .is_none_or(|text| text == "-" || !text.starts_with('-'))
+        });
+        // These go back to a folder the shell was in before.
+        let named = operand.and_then(Word::known).unwrap_or_default();
+        let back = named == "-"
+            || match program {
+                "popd" => true,
+                "pushd" => operand.is_none() || named.starts_with('+'),
+                _ => false,
+            };
+        let to = match operand {
+            None => self.setting.home.clone(),
+            Some(word) => word.known().map(str::to_owned),
+        };
+        // `CDPATH` can send a name that does not start with a dot somewhere else.
+        let to = to.filter(|to| !self.names.contains_key("CDPATH") || to.starts_with(['/', '.']));
+        let done = if back {
+            self.visited.clone()
+        } else {
+            moved(&scope.places, to.as_deref())
+        };
+        for place in &done {
+            add_place(&mut self.visited, place.clone());
+        }
+        Flow {
+            done,
+            failed: scope.places.clone(),
+        }
+    }
+
+    /// Set the variables an argument of `export` or `declare` names, and say
+    /// whether one was Servo's own.
+    pub(super) fn declared(&mut self, word: &Word) -> bool {
+        const WHY: &str = "it names a variable that is not plain";
+        let text = word.lead();
+        let (name, value) = match text.split_once('=') {
+            Some((name, value)) => (name.strip_suffix('+').unwrap_or(name), Some(value)),
+            None if word.known().is_some() => (text, None),
+            None => {
+                self.fail(WHY);
+                return false;
+            }
+        };
+        if !is_name(name) {
+            self.fail(WHY);
+            return false;
+        }
+        match value {
+            // Bash reads a quoted list as code.
+            Some(value) if value.starts_with('(') => {
+                self.fail("it declares a list from text");
+                false
+            }
+            Some(value) => {
+                let number = word.known().is_some() && is_number(&Text::Known(value.to_owned()));
+                self.set(name, number)
+            }
+            None => name.starts_with("SERVO_"),
+        }
+    }
+}
+
+fn has(options: &[Given], names: &[&str]) -> bool {
+    options
+        .iter()
+        .any(|given| names.contains(&given.name.as_str()))
+}
+
+/// Put what a wrapper fills in where `mark` stands. `many` is whether that can be
+/// several words.
+fn replace(word: &mut Word, mark: &str, many: bool) {
+    let Some(at) = word.known().and_then(|text| text.find(mark)) else {
+        return;
+    };
+    let lead = word.lead()[..at].to_owned();
+    word.text = if many { Text::Many } else { Text::One(lead) };
+}
+
+/// The words `env -S` makes of a string, when it holds nothing that `env` would
+/// expand or unquote.
+fn split_string(text: &str) -> Option<Vec<String>> {
+    text.chars()
+        .all(|letter| letter.is_ascii_alphanumeric() || " \t-_./=:,@%+".contains(letter))
+        .then(|| text.split_whitespace().map(str::to_owned).collect())
+}
