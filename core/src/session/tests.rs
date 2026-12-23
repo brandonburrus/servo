@@ -4938,6 +4938,20 @@ fn results_in(request: &ModelRequest) -> Vec<String> {
         .collect()
 }
 
+/// A tool result without the elapsed time its header ends in, which is wall-clock
+/// time and so differs between two runs of the same command.
+fn without_elapsed(result: &str) -> String {
+    let (header, output) = result.split_once('\n').expect("a header line");
+    let (status, elapsed) = header.rsplit_once(' ').expect("a status and a time");
+    assert!(
+        elapsed
+            .strip_suffix('s')
+            .is_some_and(|seconds| seconds.parse::<f64>().is_ok()),
+        "the header ends in the elapsed time: {header}"
+    );
+    format!("{status}\n{output}")
+}
+
 /// What a command wrote reaches both the log and the next request: the result is
 /// the only thing that tells the model what its call did, and the log is the only
 /// thing a resume can answer from.
@@ -5766,7 +5780,8 @@ async fn a_tool_after_hook_rewrites_what_the_model_and_the_log_read() {
     let cited = results_in(second);
     assert_eq!(cited.len(), 1, "the call has one result");
     assert_eq!(
-        cited[0], "exit=0 0.0s\nthe rewritten output",
+        without_elapsed(&cited[0]),
+        "exit=0\nthe rewritten output",
         "and the model reads the same text"
     );
 }
@@ -7741,7 +7756,8 @@ fn cache_script(read: Option<u64>, written: Option<u64>) -> Vec<Vec<super::Resul
 }
 
 /// Run two turns, each with one tool call, and return what the model was
-/// asked each round and the kinds of event the log holds, in order.
+/// asked each round, less the time each command took, and the kinds of event
+/// the log holds, in order.
 async fn two_turns(
     script: Vec<Vec<super::Result<ModelDelta>>>,
 ) -> (Vec<ModelRequest>, Vec<String>, Vec<Usage>) {
@@ -7772,7 +7788,17 @@ async fn two_turns(
             _ => None,
         })
         .collect();
-    (provider.asked(), kinds, usages)
+    let mut asked = provider.asked();
+    for message in asked.iter_mut().flat_map(|request| &mut request.messages) {
+        if let Message::Tool { content, .. } = message {
+            for part in content {
+                if let ContentPart::Text { text } = part {
+                    *text = without_elapsed(text);
+                }
+            }
+        }
+    }
+    (asked, kinds, usages)
 }
 
 /// A miss changes cost and latency, never what the model reads: whether the
