@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
@@ -359,12 +361,13 @@ impl Interactive {
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
         // terminal is taken so the model starts working while it is being set up.
+        let mut monitor = Monitor::default();
         if let Some(task) = start.task.as_deref() {
             // Sent without asking where the session belongs, so it is placed: a
             // session that has run a turn must not be moved to a worktree after it.
             app.placed = true;
             app.sent(task.to_owned());
-            session.send(servo_agent_sdk::Input::new(task)).await?;
+            monitor.send(session, task.to_owned(), task)?;
         }
 
         trace::install();
@@ -397,7 +400,7 @@ impl Interactive {
             caps,
             signals,
             stream,
-            monitor: Monitor::default(),
+            monitor,
             reply: Reply::default(),
             dirty: true,
             arrived: false,
@@ -504,6 +507,15 @@ impl Attended<'_> {
                     self.shared.app().landed(landed);
                     self.dirty = true;
                 }
+                // A turn that could not start, heard here because waiting for it
+                // where it was sent would hold the frame and the keys for as long
+                // as an OS keychain prompt stays up.
+                Some(sent) = self.monitor.sending.next() => {
+                    if let Err(unsent) = sent {
+                        unsent.report(&self.shared);
+                        self.dirty = true;
+                    }
+                }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
                 // supervisor's or a `kill` stops the surface on the ordinary
@@ -603,18 +615,16 @@ impl Attended<'_> {
         match action {
             Action::None => self.dirty = true,
             Action::Send(line) => {
-                match deliver(&self.shared, &mut *self.session, &self.caps, line).await? {
-                    Delivered::Sent => self.monitor.watch(Arc::clone(self.session)),
-                    Delivered::Moved(next) => {
-                        self.stream = next;
-                        // The turn being watched belonged to the
-                        // session that was just put away; the one
-                        // watched now is the replacement's.
-                        self.monitor = Monitor::default();
-                        self.monitor.watch(Arc::clone(self.session));
-                    }
-                    // No turn was started, so there is none to watch.
-                    Delivered::Held => {}
+                if let Some(next) = deliver(
+                    &self.shared,
+                    &mut *self.session,
+                    &self.caps,
+                    &mut self.monitor,
+                    line,
+                )
+                .await?
+                {
+                    self.stream = next;
                 }
                 self.dirty = true;
             }
@@ -1003,6 +1013,28 @@ fn finish(
 #[derive(Default)]
 struct Monitor {
     watching: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send>>>,
+    /// The sends whose turn has not started yet. Dropping one leaves its turn
+    /// running, so a session that was put away takes its sends with it.
+    sending: FuturesUnordered<BoxFuture<'static, std::result::Result<(), Unsent>>>,
+}
+
+/// A send the session took and could not start a turn for.
+struct Unsent {
+    /// The line it is shown as.
+    line: String,
+    error: Error,
+}
+
+impl Unsent {
+    /// Say why the turn did not start, and drop what was said about its line.
+    fn report(&self, shared: &Shared) {
+        shared.app().discard_mention_notes(&self.line);
+        failed(
+            shared,
+            &self.error,
+            "check the session is still running, then send it again",
+        );
+    }
 }
 
 impl Monitor {
@@ -1013,6 +1045,36 @@ impl Monitor {
     /// as a borrow of what the loop is about to replace.
     fn watch(&mut self, session: Arc<dyn SessionHandle>) {
         self.watching = Some(Box::pin(async move { session.wait_idle().await }));
+    }
+
+    /// Hand `turn`, shown as `line`, to `session` without waiting for it to start.
+    ///
+    /// The session answers a send once the turn's start is in its log, and what a
+    /// turn needs first can take minutes: a keychain-backed key waits for the person
+    /// to unlock the keychain. The loop draws that wait and reads the key that stops
+    /// it, so it is the loop that hears the answer.
+    ///
+    /// The send is polled once here, which puts it in the session's mailbox and
+    /// counts the session as busy before anything after it asks either. A refusal
+    /// already in hand is returned.
+    fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
+        let session = Arc::clone(session);
+        let mut sending =
+            async move { session.send(servo_agent_sdk::Input::new(turn)).await }.boxed();
+        if let Some(sent) = sending.as_mut().now_or_never() {
+            return sent.map(drop);
+        }
+        let line = line.to_owned();
+        self.sending.push(
+            async move {
+                sending
+                    .await
+                    .map(drop)
+                    .map_err(|error| Unsent { line, error })
+            }
+            .boxed(),
+        );
+        Ok(())
     }
 
     /// The turn's outcome if it is in hand, and the probe let go of either way: a
@@ -1081,17 +1143,6 @@ impl Reply {
 /// deadlock itself on the next draw.
 fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
-}
-
-/// Where a typed prompt went.
-enum Delivered {
-    /// To the session being shown.
-    Sent,
-    /// To the replacement the manager moved the session to, which is shown now
-    /// and whose stream the loop reads from here on.
-    Moved(EventStream),
-    /// Nowhere: where the session belongs could not be settled.
-    Held,
 }
 
 /// Report a session or provider failure with the hint for its cause.
@@ -1170,18 +1221,24 @@ async fn settle_placement(
 
 /// Send a typed prompt to the session being shown, asking the manager first
 /// where the session belongs when it is the first prompt that session is sent.
+/// Returns the stream when placement moved the session.
 async fn deliver(
     shared: &Shared,
     session: &mut Arc<dyn SessionHandle>,
     caps: &Capabilities,
+    monitor: &mut Monitor,
     line: String,
-) -> Result<Delivered> {
+) -> Result<Option<EventStream>> {
     let moved = match settle_placement(shared, session, caps).await? {
         Settled::Held { problem, hint } => {
             shared.app().unsent(line, problem, hint);
-            return Ok(Delivered::Held);
+            return Ok(None);
         }
-        Settled::Moved(stream) => Some(stream),
+        // The turn being watched belonged to the session that was just put away.
+        Settled::Moved(stream) => {
+            *monitor = Monitor::default();
+            Some(stream)
+        }
         Settled::Kept | Settled::AlreadyPlaced => None,
     };
     // Recorded on the app the prompt is shown in, which a move has just replaced;
@@ -1189,15 +1246,15 @@ async fn deliver(
     shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
     let wire = shared.app().wire(&line);
-    if let Err(error) = session.send(servo_agent_sdk::Input::new(wire)).await {
-        failed(
+    match monitor.send(session, wire, &line) {
+        Ok(()) => monitor.watch(Arc::clone(session)),
+        Err(error) => failed(
             shared,
             &error,
             "check the session is still running, then send the prompt again",
-        );
-        return Ok(Delivered::Held);
+        ),
     }
-    Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+    Ok(moved)
 }
 
 /// Load each skill named mid-prompt and give back the turns its command sent.
@@ -1279,7 +1336,7 @@ async fn send_command_turns(
     for turn in submitted {
         shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
-        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+        if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
             failed(
                 shared,
@@ -1357,7 +1414,7 @@ async fn send_inline_skill_turn(
     } else {
         shared.app().clear_startup_warnings();
         shared.app().sent_by_command(line.to_owned());
-        if let Err(error) = session.send(servo_agent_sdk::Input::new(turn)).await {
+        if let Err(error) = monitor.send(session, turn, line) {
             shared.app().discard_mention_notes(line);
             failed(
                 shared,

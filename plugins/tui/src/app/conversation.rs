@@ -44,6 +44,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
     pub(crate) job_starts: HashMap<InvocationId, CallId>,
+    /// What to say about the mentions of each line sent, held until that line
+    /// commits so a line queued behind a turn gets its own.
     pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
 }
@@ -223,6 +225,9 @@ impl Conversation {
     }
 
     /// Say that the transcript changed from `from` on.
+    ///
+    /// For blocks that come, go or move: every unit from there on is rebuilt. One
+    /// that changed in place is [`Conversation::touch`]'s.
     pub(crate) fn mark(&mut self, from: usize) {
         self.dirty = self.dirty.min(from);
     }

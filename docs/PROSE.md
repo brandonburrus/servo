@@ -2,7 +2,7 @@
 
 This profile covers every page under `docs/content/latest/`. It defines two registers, a shared structure pass, the boundary between user-facing content and internals, and a final rewrite pass based on the humanize workflow.
 
-The companion skill is `.claude/skills/docs-prose/SKILL.md`. It includes a verbatim copy of the humanize skill under `.claude/skills/docs-prose/references/humanize/`.
+The companion skill is `.claude/skills/docs-prose/SKILL.md`. It includes a vendored copy of the humanize skill under `.claude/skills/docs-prose/references/humanize/`.
 
 ## Two registers
 
@@ -139,7 +139,7 @@ When a check fires, supply the missing term, stake, consequence, or example from
 - [ ] No emojis.
 - [ ] No curly quotes.
 - [ ] No mechanical boldface in running prose.
-- [ ] No binary contrast, filler opener, stock signposting, or vague importance claim.
+- [ ] No binary contrast, filler opener, stock signposting, vague importance claim, or celebratory wrap-up.
 - [ ] No invented facts, commands, limits, examples, or analogies.
 - [ ] No internal terms in Docs pages other than reader-facing paths and settings.
 - [ ] Every link resolves and every moved fact still exists somewhere in the docs.
