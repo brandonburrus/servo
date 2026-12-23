@@ -538,3 +538,19 @@ async fn a_switched_to_session_has_no_box() {
 
     assert!(shared.app().aside.is_none());
 }
+
+#[test]
+fn a_commands_feedback_is_said_as_a_note_and_not_as_output() {
+    let surface = surface();
+
+    surface.notice(NoticeKind::Feedback, "Nothing was changed");
+    surface.notice(NoticeKind::new("future"), "for another surface");
+
+    assert!(matches!(
+        &surface.app().blocks[..],
+        [Block::Note {
+            kind: crate::app::NoteKind::Feedback,
+            text,
+        }] if text == "Nothing was changed"
+    ));
+}

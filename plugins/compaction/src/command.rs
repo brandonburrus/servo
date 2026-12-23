@@ -138,7 +138,7 @@ impl Compact {
                  the project renews it now.",
             );
         }
-        services.print(&said);
+        services.notice(NoticeKind::Feedback, &said);
         Ok(())
     }
 }

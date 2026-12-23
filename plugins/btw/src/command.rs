@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand};
 
 /// What the fork is told ahead of the question. A constant, so the request is the
 /// same every time and what the fork shares with the session stays the cached
@@ -51,7 +51,10 @@ impl SlashCommand for SideQuestion {
     ) -> Result<()> {
         let question = args.trim();
         if question.is_empty() {
-            services.print("/btw needs a question: /btw <question>");
+            services.notice(
+                NoticeKind::Feedback,
+                "/btw needs a question: /btw <question>",
+            );
             return Ok(());
         }
         let fork = session.ephemeral_fork().await?;

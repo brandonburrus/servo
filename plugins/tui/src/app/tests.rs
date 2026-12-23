@@ -1587,7 +1587,7 @@ fn what_a_command_says_is_a_new_revision() {
     );
     owed(
         &mut app,
-        |app| app.remark("no `/nope` here"),
+        |app| app.feedback("no `/nope` here"),
         "a line the surface says on its own",
     );
     owed(
@@ -7165,7 +7165,7 @@ fn a_compactions_outcome_takes_the_place_of_its_running_line() {
     app.apply(compaction_progress());
     assert_eq!(app.blocks.len(), 1);
     assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
-    app.remark("something else");
+    app.feedback("something else");
     app.dirty = app.blocks.len();
 
     app.apply(compaction_notice("Compaction complete"));
@@ -7176,6 +7176,30 @@ fn a_compactions_outcome_takes_the_place_of_its_running_line() {
 
     app.apply(compaction_notice("Compaction complete again"));
     assert_eq!(app.blocks.len(), 3, "the next one is its own line");
+}
+
+/// A plugin's feedback is said; a kind this build does not know is left out.
+#[test]
+fn a_feedback_notice_is_said_and_an_unknown_kind_is_not() {
+    let notice = |kind: &str| {
+        event(CommittedPayload::Notice {
+            kind: servo_agent_sdk::NoticeKind::new(kind),
+            message: "Nothing was changed".to_owned(),
+        })
+    };
+    let mut app = app();
+
+    app.apply(notice("future"));
+    assert!(app.blocks.is_empty());
+    app.apply(notice("feedback"));
+
+    assert!(matches!(
+        &app.blocks[..],
+        [Block::Note {
+            kind: NoteKind::Feedback,
+            text,
+        }] if text == "Nothing was changed"
+    ));
 }
 
 #[test]
@@ -7252,9 +7276,9 @@ fn a_commands_warning_leaves_the_sessions_compaction_running() {
 #[test]
 fn a_block_removed_above_a_running_compaction_moves_its_line() {
     let mut app = app();
-    app.remark("a startup remark");
+    app.feedback("a startup remark");
     app.apply(compaction_progress());
-    app.remark("something else");
+    app.feedback("something else");
 
     app.remove_block(0);
     app.apply(compaction_notice("Compaction complete"));
@@ -7273,7 +7297,7 @@ fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
     let mut app = App::new(String::new(), History::at(None));
     app.apply(compaction_progress());
     for at in 0..400 {
-        app.remark(format!("line {at}"));
+        app.feedback(format!("line {at}"));
     }
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("terminal");
     let mut draw = |app: &mut App| {

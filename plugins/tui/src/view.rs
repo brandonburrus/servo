@@ -656,14 +656,6 @@ const COMMAND: char = '↳';
 /// Dimmed, because it is the model's own aside and it sits over its own words.
 const THOUGHT: char = '◌';
 
-/// The mark a passing remark takes: `~` (TILDE, U+007E), the machine talking about
-/// itself — a session started, a leftover command stopped.
-///
-/// ASCII, so it is one cell in every character-width mode. The `·` it replaced was
-/// East Asian **Ambiguous**, and a mark that widens is a mark that moves the words
-/// after it on the one terminal that does.
-const REMARK: char = '~';
-
 /// The mark a harness wake takes: `↵` (DOWNWARDS ARROW WITH CORNER LEFTWARDS,
 /// U+21B5), the harness returning to the conversation after something it was
 /// waiting on settled. Neutral width, so it stays one cell beside the other marks.
@@ -682,8 +674,8 @@ const ASKED: char = '?';
 /// surface; only the mark's own row moves.
 pub(crate) const FAULT: char = '▲';
 
-/// The mark a warning or error's hint takes: `✦` (BLACK FOUR POINTED STAR,
-/// U+2726), dim, in the same column as `▲`.
+/// The mark a warning or error's hint and a feedback message take: `✦` (BLACK
+/// FOUR POINTED STAR, U+2726), dim, in the same column as `▲`.
 pub(crate) const HINT: char = '✦';
 
 /// The mark a compaction outcome takes: `▰` (BLACK PARALLELOGRAM, U+25B0), dim
@@ -3793,12 +3785,12 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         }
         return;
     }
-    // The mark names the kind and the tone says how much it matters: `~`
-    // for the machine's own working, `?` while the surface waits on an
+    // The mark names the kind and the tone says how much it matters: the
+    // hint's `✦` for a feedback message, `?` while the surface waits on an
     // answer, and `↵` in the primary cyan accent for the harness waking
     // itself.
     let (mark, mark_style, style) = match kind {
-        NoteKind::Remark => (REMARK, ink.dim, ink.dim),
+        NoteKind::Feedback => (HINT, ink.dim, ink.dim),
         NoteKind::Question => (ASKED, ink.accent, ink.accent),
         NoteKind::Wake => (
             ACTIVATED,

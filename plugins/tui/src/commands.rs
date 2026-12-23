@@ -14,8 +14,8 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
-    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PagePart, PageRow, PickItem,
-    PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
+    InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page, PagePart, PageRow,
+    PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
     PromptSection, PromptSize, ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta,
     SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
@@ -784,9 +784,10 @@ impl SlashCommand for New {
             .switch_to(SwitchTo::New(NewSession::default().with_cwd(here()?)))
             .await?;
         if let Some(id) = previous {
-            services.print(&format!(
-                "The previous session is {id}; /resume {id} opens it again."
-            ));
+            services.notice(
+                NoticeKind::Feedback,
+                &format!("The previous session is {id}; /resume {id} opens it again."),
+            );
         }
         Ok(())
     }
@@ -847,14 +848,18 @@ impl SlashCommand for Copy {
         };
         match clipboard::copy(&text).await.map_err(Error::Other)? {
             Copied::Tool(program) => {
-                services.print(&format!(
-                    "Copied the reply, {size} characters, with {program}.{left_out}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("Copied the reply, {size} characters, with {program}.{left_out}"),
+                );
             }
-            Copied::Terminal => services.print(&format!(
-                "Asked the terminal to copy the reply, {size} characters. Nothing says it \
+            Copied::Terminal => services.notice(
+                NoticeKind::Feedback,
+                &format!(
+                    "Asked the terminal to copy the reply, {size} characters. Nothing says it \
                  did: a terminal that does not allow it ignores the request.{left_out}"
-            )),
+                ),
+            ),
         }
         Ok(())
     }
@@ -901,7 +906,10 @@ impl SlashCommand for Resume {
                 Named::Id(id) => Some(id.to_owned()),
                 Named::Several(matched) => stored.pick(services, matched).await?,
                 Named::Nothing => {
-                    services.print(&format!("No session's title matches `{line}`"));
+                    services.notice(
+                        NoticeKind::Feedback,
+                        &format!("No session's title matches `{line}`"),
+                    );
                     stored.pick(services, stored.all()).await?
                 }
             },
@@ -917,7 +925,7 @@ impl SlashCommand for Resume {
             // Another process is writing this session, so this one cannot be
             // shown instead: the person is told which process to go back to.
             Err(error @ Error::Locked(_)) => {
-                services.print(&format!("{error}"));
+                services.notice(NoticeKind::Feedback, &format!("{error}"));
                 Ok(())
             }
             Err(error) => Err(error),
@@ -962,7 +970,7 @@ impl SlashCommand for Fork {
             text => match text.parse::<u32>() {
                 Ok(turn) if turn > 0 => Some(turn),
                 _ => {
-                    services.print(
+                    services.notice(NoticeKind::Feedback,
                         "/fork takes a turn counted from 1, or nothing for the latest finished turn",
                     );
                     return Ok(());
@@ -972,7 +980,10 @@ impl SlashCommand for Fork {
         // Switching to the fork closes this session, and closing it mid-turn
         // would interrupt the turn; the person decides that with Esc.
         if running(&*session).await {
-            services.print("This session is running a turn; interrupt it with Esc, then fork");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session is running a turn; interrupt it with Esc, then fork",
+            );
             return Ok(());
         }
         // A session that has not finished a turn may not be stored yet, and the
@@ -985,7 +996,10 @@ impl SlashCommand for Fork {
             .iter()
             .any(|turn| turn.reason.is_some());
         if !finished {
-            services.print("This session has no finished turn to fork");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no finished turn to fork",
+            );
             return Ok(());
         }
 
@@ -1010,13 +1024,19 @@ impl SlashCommand for Fork {
         let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
-                services.print(&format!("{said}; /resume {source} goes back to the source"));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("{said}; /resume {source} goes back to the source"),
+                );
                 Ok(())
             }
             // The fork is stored whatever happened to the resume, so it is named
             // rather than lost behind the error.
             Err(error) => {
-                services.print(&format!("{said}, but it could not be opened: {error}"));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("{said}, but it could not be opened: {error}"),
+                );
                 Ok(())
             }
         }
@@ -1073,14 +1093,23 @@ impl SlashCommand for Rename {
     ) -> Result<()> {
         let name = args.trim();
         if name.is_empty() {
-            services.print("/rename takes the name to give this session: /rename <name>");
+            services.notice(
+                NoticeKind::Feedback,
+                "/rename takes the name to give this session: /rename <name>",
+            );
             return Ok(());
         }
         // A name is a record in the log, not a turn, so it is not held back for
         // the running one: a person names a session while it works.
         match session.rename(name).await {
-            Ok(()) => services.print(&format!("The session is now named {name}")),
-            Err(error) => services.print(&format!("The session could not be renamed: {error}")),
+            Ok(()) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The session is now named {name}"),
+            ),
+            Err(error) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The session could not be renamed: {error}"),
+            ),
         }
         Ok(())
     }
@@ -1121,11 +1150,17 @@ impl SlashCommand for Permissions {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         if !matches!(args.trim(), "" | "ls" | "list") {
-            services.print("/permissions takes nothing, ls, or list. It changes nothing.");
+            services.notice(
+                NoticeKind::Feedback,
+                "/permissions takes nothing, ls, or list. It changes nothing.",
+            );
             return Ok(());
         }
         let Some(report) = session.approval_report() else {
-            services.print("This session has no approval policy to report.");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no approval policy to report.",
+            );
             return Ok(());
         };
         let approvals = session.snapshot().await?.approvals;
@@ -1234,7 +1269,10 @@ impl SlashCommand for Sandbox {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let Some(posture) = session.sandbox() else {
-            services.print("This session has no sandbox posture to report.");
+            services.notice(
+                NoticeKind::Feedback,
+                "This session has no sandbox posture to report.",
+            );
             return Ok(());
         };
         // The posture is read once, at startup; what was granted since is in
@@ -1314,7 +1352,7 @@ impl SlashCommand for Inspect {
     ) -> Result<()> {
         let inspection = session.inspect().await?;
         if inspection.messages.is_empty() {
-            services.print("This session has no messages yet");
+            services.notice(NoticeKind::Feedback, "This session has no messages yet");
             return Ok(());
         }
         services.page(inspection_page(&inspection)).await
@@ -1652,7 +1690,10 @@ impl Stored {
                 true => "directory",
                 false => "repository",
             };
-            services.print(&format!("There is no session in this {place} to resume"));
+            services.notice(
+                NoticeKind::Feedback,
+                &format!("There is no session in this {place} to resume"),
+            );
             return Ok(None);
         }
         let items = sessions
@@ -1799,7 +1840,8 @@ impl SlashCommand for Model {
         // command says so instead of hanging: the turn can be interrupted with Esc,
         // and the change then goes through.
         if running(&*session).await {
-            services.print(
+            services.notice(
+                NoticeKind::Feedback,
                 "This session is running a turn; interrupt it with Esc, then change the model",
             );
             return Ok(());
@@ -1812,10 +1854,13 @@ impl SlashCommand for Model {
             // state every surface opens in — still reports the model it would ask.
             "" => {
                 let model = session.model();
-                services.print(&match model.is_empty() {
-                    true => "No model is known for this session".to_owned(),
-                    false => format!("Model is currently set to {model}"),
-                });
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match model.is_empty() {
+                        true => "No model is known for this session".to_owned(),
+                        false => format!("Model is currently set to {model}"),
+                    },
+                );
                 return Ok(());
             }
             name => name.to_owned(),
@@ -1826,11 +1871,15 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.print(&format!("The model is now {}", info.model)),
+            Ok(info) => services.notice(
+                NoticeKind::Feedback,
+                &format!("The model is now {}", info.model),
+            ),
             Err(error) => {
-                services.print(&format!(
-                    "The model could not be switched to {wanted}: {error}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The model could not be switched to {wanted}: {error}"),
+                );
             }
         }
         Ok(())
@@ -1875,24 +1924,28 @@ impl SlashCommand for Effort {
         let info = session.reasoning();
         let level = args.trim();
         if level.is_empty() {
-            services.print(&reasoning_readout(&info));
+            services.notice(NoticeKind::Feedback, &reasoning_readout(&info));
             return Ok(());
         }
         if running(&*session).await {
-            services.print(
+            services.notice(NoticeKind::Feedback,
                 "This session is running a turn; interrupt it with Esc, then change the reasoning effort",
             );
             return Ok(());
         }
         match session.set_reasoning(Some(level)).await {
-            Ok(info) => services.print(&match info.effort.as_deref() {
-                Some(effort) => format!("The reasoning effort is now {effort}"),
-                None => "No reasoning effort is set".to_owned(),
-            }),
+            Ok(info) => services.notice(
+                NoticeKind::Feedback,
+                &match info.effort.as_deref() {
+                    Some(effort) => format!("The reasoning effort is now {effort}"),
+                    None => "No reasoning effort is set".to_owned(),
+                },
+            ),
             Err(error) => {
-                services.print(&format!(
-                    "The reasoning effort could not be set to {level}: {error}"
-                ));
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("The reasoning effort could not be set to {level}: {error}"),
+                );
             }
         }
         Ok(())
@@ -2434,21 +2487,24 @@ impl SlashCommand for Config {
             ("get", key, "") if !key.is_empty() => {
                 // A string reads as the text it is; anything else as the JSON
                 // `set` would take back.
-                services.print(&match config.config_get(key).await? {
-                    Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
-                    Some(value) => format!("{key} is set to {value}"),
-                    None => format!("The user config does not set {key}"),
-                });
+                services.notice(
+                    NoticeKind::Feedback,
+                    &match config.config_get(key).await? {
+                        Some(serde_json::Value::String(text)) => format!("{key} is set to {text}"),
+                        Some(value) => format!("{key} is set to {value}"),
+                        None => format!("The user config does not set {key}"),
+                    },
+                );
             }
             ("set", key, value) if !value.is_empty() => {
                 // For this session, so `<plugin>.disabled` is refused for what
                 // the session is using, as `/plugin` refuses it.
                 let change = config.config_set_for_session(&session, key, value).await?;
-                services.print(&change_markdown(&change, "Set", "already holds that value"));
+                report_change(services, &change, "Set", "already holds that value");
             }
             ("unset", key, "") if !key.is_empty() => {
                 let change = config.config_unset_for_session(&session, key).await?;
-                services.print(&change_markdown(&change, "Removed", "was not set"));
+                report_change(services, &change, "Removed", "was not set");
             }
             _ => {
                 return Err(Error::Invalid(
@@ -2477,6 +2533,20 @@ fn config_markdown(entries: &[ConfigEntry]) -> String {
         );
     }
     text
+}
+
+/// A write that changed nothing is a word; one that did is a report.
+fn report_change(
+    services: &dyn FrontendServices,
+    change: &ConfigChange,
+    verb: &str,
+    unchanged: &str,
+) {
+    let said = change_markdown(change, verb, unchanged);
+    match change.changed {
+        true => services.print(&said),
+        false => services.notice(NoticeKind::Feedback, &said),
+    }
 }
 
 /// What `/config set` or `/config unset` wrote and when it applies, in the
@@ -2556,7 +2626,8 @@ impl SlashCommand for Themes {
         match args.trim() {
             "" => choose_theme(services, &*config, &session, &list).await,
             name => {
-                services.print(
+                services.notice(
+                    NoticeKind::Feedback,
                     &match adopt(services, &*config, &session, &list, name).await {
                         Ok(said) | Err(said) => said,
                     },
@@ -2636,14 +2707,14 @@ async fn choose_theme(
     // by a built-in shares the built-in's name, which would otherwise be adopted.
     if let Some(error) = &entry.error {
         let _ = services.set_theme(original);
-        services.print(&unusable(&entry.name, error));
+        services.notice(NoticeKind::Feedback, &unusable(&entry.name, error));
         return Ok(());
     }
     match adopt(services, config, session, list, &entry.name).await {
-        Ok(said) => services.print(&said),
+        Ok(said) => services.notice(NoticeKind::Feedback, &said),
         Err(said) => {
             let _ = services.set_theme(original);
-            services.print(&said);
+            services.notice(NoticeKind::Feedback, &said);
         }
     }
     Ok(())

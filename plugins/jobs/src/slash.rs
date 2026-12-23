@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    CommandDoc, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+};
 
 use crate::command::{SlashRequest, parse_slash};
 use crate::manager::{self, Host};
@@ -64,7 +66,7 @@ impl SlashCommand for JobsSlash {
         let request = match parse_slash(args) {
             Ok(request) => request,
             Err(problem) => {
-                services.print(&session.redact_text(&problem));
+                services.notice(NoticeKind::Feedback, &session.redact_text(&problem));
                 return Ok(());
             }
         };
@@ -72,7 +74,9 @@ impl SlashCommand for JobsSlash {
         let redact = |text: &str| session.redact_text(text);
         match request {
             SlashRequest::List => match manager::list(&host).await {
-                Ok(jobs) if jobs.is_empty() => services.print("No background jobs"),
+                Ok(jobs) if jobs.is_empty() => {
+                    services.notice(NoticeKind::Feedback, "No background jobs")
+                }
                 Ok(jobs) => {
                     let rows = render_rows(&jobs, &redact);
                     let mut out = String::from(MARKDOWN_HEADER);
@@ -82,17 +86,28 @@ impl SlashCommand for JobsSlash {
                     }
                     services.print(&out);
                 }
-                Err(error) => services.print(&session.redact_text(&error.to_string())),
+                Err(error) => services.notice(
+                    NoticeKind::Feedback,
+                    &session.redact_text(&error.to_string()),
+                ),
             },
             SlashRequest::Logs { id, selection } => {
                 match manager::logs(&host, &id, selection, &redact).await {
                     Ok(text) => services.print(&text),
-                    Err(error) => services.print(&session.redact_text(&error.to_string())),
+                    Err(error) => services.notice(
+                        NoticeKind::Feedback,
+                        &session.redact_text(&error.to_string()),
+                    ),
                 }
             }
             SlashRequest::Kill { id } => match manager::kill(&host, &id).await {
-                Ok(record) => services.print(&status_label_with(&record, &redact)),
-                Err(error) => services.print(&session.redact_text(&error.to_string())),
+                Ok(record) => {
+                    services.notice(NoticeKind::Feedback, &status_label_with(&record, &redact))
+                }
+                Err(error) => services.notice(
+                    NoticeKind::Feedback,
+                    &session.redact_text(&error.to_string()),
+                ),
             },
         }
         Ok(())

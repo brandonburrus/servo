@@ -32,7 +32,7 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
-use crate::app::{Action, App, Block, Compactor};
+use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::commands;
 use crate::editor::Edited;
 use crate::history::{self, History};
@@ -1199,14 +1199,17 @@ async fn settle_placement(
         }
         Ok(Placed::Kept { note }) => {
             if let Some(note) = note {
-                shared.app().said(&note);
+                shared.app().feedback(note);
             }
             Settled::Kept
         }
         Ok(Placed::Moved { opened, note }) => {
-            // Printed, as `/new` prints what the manager said about opening a
+            // Said, as `/new` says what the manager had to say about opening a
             // session.
-            let mut said = vec![Block::Output(note)];
+            let mut said = vec![Block::Note {
+                kind: NoteKind::Feedback,
+                text: note,
+            }];
             said.extend(opened.warnings.into_iter().map(|warning| Block::Warning {
                 message: warning.message,
                 hint: warning.hint,
@@ -1643,7 +1646,7 @@ async fn cancelled(
                 _ if app.blocks.len() > before => "what it had already said stands",
                 _ => "nothing was changed",
             };
-            app.remark(format!("/{name} was cancelled; {outcome}"));
+            app.feedback(format!("/{name} was cancelled; {outcome}"));
         }
     }
     let moved = match opened {

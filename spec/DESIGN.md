@@ -101,8 +101,8 @@ components:
     marker: "$ in {colors.accent-cyan}"
     command: "{colors.dim}"
     status: "{colors.dim}"
-  note-remark:
-    marker: "~ in {colors.dim}"
+  note-feedback:
+    marker: "✦ in {colors.dim}"
   note-question:
     marker: "? in {colors.accent-cyan}"
   note-compaction:
@@ -419,10 +419,9 @@ is a glyph.
 |---|---|
 | `◆` | your turn — green sent, orange queued, red when it did not run |
 | `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
-| `✦` | the hint under a warning or error: `Hint:` in `DIM`, in the same column as `▲` |
+| `✦` | in `DIM`: the hint under a warning or error, labelled `Hint:` in the same column as `▲`, or a feedback message, with no label |
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
 | `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
-| `~` | a remark: the machine saying what it did to itself |
 | `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
@@ -730,10 +729,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **One mark, then the body column.** The words wrap at `width - MARK`; the mark
   and label appear once on the first row. Wrapped rows and every hint row continue
   in the body column without repeating `▲`, `✦`, or a label.
-- **A legacy warning without a hint is a remark.** A replayed `session.warning`
-  written before hints were stored has no honest remedy to show, so it draws as a
-  plain `~` note with its original message rather than as a `Warning:` block missing
-  its hint.
+- **A legacy warning without a hint is a feedback message.** A replayed
+  `session.warning` written before hints were stored has no honest remedy to show,
+  so it draws as a `✦` note with its original message rather than as a `Warning:`
+  block missing its hint.
 - **Each mark holds one cell in the default width mode.** `▲` is East Asian
   Ambiguous, so a terminal that widens ambiguous characters draws it two cells
   wide and shifts that row's words one column right; the words stay wrapped to the
@@ -746,16 +745,20 @@ inferred from the words, and the kinds never trade places.
 
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
-| `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped, or a legacy warning with no stored hint. True, and not news. |
+| `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. No label. True, and not news. |
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
-  else — information the surface carried on past is `DIM`, not amber. A remark or a
-  compaction outcome that was amber would make the tone a decoration, and the one
-  time it matters would read as another remark.
+  else — information the surface carried on past is `DIM`, not amber. A feedback
+  message or a compaction outcome that was amber would make the tone a decoration, and the one
+  time it matters would read as another one.
+- **A command's short answer is a feedback message; its report is output.** A
+  line or two saying what happened goes through `notice` with the `feedback` kind.
+  A table, a listing, a help page, or a report of several parts is printed as the
+  reply's Markdown is.
 - **A note is not a failure.** What stopped what was asked is an `▲ Error:` block
   with a `✦ Hint:`, not a note. A question takes the accent because an unanswered
   one is the most actionable thing on the surface — the turn is blocked on it — so

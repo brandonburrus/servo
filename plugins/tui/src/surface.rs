@@ -892,10 +892,12 @@ impl FrontendServices for Shared {
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
-        if kind == NoticeKind::Compaction {
-            self.app().compacted(Compactor::Command, message);
-            let _ = self.draw();
+        match kind {
+            NoticeKind::Compaction => self.app().compacted(Compactor::Command, message),
+            NoticeKind::Feedback => self.app().feedback(message),
+            _ => return,
         }
+        let _ = self.draw();
     }
 
     fn progress(&self, kind: NoticeKind, message: &str) {

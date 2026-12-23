@@ -782,7 +782,7 @@ impl Conversation {
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
-                self.remark(format!("started session {child_id}"));
+                self.feedback(format!("started session {child_id}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -804,7 +804,7 @@ impl Conversation {
                         self.compaction_failed(Compactor::Session, message, hint);
                     }
                     Some(hint) => self.warning(message, hint),
-                    None => self.remark(message),
+                    None => self.feedback(message),
                 }
                 true
             }
@@ -813,6 +813,13 @@ impl Conversation {
                 message,
             } => {
                 self.compacted(Compactor::Session, message);
+                true
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Feedback,
+                message,
+            } => {
+                self.feedback(message);
                 true
             }
             EventPayload::Notice { .. } => false,
@@ -880,7 +887,7 @@ impl Conversation {
         // the model received.
         let (kind, text) = match trigger {
             Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
-            None => (NoteKind::Remark, content),
+            None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
         self.reply = None;
@@ -1280,7 +1287,7 @@ impl Conversation {
         // at, because nothing else on the surface says the workspace may
         // still be changing under it.
         match outcome {
-            ReapOutcome::Stopped => self.remark(format!(
+            ReapOutcome::Stopped => self.feedback(format!(
                 "stopped the command {owner} left running (process group {pid})"
             )),
             ReapOutcome::Unverified => {
@@ -1879,8 +1886,8 @@ impl Conversation {
 
     /// The machine saying what it did to itself — a session started, a leftover
     /// command stopped — rather than anything the person has to act on.
-    pub(crate) fn remark(&mut self, text: impl Into<String>) {
-        self.note(NoteKind::Remark, text);
+    pub(crate) fn feedback(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Feedback, text);
     }
 
     /// A compaction is running: one note, which its outcome takes the place of.

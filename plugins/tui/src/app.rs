@@ -71,9 +71,9 @@ pub(crate) const WHEEL: usize = 2;
 /// harness wake.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
-    /// The machine saying what it did to itself: a session started, a leftover
-    /// command stopped. True, and not news.
-    Remark,
+    /// The harness talking: what a command did or why it did nothing, a session
+    /// started, a leftover command stopped. True, and not news.
+    Feedback,
     /// The surface is asking, and will not go on without an answer.
     Question,
     /// Context was compacted, or the request had nothing to do.

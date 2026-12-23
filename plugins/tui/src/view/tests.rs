@@ -972,7 +972,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         .expect("the frame renders");
     let anchor = drawn_at(&scrolled, 40, 12);
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a note that arrived later".to_owned(),
     });
     let longer = View {
@@ -1022,7 +1022,7 @@ fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
     *thinking = true;
     blocks.push(turn("a question after the freeze"));
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a late remark".to_owned(),
     });
 
@@ -1656,7 +1656,7 @@ fn every_row_of_the_field_ends_on_its_own_border() {
 fn a_scrolled_view_still_turns_the_mark() {
     let mut blocks: Vec<Block> = (0..12)
         .map(|index| Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: format!("row {index}"),
         })
         .collect();
@@ -2229,15 +2229,11 @@ fn the_branch_glyph_measures_one_cell_at_every_width() {
     // same whether a command is being described, run, or stepped away from.
     assert_eq!(Line::from("↳").width(), 1);
     assert_eq!(Line::from("$").width(), 1);
-    // A note's marks: `~` and `?` are ASCII, `↵` and `▰` are Neutral, so each
-    // is one cell in every character-width mode, which the `·` they replaced
-    // (U+00B7, Ambiguous) was not. The fault's `▲` is Ambiguous and shares the
-    // mark column too.
-    for mark in [REMARK, ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
+    // A note's marks: `?` is ASCII, and `✦`, `↵`, and `▰` are Neutral, so each
+    // is one cell in every character-width mode. The fault's `▲` is Ambiguous
+    // and shares the mark column too.
+    for mark in [ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
         assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
-    }
-    for mark in [REMARK, ASKED] {
-        assert!(mark.is_ascii(), "{mark:?} is ASCII");
     }
     // The reply's mark is cut from the same block as the turn's `\u{25c6}` and at
     // the same size, so the gutter weighs the same whether the turn is running or
@@ -3288,7 +3284,7 @@ fn a_failure_reads_as_an_error_and_a_hint() {
 fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     let blocks = vec![
         Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: "started session 01JQ".to_owned(),
         },
         Block::Note {
@@ -3324,7 +3320,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     };
 
     let (mark, y, body) = at("started session");
-    assert_eq!(mark, REMARK, "a remark's mark");
+    assert_eq!(mark, HINT, "a feedback message's mark");
     assert_eq!(frame.hue(MARK - 2, y), hue(Role::Dim), "a remark is dim");
     assert_eq!(frame.hue(body, y), hue(Role::Dim));
 
