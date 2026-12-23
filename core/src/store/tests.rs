@@ -1254,6 +1254,38 @@ fn a_golden_log_from_v0_10_0_reads_and_forks() {
     }
 }
 
+/// The v0.11.1 log reads with every record known, and a fork copies them.
+#[test]
+fn a_golden_log_from_v0_11_1_reads_and_forks() {
+    let (_home, store) = store();
+    let (id, dir) = golden_session(&store);
+    fs::write(dir.join(EVENTS_FILE), GOLDEN_V0_11_1).expect("a log");
+
+    let opened = store.open(&id).expect("open the golden log");
+    assert_eq!(opened.meta().cwd, "/work");
+    assert_eq!(opened.meta().title.as_deref(), Some("Golden log"));
+    assert_eq!(opened.meta().status, SessionStatus::Idle);
+    assert_eq!(opened.events().len(), 20);
+    assert!(
+        !opened
+            .events()
+            .iter()
+            .any(|event| matches!(event.payload, EventPayload::Unknown { .. })),
+        "every record a released build wrote is one this build knows"
+    );
+
+    let forked = store.fork(&id, None).expect("fork the golden log");
+    let fork_dir = store.dir(&forked.id).expect("fork path");
+    let source_lines: Vec<&[u8]> = GOLDEN_V0_11_1.split_inclusive(|b| *b == b'\n').collect();
+    let fork_log = fs::read(fork_dir.join(EVENTS_FILE)).expect("fork log");
+    let fork_records: Vec<&[u8]> = fork_log.split_inclusive(|b| *b == b'\n').collect();
+    assert_eq!(
+        &fork_records[1..],
+        &source_lines[1..],
+        "untouched records stay verbatim"
+    );
+}
+
 /// A future additive event is unknown to this build: it stays readable,
 /// does not break metadata, and a fork copies its exact bytes rather than
 /// re-serializing fields this build does not model.
@@ -3049,6 +3081,7 @@ fn session_file_access_refuses_symlinks() {
 /// every earlier release readable through the store's public reads.
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
+const GOLDEN_V0_11_1: &[u8] = include_bytes!("../../tests/fixtures/logs/0.11.1.jsonl");
 
 /// Seed a session directory with a release's log and the one blob its
 /// `session.created` cites.

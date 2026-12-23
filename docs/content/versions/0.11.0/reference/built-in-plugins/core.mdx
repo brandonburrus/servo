@@ -1,0 +1,80 @@
+---
+title: Core
+description: "The core built-in plugin: the agent loop, bash tool, provider and executor factories, context policy, and system prompt blocks."
+order: 10
+---
+
+`core` is the plugin that runs the agent loop. It is required and cannot be
+disabled.
+
+## Contributions
+
+- The agent loop that turns user input into model requests, tool calls, and
+  event log entries.
+- The built-in `bash` tool and its system prompt guidance.
+- The owner-only `ask-user` command:
+  `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...` asks the
+  person at the session one question and prints the answer as ordinary output.
+  `-t`, `--title <title>`, or `--title=<title>` sets the box title instead of
+  `Question`; `-c`, `--choice <choice>`, or `--choice=<choice>` offers a
+  one-line choice and may repeat; `-m` or `--multiple` makes the question
+  multi-select and requires at least one choice.
+
+  Titles and choices are trimmed, must be non-blank and single-line, and choices
+  must be distinct. Options come before the first positional argument. A
+  free-form question accepts only a non-blank free-form answer; a choice
+  question accepts exactly one offered choice for single-select, or one or more
+  distinct offered choices for multi-select, plus optional non-blank additional
+  context.
+
+  The TUI submits multi-select choices in offered order. `ask-user` prints
+  choices joined by newlines and appends a blank line, `Additional context:`,
+  and the raw context when non-blank context is supplied. The answer and context
+  are information, never permission or approval; any action they suggest still
+  needs ordinary approval.
+
+  Question arguments are joined with spaces, or used verbatim after `--`; a
+  missing question or invalid option value prints usage and exits 2, and a
+  declined, empty, or unavailable answer writes to stderr and exits 1 with empty
+  stdout. An answered question prints to stdout with a final newline when one is
+  missing.
+
+  `ask-user` is absent from headless and child sessions, which have no owner,
+  and a direct invocation there is refused. Its question events and snapshot
+  records carry the redacted question, optional title, choices, multi-select
+  flag, and outcome, never the answer or context.
+
+- The `chat_completions` provider factory registered for `providers.*.api`, and
+  the `none` executor factory registered for `sandbox.mode`.
+- The `identity` context policy registered for the host's transcript view; it
+  sends the folded messages unchanged and is selected internally with no config
+  key.
+- The core system prompt blocks and their budget accounting.
+
+## Chat Completions encoding
+
+The `chat_completions` factory encodes an image attachment as an `image_url` part
+and a PDF attachment as a `file` part, each as a base64 data URL ahead of the
+task text.
+
+## Prompt blocks
+
+| Block | Order | Purpose |
+|---|---|---|
+| `core.base` | `0` | Base operating instructions and tool usage guidance |
+| `core.index` | `100` | Command index assembled from the commands registered by enabled plugins |
+
+A block's budget attribution in `servo session inspect --system-prompt` uses
+`<plugin id>.<block id>`, which is why these appear as `core.base` and
+`core.index`.
+
+## Configuration
+
+`core` accepts no plugin settings. Its top-level config keys are documented
+under [Configuration](/reference/configuration/), including `bash`, `budgets`,
+and `providers`. Setting `core.disabled` is an error.
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Architecture overview](/reference/architecture/agent-loop/)
