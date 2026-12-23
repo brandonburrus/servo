@@ -15,7 +15,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0001 | [Single bash tool with progressive command disclosure](0001-single-bash-tool-progressive-disclosure.md) | Accepted | 2026-12-08 |
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Accepted | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Accepted, amended by 0030, 0044, 0046 | 2026-12-08 |
-| 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Accepted, amended by 0063 | 2026-12-08 |
+| 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Superseded by 0066, amended by 0063 | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062 | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Accepted, amended by 0018 | 2026-12-08 |
@@ -74,6 +74,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036, 0050 | 2026-12-22 |
-| 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064 | 2026-12-22 |
-| 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063 | 2026-12-22 |
+| 0063 | [Four more provider APIs, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064, 0066 | 2026-12-22 |
+| 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063, amended by 0066 | 2026-12-22 |
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
+| 0066 | [Provider APIs are built into core](0066-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064 | 2026-12-23 |

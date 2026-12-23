@@ -1,24 +1,24 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0063: Four more provider APIs as plugins, with thinking sent back only while it is valid"
+title: "ADR-0063: Four more provider APIs, with thinking sent back only while it is valid"
 description: "Adds messages, responses, interactions, and generate_content encoders, chooses the API by model on gateways, leaves out thinking that a switch or a context edit made invalid, and switches to backup models for outages."
 tags: [spec, adr, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
-# ADR-0063: Four more provider APIs as plugins, with thinking sent back only while it is valid
+# ADR-0063: Four more provider APIs, with thinking sent back only while it is valid
 
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0048](0048-canonical-content-blocks-and-protocol-v3.md)
-**Amended by**: [ADR-0064](0064-auto-refuses-first.md)
+**Amended by**: [ADR-0064](0064-auto-refuses-first.md) · [ADR-0066](0066-provider-apis-are-built-into-core.md)
 
 ## Context
 
 Servo speaks only `chat_completions`. Through it, Claude, GPT, and Gemini models lose some of
-their thinking, caching, and file support. ADR-0004 always meant other APIs to be plugins.
+their thinking, caching, and file support.
 
 Two findings from the providers' documentation on 2026-12-22 shape how:
 
@@ -33,8 +33,9 @@ Two findings from the providers' documentation on 2026-12-22 shape how:
 
 ## Decision
 
-1. **Add four APIs in three plugins**: `messages`, `responses`, and `interactions` with
-   `generate_content`. Core keeps `chat_completions`.
+1. **Add four APIs**: `messages`, `responses`, `interactions`, and `generate_content`. They are
+   built into core beside `chat_completions`
+   ([ADR-0066](0066-provider-apis-are-built-into-core.md)).
 2. **A provider entry can choose its API by model**, so a gateway serves each model over its
    maker's API.
 3. **Thinking is sent back only while it is valid**, by each API's own rule: always to a provider
@@ -78,14 +79,13 @@ full contracts.
 ## Consequences
 
 - **Easier**: each model works as its maker intends, and an outage does not stop the work.
-- **Harder**: five encoders to keep current. A live check exists because mocks cannot notice a
-  change.
+- **Harder**: five encoders to keep current. Mocks cannot notice a provider's change, so the owner
+  tries each API by hand.
 - **An edit costs more on some models**, since it drops thinking as well as the cache.
 - **Published types change**: text can carry provider data, that data names its source, stream
   deltas name their block, and a request carries more of what an encoder needs. The
   SDK contract pass ([ADR-0052](0052-sdk-contract-shape.md)) landed without them, so they have to ship
   before its API version 3 is released.
-- Three published crates join the set.
 
 ## Revisit When
 

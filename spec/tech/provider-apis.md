@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider APIs
-description: "The planned messages, responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
+description: "The built-in messages encoder and the planned responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
 tags: [spec, tech, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -10,24 +10,24 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Provider APIs
 
 **Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0004](../adr/0004-chat-completions-only-core.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
 
-Core speaks `chat_completions`. Four more APIs come as plugins behind the same
+Core speaks `chat_completions`. Four more APIs are built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
-caching, and file support.
+caching, and file support. A plugin can still add another.
 
-| `api` | Plugin | For |
-|---|---|---|
-| `messages` | `servo-agent-plugin-anthropic` | Anthropic, MiniMax, Claude models on gateways |
-| `responses` | `servo-agent-plugin-openai` | OpenAI, xAI, GPT and Grok models on gateways |
-| `interactions` | `servo-agent-plugin-google` | Google |
-| `generate_content` | `servo-agent-plugin-google` | Gemini models on gateways that serve them this way |
+| `api` | For |
+|---|---|
+| `messages` | Anthropic, MiniMax, Claude models on gateways |
+| `responses` | OpenAI, xAI, GPT and Grok models on gateways |
+| `interactions` | Google |
+| `generate_content` | Gemini models on gateways that serve them this way |
 
 Google recommends Interactions for new work and still fully supports `generateContent`.
 Gateways serve the older one, so both are needed.
 
 Field names below were read from each provider's documentation on 2026-12-22. Those marked
-† could not be confirmed there and are checked against the live API before they are built on.
+† could not be confirmed there, and have to be before they are built on.
 
 ## Rules for every encoder
 
@@ -147,7 +147,7 @@ dropping signatures there would fail the next request. Both keep all of their th
   no such role.
 - **Thinking**: `generation_config.thinking_level`, with `thinking_summaries: "auto"`. `thought`
   steps go back exactly as received, and so does the signature on a `function_call` step. How a
-  call made by another provider's model is accepted without one is checked live†.
+  call made by another provider's model is accepted without one is not documented†.
 - **Tool**: `function_call` and `function_result`, paired by `call_id`.
 - **Caching**: automatic, with nothing to send.
 - **Files**: `image`† and `document` parts with base64 data. Audio is sent†.
@@ -187,9 +187,8 @@ added at any time. Provider data does not record who produced it, because the lo
 its field is private, so recording it later would break nothing either.
 
 **Seeing a sent request.** `servo session inspect request` rebuilds these requests too, when the
-encoder version in the log is the one installed, and checks the result against the recorded hash.
-For another version it says so. Core keeps every old `chat_completions` encoder; the plugins do
-not, because four more sets are not worth keeping for a debugging command.
+build has the encoder version in the log, and checks the result against the recorded hash. Core
+keeps every released encoder version of each API, as it does for `chat_completions`.
 
 ## Errors
 
@@ -203,7 +202,6 @@ provider is redacted and has control characters removed before it is shown.
 | Metric | Target | Measured by |
 |---|---|---|
 | Encoding a conversation of 200,000 tokens | At most 20 ms for each API | Criterion bench |
-| Cached share of input over a 30-turn session with no edits | At least 80% on each API that reports it | The live check |
 
 ## Testing
 
@@ -219,10 +217,8 @@ provider is redacted and has control characters removed before it is shown.
 | Caching | Where breakpoints go, a turn that adds more than 20 blocks, and usage counted once |
 | Errors | Each kind, as a status and inside a stream |
 
-**A live check** runs the same short session against real providers: a tool call, thinking, an
-image, a cached second turn, a context edit, and a switch to another API. It is `task
-test:live`, uses the keys in the environment, says what it will cost, and is never part of CI.
-Mocks cannot show that a provider changed.
+No test calls a real provider. The owner tries each API by hand when it is ready, because mocks
+cannot show that a provider changed.
 
 ## Decisions
 
@@ -233,4 +229,4 @@ Mocks cannot show that a provider changed.
 | Developer messages are user text on `messages` | Claude refuses its own form where Servo needs it |
 | Both Google APIs | Google recommends one and gateways serve the other |
 | Nothing stored by the provider | The log must be able to rebuild every request |
-| Each maker's API in one plugin | They share keys, listing, and errors |
+| Built into core | One copy of the transport, redaction, and frozen encoders ([ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)) |

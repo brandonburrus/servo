@@ -98,7 +98,7 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 
 ### `systemone`
 
-A plugin, `servo-agent-plugin-systemone`, adds this API. It sends `POST <base_url>/systemone`
+This API is built into core. It sends `POST <base_url>/systemone`
 with `model`, `state`, and `questions`, and reads one probability per question. Its answers
 carry no reason.
 
@@ -351,9 +351,8 @@ name the reviewer as its cause. A resume restores the counts from these events.
 
 | Component | Responsibility |
 |---|---|
-| Core | Decides whether to review, gathers and trims what is seen, counts flags, asks, records |
+| Core | Decides whether to review, gathers and trims what is seen, counts flags, asks, records, and speaks the `systemone` API |
 | `servo-agent-plugin-reviewer` | The questions, their wording, and how answers become a result |
-| `servo-agent-plugin-systemone` | The `systemone` API |
 
 Core holds no wording, so another reviewer can replace this one. Only one can be enabled.
 
@@ -386,8 +385,8 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
 |---|---|---|
 | Added by Servo to a reviewed command, without the model or the checkpoint query | p99 at most 5 ms | Criterion bench |
 | Deciding that a command is a plain project edit | At most 50 ms, or it is reviewed | Criterion bench |
-| A review with Jev | p50 at most 1 s | The live check |
-| A review with a small ordinary model | p50 at most 3 s | The live check |
+| A review with Jev | p50 at most 1 s | The review times in the log |
+| A review with a small ordinary model | p50 at most 3 s | The review times in the log |
 
 ## Measuring it
 
@@ -413,8 +412,6 @@ End-to-end tests with a scripted reviewer must cover every row. They are the acc
 | Failures | Each row above |
 | Headless | Refused twice; `--on-ask fail` at the second; the reviewer down |
 | Cost | Counted in cost and tokens and not in requests; a limit reached during a review |
-
-`task test:live` gains a review with Jev and one with a small ordinary model.
 
 ## Decisions
 

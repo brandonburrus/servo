@@ -2,6 +2,11 @@
 
 ## 2026-12-23
 
+- Provider APIs are built into core and not plugins ([ADR-0066](adr/0066-provider-apis-are-built-into-core.md)),
+  which supersedes ADR-0004. It covers `messages`, `responses`, `interactions`, `generate_content`,
+  and `systemone`. `S23` takes the thinking rule for `messages` from `S554`.
+- Nothing in the plan tests against a real provider. `S555` and `task test:live` are gone, and the
+  owner tries each API by hand.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

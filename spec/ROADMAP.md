@@ -54,7 +54,7 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
   `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
-  `S315` to `S317`, and `S334` to `S336` (dropped); `F97` and `S318` (folded into
+  `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); and `F30`, `F70`, `S83`, `S190`, and `S191` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
