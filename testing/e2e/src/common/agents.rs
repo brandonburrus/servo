@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -27,6 +28,23 @@ pub fn runs(command: &str) -> Reply {
             name: "bash".to_owned(),
             arguments: json!({"command": command, "description": "work with an agent"}),
         }],
+        ..Reply::default()
+    }
+}
+
+/// The same with a timeout of its own, in seconds.
+#[must_use]
+pub fn runs_within(seconds: u64, command: &str) -> Reply {
+    let mut reply = runs(command);
+    reply.tool_calls[0].arguments["timeout"] = json!(seconds);
+    reply
+}
+
+/// A reply that outlasts any test, for a session that is stopped while it waits.
+#[must_use]
+pub fn never() -> Reply {
+    Reply {
+        delay_ms: 120_000,
         ..Reply::default()
     }
 }
@@ -233,6 +251,27 @@ impl Workspace {
             })
             .unwrap_or_else(|| panic!("no session was given {task:?}"))
     }
+}
+
+/// Wait until `happened`, for as long as a test is given at most.
+///
+/// # Panics
+///
+/// If it never does. The message says `what` was waited for.
+pub fn wait_until(what: &str, happened: impl Fn() -> bool) {
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while !happened() {
+        assert!(Instant::now() < give_up, "{what} never came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The types of the records of a log, oldest first.
+#[must_use]
+pub fn kinds(log: &[Value]) -> Vec<&str> {
+    log.iter()
+        .filter_map(|record| record["type"].as_str())
+        .collect()
 }
 
 fn write(path: &Path, text: &str) {
