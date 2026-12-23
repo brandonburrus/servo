@@ -97,6 +97,10 @@ pub(crate) struct Manager {
     refreshes: Mutex<Vec<JoinHandle<()>>>,
     /// Whether `Auto` is settled before a session is stored.
     at_once: bool,
+    /// The handles [`Sessions::close`] has ended, so closing one again does
+    /// nothing: a command that removes its own session's worktree closes it
+    /// before the surface showing it does.
+    closed: Mutex<Vec<Weak<dyn SessionHandle>>>,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -225,6 +229,7 @@ impl Manager {
     ) -> Self {
         Self {
             at_once: false,
+            closed: Mutex::new(Vec::new()),
             open: Mutex::new(BTreeMap::new()),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
@@ -237,6 +242,12 @@ impl Manager {
             announced: Mutex::new(BTreeSet::new()),
             refreshes: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The directory the surface reads its settings from, unless that was a
+    /// worktree since removed.
+    fn surface_dir(&self) -> Option<PathBuf> {
+        self.cwd.clone().filter(|dir| dir.is_dir())
     }
 
     /// The same manager, opening its first session with what startup loaded.
@@ -424,6 +435,12 @@ impl Manager {
         .ok_or_else(|| Error::Invalid(format!("session {id} is not one this manager opened")))
     }
 
+    fn closed(&self) -> MutexGuard<'_, Vec<Weak<dyn SessionHandle>>> {
+        self.closed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     /// The sessions this manager is driving, or the reason it stopped.
     fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Registered>>> {
         self.open
@@ -540,7 +557,7 @@ impl Manager {
         let cwd = live
             .as_ref()
             .map(|(_, workspace, _)| workspace.clone())
-            .or_else(|| self.cwd.clone());
+            .or_else(|| self.surface_dir());
         let policy = self.policy();
         let frontend = self.frontend.clone();
         let (sources, setup, set) =
@@ -801,7 +818,7 @@ impl Manager {
         // A new worktree branches from the directory asked for, or else from the
         // one this surface started in.
         let asked = match &worktree {
-            WorktreeChoice::New(_) => asked.or_else(|| self.cwd.clone()),
+            WorktreeChoice::New(_) => asked.or_else(|| self.surface_dir()),
             _ => asked,
         };
         let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
@@ -1013,7 +1030,16 @@ impl Sessions for Manager {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
-        self.take(&session)?.closer.close(reason).await
+        if self.closed().iter().any(|closed| holds(closed, &session)) {
+            return Ok(());
+        }
+        let registered = self.take(&session)?;
+        {
+            let mut closed = self.closed();
+            closed.retain(|closed| closed.strong_count() > 0);
+            closed.push(Arc::downgrade(&session));
+        }
+        registered.closer.close(reason).await
     }
 }
 
@@ -1041,7 +1067,8 @@ impl SessionControl for Manager {
             trust::Decision::Quit => return Ok(StartupAnswer::stop()),
             trust::Decision::Continue { policy, warning } => (policy, warning),
         };
-        let config = app::read_at(self.cwd.as_deref(), policy, &self.overrides).map_err(failed)?;
+        let config =
+            app::read_at(self.surface_dir().as_deref(), policy, &self.overrides).map_err(failed)?;
         let setup = config.prompt_setup();
         let plugins =
             plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
@@ -1148,7 +1175,7 @@ impl SessionSurfaces for Manager {
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
         let (_, _, set) = app::load_at(
-            self.cwd.as_deref(),
+            self.surface_dir().as_deref(),
             self.policy(),
             Load::Listing,
             &self.overrides,
@@ -1178,8 +1205,12 @@ impl PluginAdmin for Manager {
         &self,
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
-        let sources =
-            app::sources_at(self.cwd.as_deref(), self.policy(), &self.overrides).map_err(failed)?;
+        let sources = app::sources_at(
+            self.surface_dir().as_deref(),
+            self.policy(),
+            &self.overrides,
+        )
+        .map_err(failed)?;
         servo_agent_core::edit_plugin_setting(&sources, edit)
             .map_err(|error| failed(app::fail_from(error)))
     }
@@ -1244,19 +1275,25 @@ impl ThemeAdmin for Manager {
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved> {
         // Read from the worktree being removed, not from the surface's own
         // starting directory: a session a `/resume` switched to may be a
-        // different project's, with its own `worktree.root`, and the worktree
-        // itself already carries that project's trust and config by
-        // inheritance (ADR-0028).
-        let worktrees = self.worktrees(path).map_err(failed)?;
+        // different project's, with its own `worktree.root`. One whose project
+        // file was edited is untrusted, so its main checkout is asked instead.
+        let worktrees = self
+            .worktrees(path)
+            .or_else(|fail| {
+                let main = servo_agent_plugin_worktree::git::Checkout::detect(path)
+                    .and_then(|checkout| checkout.main());
+                main.map_or(Err(fail), |main| self.worktrees(&main))
+            })
+            .map_err(failed)?;
         let (store, _) = sessions::store().map_err(failed)?;
         let live = self.live()?;
         let path = path.to_path_buf();
         // git runs on the blocking pool, off the thread driving the sessions.
         tokio::task::spawn_blocking(move || {
-            worktrees.remove(&path, |path| holder_of(&store, &live, path))
+            worktrees.remove(&path, force, |path| holder_of(&store, &live, path))
         })
         .await
         .map_err(|error| Error::Other(format!("the worktree removal did not finish: {error}")))?

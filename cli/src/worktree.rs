@@ -154,13 +154,16 @@ impl Worktrees {
         })
     }
 
-    /// Remove a worktree Servo created at `path`, never forced, then its branch
-    /// when Servo made that too and git agrees it is merged, then its trust.
+    /// Remove a worktree Servo created at `path`, then its branch when Servo
+    /// made that too and git agrees it is merged, then its trust.
     ///
-    /// `holder` names a session working in the worktree, which refuses it.
+    /// `force` deletes uncommitted work with it, which otherwise refuses the
+    /// removal. `holder` names a session working in the worktree, which refuses
+    /// it either way.
     pub(crate) fn remove(
         &self,
         path: &Path,
+        force: bool,
         holder: impl FnOnce(&Path) -> Result<Option<(SessionId, u32)>, Fail>,
     ) -> Result<WorktreeRemoved, Fail> {
         let listed = "run /worktree ls to see the worktrees";
@@ -207,25 +210,35 @@ impl Worktrees {
         if let Some((id, pid)) = holder(&path)? {
             return Err(Fail::new(
                 format!("session {id} (process {pid}) works in {}", path.display()),
-                "close that session first; to remove this session's own worktree, \
-                 switch away with /new",
+                "close that session first",
             ));
         }
-        let dirty = git::dirty_files(&path, true).map_err(refused)?;
-        if !dirty.is_empty() {
-            return Err(Fail::new(
-                format!(
-                    "{} has changes git would lose: {}",
-                    path.display(),
-                    named_files(&dirty)
-                ),
-                "commit or discard them first",
-            ));
+        if !force {
+            let dirty = git::dirty_files(&path, true).map_err(refused)?;
+            if !dirty.is_empty() {
+                return Err(Fail::new(
+                    format!(
+                        "{} has changes git would lose: {}",
+                        path.display(),
+                        named_files(&dirty)
+                    ),
+                    "commit or discard them first",
+                ));
+            }
         }
         // Resolved while the checkout is still there: the trust identity is the
         // canonical directory, and a directory that is gone has none.
         let trust_root = ProjectRoot::resolve(&path).map_err(trust_fail)?;
-        git::remove(&main, &path).map_err(refused)?;
+        // A process standing in the checkout could read no config and resolve no
+        // relative path once it is gone, as one started inside it does.
+        let standing_in_it = std::env::current_dir()
+            .and_then(fs::canonicalize)
+            .is_ok_and(|cwd| cwd.starts_with(&path));
+        git::remove(&main, &path, force).map_err(refused)?;
+        if standing_in_it {
+            // The main checkout is there: git just ran in it.
+            let _ = std::env::set_current_dir(&main);
+        }
         let branch = checkout.branch().map(str::to_owned);
         // The worktree is already gone, so a git that will not run now keeps the
         // branch rather than failing a removal that happened.
@@ -371,7 +384,7 @@ impl Worktrees {
         // Resolved while the checkout is still there, as `remove` does: a
         // directory that is gone has no trust identity to revoke.
         let trust_root = ProjectRoot::resolve(&created.path).ok();
-        if git::remove(source, &created.path).is_ok() {
+        if git::remove(source, &created.path, false).is_ok() {
             let _ = git::delete_branch(source, &created.branch);
             if let Some(root) = trust_root {
                 let _ = self.trust.revoke(&root);

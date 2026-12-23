@@ -610,6 +610,7 @@ pub trait Sessions: Send + Sync + 'static {
     /// Copy a stored session up to a finished turn into a new stored session.
     /// The source is read without its lock; the fork is not opened.
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    /// Closing a handle that is already closed does nothing.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
@@ -687,8 +688,9 @@ pub trait ConfigAdmin: ThemeAdmin {
 
 #[async_trait]
 pub trait WorktreeAdmin: Send + Sync + 'static {
-    /// Remove a worktree Servo created, never forced.
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
+    /// Remove a worktree Servo created. `force` deletes uncommitted work, and is
+    /// passed only once a person has confirmed losing it.
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved>;
 }
 
 pub struct SettingEdit {

@@ -72,31 +72,43 @@ cut off at the byte limit on a very large tree.
 ## `/worktree rm [name]`
 
 Removes a worktree Servo created. Without a name, it offers a picker of the
-worktrees Servo created that no live session holds.
+worktrees Servo created that no other live session holds, and marks the one this
+session is in.
 
 It refuses, and removes nothing, when the worktree is:
 
 - the main checkout;
 - one Servo did not create, because it is not under `worktree.root`;
-- held by a live session, this session's own included (switch to another session
-  first to remove the one you are in);
-- dirty, naming up to twenty of the changed files. Ignored files do not make a
-  worktree dirty and do not stop removal.
+- held by another live session.
 
-Otherwise it lists the commits that would stop `git branch -d` from deleting the
-branch: those its upstream does not reach, or, when it has no upstream, those
-the main checkout's HEAD does not reach. When the worktree has ignored files,
-the confirmation states their count and that git removes them with the worktree.
-It then asks you to confirm. When git's status output is cut off, the dirty list
-and ignored count say they are lower bounds; a removal with no changes seen
-before the cutoff is still refused, since a change could lie past it. On a yes
-it:
+Before asking, it prints what removing the worktree would take or leave behind:
 
-1. removes the worktree with `git worktree remove`, never with `--force`;
+- up to twenty of the files with uncommitted changes, which are deleted;
+- the commits that stop `git branch -d` from deleting the branch: those its
+  upstream does not reach, or, when it has no upstream, those the main
+  checkout's HEAD does not reach. The branch is kept, so they are not lost;
+- for a detached HEAD, the commits nothing else reaches, which are lost;
+- the count of ignored files, which git removes with the worktree.
+
+It then asks from a list that starts on **Keep**, so `Enter` alone removes
+nothing. On **Remove** it:
+
+1. removes the worktree with `git worktree remove`, adding `--force` only when
+   there are uncommitted changes, or when git's status output was cut off and
+   cannot show there are none;
 2. deletes its branch with `git branch -d` when Servo created the branch. When
    git refuses because the branch has unmerged commits, the branch is kept, and
-   the command names it. Any other branch is always kept.
+   the command names it. Any other branch is always kept;
 3. revokes the trust of the worktree's root.
+
+### Removing the worktree you are in
+
+A session's directory cannot change, so Servo opens a session in the main
+checkout, switches you to it, closes the one you left, and then removes the
+worktree. It is refused while a turn is running, and nothing is removed if the
+new session cannot be opened.
+
+A locked worktree is never removed. Unlock it with `git worktree unlock` first.
 
 ## Who holds a worktree
 

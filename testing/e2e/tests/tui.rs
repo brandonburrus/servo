@@ -4258,27 +4258,26 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.type_at("/worktree ls\r");
     surface.wait_for("agents/second");
 
-    // The first worktree is free now but dirty: removing it is refused, naming
-    // the file, until it is cleaned.
+    // The first worktree is free now but dirty: removing it names the file and
+    // asks from a list that starts on keeping it, so `Enter` alone removes nothing.
     std::fs::write(made[0].join("scratch"), "left by hand").expect("a dirty file");
     surface.type_at(&format!("/worktree rm {first}\r"));
     // A single word, never split by the terminal's own line wrap, unlike the
     // two-word phrase around it.
     surface.wait_for("committed");
     surface.wait_for("scratch");
-    assert!(made[0].exists(), "a dirty worktree is not removed");
-    std::fs::remove_file(made[0].join("scratch")).expect("cleaned");
+    surface.wait_for("Remove worktree");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("Nothing was removed");
+    assert!(made[0].exists(), "keeping it removes nothing");
 
-    // Clean now: removing it asks, then removes it. `/branch feature` moved it
-    // off the branch Servo made earlier, so the branch is kept as not Servo's own
-    // to delete, merged or not.
+    // Picking the row below removes it, uncommitted file and all. `/branch
+    // feature` moved it off the branch Servo made earlier, so that branch is kept
+    // as not Servo's own to delete, merged or not.
     surface.type_at(&format!("/worktree rm {first}\r"));
-    // "Remove " is the question's own first lead, always at the start of its
-    // line regardless of how long the drawn name made the path before it; a
-    // phrase further into the line can land on either side of the terminal's
-    // wrap depending on that length.
-    surface.wait_for("Remove ");
-    surface.type_at("yes\r");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
     // A single word: the longer path can shift the line wrap between "is"
     // and "kept", and this is the one unbroken word in that phrase.
     surface.wait_for("kept");
@@ -4290,9 +4289,9 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         "a branch Servo did not create is kept however the removal went"
     );
 
-    // A worktree with a commit nothing else reaches keeps its branch, named,
-    // once it is removed: `/worktree new` for a worktree to leave ahead, then
-    // another to free it, since a session cannot remove the one it is in.
+    // The session's own worktree, with a commit nothing else reaches: it is
+    // removed after the surface has moved to the main checkout, and its branch
+    // is kept, named.
     surface.type_at("/worktree new ahead\r");
     surface.wait_for("Opened a new session in");
     surface.wait_for("agents/ahead");
@@ -4301,14 +4300,12 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         &ahead,
         &["commit", "--quiet", "--allow-empty", "-m", "ahead of main"],
     );
-    surface.type_at("/worktree new elsewhere\r");
-    surface.wait_for("Opened a new session in");
-    surface.wait_for("agents/elsewhere");
 
     surface.type_at("/worktree rm ahead\r");
-    surface.wait_for("nothing else reaches");
     surface.wait_for("ahead of main");
-    surface.type_at("yes\r");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
     surface.wait_for("branch agents/ahead is kept");
     assert!(!ahead.exists(), "the worktree itself was still removed");
     assert!(
@@ -4317,6 +4314,10 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
             .is_empty(),
         "its unmerged branch was kept"
     );
+    // The session on screen is one in the main checkout, and it works.
+    surface.type_at("/worktree\r");
+    surface.wait_for("On branch main");
+    surface.wait_for("main checkout");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

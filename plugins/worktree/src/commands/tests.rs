@@ -115,6 +115,10 @@ struct Manager {
     sessions: Vec<(String, PathBuf)>,
     held: HashMap<String, u32>,
     removed: Mutex<Vec<PathBuf>>,
+    forced: Mutex<Vec<bool>>,
+    /// The order sessions were opened and closed and worktrees removed in.
+    steps: Mutex<Vec<String>>,
+    cannot_open: bool,
 }
 
 impl Manager {
@@ -125,7 +129,14 @@ impl Manager {
             sessions: Vec::new(),
             held: HashMap::new(),
             removed: Mutex::new(Vec::new()),
+            forced: Mutex::new(Vec::new()),
+            steps: Mutex::new(Vec::new()),
+            cannot_open: false,
         }
+    }
+
+    fn step(&self, step: impl Into<String>) {
+        self.steps.lock().unwrap().push(step.into());
     }
 
     fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
@@ -156,6 +167,10 @@ fn meta(id: &str, cwd: &Path) -> SessionMeta {
 #[async_trait]
 impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        if self.cannot_open {
+            return Err(Error::Invalid("no room for a session".to_owned()));
+        }
+        self.step("open");
         self.created.lock().unwrap().push(opts.clone());
         let cwd = opts.cwd.clone().expect("a directory");
         let cwd = match &opts.worktree {
@@ -184,7 +199,8 @@ impl Sessions for Manager {
     fn models(&self) -> Vec<String> {
         Vec::new()
     }
-    async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.step(format!("close {} {}", session.id(), reason.as_str()));
         Ok(())
     }
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -201,12 +217,14 @@ impl SessionControl for Manager {
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved> {
+        self.step("remove");
         self.removed.lock().unwrap().push(path.to_path_buf());
+        self.forced.lock().unwrap().push(force);
         let checkout = Checkout::detect(path).expect("a worktree");
         let main = checkout.main().expect("a main checkout");
         let branch = checkout.branch().map(str::to_owned);
-        git::remove(&main, path).map_err(|refusal| Error::Invalid(refusal.problem))?;
+        git::remove(&main, path, force).map_err(|refusal| Error::Invalid(refusal.problem))?;
         let kept_because = match &branch {
             Some(branch) => git::delete_branch(&main, branch)
                 .map_err(|refusal| Error::Invalid(refusal.problem))?,
@@ -219,14 +237,13 @@ impl WorktreeAdmin for Manager {
     }
 }
 
-/// A surface that keeps what it was told, answers asks from a script, and
-/// picks the row it was told to.
+/// A surface that keeps what it was told and the lists it was shown, and picks
+/// rows from a script. A list the script has no row for is dismissed.
 struct Said {
     manager: Arc<Manager>,
     printed: Mutex<Vec<String>>,
-    answers: Mutex<VecDeque<String>>,
-    asked: Mutex<Vec<String>>,
-    pick: Option<usize>,
+    picks: Mutex<VecDeque<usize>>,
+    picked: Mutex<Vec<(String, Vec<PickItem>)>>,
     switched: Mutex<Vec<SessionId>>,
 }
 
@@ -235,16 +252,35 @@ impl Said {
         Self {
             manager: Arc::new(manager),
             printed: Mutex::new(Vec::new()),
-            answers: Mutex::new(VecDeque::new()),
-            asked: Mutex::new(Vec::new()),
-            pick: None,
+            picks: Mutex::new(VecDeque::new()),
+            picked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
         }
     }
 
-    fn answering(self, answer: &str) -> Self {
-        self.answers.lock().unwrap().push_back(answer.to_owned());
+    fn picking(self, row: usize) -> Self {
+        self.picks.lock().unwrap().push_back(row);
         self
+    }
+
+    /// Picks the row that goes ahead, which is never the first.
+    fn confirming(self) -> Self {
+        self.picking(1)
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let picked = self.picked.lock().unwrap();
+        picked.iter().map(|(title, _)| title.clone()).collect()
+    }
+
+    /// Each row of the last list shown, as its label and detail.
+    fn rows(&self) -> Vec<(String, String)> {
+        let picked = self.picked.lock().unwrap();
+        let (_, items) = picked.last().expect("a list was shown");
+        items
+            .iter()
+            .map(|item| (item.label.clone(), item.detail.clone().unwrap_or_default()))
+            .collect()
     }
 
     fn text(&self) -> String {
@@ -257,12 +293,16 @@ impl FrontendServices for Said {
     fn print(&self, markdown: &str) {
         self.printed.lock().unwrap().push(markdown.to_owned());
     }
-    async fn ask(&self, question: &str) -> Result<String> {
-        self.asked.lock().unwrap().push(question.to_owned());
-        Ok(self.answers.lock().unwrap().pop_front().unwrap_or_default())
+    async fn ask(&self, _question: &str) -> Result<String> {
+        Err(Error::Invalid(
+            "nothing here is confirmed by typing an answer".to_owned(),
+        ))
     }
-    async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        Ok(self.pick.filter(|index| *index < items.len()))
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let count = items.len();
+        self.picked.lock().unwrap().push((title.to_owned(), items));
+        let row = self.picks.lock().unwrap().pop_front();
+        Ok(row.filter(|index| *index < count))
     }
     fn sessions(&self) -> Arc<dyn Sessions> {
         Arc::clone(&self.manager) as Arc<dyn Sessions>
@@ -563,19 +603,27 @@ async fn worktree_ls_outside_a_repository_is_refused() {
 async fn worktree_remove_takes_a_clean_worktree_and_its_merged_branch_once_confirmed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove worktree agents/fix?"]);
+    assert_eq!(
+        said.rows(),
+        [
+            ("Keep".to_owned(), "nothing is removed".to_owned()),
+            ("Remove".to_owned(), "deletes the checkout".to_owned()),
+        ]
+    );
     assert_eq!(
         *said.manager.removed.lock().unwrap(),
         vec![created.path.clone()]
     );
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
     assert!(!created.path.exists());
     let text = said.text();
     assert!(text.contains("and deleted branch agents/fix"), "{text}");
-    assert!(said.asked.lock().unwrap()[0].contains("Type yes"));
 }
 
 #[tokio::test]
@@ -583,22 +631,19 @@ async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     commit(&created.path, "a.txt", "a\n", "the only change");
-    let said = Said::new(Manager::new(&root)).answering("y");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("remove fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    let asked = said.asked.lock().unwrap()[0].clone();
+    let text = said.text();
     assert!(
-        asked.contains("has 1 commits nothing else reaches"),
-        "{asked}"
+        text.contains("Branch agents/fix has 1 commit nothing else reaches, and it is kept"),
+        "{text}"
     );
-    assert!(asked.contains("the only change"), "{asked}");
-    assert!(
-        said.text().contains("branch agents/fix is kept"),
-        "{}",
-        said.text()
-    );
+    assert!(text.contains("the only change"), "{text}");
+    assert!(text.contains("branch agents/fix is kept"), "{text}");
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
     run(&repo, &["rev-parse", "--verify", "agents/fix"]);
 }
 
@@ -606,7 +651,7 @@ async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
 async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_prints_the_reason() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking(
         "me",
         &repo,
@@ -618,7 +663,7 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+    assert_eq!(said.titles().len(), 1, "confirmed first");
     assert!(said.manager.removed.lock().unwrap().is_empty());
     assert!(created.path.exists());
     run(&repo, &["rev-parse", "--verify", "agents/fix"]);
@@ -640,13 +685,13 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
 async fn worktree_remove_fires_the_remove_hook_after_confirmation_and_removes_when_allowed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking("me", &repo, HookOutcome::Continue);
     worktree(&root)
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+    assert_eq!(said.titles().len(), 1, "confirmed first");
     let fired = session.fired();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
@@ -666,12 +711,13 @@ async fn worktree_remove_sends_no_branch_for_a_detached_worktree() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     run(&created.path, &["switch", "--quiet", "--detach"]);
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     let session = Session::hooking("me", &repo, HookOutcome::Continue);
     worktree(&root)
         .run("rm fix", &said, session.clone())
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove worktree fix?"]);
     let fired = session.fired();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
@@ -680,70 +726,25 @@ async fn worktree_remove_sends_no_branch_for_a_detached_worktree() {
 }
 
 #[tokio::test]
-async fn worktree_remove_safety_refusals_and_declines_never_fire_a_hook() {
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        fs::write(created.path.join("scratch"), "x").unwrap();
-        let said = Said::new(Manager::new(&root));
+async fn worktree_remove_refusals_and_declines_never_fire_a_hook() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    for said in [
+        // Kept.
+        Said::new(Manager::new(&root)).picking(0),
+        // Dismissed.
+        Said::new(Manager::new(&root)),
+        // Held, so never asked.
+        Said::new(Manager::new(&root).holding("other", &created.path, 9)).confirming(),
+    ] {
         let session = Session::hooking("me", &repo, HookOutcome::Continue);
         worktree(&root)
             .run("rm fix", &said, session.clone())
             .await
             .unwrap();
-        assert!(session.fired().is_empty(), "dirty");
-        assert!(said.asked.lock().unwrap().is_empty());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "held");
+        assert!(session.fired().is_empty(), "{}", said.text());
+        assert!(said.manager.removed.lock().unwrap().is_empty());
         assert!(created.path.exists());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root));
-        let session = Session::hooking("me", &created.path, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "current directory");
-        assert!(created.path.exists());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        run(&created.path, &["switch", "--quiet", "--detach"]);
-        commit(&created.path, "a.txt", "a\n", "lost without a branch");
-        let said = Said::new(Manager::new(&root));
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "unreachable commits");
-        assert!(said.asked.lock().unwrap().is_empty());
-    }
-    {
-        let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-        let said = Said::new(Manager::new(&root)).answering("no");
-        let session = Session::hooking("me", &repo, HookOutcome::Continue);
-        worktree(&root)
-            .run("rm fix", &said, session.clone())
-            .await
-            .unwrap();
-        assert!(session.fired().is_empty(), "declined");
-        assert!(created.path.exists());
-        assert_eq!(said.asked.lock().unwrap().len(), 1);
     }
 }
 
@@ -757,7 +758,7 @@ async fn worktree_remove_matches_a_drawn_name_by_its_prefixed_relative_path() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run(
             &format!("rm agents/{leaf}"),
@@ -774,76 +775,78 @@ async fn worktree_remove_matches_a_drawn_name_by_its_prefixed_relative_path() {
 }
 
 #[tokio::test]
-async fn worktree_remove_refuses_a_detached_worktree_with_commits_nothing_else_reaches() {
+async fn worktree_remove_says_a_detached_worktree_loses_its_commits_before_asking() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     run(&created.path, &["switch", "--quiet", "--detach"]);
     commit(&created.path, "a.txt", "a\n", "lost without a branch");
-    let said = Said::new(Manager::new(&root));
+
+    let said = Said::new(Manager::new(&root)).picking(0);
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty(), "refused, not asked");
     let text = said.text();
-    assert!(text.contains("nothing else reaches"), "{text}");
+    assert!(text.contains("removing it loses 1 commit"), "{text}");
     assert!(text.contains("lost without a branch"), "{text}");
+    assert_eq!(said.rows()[1].1, "deletes 1 commit");
     assert!(created.path.exists());
-}
 
-#[tokio::test]
-async fn worktree_remove_does_nothing_without_a_yes() {
-    let (_temp, repo, root) = tree();
-    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("no");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
-        .run("delete fix", &said, Session::at("me", &repo))
+        .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(created.path.exists());
-    assert!(said.manager.removed.lock().unwrap().is_empty());
-    assert!(said.text().contains("Nothing was removed"));
+    assert!(!created.path.exists());
 }
 
 #[tokio::test]
-async fn worktree_remove_refuses_a_dirty_worktree_without_asking() {
+async fn worktree_remove_does_nothing_unless_the_row_that_removes_is_picked() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    for said in [
+        Said::new(Manager::new(&root)).picking(0),
+        Said::new(Manager::new(&root)),
+    ] {
+        worktree(&root)
+            .run("delete fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(created.path.exists());
+        assert!(said.manager.removed.lock().unwrap().is_empty());
+        assert!(said.text().contains("Nothing was removed"));
+    }
+}
+
+#[tokio::test]
+async fn worktree_remove_names_uncommitted_files_and_forces_once_confirmed() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     fs::write(created.path.join("scratch"), "x").unwrap();
-    let said = Said::new(Manager::new(&root));
+
+    let said = Said::new(Manager::new(&root)).picking(0);
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty());
     let text = said.text();
     assert!(text.contains("not committed"), "{text}");
     assert!(text.contains("?? scratch"), "{text}");
-    assert!(created.path.exists());
-}
+    assert_eq!(said.rows()[1].1, "deletes 1 uncommitted file");
+    assert!(created.path.join("scratch").exists());
 
-#[tokio::test]
-async fn worktree_remove_names_ignored_files_and_still_refuses_real_changes() {
-    let (_temp, repo, root) = tree();
-    commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
-    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    fs::write(created.path.join("ignored.log"), "noise\n").unwrap();
-    fs::write(created.path.join("scratch"), "x").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.asked.lock().unwrap().is_empty());
-    let text = said.text();
-    assert!(text.contains("?? scratch"), "{text}");
-    assert!(!text.contains("ignored.log"), "{text}");
-    assert!(created.path.exists());
-    assert!(said.manager.removed.lock().unwrap().is_empty());
+    assert_eq!(*said.manager.forced.lock().unwrap(), [true]);
+    assert!(!created.path.exists());
+    run(&repo, &["worktree", "list"]);
 }
 
 #[tokio::test]
-async fn worktree_remove_allows_ignored_files_and_names_their_count() {
+async fn worktree_remove_counts_ignored_files_without_naming_them() {
     let (_temp, repo, root) = tree();
     commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
@@ -851,18 +854,16 @@ async fn worktree_remove_allows_ignored_files_and_names_their_count() {
     fs::create_dir_all(created.path.join("big")).unwrap();
     fs::write(created.path.join("big/one"), "x").unwrap();
     fs::write(created.path.join("big/two"), "y").unwrap();
-    let said = Said::new(Manager::new(&root)).answering("yes");
+    let said = Said::new(Manager::new(&root)).confirming();
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    let asked = said.asked.lock().unwrap()[0].clone();
-    assert!(asked.contains("2 ignored entries"), "{asked}");
-    assert!(asked.contains("git removes with the worktree"), "{asked}");
-    assert_eq!(
-        *said.manager.removed.lock().unwrap(),
-        vec![created.path.clone()]
-    );
+    let text = said.text();
+    assert!(text.contains("2 ignored entries"), "{text}");
+    assert!(text.contains("git removes with the worktree"), "{text}");
+    assert!(!text.contains("ignored.log"), "{text}");
+    assert_eq!(*said.manager.forced.lock().unwrap(), [false]);
     assert!(!created.path.exists());
 }
 
@@ -881,35 +882,74 @@ async fn worktree_remove_refuses_a_worktree_held_by_a_session_in_a_subdirectory_
         "{}",
         said.text()
     );
+    assert!(said.titles().is_empty());
     assert!(created.path.exists());
 }
 
 #[tokio::test]
-async fn worktree_remove_refuses_a_held_worktree_and_this_sessions_own() {
+async fn worktree_remove_of_this_sessions_own_worktree_leaves_it_for_the_main_checkout_first() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
+    fs::create_dir_all(created.path.join("src")).unwrap();
+    let inside = created.path.join("src");
+    let said = Said::new(Manager::new(&root).holding("me", &inside, 1)).confirming();
     worktree(&root)
-        .run("rm fix", &said, Session::at("me", &repo))
+        .run("rm fix", &said, Session::at("me", &inside))
         .await
         .unwrap();
-    assert!(
-        said.text().contains("Session other (process 9) is open"),
-        "{}",
-        said.text()
+    assert_eq!(
+        said.rows()[1].1,
+        "deletes the checkout, then opens a session in the main checkout"
     );
+    assert_eq!(
+        *said.manager.steps.lock().unwrap(),
+        ["open", "close me completed", "remove"]
+    );
+    let opened = said.manager.created.lock().unwrap();
+    assert_eq!(opened[0].cwd.as_deref(), Some(repo.as_path()));
+    assert_eq!(said.switched.lock().unwrap().len(), 1);
+    assert!(!created.path.exists());
+}
 
-    let said = Said::new(Manager::new(&root));
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_changes_nothing_when_it_cannot_leave() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+
+    // Kept: the session stays where it is.
+    let said = Said::new(Manager::new(&root)).picking(0);
     worktree(&root)
         .run("rm fix", &said, Session::at("me", &created.path))
         .await
         .unwrap();
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+
+    // No session can be opened in the main checkout.
+    let mut manager = Manager::new(&root);
+    manager.cannot_open = true;
+    let said = Said::new(manager).confirming();
+    let error = worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap_err();
     assert!(
-        said.text().contains("This session works in"),
-        "{}",
-        said.text()
+        error.to_string().contains("no room for a session"),
+        "{error}"
     );
-    assert!(said.text().contains("/new"), "{}", said.text());
+    assert!(said.manager.steps.lock().unwrap().is_empty());
+
+    // A turn is running, which leaving would interrupt.
+    let said = Said::new(Manager::new(&root)).confirming();
+    let busy = Arc::new(Session {
+        id: SessionId::new("me"),
+        cwd: Some(created.path.clone()),
+        busy: true,
+        hook: HookOutcome::Continue,
+        fired: Arc::new(Mutex::new(Vec::new())),
+    });
+    worktree(&root).run("rm fix", &said, busy).await.unwrap();
+    assert!(said.text().contains("A turn is running"), "{}", said.text());
+    assert!(said.titles().is_empty());
     assert!(created.path.exists());
 }
 
@@ -957,11 +997,19 @@ async fn worktree_remove_without_a_name_offers_a_pick_and_a_cancel_removes_nothi
         .run("rm", &said, Session::at("me", &repo))
         .await
         .unwrap();
+    assert_eq!(said.titles(), ["Remove which worktree?"]);
+    assert_eq!(said.rows()[0].1, "agents/fix");
     assert!(created.path.exists());
-    assert!(said.asked.lock().unwrap().is_empty());
 
-    let mut said = Said::new(Manager::new(&root)).answering("yes");
-    said.pick = Some(0);
+    // This session's own worktree is offered too, and marked.
+    let said = Said::new(Manager::new(&root));
+    worktree(&root)
+        .run("rm", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    assert_eq!(said.rows()[0].1, "agents/fix, this session");
+
+    let said = Said::new(Manager::new(&root)).picking(0).confirming();
     worktree(&root)
         .run("rm", &said, Session::at("me", &repo))
         .await
@@ -1198,7 +1246,7 @@ fn truncated_counts_and_ignored_notes_say_they_are_lower_bounds() {
     });
     assert_eq!(
         one,
-        "\n\nIt also has 1 ignored entry, which git removes with the worktree."
+        "It also has 1 ignored entry, which git removes with the worktree."
     );
     let cut = ignored_note(&git::Changes {
         ignored_count: 12,
@@ -1206,15 +1254,47 @@ fn truncated_counts_and_ignored_notes_say_they_are_lower_bounds() {
         ..git::Changes::default()
     });
     assert!(cut.contains("at least 12 ignored entries"), "{cut}");
+}
 
-    let blocked = removal_blocker(
+#[test]
+fn a_removal_says_what_it_takes_and_forces_only_for_what_is_not_committed() {
+    let none: [String; 0] = [];
+    let clean = plan_removal(
         "/tmp/tree",
+        Some("agents/fix"),
+        &git::Changes::default(),
+        &none,
+    );
+    assert!(!clean.force);
+    assert!(clean.notes.is_empty());
+    assert_eq!(clean.effect, "deletes the checkout");
+
+    // Cut off status output cannot prove the tree clean.
+    let cut = plan_removal(
+        "/tmp/tree",
+        Some("agents/fix"),
         &git::Changes {
             truncated: true,
             ..git::Changes::default()
         },
-    )
-    .expect("truncated status cannot prove the tree is clean");
-    assert!(blocked.contains("too many entries"), "{blocked}");
-    assert!(removal_blocker("/tmp/tree", &git::Changes::default()).is_none());
+        &none,
+    );
+    assert!(cut.force);
+    assert!(cut.notes[0].contains("may be changes this does not list"));
+
+    let detached = plan_removal(
+        "/tmp/tree",
+        None,
+        &git::Changes {
+            dirty: vec!["?? a".to_owned()],
+            dirty_count: 5_000,
+            truncated: true,
+            ..git::Changes::default()
+        },
+        &["one".to_owned(), "two".to_owned()],
+    );
+    assert_eq!(
+        detached.effect,
+        "deletes at least 5000 uncommitted files and 2 commits"
+    );
 }

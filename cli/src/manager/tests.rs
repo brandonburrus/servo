@@ -259,6 +259,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         announced: Mutex::new(BTreeSet::new()),
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        closed: std::sync::Mutex::default(),
     };
     let panicked = std::thread::scope(|scope| {
         scope
@@ -300,6 +301,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         announced: Mutex::new(BTreeSet::new()),
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        closed: std::sync::Mutex::default(),
     };
     let settled = Settled {
         store,
@@ -338,6 +340,11 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         .close(opened.session.clone(), EndReason::Completed)
         .await
         .expect("the session this manager opened");
+    // A command that removed its own worktree closed the session already.
+    sessions
+        .close(opened.session.clone(), EndReason::Completed)
+        .await
+        .expect("closing it again does nothing");
 
     let stranger: Arc<dyn SessionHandle> = Arc::new(Named(id.clone()));
     let error = sessions
@@ -754,6 +761,7 @@ fn manager() -> Manager {
         announced: Mutex::new(BTreeSet::new()),
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
+        closed: std::sync::Mutex::default(),
     }
 }
 

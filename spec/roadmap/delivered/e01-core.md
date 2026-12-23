@@ -97,7 +97,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S342** — Add `servo run --worktree[=NAME]` to create and resume a per-session worktree and branch. ([ADR-0028](../../adr/0028-worktree-plugin.md), [run.rs](../../../cli/src/run.rs), [worktree.rs](../../../cli/src/worktree.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
   - [x] **S368** — Add `/worktree [new|ls|rm]` showing the current worktree, branch, and removal risks. ([commands.rs](../../../plugins/worktree/src/commands.rs))
   - [x] **S369** — Add `/branch [name]` to report, create, or switch branches without stranding uncommitted work. ([commands.rs](../../../plugins/worktree/src/commands.rs))
-  - [x] **S343** — Remove worktrees only on request, never force-removing, deleting branches only when safely merged. ([worktree.rs](../../../cli/src/worktree.rs))
+  - [x] **S343** — Remove worktrees only on request, never force-removing, deleting branches only when safely merged. `S645` lets a confirmed removal force. ([worktree.rs](../../../cli/src/worktree.rs))
   - [x] **S344** — Show the session worktree and branch in the TUI and `servo session ls`. ([sessions.rs](../../../cli/src/sessions.rs), [frontend.rs](../../../plugins/tui/src/frontend.rs))
   - [x] **S457** — With `worktree.auto`, lazily create worktrees for new top-level sessions, leaving non-git directories in place. ([manager.rs](../../../cli/src/manager.rs))
 - [x] **F14 — Image and document inputs** (M11) (P3) ([attachments](../../../core/src/attachment.rs), [session](../../../core/src/session.rs), [encoder](../../../core/src/provider/chat_completions.rs), [CLI](../../../cli/src/run.rs), [TUI](../../../plugins/tui/src/view.rs), [E2E](../../../testing/e2e/tests/attach.rs))

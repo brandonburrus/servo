@@ -5,7 +5,7 @@
 //! the session manager, which owns the trust decision a worktree carries; reading
 //! a checkout and switching its branch are plain git, done here.
 
-use servo_agent_sdk::{NewSession, SwitchTo};
+use servo_agent_sdk::{EndReason, NewSession, SwitchTo, Warning};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -297,16 +297,14 @@ impl WorktreeCommand {
                 "This surface cannot remove worktrees".to_owned(),
             ));
         };
-        let Some((entry, held)) = self.choose_removal(services, entries, name).await? else {
+        let me = session.id().to_string();
+        let dir = canonicalize(&dir);
+        let Some((entry, held)) = self
+            .choose_removal(services, entries, name, &me, &dir)
+            .await?
+        else {
             return Ok(());
         };
-        if dir.starts_with(&entry.path) {
-            services.print(&format!(
-                "This session works in {}, so it cannot remove it\n\nHint: switch to another session first, with /new or /resume",
-                self.shown(&entry.path)
-            ));
-            return Ok(());
-        }
         if let Some((id, pid)) = held.first() {
             services.print(&format!(
                 "Session {id} (process {pid}) is open in {}, so it is not removed",
@@ -314,14 +312,18 @@ impl WorktreeCommand {
             ));
             return Ok(());
         }
-        let Some(question) = self.removal_question(services, &entry, &main).await? else {
-            return Ok(());
-        };
-        let answer = services.ask(&question).await?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            services.print("Nothing was removed");
+        let current = dir.starts_with(&entry.path);
+        // Leaving the session would interrupt the turn, which may be writing here.
+        if current && running(&**session).await {
+            services.print("A turn is running; remove this session's worktree after it ends");
             return Ok(());
         }
+        let Some(force) = self
+            .confirm_removal(services, &entry, &main, current)
+            .await?
+        else {
+            return Ok(());
+        };
         let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
         payload.path = Some(entry.path.display().to_string());
         payload.root = self.root.as_ref().map(|root| root.display().to_string());
@@ -331,19 +333,41 @@ impl WorktreeCommand {
             services.print(&format!("Worktree removal was blocked: {reason}"));
             return Ok(());
         }
-        let removed = worktrees.remove_worktree(&entry.path).await?;
+        if current {
+            // A session's workspace is fixed, so leaving the worktree is a new
+            // session in the main checkout. It is opened first: a refusal to open
+            // it must leave the person where they were.
+            services
+                .switch_to(SwitchTo::New(NewSession::default().with_cwd(main)))
+                .await?;
+            // The session being left holds the worktree until it is closed, and
+            // the surface would close it only after this command returns.
+            let closed = services
+                .sessions()
+                .close(Arc::clone(session), EndReason::Completed)
+                .await;
+            if let Err(error) = closed {
+                services.warn(&Warning::new(
+                    format!("the session being left did not close cleanly: {error}"),
+                    "check that its session directory is writable",
+                ));
+            }
+        }
+        let removed = worktrees.remove_worktree(&entry.path, force).await?;
         services.print(&removed_message(&self.shown(&removed.path), &removed));
         Ok(())
     }
 
     /// The worktree `name` asks for, or the one picked when it names none, with
-    /// the sessions open in it. `None` once the person has dismissed the pick or
-    /// been told there is nothing to remove.
+    /// the sessions other than `me` open in it. `None` once the person has
+    /// dismissed the pick or been told there is nothing to remove.
     async fn choose_removal(
         &self,
         services: &dyn FrontendServices,
         entries: Vec<git::Entry>,
         name: &str,
+        me: &str,
+        dir: &Path,
     ) -> Result<Option<(git::Entry, Vec<(String, u32)>)>> {
         let sessions = services.sessions();
         let control = services.control();
@@ -360,7 +384,14 @@ impl WorktreeCommand {
                 .collect::<Vec<_>>(),
         )
         .await?;
-        let removable: Vec<_> = candidates.into_iter().zip(held).collect();
+        let removable: Vec<_> = candidates
+            .into_iter()
+            .zip(held)
+            .map(|(entry, mut held)| {
+                held.retain(|(id, _)| id != me);
+                (entry, held)
+            })
+            .collect();
         let chosen = if name.is_empty() {
             let free: Vec<_> = removable
                 .into_iter()
@@ -374,12 +405,13 @@ impl WorktreeCommand {
             let items = free
                 .iter()
                 .map(|(entry, _)| {
-                    PickItem::new(self.shown(&entry.path)).with_detail(
-                        entry
-                            .branch
-                            .clone()
-                            .unwrap_or_else(|| "detached".to_owned()),
-                    )
+                    let branch = entry.branch.as_deref().unwrap_or("detached");
+                    let detail = if dir.starts_with(&entry.path) {
+                        format!("{branch}, this session")
+                    } else {
+                        branch.to_owned()
+                    };
+                    PickItem::new(self.shown(&entry.path)).with_detail(detail)
                 })
                 .collect();
             match services.pick("Remove which worktree?", items).await? {
@@ -402,14 +434,15 @@ impl WorktreeCommand {
         Ok(chosen)
     }
 
-    /// What to ask before removing `entry`, from what git says it holds. `None`
-    /// once the person has been told why it cannot be removed.
-    async fn removal_question(
+    /// Show what removing `entry` would lose and ask, in a list that starts on
+    /// keeping it. `None` keeps it; otherwise whether git has to be forced.
+    async fn confirm_removal(
         &self,
         services: &dyn FrontendServices,
         entry: &git::Entry,
         main: &Path,
-    ) -> Result<Option<String>> {
+        current: bool,
+    ) -> Result<Option<bool>> {
         let report = blocking({
             let (path, branch, head, main) = (
                 entry.path.clone(),
@@ -438,18 +471,38 @@ impl WorktreeCommand {
                 return Ok(None);
             }
         };
-        match plan_removal(
+        let removal = plan_removal(
             &self.shown(&entry.path),
             entry.branch.as_deref(),
             &changes,
-            unmerged,
-        ) {
-            Ok(question) => Ok(Some(question)),
-            Err(message) => {
-                services.print(&message);
-                Ok(None)
-            }
+            &unmerged,
+        );
+        if !removal.notes.is_empty() {
+            services.print(&removal.notes.join("\n\n"));
         }
+        let mut effect = removal.effect;
+        if current {
+            effect.push_str(", then opens a session in the main checkout");
+        }
+        let name = entry.branch.clone().unwrap_or_else(|| {
+            entry
+                .path
+                .file_name()
+                .map_or_else(String::new, |leaf| leaf.to_string_lossy().into_owned())
+        });
+        let items = vec![
+            PickItem::new("Keep").with_detail("nothing is removed"),
+            PickItem::new("Remove").with_detail(effect),
+        ];
+        if services
+            .pick(&format!("Remove worktree {name}?"), items)
+            .await?
+            != Some(1)
+        {
+            services.print("Nothing was removed");
+            return Ok(None);
+        }
+        Ok(Some(removal.force))
     }
 
     fn manages(&self, path: &Path) -> bool {
@@ -730,39 +783,88 @@ fn removed_message(shown: &str, removed: &WorktreeRemoved) -> String {
     said
 }
 
-/// The question to put to a person before removing a worktree, or the reason it
-/// cannot be removed.
+/// What removing a worktree takes, said before the person is asked.
+#[derive(Debug)]
+struct Removal {
+    /// Whether git has to be forced, which deletes what is not committed.
+    force: bool,
+    /// What the person reads before answering: the work at stake.
+    notes: Vec<String>,
+    /// What the row that removes it says it does.
+    effect: String,
+}
+
+/// Work out what removing a worktree would lose.
 ///
-/// Pure so every refusal and wording is checked without a filesystem or a
-/// surface. `branch` is `None` for a detached HEAD, whose unmerged commits
-/// nothing else reaches, so removing the worktree would lose them.
+/// Pure so every wording is checked without a filesystem or a surface. `branch`
+/// is `None` for a detached HEAD, whose unmerged commits nothing else reaches, so
+/// removing the worktree loses them.
 fn plan_removal(
     shown: &str,
     branch: Option<&str>,
     changes: &git::Changes,
-    unmerged: Vec<String>,
-) -> std::result::Result<String, String> {
-    if let Some(message) = removal_blocker(shown, changes) {
-        return Err(message);
-    }
-    if branch.is_none() && !unmerged.is_empty() {
-        return Err(format!(
-            "{shown} is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, /branch <name> keeps them before you remove it",
-            unmerged.len(),
-            listed(&unmerged)
+    unmerged: &[String],
+) -> Removal {
+    let mut notes = Vec::new();
+    let mut lost = Vec::new();
+    if changes.dirty_count > 0 {
+        notes.push(format!(
+            "{shown} has changes that are not committed, and removing it deletes them:\n\n{}",
+            listed_total(&changes.dirty, changes.dirty_count, changes.truncated)
+        ));
+        let files = if changes.dirty_count == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        let at_least = if changes.truncated { "at least " } else { "" };
+        lost.push(format!(
+            "{at_least}{} uncommitted {files}",
+            changes.dirty_count
         ));
     }
-    let branch = branch.unwrap_or("detached");
-    let ignored = ignored_note(changes);
-    Ok(if unmerged.is_empty() {
-        format!("Remove {shown} (branch {branch})?{ignored}\n\nType yes to remove it")
+    // Cut off status output is not proof of a clean tree: a change could sit
+    // past the cutoff, and a forced removal would take it.
+    if changes.truncated {
+        notes.push(
+            "git's status output was cut off, so there may be changes this does not list."
+                .to_owned(),
+        );
+    }
+    let commits = if unmerged.len() == 1 {
+        "commit"
     } else {
-        format!(
-            "Branch {branch} has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove {shown}?{ignored}\n\nType yes to remove it",
+        "commits"
+    };
+    match branch {
+        _ if unmerged.is_empty() => {}
+        Some(branch) => notes.push(format!(
+            "Branch {branch} has {} {commits} nothing else reaches, and it is kept:\n\n{}",
             unmerged.len(),
-            listed(&unmerged),
-        )
-    })
+            listed(unmerged)
+        )),
+        None => {
+            notes.push(format!(
+                "{shown} is at a commit nothing else reaches, and removing it loses {} {commits}:\n\n{}\n\nHint: to keep them, choose Keep and run /branch <name> from a session in that worktree",
+                unmerged.len(),
+                listed(unmerged)
+            ));
+            lost.push(format!("{} {commits}", unmerged.len()));
+        }
+    }
+    let ignored = ignored_note(changes);
+    if !ignored.is_empty() {
+        notes.push(ignored);
+    }
+    Removal {
+        force: changes.dirty_count > 0 || changes.truncated,
+        effect: if lost.is_empty() {
+            "deletes the checkout".to_owned()
+        } else {
+            format!("deletes {}", lost.join(" and "))
+        },
+        notes,
+    }
 }
 
 /// A worktree's dirty-file and unmerged-commit counts, as table cells.
@@ -852,23 +954,6 @@ fn capitalised(text: &str) -> String {
     })
 }
 
-/// Why [`Changes`](git::Changes) stops removal, or nothing when the worktree
-/// is clean. Truncated status output is not proof of cleanliness: a change
-/// could sit past the cutoff.
-fn removal_blocker(path: &str, changes: &git::Changes) -> Option<String> {
-    if changes.dirty_count > 0 {
-        return Some(format!(
-            "{path} has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
-            listed_total(&changes.dirty, changes.dirty_count, changes.truncated)
-        ));
-    }
-    changes.truncated.then(|| {
-        format!(
-            "{path} has too many entries to inspect completely, so it is not removed:\n\ngit's status output was cut off before every change could be listed.\n\nHint: commit or discard changes, or narrow ignored directories first"
-        )
-    })
-}
-
 /// A count as a table cell; `+` marks a lower bound cut off by git's output
 /// limit.
 fn count_cell(count: usize, truncated: bool) -> String {
@@ -879,8 +964,8 @@ fn count_cell(count: usize, truncated: bool) -> String {
     }
 }
 
-/// A confirmation sentence for the ignored entries git deletes with the
-/// worktree, or nothing when there are none.
+/// A sentence about the ignored entries git deletes with the worktree, or
+/// nothing when there are none.
 fn ignored_note(changes: &git::Changes) -> String {
     if changes.ignored_count == 0 {
         return String::new();
@@ -888,9 +973,7 @@ fn ignored_note(changes: &git::Changes) -> String {
     let count = changes.ignored_count;
     let lower_bound = if changes.truncated { "at least " } else { "" };
     let noun = if count == 1 { "entry" } else { "entries" };
-    format!(
-        "\n\nIt also has {lower_bound}{count} ignored {noun}, which git removes with the worktree."
-    )
+    format!("It also has {lower_bound}{count} ignored {noun}, which git removes with the worktree.")
 }
 
 /// At most [`LISTED`] lines as a list, and how many more there are.

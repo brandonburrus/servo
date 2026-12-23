@@ -957,15 +957,22 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
     .collect())
 }
 
-/// Remove the worktree at `path`, never with `--force`: git refuses one with
-/// uncommitted changes or untracked files.
+/// Remove the worktree at `path`. Without `force`, git refuses one with
+/// uncommitted changes or untracked files; with it, they are deleted too. A
+/// locked worktree is refused either way.
 ///
 /// # Errors
 ///
 /// git refused.
-pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
+pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
     let _busy = ACTIVITY.removing();
-    git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.extend(["--", &path]);
+    git(main, &args).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits

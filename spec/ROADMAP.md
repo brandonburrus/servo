@@ -105,6 +105,7 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
+| [F149](roadmap/open/e01-core.md) | Worktree controls and confirmations | P1 |  | `F148` |
 | [F54](roadmap/open/e05-plugins.md) | Subagents | P1 | M7 | `F5`, `F6` |
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
 | [F136](roadmap/open/e01-core.md) | Detached sessions | P1 | M9 | `F65`, `F38` |
@@ -169,7 +170,7 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [23](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [10](roadmap/open/e01-core.md) | [23](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [11](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [14](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |

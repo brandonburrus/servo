@@ -338,15 +338,20 @@ created.
   session holding it with its process id, and its counts of dirty files and
   unmerged commits.
 - `/worktree rm [name]` (aliases `remove`, `delete`) removes a worktree Servo
-  created. Without a name it offers a picker of the ones no live session holds. It
-  refuses the main checkout, a worktree another location created, one a live
-  session holds (this session's own included, with a hint to switch away first),
-  and a dirty one (naming up to twenty files). It lists the commits `git branch -d`
-  would refuse to drop (those its upstream, or else the main checkout's HEAD, does
-  not reach), asks to confirm, removes the worktree without `--force`, then runs
-  `git branch -d` on a branch Servo created (one marked `branch.<name>.servo` in
-  git config, or a `servo/*` one from before the mark), keeping and naming the
-  branch when git refuses. Removal revokes the root's trust.
+  created ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)). Without
+  a name it offers a picker of the ones no other live session holds, marking this
+  session's own. It refuses the main checkout, a worktree another location
+  created, and one another live session holds. It prints what removing would take
+  (up to twenty uncommitted files, the commits `git branch -d` would refuse to
+  drop, a detached HEAD's commits that nothing else reaches, and the count of
+  ignored entries), then asks from a list that starts on `Keep`. On `Remove` it
+  removes the worktree, with `--force` only when there is uncommitted work or
+  git's status was cut off, then runs `git branch -d` on a branch Servo created
+  (one marked `branch.<name>.servo` in git config, or a `servo/*` one from before
+  the mark), keeping and naming the branch when git refuses. Removal revokes the
+  root's trust. Removing the session's own worktree first opens a session in the
+  main checkout, switches to it, and closes the one it left; it is refused while a
+  turn runs.
 - `/branch` names the branch, the worktree, and the upstream. `/branch <name>`
   switches the session's checkout in place: to the local branch, else to
   `origin/<name>` with tracking, else to a new branch from HEAD. It refuses while
