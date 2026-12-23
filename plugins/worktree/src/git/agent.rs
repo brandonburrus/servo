@@ -9,6 +9,7 @@
 //! and not from an index, which a command can replace at any moment.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,9 @@ use super::{
 /// The first part of an agent's branch, and the folder its worktree is in.
 pub const FOLDER: &str = "agents";
 
-/// Where the commits agents started from are kept, one folder for each session.
+/// Where the commits agents started from are kept, one folder for each session. Each
+/// also reserves its agent's name: a stored session still goes by it after the branch is
+/// gone, so another agent of that name would lose its worktree to the first one's end.
 const STARTS: &str = "refs/servo/agents";
 
 /// What the first line of a branch's reflog says when Servo made the branch.
@@ -51,9 +54,35 @@ const NESTED: &str = "holds a repository of its own, which no commit covers";
 const IGNORED: &str = "holds a file that git ignores";
 const STUCK: &str = "could not be removed";
 
+/// What keeps git from fetching an object that is missing. An agent can delete one, and
+/// what fetches it can be a program its project names.
+const OFFLINE: [(&str, &str); 2] = [("GIT_ALLOW_PROTOCOL", ""), ("GIT_NO_LAZY_FETCH", "1")];
+
 /// Runs a `bash` command line where the session's own commands run, and gives what it
 /// printed, whether it worked or not.
+///
+/// Every write below the `objects`, `refs` and `logs` of a repository goes through one.
+/// The session's commands can write there, so they can put links there, and git out here
+/// would follow one to whatever it names.
 pub type Sandbox<'a> = &'a dyn Fn(&str) -> Result<String, String>;
+
+/// Where the two kinds of work for an agent run.
+#[derive(Clone, Copy)]
+pub struct Sandboxes<'a> {
+    /// Can write a working tree and the repository's objects, and runs its filters.
+    pub files: Sandbox<'a>,
+    /// Can write the repository's refs, and runs nothing the repository names.
+    pub refs: Sandbox<'a>,
+}
+
+impl fmt::Debug for Sandboxes<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sandboxes").finish_non_exhaustive()
+    }
+}
+
+/// What the script of [`Repo::commit`] prints when there is nothing to commit.
+const SAME: &str = "unchanged";
 
 /// `text` as one word of a shell command.
 fn quoted(text: &str) -> String {
@@ -112,6 +141,7 @@ impl Repo {
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, Refusal> {
         let with = With {
             settings: &self.settings,
+            env: &OFFLINE,
             stdout_limit: None,
         };
         run_git_with(&self.dir, args, with)?
@@ -122,6 +152,11 @@ impl Repo {
     fn git(&self, args: &[&str]) -> Result<String, Refusal> {
         self.run(args)
             .map(|output| String::from_utf8_lossy(&output).into_owned())
+    }
+
+    /// Run git where the session's commands run, for what it writes.
+    fn write(&self, args: &[&str], sandbox: Sandbox<'_>) -> Result<(), Refusal> {
+        written(&self.line(args), sandbox)
     }
 
     /// The command line of the same command, for a [`Sandbox`].
@@ -148,10 +183,28 @@ impl Repo {
         message: &str,
         sandbox: Sandbox<'_>,
     ) -> Result<Option<String>, Refusal> {
+        let had = self.git(&["rev-parse", &format!("{parent}^{{tree}}")])?;
+        let mut author = self.clone();
+        // Told to git here, because what names the owner may not reach the sandbox. A
+        // person who never told git their name can still run agents.
+        let owner = self.git(&["var", "GIT_COMMITTER_IDENT"]).ok();
+        let (name, email) = owner
+            .as_deref()
+            .and_then(|owner| owner.rsplit_once('>')?.0.split_once(" <"))
+            .unwrap_or(("Servo", "servo@localhost"));
+        for (key, value) in [("name", name), ("email", email)] {
+            for who in ["user", "author", "committer"] {
+                author
+                    .settings
+                    .extend(["-c".to_owned(), format!("{who}.{key}={value}")]);
+            }
+        }
         let write = format!(
-            "{} && {}",
+            "{} && tree=$({}) && if [ \"$tree\" = {} ]; then echo {SAME}; else {} \"$tree\"; fi",
             self.line(&["add", "--all"]),
-            self.line(&["write-tree"])
+            self.line(&["write-tree"]),
+            quoted(had.trim()),
+            author.line(&["commit-tree", "-p", parent, "-m", message]),
         );
         let line = match index {
             None => write,
@@ -167,37 +220,25 @@ impl Repo {
         };
         let printed = sandbox(&line).map_err(|printed| Refusal::new(reason(&printed)))?;
         // Warnings come before it.
-        let tree = printed.lines().last().unwrap_or_default().trim();
-        if tree.is_empty() || !tree.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(Refusal::new("git did not say what it wrote"));
-        }
-        if tree
-            == self
-                .git(&["rev-parse", &format!("{parent}^{{tree}}")])?
-                .trim()
-        {
+        let commit = printed.lines().last().unwrap_or_default().trim();
+        if commit == SAME {
             return Ok(None);
         }
-        let mut author = self.clone();
-        // A person who never told git their name can still run agents.
-        if self.git(&["var", "GIT_COMMITTER_IDENT"]).is_err() {
-            for setting in ["user.name=Servo", "user.email=servo@localhost"] {
-                author
-                    .settings
-                    .extend(["-c".to_owned(), setting.to_owned()]);
-            }
+        if commit.is_empty() || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Refusal::new("git did not say what it wrote"));
         }
-        let commit = author.git(&["commit-tree", tree, "-p", parent, "-m", message])?;
-        Ok(Some(commit.trim().to_owned()))
+        Ok(Some(commit.to_owned()))
     }
 
-    /// Make a branch for an agent called `label` at `start`, where neither the branch
-    /// nor its place in `group` is taken.
+    /// Make a branch for an agent of `session` called `label` at `start`, by a name no
+    /// agent had before and whose place in `group` is free, and reserve that name.
     fn make_branch(
         &self,
         group: &Path,
         label: Option<&str>,
         start: &str,
+        session: &str,
+        sandbox: Sandbox<'_>,
     ) -> Result<String, Refusal> {
         let name = match label.map(slug).filter(|slug| !slug.is_empty()) {
             Some(slug) => slug,
@@ -213,14 +254,26 @@ impl Repo {
             // A pattern also finds the branches below it, which git would not let this
             // one stand beside.
             let pattern = format!("refs/heads/{branch}");
+            let had = format!("{STARTS}/*/{leaf}");
             let taken = || -> Result<bool, Refusal> {
                 Ok(group.join(&leaf).exists()
                     || !self
-                        .git(&["for-each-ref", "--count=1", &pattern])?
+                        .git(&["for-each-ref", "--count=1", &pattern, &had])?
                         .is_empty())
             };
             if !taken()? {
-                match self.create_branch(&branch, start) {
+                // Both or neither. The branch may go before the session does, and then
+                // nothing else holds the commit or the name.
+                let made = written(
+                    &format!(
+                        "printf '%s\\n' {} {} | {}",
+                        quoted(&format!("create {pattern} {start}")),
+                        quoted(&format!("create {STARTS}/{session}/{leaf} {start}")),
+                        self.line(&["update-ref", "--create-reflog", "-m", MADE, "--stdin"]),
+                    ),
+                    sandbox,
+                );
+                match made {
                     Ok(()) => return Ok(branch),
                     // Another agent took the name in between.
                     Err(_) if taken()? => {}
@@ -231,34 +284,20 @@ impl Repo {
         }
     }
 
-    fn create_branch(&self, branch: &str, start: &str) -> Result<(), Refusal> {
-        self.git(&[
-            "update-ref",
-            "--create-reflog",
-            "-m",
-            MADE,
-            &format!("refs/heads/{branch}"),
-            start,
-            // It must not exist.
-            "",
-        ])
-        .map(drop)
-    }
-
     /// Delete `branch` if Servo made it and nobody has it checked out.
-    fn drop_branch(&self, branch: &str) {
+    fn drop_branch(&self, branch: &str, sandbox: Sandbox<'_>) {
+        let reference = format!("refs/heads/{branch}");
         let made = self
-            .git(&[
-                "log",
-                "--walk-reflogs",
-                "--format=%gs",
-                &format!("refs/heads/{branch}"),
-                "--",
-            ])
+            .git(&["log", "--walk-reflogs", "--format=%gs", &reference, "--"])
             .is_ok_and(|log| log.lines().last() == Some(MADE));
-        if made {
-            // git refuses one that is checked out somewhere, and then it is in use.
-            let _ = self.git(&["branch", "-D", "--quiet", "--", branch]);
+        let in_use = self.git(LIST).map_or(true, |list| {
+            parse_entries(&list)
+                .iter()
+                .any(|entry| entry.branch.as_deref() == Some(branch))
+        });
+        if made && !in_use {
+            // One that stays is in nobody's way.
+            let _ = self.write(&["update-ref", "-d", &reference], sandbox);
         }
     }
 
@@ -326,6 +365,13 @@ impl Repo {
     }
 }
 
+/// Run `line` where it can write what it writes and nothing a link there leads to.
+fn written(line: &str, sandbox: Sandbox<'_>) -> Result<(), Refusal> {
+    sandbox(line)
+        .map(drop)
+        .map_err(|printed| Refusal::new(reason(&printed)))
+}
+
 /// The mode, object and path of one entry of `git ls-tree -z`.
 fn committed(entry: &str) -> Option<(&str, &str, &str)> {
     let (meta, name) = entry.split_once('\t')?;
@@ -391,8 +437,7 @@ pub struct Start {
 /// has the files of `source`'s checkout as they are now. The worktree itself comes
 /// later, below `root`.
 ///
-/// `scratch` is an empty folder `sandbox` can write to, and `sandbox` can write to the
-/// repository's objects.
+/// `scratch` is an empty folder that `run.files` can write to.
 ///
 /// # Errors
 ///
@@ -404,7 +449,7 @@ pub fn start(
     label: Option<&str>,
     session: &str,
     scratch: &Path,
-    sandbox: Sandbox<'_>,
+    run: Sandboxes<'_>,
 ) -> Result<Start, Refusal> {
     let checkout = checkout_of(source)?;
     let repo = Repo::at(&checkout.root)?;
@@ -443,7 +488,7 @@ pub fn start(
             Some((&own, &scratch.join("index"))),
             &head,
             "Uncommitted changes, copied for an agent",
-            sandbox,
+            run.files,
         )
         .map_err(|refusal| {
             Refusal::new(format!(
@@ -451,32 +496,22 @@ pub fn start(
             ))
         })?;
     let commit = snapshot.as_ref().unwrap_or(&head);
-    let branch = repo.make_branch(&group, label, commit)?;
+    let branch = repo.make_branch(&group, label, commit, session, run.refs)?;
     let worktree = AgentWorktree::new(
         top,
         branch,
         commit.clone(),
         snapshot.is_some().then(|| head.clone()),
     );
-    if snapshot.is_some() {
-        // The branch may go before the session does, and then nothing else holds it.
-        let kept = format!("{STARTS}/{session}/{}", start_name(&worktree));
-        if let Err(refusal) = repo.git(&["update-ref", &kept, commit]) {
-            repo.drop_branch(&worktree.branch);
-            return Err(refusal);
-        }
-    }
     Ok(Start {
         worktree,
         untracked: snapshot.is_some().then_some(untracked),
     })
 }
 
-/// The end of the ref that keeps what `worktree` started from. A branch name is used
-/// again once it is free, so the commit is part of it.
-fn start_name(worktree: &AgentWorktree) -> String {
-    let leaf = worktree.branch.rsplit('/').next().unwrap_or_default();
-    format!("{leaf}/{}", worktree.start)
+/// What tells the branch of `worktree` from those of other agents.
+fn leaf(worktree: &AgentWorktree) -> &str {
+    worktree.branch.rsplit('/').next().unwrap_or_default()
 }
 
 /// What an agent left behind.
@@ -492,6 +527,8 @@ pub struct Left {
 #[derive(Debug)]
 pub struct Tree<'a> {
     repo: Repo,
+    /// Where the repository keeps what it knows of its worktrees.
+    records: PathBuf,
     held: &'a AgentWorktree,
     /// Where it goes when it has to be made.
     place: Option<PathBuf>,
@@ -551,6 +588,7 @@ impl<'a> Tree<'a> {
             .map(|entry| entry.path.clone());
         Ok(Some(Self {
             repo,
+            records: checkout.common_dir.join("worktrees"),
             held,
             place,
             path,
@@ -566,12 +604,12 @@ impl<'a> Tree<'a> {
 
     /// Make the worktree on its branch, or on a new one where the agent started when
     /// the branch is gone. It has no files yet, and is marked until
-    /// [`settle`](Self::settle).
+    /// [`settle`](Self::settle). `refs` can write to the repository's refs.
     ///
     /// # Errors
     ///
     /// The branch is checked out somewhere else, or git refused.
-    pub fn attach(&self) -> Result<PathBuf, Refusal> {
+    pub fn attach(&self, refs: Sandbox<'_>) -> Result<PathBuf, Refusal> {
         if let Some(half) = &self.path {
             self.take_down(half)?;
         }
@@ -588,7 +626,17 @@ impl<'a> Tree<'a> {
             .as_ref()
             .ok_or_else(|| Refusal::new("there is no folder to make a worktree in"))?;
         if self.tip().is_none() {
-            self.repo.create_branch(branch, &self.held.start)?;
+            let reference = format!("refs/heads/{branch}");
+            // The last word says that it must not exist.
+            let make = ["update-ref", "--create-reflog", "-m", MADE, &reference];
+            self.repo
+                .write(&[&make[..], &[&self.held.start, ""]].concat(), refs)?;
+        }
+        if self.records.is_symlink() {
+            return Err(Refusal::new(format!(
+                "{} is a link, and git would write where it leads",
+                self.records.display()
+            )));
         }
         let parent = place.parent().unwrap_or(place);
         fs::create_dir_all(parent).map_err(|error| {
@@ -675,7 +723,7 @@ impl<'a> Tree<'a> {
     /// # Errors
     ///
     /// git refused. What is there stays.
-    pub fn end(&self, sandbox: Sandbox<'_>, retire: bool, unmade: bool) -> Result<Left, Refusal> {
+    pub fn end(&self, run: Sandboxes<'_>, retire: bool, unmade: bool) -> Result<Left, Refusal> {
         let mut path = self.path.as_deref();
         let mut kept = None;
         if let Some(at) = path {
@@ -683,7 +731,7 @@ impl<'a> Tree<'a> {
                 self.take_down(at)?;
                 path = None;
             } else {
-                kept = self.commit_rest(at, sandbox);
+                kept = self.commit_rest(at, run.files);
             }
         }
         let tip = self.tip();
@@ -705,7 +753,7 @@ impl<'a> Tree<'a> {
                 self.held.branch
             ));
         } else if kept.is_none() {
-            self.repo.drop_branch(&self.held.branch);
+            self.repo.drop_branch(&self.held.branch, run.refs);
         }
         if let (Some(at), Some(why)) = (path, kept) {
             left.facts.push(format!(
@@ -717,16 +765,17 @@ impl<'a> Tree<'a> {
     }
 
     /// Take back what [`start`] made, for an agent that was not started after all.
-    pub fn forget(&self) {
-        self.repo.drop_branch(&self.held.branch);
-        let pattern = format!("{STARTS}/*/{}", start_name(self.held));
+    /// `refs` can write to the repository's refs.
+    pub fn forget(&self, refs: Sandbox<'_>) {
+        self.repo.drop_branch(&self.held.branch, refs);
+        let pattern = format!("{STARTS}/*/{}", leaf(self.held));
         let kept = self
             .repo
             .git(&["for-each-ref", "--format=%(refname)", &pattern])
             .unwrap_or_default();
         for reference in kept.lines() {
             // One that stays holds a commit and nothing else.
-            let _ = self.repo.git(&["update-ref", "-d", reference]);
+            let _ = self.repo.write(&["update-ref", "-d", reference], refs);
         }
     }
 
@@ -786,7 +835,10 @@ impl<'a> Tree<'a> {
             let message = format!("What {} left uncommitted", self.held.branch);
             let branch = format!("refs/heads/{}", self.held.branch);
             if let Some(commit) = repo.commit(None, &head, &message, sandbox)? {
-                repo.git(&["update-ref", "-m", &message, &branch, &commit, &head])?;
+                repo.write(
+                    &["update-ref", "-m", &message, &branch, &commit, &head],
+                    sandbox,
+                )?;
             }
             // Of a repository inside this one, a commit holds only an id.
             let listed = repo.git(&["ls-tree", "-r", "-z", &branch])?;
@@ -842,16 +894,16 @@ impl<'a> Tree<'a> {
                 .git(&["merge-base", "--is-ancestor", start, tip])
                 .is_ok()
             && number(&["rev-list", "--count", "--merges", &range])? == 0;
-        let short = self.repo.git(&["rev-parse", "--short", start])?;
-        let short = short.trim();
+        // By whole ids: a command can make a tag of the branch's name or of a short id,
+        // which git would take first, and can move the branch once this has been read.
         let take = if picks {
-            format!("git cherry-pick {short}..{branch}")
+            format!("git cherry-pick {range}")
         } else {
             let root = quoted(source);
             // Without the flag, the owner's `apply.whitespace` can change the work or
             // refuse it.
             format!(
-                "git -C {root} diff-tree -p --binary {short} {branch} | git -C {root} apply \
+                "git -C {root} diff-tree -p --binary {start} {tip} | git -C {root} apply \
                  --whitespace=nowarn"
             )
         };

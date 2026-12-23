@@ -86,21 +86,26 @@ impl Confined {
     }
 }
 
-/// What was made for an agent whose start is still going on. A start that is given up
-/// while git works drops this once git is done, and that takes it back.
-struct Unclaimed(Option<AgentWorktree>);
-
-impl Drop for Unclaimed {
-    fn drop(&mut self) {
-        if let Some(worktree) = &self.0 {
-            forget(worktree);
-        }
+/// Runs a line in a sandbox that could be made, and otherwise says why it could not.
+fn ran(confined: &Result<Confined, Fail>, line: &str) -> Result<String, String> {
+    match confined {
+        Ok(confined) => confined.run(line),
+        Err(fail) => Err(fail.to_string()),
     }
 }
 
-fn forget(worktree: &AgentWorktree) {
-    if let Ok(Some(tree)) = agent::Tree::find(worktree, None) {
-        tree.forget();
+/// What was made for an agent whose start is still going on. A start that is given up
+/// while git works drops this once git is done, and that takes it back.
+struct Unclaimed {
+    ground: Ground,
+    worktree: Option<AgentWorktree>,
+}
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some(worktree) = &self.worktree {
+            self.ground.forget(worktree);
+        }
     }
 }
 
@@ -135,8 +140,9 @@ impl Ground {
         settings.env_allow.clone_from(&self.sandbox.env_allow);
         settings.env_allow.extend(GIT_CONFIG.map(str::to_owned));
         settings.temp_dir = Some(tmp.clone());
+        // A command can replace this folder with a link, and the grant must not follow.
         let write = more
-            .and_then(|more| more.canonicalize().ok())
+            .filter(|more| more.symlink_metadata().is_ok_and(|more| more.is_dir()))
             .map(|more| more.to_string_lossy().into_owned());
         Ok(Confined {
             shell: Shell::with_env(executor, settings, self.env.iter().cloned()),
@@ -146,6 +152,19 @@ impl Ground {
             tmp,
             _scratch: scratch,
         })
+    }
+
+    /// A shell whose commands can write the refs of the repository `checkout` is in.
+    fn refs(&self, checkout: &Path) -> Result<Confined, Fail> {
+        self.confined(checkout, None)
+    }
+
+    /// Take back what a start made.
+    fn forget(&self, worktree: &AgentWorktree) {
+        if let Ok(Some(tree)) = agent::Tree::find(worktree, None) {
+            let refs = self.refs(Path::new(&worktree.source));
+            tree.forget(&|line| ran(&refs, line));
+        }
     }
 
     /// Make what an agent of `session` starts from, out of the checkout `source` is in,
@@ -161,15 +180,22 @@ impl Ground {
         let trust = self.worktrees.source_trust(source)?;
         // A session below the top of its checkout cannot write there, and what is
         // recorded has to go somewhere. An agent in a worktree can write it as well.
-        let objects = Checkout::detect(source).map(|checkout| checkout.common_dir.join("objects"));
+        let checkout = Checkout::detect(source);
+        let objects = checkout
+            .as_ref()
+            .map(|checkout| checkout.common_dir.join("objects"));
         let confined = self.confined(parent_cwd, objects.as_deref())?;
+        let refs = self.refs(checkout.as_ref().map_or(source, |checkout| &checkout.root))?;
         let started = agent::start(
             source,
             &root,
             label,
             session.as_str(),
             &confined.tmp,
-            &|line| confined.run(line),
+            agent::Sandboxes {
+                files: &|line| confined.run(line),
+                refs: &|line| refs.run(line),
+            },
         )
         .map_err(refused)?;
         let mut notes = Vec::new();
@@ -217,7 +243,8 @@ impl Ground {
             return Ok((path.to_path_buf(), false));
         }
         let trust = self.worktrees.source_trust(Path::new(&held.source))?;
-        let path = tree.attach().map_err(refused)?;
+        let refs = self.refs(Path::new(&held.source))?;
+        let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
             .confined(&path, None)
             .and_then(|confined| {
@@ -249,11 +276,14 @@ impl Ground {
                 .as_deref()
                 .and_then(|path| ProjectRoot::resolve(path).ok());
             let confined = path.as_deref().map(|path| self.confined(path, None));
+            let refs = self.refs(Path::new(&held.source));
             let left = tree.end(
-                &|line| match &confined {
-                    Some(Ok(confined)) => confined.run(line),
-                    Some(Err(fail)) => Err(fail.to_string()),
-                    None => Err("there is no worktree".to_owned()),
+                agent::Sandboxes {
+                    files: &|line| match &confined {
+                        Some(confined) => ran(confined, line),
+                        None => Err("there is no worktree".to_owned()),
+                    },
+                    refs: &|line| ran(&refs, line),
                 },
                 retire,
                 unmade,
@@ -333,12 +363,13 @@ impl ChildSessions {
         let (source, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
         let session = session.clone();
         let (mut made, notes) = blocking(move || {
-            ground
-                .start(&source, &parent_cwd, label.as_deref(), &session)
-                .map(|(worktree, notes)| (Unclaimed(Some(worktree)), notes))
+            let (worktree, notes) =
+                ground.start(&source, &parent_cwd, label.as_deref(), &session)?;
+            let worktree = Some(worktree);
+            Ok((Unclaimed { ground, worktree }, notes))
         })
         .await?;
-        Ok((made.0.take(), notes))
+        Ok((made.worktree.take(), notes))
     }
 
     /// The directory of an agent's worktree, and whether it had to be made.
@@ -392,9 +423,12 @@ impl ChildSessions {
 
     /// Take back what [`start_worktree`](Self::start_worktree) made.
     pub(crate) async fn forget_worktree(&self, held: &AgentWorktree) {
+        let Ok(ground) = self.ground(Path::new(&held.source)) else {
+            return;
+        };
         let worktree = held.clone();
         let _ = blocking(move || {
-            forget(&worktree);
+            ground.forget(&worktree);
             Ok(())
         })
         .await;

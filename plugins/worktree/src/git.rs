@@ -453,6 +453,8 @@ fn run_command_limited(
 struct With<'a> {
     /// Options that come before the subcommand, such as `-c key=value`.
     settings: &'a [String],
+    /// What the environment says besides what it always does.
+    env: &'a [(&'a str, &'a str)],
     /// How many bytes of standard output to keep.
     stdout_limit: Option<usize>,
 }
@@ -485,7 +487,8 @@ fn run_git_with(
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(with.env.iter().copied());
     let run = run_command_limited(&mut command, GIT_TIMEOUT, with.stdout_limit);
     let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),

@@ -451,10 +451,10 @@ fn a_worktree_is_trusted_as_its_source_is() {
         world.close(&recorded);
 
         world.grant();
-        let (recorded, notes) = world.start("parser");
+        let (recorded, notes) = world.start("lexer");
         assert_eq!(notes.len(), 1, "{notes:?}");
         world.open(&recorded, None).expect("opened");
-        assert!(world.trusted(&path));
+        assert!(world.trusted(&world.place("lexer")));
         world.close(&recorded);
         let roots = world.trust().roots().expect("roots");
         assert_eq!(roots.len(), 1, "it went with the worktree: {roots:?}");
@@ -647,4 +647,81 @@ fn an_index_that_leads_somewhere_protected_is_not_followed() {
             assert_eq!(world.branches(), "");
         },
     );
+}
+
+/// Commands can write below the refs and logs of a repository, so they can put a link
+/// there. Everything Servo writes there for an agent has to stop at one.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_planted_in_the_repository_is_not_written_through() {
+    in_world(
+        "a_link_planted_in_the_repository_is_not_written_through",
+        "macos",
+        |world| {
+            put(&world.home, ".zshrc", "theirs\n");
+            let theirs = world.home.join(".zshrc");
+            let logs = world.project.join(".git/logs/refs/heads/agents");
+            std::fs::create_dir_all(&logs).expect("mkdir");
+            for name in ["parser", "lexer"] {
+                std::os::unix::fs::symlink(&theirs, logs.join(name)).expect("link");
+            }
+            world.write("draft", "d\n");
+            world
+                .prepare(&spec("parser"), &world.project)
+                .expect_err("refused");
+            assert_eq!(world.branches(), "");
+            assert_eq!(git_in(&world.project, &["for-each-ref", "refs/servo"]), "");
+
+            // One planted once the agent works stops what it did from being recorded,
+            // and its worktree stays.
+            std::fs::remove_file(logs.join("parser")).expect("rm");
+            let (recorded, _) = world.start("parser");
+            let (_, cwd, _) = world.open(&recorded, None).expect("opened");
+            put(Path::new(&cwd), "work.txt", "work\n");
+            std::fs::remove_file(logs.join("parser")).expect("its reflog");
+            std::os::unix::fs::symlink(&theirs, logs.join("parser")).expect("link");
+            let left = world.close(&recorded);
+            assert!(
+                left.facts
+                    .iter()
+                    .any(|fact| fact.contains("could not be committed")),
+                "{left:?}"
+            );
+            assert_eq!(read(Path::new(&cwd), "work.txt"), "work\n");
+            assert_eq!(read(&world.home, ".zshrc"), "theirs\n");
+        },
+    );
+}
+
+/// What is granted for the recording is a folder a command can swap for a link.
+#[cfg(target_os = "macos")]
+#[test]
+fn objects_that_lead_elsewhere_are_not_written() {
+    in_world(
+        "objects_that_lead_elsewhere_are_not_written",
+        "macos",
+        |world| {
+            let objects = world.project.join(".git/objects");
+            let theirs = world.home.join("theirs");
+            std::fs::rename(&objects, &theirs).expect("moved");
+            std::os::unix::fs::symlink(&theirs, &objects).expect("link");
+            let count = || walk(&theirs);
+            let before = count();
+            world.write("sub/draft", "d\n");
+            world
+                .prepare(&spec("parser"), &world.project.join("sub"))
+                .expect_err("refused");
+            assert_eq!(count(), before);
+        },
+    );
+}
+
+/// How many files are below `folder`.
+#[cfg(target_os = "macos")]
+fn walk(folder: &Path) -> usize {
+    std::fs::read_dir(folder)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .map(|path| if path.is_dir() { walk(&path) } else { 1 })
+        .sum()
 }

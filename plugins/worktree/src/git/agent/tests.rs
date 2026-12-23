@@ -58,7 +58,10 @@ impl World {
             label,
             "ses_1",
             scratch.path(),
-            &sandboxed,
+            Sandboxes {
+                files: &sandboxed,
+                refs: &sandboxed,
+            },
         )
     }
 
@@ -77,7 +80,7 @@ impl World {
     /// The worktree of `held`, made and filled.
     fn open(&self, held: &AgentWorktree) -> PathBuf {
         let tree = self.tree(held);
-        let path = tree.attach().expect("attached");
+        let path = tree.attach(&sandboxed).expect("attached");
         tree.fill(&path, &sandboxed).expect("filled");
         tree.settle(&path).expect("settled");
         path
@@ -85,7 +88,14 @@ impl World {
 
     fn end(&self, held: &AgentWorktree, retire: bool) -> Left {
         self.tree(held)
-            .end(&sandboxed, retire, false)
+            .end(
+                Sandboxes {
+                    files: &sandboxed,
+                    refs: &sandboxed,
+                },
+                retire,
+                false,
+            )
             .expect("ended")
     }
 
@@ -183,7 +193,6 @@ fn an_agent_starts_at_head_when_nothing_is_uncommitted() {
             untracked: None,
         }
     );
-    assert_eq!(world.kept(), "");
     let path = world.open(&started.worktree);
     assert_eq!(path, world.root().join("proj/agents/parser"));
     assert_eq!(read(&path, "README"), "hello\n");
@@ -250,14 +259,15 @@ fn commits_after_head_are_taken_by_picking_them() {
     commit(&path, "one", "1\n", "one");
     put(&path, "two", "2\n");
     let left = world.end(&held, false);
-    let short = run(&world.repo, &["rev-parse", "--short", &held.start]);
+    let tip = run(&world.repo, &["rev-parse", "agents/parser"]);
     assert_eq!(
         left.facts,
         [
             "Its work is on branch agents/parser: 2 commits and 2 changed files.".to_owned(),
             format!(
-                "To take only its work, run: git cherry-pick {}..agents/parser",
-                short.trim()
+                "To take only its work, run: git cherry-pick {}..{}",
+                held.start,
+                tip.trim()
             ),
         ]
     );
@@ -399,7 +409,7 @@ fn no_hook_of_the_repository_runs() {
         world.end(&held, false);
         world.end(&held, true);
         let forgotten = world.start("other");
-        world.tree(&forgotten).forget();
+        world.tree(&forgotten).forget(&sandboxed);
         assert!(!ran.exists(), "{hooks}: {}", read(&world.base, "ran"));
     }
 }
@@ -569,17 +579,15 @@ fn what_an_agent_started_from_outlives_its_branch() {
     run(&world.repo, &["reflog", "expire", "--expire=now", "--all"]);
     run(&world.repo, &["gc", "--quiet", "--prune=now"]);
     assert!(
-        world
-            .kept()
-            .contains(&format!("refs/servo/agents/ses_1/parser/{}", held.start)),
+        world.kept().starts_with(&format!("{} commit", held.start)),
         "{}",
         world.kept()
     );
-    // A second agent of that name keeps its own start and not the first one's.
+    // Forgetting a second agent that asked for that name leaves the first one's start.
     world.write("draft", "another\n");
     let second = world.start("parser");
-    assert_eq!(second.branch, held.branch);
-    world.tree(&second).forget();
+    assert_ne!(second.branch, held.branch);
+    world.tree(&second).forget(&sandboxed);
     assert_eq!(world.kept().lines().count(), 1, "{}", world.kept());
 
     let path = world.open(&held);
@@ -639,7 +647,10 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         Some("parser"),
         "ses_1",
         &world.base,
-        &broken,
+        Sandboxes {
+            files: &broken,
+            refs: &sandboxed,
+        },
     )
     .expect_err("refused");
     assert_eq!(
@@ -657,10 +668,113 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
         Some("parser"),
         "not..a ref",
         scratch.path(),
-        &sandboxed,
+        Sandboxes {
+            files: &sandboxed,
+            refs: &sandboxed,
+        },
     )
     .expect_err("refused");
     assert!(!world.has_branch("agents/*"));
+}
+
+/// Commands can write below `refs` and `logs`, so they can put a link there. Only the
+/// sandbox may follow it, and here it stands for one that will not.
+#[test]
+fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
+    let world = World::new();
+    world.write("dirty", "d\n");
+    let theirs = world.base.join("theirs");
+    fs::write(&theirs, "").expect("write");
+    let logs = world.repo.join(".git/logs/refs/heads/agents");
+    fs::create_dir_all(&logs).expect("mkdir");
+    std::os::unix::fs::symlink(&theirs, logs.join("parser")).expect("link");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let refusal = start(
+        &world.repo,
+        &world.root(),
+        Some("parser"),
+        "ses_1",
+        scratch.path(),
+        Sandboxes {
+            files: &sandboxed,
+            refs: &broken,
+        },
+    )
+    .expect_err("refused");
+    assert_eq!(refusal.problem, "no space left on device");
+    assert_eq!(fs::read(&theirs).expect("read"), b"");
+    assert_eq!(world.kept(), "");
+
+    fs::remove_file(logs.join("parser")).expect("rm");
+    let held = world.start("parser");
+    let path = world.open(&held);
+    put(&path, "work", "w\n");
+    let before = run(&world.repo, &["for-each-ref"]);
+    let tree = world.tree(&held);
+    tree.end(
+        Sandboxes {
+            files: &broken,
+            refs: &broken,
+        },
+        true,
+        false,
+    )
+    .expect("ended");
+    tree.forget(&broken);
+    assert_eq!(run(&world.repo, &["for-each-ref"]), before);
+}
+
+#[test]
+fn a_worktree_is_not_recorded_through_a_link() {
+    let world = World::new();
+    let held = world.start("parser");
+    let theirs = world.base.join("theirs");
+    fs::create_dir(&theirs).expect("mkdir");
+    std::os::unix::fs::symlink(&theirs, world.repo.join(".git/worktrees")).expect("link");
+    let refusal = world.tree(&held).attach(&sandboxed).expect_err("refused");
+    assert!(refusal.problem.contains("is a link"), "{refusal:?}");
+    assert_eq!(fs::read_dir(&theirs).expect("read").count(), 0);
+}
+
+/// What fetches a missing object can be a program that the project names.
+#[test]
+fn a_missing_object_is_not_fetched() {
+    let world = World::new();
+    let ran = world.base.join("ran");
+    script(
+        &world.base.join("fetch.sh"),
+        &format!("#!/bin/sh\ntouch '{}'\n", ran.display()),
+    );
+    let url = format!("ext::sh {}", world.base.join("fetch.sh").display());
+    for (key, value) in [
+        ("remote.x.promisor", "true"),
+        ("remote.x.url", &url),
+        ("protocol.ext.allow", "always"),
+    ] {
+        run(&world.repo, &["config", key, value]);
+    }
+    let blob = run(&world.repo, &["rev-parse", "HEAD:README"]);
+    let (folder, file) = blob.trim().split_at(2);
+    fs::remove_file(world.repo.join(".git/objects").join(folder).join(file)).expect("rm");
+    let repo = Repo::at(&world.repo).expect("a repository");
+    repo.git(&["cat-file", "blob", blob.trim()])
+        .expect_err("it is gone");
+    assert!(!ran.exists());
+}
+
+/// A tag of the branch's name is what git takes the name for.
+#[test]
+fn the_command_takes_the_work_it_was_printed_for() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    put(&path, "work", "w\n");
+    let left = world.end(&held, false);
+    commit(&path, "later", "l\n", "after it was reported");
+    run(&path, &["tag", "agents/parser"]);
+    take(&left, &world.repo);
+    assert_eq!(read(&world.repo, "work"), "w\n");
+    assert!(!world.repo.join("later").exists());
 }
 
 #[test]
@@ -678,6 +792,32 @@ fn a_taken_name_gets_a_number_and_what_has_it_is_left_alone() {
     assert!(!world.has_branch("agents/parser-4"));
 }
 
+/// A session that ends retires every agent it ever had, and one it had may be continued.
+/// Both go by the name of the branch, which was gone when the second agent started.
+#[test]
+fn an_agent_that_is_done_does_not_take_the_worktree_of_a_later_one_of_its_name() {
+    let world = World::new();
+    let first = world.start("fixer");
+    world.open(&first);
+    world.end(&first, false);
+    assert!(!world.has_branch("agents/*"));
+
+    let second = world.start("fixer");
+    let path = world.open(&second);
+    put(&path, "half", "done\n");
+    world.end(&first, true);
+    assert_eq!(read(&path, "half"), "done\n");
+    assert_eq!(run(&path, &["status", "--porcelain"]), "?? half\n");
+    assert!(world.has_branch(&second.branch));
+
+    assert_ne!(world.open(&first), path);
+    // The owner may be done with a branch before its session is.
+    world.end(&second, true);
+    run(&world.repo, &["branch", "-D", &second.branch]);
+    let third = world.start("fixer");
+    assert_eq!(third.branch, "agents/fixer-3");
+}
+
 /// The owner used the name once it was free, and at the very commit the agent started
 /// from, so only who made the branch tells the two apart.
 #[test]
@@ -690,7 +830,7 @@ fn a_branch_the_owner_made_later_is_not_deleted() {
         &["branch", "--create-reflog", "agents/parser", "HEAD"],
     );
     world.end(&held, false);
-    world.tree(&held).forget();
+    world.tree(&held).forget(&sandboxed);
     assert!(world.has_branch("agents/parser"));
 }
 
@@ -778,7 +918,7 @@ fn forgetting_an_agent_takes_back_all_that_was_made_for_it() {
     let held = world.start("parser");
     assert!(world.has_branch("agents/parser"));
     assert_ne!(world.kept(), "");
-    world.tree(&held).forget();
+    world.tree(&held).forget(&sandboxed);
     assert!(!world.has_branch("agents/*"));
     assert_eq!(world.kept(), "");
 }
@@ -789,13 +929,13 @@ fn forgetting_an_agent_takes_back_all_that_was_made_for_it() {
 fn a_worktree_that_was_never_filled_is_not_the_agents_work() {
     let world = World::new();
     let held = world.start("parser");
-    let half = world.tree(&held).attach().expect("attached");
+    let half = world.tree(&held).attach(&sandboxed).expect("attached");
     assert_eq!(world.tree(&held).path(), None);
     assert_eq!(read(&world.open(&held), "README"), "hello\n");
     world.end(&held, false);
 
     let held = world.start("parser");
-    world.tree(&held).attach().expect("attached");
+    world.tree(&held).attach(&sandboxed).expect("attached");
     assert_eq!(world.end(&held, false), Left::default());
     assert!(!half.exists());
     assert!(!world.has_branch("agents/*"));
@@ -806,7 +946,7 @@ fn files_that_cannot_be_written_are_said_with_the_reason() {
     let world = World::new();
     let held = world.start("parser");
     let tree = world.tree(&held);
-    let path = tree.attach().expect("attached");
+    let path = tree.attach(&sandboxed).expect("attached");
     assert_eq!(
         tree.fill(&path, &broken).expect_err("broken").problem,
         "the files of the worktree could not be written: no space left on device"
@@ -832,7 +972,7 @@ fn a_branch_checked_out_by_the_owner_is_not_taken_from_them() {
     let world = World::new();
     let held = world.start("parser");
     run(&world.repo, &["switch", "--quiet", "agents/parser"]);
-    let refusal = world.tree(&held).attach().expect_err("refused");
+    let refusal = world.tree(&held).attach(&sandboxed).expect_err("refused");
     assert_eq!(refusal.blocked_by_worktree(), Some(world.repo.as_path()));
     world.write("mine", "m\n");
     assert_eq!(world.end(&held, true), Left::default());
@@ -867,7 +1007,7 @@ fn a_worktree_is_found_after_the_root_moved() {
     let nowhere = Tree::find(&held, None)
         .expect("git answers")
         .expect("there");
-    assert!(nowhere.attach().is_err());
+    assert!(nowhere.attach(&sandboxed).is_err());
 }
 
 /// A checkout further up is some other repository, whose branches are not ours.
@@ -950,7 +1090,7 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     run(&world.repo, &["commit", "--quiet", "-m", "protected"]);
     let held = world.start("parser");
     let tree = world.tree(&held);
-    let path = tree.attach().expect("attached");
+    let path = tree.attach(&sandboxed).expect("attached");
     tree.fill(&path, &|line| {
         assert!(!path.join("plain").exists());
         assert_eq!(read(&path, "a/.servo.json"), "{}\n");
@@ -998,7 +1138,7 @@ fn a_commit_with_a_path_out_of_the_worktree_is_refused() {
         &["update-ref", "refs/heads/agents/parser", commit.trim()],
     );
     let tree = world.tree(&held);
-    let path = tree.attach().expect("attached");
+    let path = tree.attach(&sandboxed).expect("attached");
     tree.fill(&path, &sandboxed).expect_err("refused");
     assert!(!path.with_file_name(".servo.json").exists());
 }
