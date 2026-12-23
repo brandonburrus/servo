@@ -112,6 +112,11 @@ in `spec/roadmap/`.
   is on screen while the turn is still running. The session counts itself idle
   later still, after what follows the turn, which is why leaving with nothing in
   flight on screen gives it `QUIET` to agree (`outcome_on_leaving`).
+- **Never await `session.send` in the loop.** It answers once `turn.started` is in the
+  log, which waits for the provider's key and so for a locked keychain. Awaiting it
+  freezes the frame and the keys, and hides the keychain's live status exactly when it
+  has something to say. `Monitor::send` posts the turn and leaves the answer in
+  `Monitor::sending` for the loop to select over.
 - **One `EventStream` for the life of the process.** The startup question's
   stream is handed to the surface that follows (`Shared::into_terminal`,
   `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a
