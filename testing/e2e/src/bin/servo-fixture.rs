@@ -1,8 +1,9 @@
 //! The test binary: the published CLI with the test-only fixture plugin linked.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_core::connection::{Server, socket_path};
+use servo_agent_core::connection::Server;
 use servo_agent_core::{ChatCompletionsFactory, LocalExecutor};
 use servo_agent_sdk::{
     ContentPart, ContextPolicy, CreateOpts, Executor, ExecutorContext, ExecutorFactory, Frontend,
@@ -21,16 +22,18 @@ fn main() -> std::process::ExitCode {
     if std::env::var_os("FIXTURE_CUSTOM_CORE").is_some() {
         plugins.push(Arc::new(CustomCore));
     }
-    if std::env::var_os("FIXTURE_CONNECTION").is_some() {
-        plugins.push(Arc::new(Served));
+    if let Some(socket) = std::env::var_os("FIXTURE_CONNECTION") {
+        plugins.push(Arc::new(Served(socket.into())));
     }
     servo_agent::run("servo-fixture", plugins)
 }
 
 /// A `tui` replacement that draws nothing: it opens the session bare `servo` would and
 /// serves it over the session connection until a client stops it, so a test can be a
-/// surface in another process. It prints the path of its socket.
-struct Served;
+/// surface in another process. The test names the socket, and is told with a line on
+/// stdout once it is there.
+#[derive(Clone)]
+struct Served(PathBuf);
 
 #[async_trait::async_trait]
 impl Plugin for Served {
@@ -39,7 +42,7 @@ impl Plugin for Served {
     }
 
     async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
-        registry.frontend(Arc::new(Served));
+        registry.frontend(Arc::new(self.clone()));
         Ok(())
     }
 }
@@ -59,8 +62,8 @@ impl Frontend for Served {
             None => host.sessions().create(CreateOpts::none()).await?,
         };
         let server = Server::new(opened.session, host, env!("CARGO_PKG_VERSION"));
-        let listener = server.listen(&socket_path())?;
-        println!("{}", listener.path().display());
+        let listener = server.listen(&self.0)?;
+        println!("listening");
         listener.serve().await;
         Ok(0)
     }

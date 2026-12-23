@@ -34,28 +34,28 @@ struct Host {
 
 impl Host {
     fn start(scratch: &Path, mock: &Mock, args: &[&str]) -> Self {
+        // In a folder of its own, which the host makes private. A scratch directory can be
+        // open to others, and a host refuses such a place.
+        let socket = scratch.join("run/c.sock");
         let mut process = harness::command_for("servo-fixture", scratch, &mock.base_url())
             .args(args)
-            .env("FIXTURE_CONNECTION", "1")
+            .env("FIXTURE_CONNECTION", &socket)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("the fixture starts");
-        let mut socket = String::new();
+        let mut listening = String::new();
         BufReader::new(process.stdout.take().expect("it is piped"))
-            .read_line(&mut socket)
-            .expect("it prints its socket");
-        if socket.is_empty() {
+            .read_line(&mut listening)
+            .expect("it says when it listens");
+        if listening.is_empty() {
             let mut problem = String::new();
             let mut stderr = process.stderr.take().expect("it is piped");
             stderr.read_to_string(&mut problem).expect("it says why");
             panic!("the host did not start: {problem}");
         }
-        Self {
-            process,
-            socket: PathBuf::from(socket.trim_end()),
-        }
+        Self { process, socket }
     }
 
     async fn join(&self) -> Surface {
