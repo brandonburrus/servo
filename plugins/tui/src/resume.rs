@@ -99,6 +99,23 @@ pub(crate) fn named<'a>(sessions: &'a [SessionMeta], line: &'a str) -> Named<'a>
     }
 }
 
+/// The sessions a half-typed `line` could mean, closest first and otherwise as
+/// they were listed, which is newest first.
+pub(crate) fn offered<'a>(sessions: &'a [SessionMeta], line: &str) -> Vec<&'a SessionMeta> {
+    let wanted = line.trim().to_lowercase();
+    let mut ranked: Vec<(u8, &SessionMeta)> = sessions
+        .iter()
+        .filter_map(|session| {
+            if session.id.as_str().to_lowercase().starts_with(&wanted) {
+                return Some((0, session));
+            }
+            Some((rank(session.title.as_deref()?, &wanted)?, session))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, session)| session).collect()
+}
+
 /// How closely `title` answers the lowercased `wanted`, lowest first: it is the
 /// title, the title holds it, the title holds each of its words, or each word is
 /// some letters, in order and from the first, of one of the title's words.

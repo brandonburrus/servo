@@ -31,7 +31,7 @@ use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::mention::{self, Mentioned};
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
@@ -1141,6 +1141,8 @@ pub(crate) struct App {
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// What the command on the line offers for its arguments.
+    pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Index,
     /// What the sandbox keeps from commands, which a mention is kept from too.
@@ -1261,6 +1263,7 @@ impl App {
             keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
+            offered: Offered::default(),
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
@@ -2376,7 +2379,8 @@ impl App {
             &self.files,
             self.input.text(),
             self.input.cursor(),
-        )?;
+        )
+        .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
@@ -2393,6 +2397,17 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// The command and its arguments as typed, for the surface to ask the
+    /// command about. A pasted line names no command.
+    pub(crate) fn completing(&self) -> Option<(&str, &str)> {
+        crate::menu::arguments_of(self.input.text()).filter(|_| self.input.typed_at(0))
+    }
+
+    /// Whether a row of the list has been moved to since the line last changed.
+    fn walked(&self) -> bool {
+        self.walk.is_some_and(|(at, ..)| at == self.input.edits())
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2449,7 +2464,14 @@ impl App {
                 // whole one closes it — so taking a row finishes the picked one. A
                 // line that already names its command has no list to take the key,
                 // and runs.
-                Some(KeyAction::Complete) if rows => {
+                // A command's arguments may be what was meant as typed, so the
+                // key that sends a line sends it until a row has been moved to.
+                Some(KeyAction::Complete)
+                    if rows
+                        && !(menu.source == Source::Arguments
+                            && !self.walked()
+                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
+                {
                     self.complete();
                     return Action::None;
                 }

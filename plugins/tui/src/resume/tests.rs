@@ -151,3 +151,25 @@ fn a_directory_is_in_the_checkout_whose_git_marks_it_and_in_no_other() {
     assert_eq!(checkout_of(&cloned, &roots), None);
     assert_eq!(checkout_of(&main.join("gone"), &roots), None);
 }
+
+#[test]
+fn a_half_typed_line_offers_every_session_it_could_mean_closest_first() {
+    let sessions = vec![
+        session("01AAA1", Some("read the config file")),
+        session("01AAA2", Some("config")),
+        session("01BBB3", Some("cancel on flag")),
+        session("01CCC4", None),
+    ];
+    let ids = |line: &str| -> Vec<&str> {
+        offered(&sessions, line)
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect()
+    };
+
+    assert_eq!(ids("config"), ["01AAA2", "01AAA1"]);
+    // Both the same kind of match, so they stay as listed.
+    assert_eq!(ids("cfg"), ["01AAA1", "01AAA2"]);
+    assert_eq!(ids("01cc"), ["01CCC4"]);
+    assert_eq!(ids("kubernetes"), Vec::<&str>::new());
+}

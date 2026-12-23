@@ -557,6 +557,14 @@ impl Shared {
         app.blocks.split_off(before)
     }
 
+    /// What a command completing its arguments reads through.
+    pub(crate) fn reading(&self) -> crate::offers::Reading {
+        crate::offers::Reading {
+            host: self.host.clone(),
+            docs: self.slash_docs(),
+        }
+    }
+
     /// The command `name` routes to, by its own name or by an alias.
     pub(crate) fn find(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
         let commands = self
@@ -1190,6 +1198,7 @@ pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> 
                 } else {
                     Kind::Command
                 },
+                label: None,
             };
             (rank, candidate)
         })

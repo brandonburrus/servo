@@ -2320,6 +2320,29 @@ fn the_wheel_moves_a_page_and_a_picker() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Past a command's name the command offers what can follow: `Tab` takes a row,
+/// and `Enter` runs the line as typed.
+#[test]
+fn a_commands_arguments_are_completed_as_they_are_typed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help rese");
+    surface.wait_for("Arguments");
+    surface.type_at("\t");
+    surface.wait_for("/help resume");
+    surface.wait_until_gone("Arguments");
+    surface.type_at("\r");
+    surface.wait_for("Opens an earlier session of this repository");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "completing asks the model nothing");
+}
+
 /// `/inspect` lists every message the session committed, opens the records behind one
 /// exactly as the log stores them, and backs out a step at a time. Like any page it
 /// spends no turn, and it answers a session that has not said anything yet.

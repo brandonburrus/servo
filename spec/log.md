@@ -24,8 +24,9 @@
 - A command's short answer is a muted `✦` feedback message, and `/reload` is one line that warns only
   about weaker containment, an ignored setting, or a cleared reasoning effort. Its cache and plugin
   notes stay in the report and are no longer shown.
-- `/resume` opens a session from words of its title, from any checkout of the repository, and
-  command help is a lead and bullets (`F147`, in part).
+- `/resume` opens a session from words of its title, from any checkout of the repository, command
+  help is a lead and bullets, and a slash command can complete its arguments, as `/resume` and
+  `/help` do (`F147`).
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in

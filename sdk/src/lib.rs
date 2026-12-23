@@ -146,10 +146,11 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, NewSession,
-    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Completion, Frontend, FrontendHost, FrontendServices, FrontendStart,
+    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;

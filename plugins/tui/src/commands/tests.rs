@@ -3017,6 +3017,56 @@ async fn resume_leaves_out_the_session_on_screen() {
     assert!(surface.asked().is_empty() && manager.resumed().is_empty());
 }
 
+#[tokio::test]
+async fn resume_completes_a_title_to_its_sessions_id() {
+    let manager = Arc::new(Manager::listing(
+        vec![
+            meta("a1b2c3d4", Some("fix the sandbox")),
+            meta("e5f6a7b8", Some("fix the schema")),
+        ],
+        &["one session could not be read"],
+    ));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    let offered = command.completions("schema", &surface, Fake::ready()).await;
+
+    let [only] = &offered[..] else {
+        panic!("one row: {offered:?}");
+    };
+    assert_eq!(only.value, "e5f6a7b8");
+    assert_eq!(only.label.as_deref(), Some("fix the schema"));
+    assert!(only.detail.ends_with(" · a/model"), "{}", only.detail);
+    assert!(surface.said().is_empty() && surface.warned().is_empty());
+    assert!(manager.resumed().is_empty());
+}
+
+#[test]
+fn help_completes_commands_and_subcommands_in_the_order_they_are_listed() {
+    let docs = vec![
+        doc("resume", "", "Open a session"),
+        doc("reload", "", "Reload"),
+        doc("jobs", "[command]", "Background jobs").with_subcommands(vec![
+            doc("list", "", "List them"),
+            doc("logs", "<id>", "Read a log"),
+        ]),
+    ];
+    let values = |typed: &str| -> Vec<String> {
+        help_completions(&docs, typed)
+            .into_iter()
+            .map(|offered| offered.value)
+            .collect()
+    };
+
+    assert_eq!(values("re"), ["resume", "reload"]);
+    assert_eq!(values("/rel"), ["reload"]);
+    assert_eq!(values("jobs l"), ["jobs list", "jobs logs"]);
+    assert_eq!(values("jobs lo"), ["jobs logs"]);
+    assert_eq!(values("nope l"), Vec::<String>::new());
+    assert_eq!(values("x"), Vec::<String>::new());
+}
+
 /// Backing out of the list resumes nothing, and a pick that is no longer a row
 /// is the same nothing rather than an error.
 #[tokio::test]

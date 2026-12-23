@@ -630,6 +630,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   with `/<name>` and a space when one does not follow, and a typed mid-prompt
   `/name` that matches a skill, exact or by alias, is drawn `ACCENT` in the
   field.
+- **An argument row is what the command offers.** Past a command's name, once
+  something is typed, the list is headed `╭─ Arguments ─╮` and each row shows the
+  command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
+  and its detail at the right. A label takes up to two thirds of the row. `Tab`
+  takes a row. `Enter` runs the line as typed until a row has been moved to,
+  because what was typed may be what was meant. The list is gone when the command
+  offers nothing and when the line already holds a row whole.
 
 ### The reply's state mark and its thought
 

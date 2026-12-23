@@ -31,6 +31,7 @@ mod markdown;
 mod mention;
 mod menu;
 mod notice;
+mod offers;
 mod pager;
 mod palette_style;
 mod picker;

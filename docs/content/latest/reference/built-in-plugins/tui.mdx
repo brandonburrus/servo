@@ -25,7 +25,9 @@ can be turned off with `tui.disabled`.
   or a mention.
 - One completion list for slash commands and skills (after a leading `/`) and
   for workspace files (after a typed `@`), with its sources named on its top
-  edge.
+  edge. After a command's name and a space it lists what the command offers for
+  its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
+  sends the line as typed until you have moved to a row.
 - `@path` mentions: the text of each file you name is read when you send the
   line and follows it to the model, inside the project folder and outside the
   sandbox's protected paths.

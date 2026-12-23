@@ -13,11 +13,11 @@ use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
-    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
-    InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page, PagePart, PageRow,
-    PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
-    PromptSection, PromptSize, ReasoningInfo, Result, SessionHandle, SessionMeta, SlashCommand,
-    SlashCommandEntry, ThemeList, TurnReason, Warning,
+    Completion, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts,
+    FrontendServices, InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page,
+    PagePart, PageRow, PickItem, PluginApply, PluginContributionsListing, PluginListing,
+    PluginToggle, PromptReport, PromptSection, PromptSize, ReasoningInfo, Result, SessionHandle,
+    SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
 
 use crate::clipboard::{self, Copied};
@@ -75,6 +75,15 @@ impl SlashCommand for Help {
 
     fn summary(&self) -> &str {
         "Show this help message, or view the help of a specific command"
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        help_completions(&services.slash_docs(), args)
     }
 
     fn details(&self) -> &str {
@@ -638,6 +647,34 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
     None
 }
 
+/// The commands and subcommands `/help` can explain that start as `typed` does,
+/// in the order they are registered.
+fn help_completions(docs: &[CommandDoc], typed: &str) -> Vec<Completion> {
+    let typed = typed.trim_start_matches('/').to_lowercase();
+    let (path, last) = typed.rsplit_once(' ').unwrap_or(("", &typed));
+    let starts = |doc: &CommandDoc| {
+        doc.name.starts_with(last) || doc.aliases.iter().any(|alias| alias.starts_with(last))
+    };
+    let mut level = docs;
+    let mut above = String::new();
+    for word in path.split_whitespace() {
+        let Some(doc) = level
+            .iter()
+            .find(|doc| doc.name == word || doc.aliases.iter().any(|alias| alias == word))
+        else {
+            return Vec::new();
+        };
+        level = &doc.subcommands;
+        above.push_str(&doc.name);
+        above.push(' ');
+    }
+    level
+        .iter()
+        .filter(|doc| starts(doc))
+        .map(|doc| Completion::new(format!("{above}{}", doc.name), doc.summary.clone()))
+        .collect()
+}
+
 /// The page `/help <path>` prints in this terminal.
 pub(crate) fn help_page(docs: &[CommandDoc], path: &str) -> String {
     explained_at(docs, path, terminal_width())
@@ -876,6 +913,27 @@ impl SlashCommand for Resume {
 
     fn summary(&self) -> &str {
         "Open a session already run in this repository"
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let Ok(here) = here() else {
+            return Vec::new();
+        };
+        let Ok(stored) = Stored::of(services, &here, session.id().as_str()).await else {
+            return Vec::new();
+        };
+        resume::offered(&stored.entries, args)
+            .into_iter()
+            .map(|meta| {
+                Completion::new(meta.id.to_string(), stored.detail(meta))
+                    .with_label(pick_label(meta))
+            })
+            .collect()
     }
 
     fn usage(&self) -> &str {
@@ -1676,6 +1734,16 @@ impl Stored {
         (Some(ran) != self.here.as_ref()).then(|| name.into_owned())
     }
 
+    /// When a session last moved and its model, after the name of its checkout
+    /// when that is not this one.
+    fn detail(&self, meta: &SessionMeta) -> String {
+        let detail = format!("{} · {}", when(&meta.updated_at), meta.model);
+        match self.elsewhere(meta) {
+            Some(checkout) => format!("{checkout} · {detail}"),
+            None => detail,
+        }
+    }
+
     /// The id of the row picked out of `sessions`, or `None` when none was.
     async fn pick(
         &self,
@@ -1702,13 +1770,8 @@ impl Stored {
                 // The title says which session this is and the id says which one
                 // it is to `--resume`; a session that was never titled is still
                 // named by what it is rather than by the id twice.
-                let detail = format!("{} · {}", when(&meta.updated_at), meta.model);
-                let detail = match self.elsewhere(meta) {
-                    Some(checkout) => format!("{checkout} · {detail}"),
-                    None => detail,
-                };
                 PickItem::new(pick_label(meta))
-                    .with_detail(detail)
+                    .with_detail(self.detail(meta))
                     .with_trailing(meta.id.to_string())
             })
             .collect();

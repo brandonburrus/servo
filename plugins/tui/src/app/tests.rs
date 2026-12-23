@@ -3339,12 +3339,14 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
         Candidate {
             name: "revise".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
     ];
     app.input.replace("please /rev");
@@ -3696,12 +3698,14 @@ fn skills() -> App {
             summary: String::new(),
             aliases: vec!["reference".to_owned()],
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
         Candidate {
             name: "review".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
     ];
     app
@@ -7549,4 +7553,44 @@ fn listing_searching_and_help_call_no_mcp_tool() {
 fn a_failed_mcp_call_leaves_its_command_an_ordinary_one() {
     let summary = rolled_up(&[("mcp-github", &["list_issues"], 1)]);
     assert_eq!((summary.mcp_calls, summary.commands), (0, 1));
+}
+
+/// Enter sends a line whose arguments a list stands over until a row has been
+/// moved to, and Tab takes the row at once.
+#[test]
+fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
+    let listing = || {
+        let mut app = app();
+        app.offered = crate::menu::Offered {
+            name: "resume".to_owned(),
+            rows: ["01AAA", "01BBB"]
+                .into_iter()
+                .map(|id| Candidate {
+                    name: id.to_owned(),
+                    kind: crate::menu::Kind::Argument,
+                    ..Candidate::default()
+                })
+                .collect(),
+        };
+        chars(&mut app, "/resume fix");
+        app
+    };
+
+    let mut app = listing();
+    assert!(app.list().is_some());
+    assert_eq!(app.completing(), Some(("resume", "fix")));
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Slash("/resume fix".to_owned())
+    );
+
+    let mut app = listing();
+    pressed(&mut app, KeyCode::Down);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), "/resume 01BBB");
+    assert!(app.list().is_none(), "nothing is left to choose");
+
+    let mut app = listing();
+    pressed(&mut app, KeyCode::Tab);
+    assert_eq!(app.input.text(), "/resume 01AAA");
 }
