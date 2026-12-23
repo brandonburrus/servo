@@ -164,10 +164,11 @@ answers that question.
 
 ### The record
 
-`approval.requested` gains a kind for a command check, carrying the parsed commands and
-what raised it. `approval.resolved` can say a rule or a model answered. In `auto`, a
-command the model lets run is recorded too, with the model and its score, so a wrong
-answer can be found later.
+A command check has events of its own, `permission.requested` and `permission.resolved`,
+because the `approval.*` events are typed for a sandbox rerun. The first holds the parsed
+commands and what raised the question, and the second who answered it. In `auto`, every
+review is recorded as `permission.reviewed`, with the model and its answer. That includes a
+command it let run, so a wrong answer can be found later.
 
 ## Evidence for the parser
 

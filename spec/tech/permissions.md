@@ -132,10 +132,17 @@ question. `/permissions` prints it, and `read_only_commands: false` turns it off
   directories, and every other writable path. `./bin/cat` is not `cat`.
 - **No assignment on the line.** `PATH=./x ls` and `GIT_EXTERNAL_DIFF=./x git diff` run
   something else.
-- **`git` needs a protected configuration.** Git runs programs its configuration names, so
-  its entries count only where the sandbox protects that configuration. Servo also sets
-  `safe.bareRepository=explicit` for these commands, so a repository planted inside the
-  project cannot supply its own.
+- **`git` must not run a program the model can change.** Git runs programs its configuration
+  names, so its entries count only where the sandbox protects every file that configuration
+  is read from, included ones too. That alone is not enough, since a protected
+  `core.fsmonitor=./scripts/monitor` names a file in the project. So for these commands:
+  - Servo turns off the file-system monitor, hooks, and fetching of missing objects, and sets
+    `safe.bareRepository=explicit`, so a repository planted inside the project cannot supply
+    its own configuration.
+  - A command that would run an external diff, a text conversion, a filter, or a signature check
+    named there is an ordinary one. Filters are not just turned off, because that would show
+    wrong differences. Git LFS's own filter entries are allowed, when `git-lfs` is the real
+    tool.
 - **Operands count too.** `uniq in out` writes its second operand, so `uniq` takes one.
 - **Any output redirection** other than to `/dev/null` or another descriptor takes a command
   off the list. So does an unknown word where an option could stand.
@@ -383,7 +390,7 @@ for `F38`.
 | Area | Cases |
 |---|---|
 | Deciding | Each row of the decision table; the strictest part of a line; nested, quoted, and substituted commands; wrappers; unreadable lines with and without rules |
-| Read-only list | Every entry with an accepted option and with a refused one; a redirection; an unknown word; an assignment; a program of the same name in the project; `git` with and without a sandbox; a rule that overrides it; turned off |
+| Read-only list | Every entry with an accepted option and with a refused one; a redirection; an unknown word; an assignment; a program of the same name in the project; `git` with and without a sandbox, with each kind of helper as a script in the project, with an included configuration file there, and with Git LFS; a rule that overrides it; turned off |
 | Files | Reading and writing, before the run and from a script; rename, hard link, symbolic link, and a folder moved out; `dir` and `cd`; `rm x \|\| true`; a file made later; an answer about a command does not settle a file; an approved path is not asked about twice; a `deny` path is never offered; no sandbox |
 | Answers | Each answer; an edited glob; "always" writes the config and keeps its comments; "always" left out when it should be |
 | Memory | An answer and a mode survive a resume and a crash; a later `deny` wins; a fork has none; `forget`; an agent's answer is shared |

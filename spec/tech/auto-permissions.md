@@ -150,7 +150,9 @@ Writing files is most of what a coding session does, and the owner can take it b
 - It is `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, or a command on the read-only
   list whose output is redirected to a file. `cat > src/a.rs <<'EOF'` is the usual one.
 - Its options are ones Servo lists for it, as on the read-only list. A `sed` script may hold
-  only substitutions and deletions, since others can write elsewhere.
+  only deletions, and substitutions whose flags are `g`, `p`, `i`, `I`, `m`, `M`, or a number.
+  Other commands can write elsewhere, and so can the flag `w`. The flag `e` of GNU `sed` runs
+  the result as a command.
 - Every path it names, read or written, is literal and inside the project, and leads there
   through any link. `cp ~/.aws/credentials src/x` is reviewed.
 - **Checkpoints confirm that they can undo it.** Core gives them the paths, and they answer
@@ -404,7 +406,7 @@ End-to-end tests with a scripted reviewer must cover every row. They are the acc
 | Choosing | Each role in order; a project's values ignored, `extra_body` included; `-m`; a nested run with `-m`; only a project's model; `flag_above` over 0.5; a decision model as `default` refused |
 | Both kinds | The same command with an ordinary and a decision model; the cutoff from both sides; an ordinary model without structured answers; a backup of the other kind |
 | Reviewed or not | Each row; a line with a rule for one part; unreadable; an MCP tool; `agent start`; a script that calls a Servo command |
-| Project edits | Each command and a refused option; a link that leads out; a source outside the project; an ignored file, a tracked one that is also ignored, and a folder holding one; `.git`; a `sed` script that writes; sandbox off; checkpoints off or failed; undone after more than 50 later calls; an agent in a worktree and in a shared checkout |
+| Project edits | Each command and a refused option; a link that leads out; a source outside the project; an ignored file, a tracked one that is also ignored, and a folder holding one; `.git`; a `sed` script that writes, by a command and by the flag `w`, and one with the flag `e`; sandbox off; checkpoints off or failed; undone after more than 50 later calls; an agent in a worktree and in a shared checkout |
 | What is seen | Each level; no output, description, reply, or comment, at any depth of agent; a skill's text, a mention, and an `/undo` note left out; an `ask-user` answer; a secret redacted; trimming |
 | Policy | `allow` excuses harm; `flag` wins over `allow`; a project's `flag` added, its `allow` refused, and a `flag` entry that claims approval excuses nothing |
 | Flagged | The same line again, asked without a review; the same kind; three in a row; ten in total; several in one reply; unreadable twice; after a no, the same line and another of its kind; a turn started by a job keeps the counts, and an owner's message clears them; a resume; a refused line handed to an agent |
