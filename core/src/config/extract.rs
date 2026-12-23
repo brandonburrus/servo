@@ -302,7 +302,7 @@ fn reasoning_from(
 }
 
 /// The tokens `capabilities.reasoning.echo` takes.
-const ECHO_TOKENS: [(&str, ReasoningEcho); 4] = [
+pub(super) const ECHO_TOKENS: [(&str, ReasoningEcho); 4] = [
     ("reasoning_content", ReasoningEcho::ReasoningContent),
     ("reasoning", ReasoningEcho::Reasoning),
     ("reasoning_details", ReasoningEcho::ReasoningDetails),
