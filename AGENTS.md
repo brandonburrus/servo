@@ -125,7 +125,7 @@ on `main` is tested. `Lint` runs `task invariants`, so the
 no-default-features check, strict spec validation, script tests/lint, and eval
 tests/lint gate every PR. Actions are SHA-pinned, checkouts keep no
 credentials, cargo commands use `--locked`, and a weekly advisories workflow
-runs `cargo deny check advisories` (`dependabot.yml` groups weekly updates).
+runs `cargo deny check advisories` (`dependabot.yml` updates dependencies weekly).
 The ruleset on `main` requires `Format`, `Lint`,
 `Test`, `End-to-end`, `macOS`, and `Docs`; `Dependency audit` runs but does not
 block a merge. The coverage job is the test job: the suite

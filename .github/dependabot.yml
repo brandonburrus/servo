@@ -8,12 +8,36 @@ updates:
       actions:
         patterns: ["*"]
 
+  # Only patch releases share a pull request: one crate that breaks the build
+  # would otherwise hold back every other update. A 0.x minor release is a
+  # breaking one, and Dependabot counts it as minor.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
     groups:
-      cargo:
+      # `sse-stream` types cross `rmcp`'s API, so the two move together.
+      mcp:
+        patterns: ["rmcp", "sse-stream"]
+      cargo-patch:
+        patterns: ["*"]
+        exclude-patterns: ["rmcp", "sse-stream"]
+        update-types: ["patch"]
+
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    groups:
+      fuzz:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /evals/benchmark
+    schedule:
+      interval: weekly
+    groups:
+      evals:
         patterns: ["*"]
 
   - package-ecosystem: npm
@@ -23,3 +47,7 @@ updates:
     groups:
       docs-npm:
         patterns: ["*"]
+    ignore:
+      # `@astrojs/check` accepts TypeScript 5 and 6 only. Remove once it takes 7.
+      - dependency-name: typescript
+        versions: [">=7"]
