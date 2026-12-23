@@ -63,6 +63,10 @@ tokio = { workspace = true, features = ["test-util"] }
 workspace = true
 
 [[bench]]
+name = "encode"
+harness = false
+
+[[bench]]
 name = "resume"
 harness = false
 
