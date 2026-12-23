@@ -2,6 +2,7 @@
 //! OpenAI-compatible Chat Completions dialect.
 
 mod chat_completions;
+mod http;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -524,10 +525,7 @@ impl Providers for ConfiguredProviders {
 }
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
-    (
-        chat_completions::event_end(buffer),
-        chat_completions::data_of(buffer),
-    )
+    (http::event_end(buffer), http::data_of(buffer))
 }
 
 #[cfg(test)]

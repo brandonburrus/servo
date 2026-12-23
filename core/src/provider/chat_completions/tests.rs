@@ -1,4 +1,5 @@
 use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -7,10 +8,15 @@ use tokio::net::TcpListener;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use reqwest::header::{HeaderName, RETRY_AFTER};
 use serde_json::json;
 
 use super::*;
 use crate::config::Endpoint;
+use crate::provider::http::{
+    ERROR_BODY_BYTES, MAX_EVENT_BYTES, api_error_of, data_of, event_end, redact_error,
+    retry_after_ms,
+};
 use servo_agent_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
 
 fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
