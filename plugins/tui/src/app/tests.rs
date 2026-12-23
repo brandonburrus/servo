@@ -1424,6 +1424,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -1571,6 +1572,7 @@ fn what_a_command_says_is_a_new_revision() {
             unseen: 0,
             high: 0,
             force_stop_shown: false,
+            answer_top: None,
         });
         let built = app.blocks.len();
         add(app);
@@ -1850,6 +1852,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let settled = app.dirty;
     app.spin();
@@ -2711,6 +2714,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta(" and goes on"));
     assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -2729,6 +2733,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta(" and on"));
     assert!(app.follow, "a reader at the bottom follows the reply");
@@ -2751,6 +2756,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
     app.key(key('u'));
@@ -2788,6 +2794,7 @@ fn a_wheel_notch_moves_two_rows() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let notch = |kind| MouseEvent {
         kind,
@@ -2834,6 +2841,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta("the new reply"));
     assert_eq!(
@@ -3543,6 +3551,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -4773,6 +4782,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     key(&mut app, KeyCode::PageUp);
     assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -5194,6 +5204,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             unseen: app.unseen,
             high: app.frozen_high,
             force_stop_shown: false,
+            answer_top: None,
         };
         terminal
             .draw(|frame| {
@@ -6431,6 +6442,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -6451,6 +6463,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         unseen: 0,
         high: 0,
         force_stop_shown: true,
+        answer_top: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -7275,4 +7288,123 @@ fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
 
     assert!(top.contains("Compaction is running..."), "{top}");
     assert!(!top.contains("Compaction complete"), "{top}");
+}
+
+/// A notch of the wheel at `row` of an 80-column screen.
+fn notched(app: &mut App, down: bool, row: u16) -> bool {
+    app.wheel(&MouseEvent {
+        kind: match down {
+            true => MouseEventKind::ScrollDown,
+            false => MouseEventKind::ScrollUp,
+        },
+        column: 0,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+/// A scrolled transcript with a box's first row at 15.
+fn answering(app: &mut App) {
+    app.settle(crate::view::Settled {
+        top: 10,
+        bottom: 0,
+        window: 0,
+        follow: false,
+        height: 20,
+        command: None,
+        frozen: None,
+        unseen: 0,
+        high: 0,
+        force_stop_shown: false,
+        answer_top: Some(15),
+    });
+}
+
+#[test]
+fn the_wheel_over_a_choice_question_moves_its_pointer_and_above_it_reads_back() {
+    let mut app = app();
+    app.apply(owner_question_full(
+        "q1",
+        "Which?",
+        None,
+        &["a", "b"],
+        false,
+        false,
+    ));
+    answering(&mut app);
+    let pick = |app: &App| app.question.as_ref().expect("a question").pick;
+
+    assert!(notched(&mut app, true, 18));
+    assert_eq!((pick(&app), app.scroll), (1, 10));
+    assert!(!notched(&mut app, true, 18), "no wrap past the last choice");
+    assert_eq!(pick(&app), 1);
+    assert!(notched(&mut app, true, 3));
+    assert_eq!(
+        (pick(&app), app.scroll),
+        (1, 12),
+        "the transcript is read above"
+    );
+}
+
+#[test]
+fn the_wheel_over_a_written_answer_moves_between_its_lines() {
+    let mut app = app();
+    app.apply(owner_question_full("q1", "Why?", None, &[], false, false));
+    answering(&mut app);
+    assert!(notched(&mut app, true, 18), "one line: the transcript's");
+    assert_eq!(app.scroll, 12);
+
+    app.paste("first\nsecond");
+    let cursor = |app: &App| app.question.as_ref().expect("a question").answer.cursor();
+    let end = cursor(&app);
+    assert!(notched(&mut app, false, 18));
+    assert!(cursor(&app) < end);
+    assert_eq!(app.scroll, 12);
+}
+
+#[test]
+fn the_wheel_never_moves_an_approvals_choice() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    read(&mut app);
+    answering(&mut app);
+
+    notched(&mut app, true, 18);
+    notched(&mut app, true, 3);
+
+    assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+}
+
+#[test]
+fn the_startup_wheel_stops_at_either_choice() {
+    let mut app = app();
+    app.asking(StartupQuestion::new(
+        "Trust?",
+        "It runs code.",
+        vec!["Yes".to_owned(), "No".to_owned()],
+    ));
+    app.startup_wheel(false);
+    assert_eq!(app.startup_choice(), Some(true));
+    app.startup_wheel(true);
+    app.startup_wheel(true);
+    assert_eq!(app.startup_choice(), Some(false));
+}
+
+#[test]
+fn the_wheel_over_an_approval_scrolls_a_command_that_overflows() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    answering(&mut app);
+    // As a draw of a command three rows longer than its five would have said.
+    app.approval.as_ref().expect("a box").record(0, 5, 3, false);
+    let scroll = |app: &App| app.approval.as_ref().expect("a box").scroll();
+
+    assert!(notched(&mut app, true, 18));
+    assert_eq!(scroll(&app), 2);
+    assert!(notched(&mut app, true, 18));
+    assert!(
+        !notched(&mut app, true, 18),
+        "held at the end, not passed on"
+    );
+    assert_eq!((scroll(&app), app.scroll), (3, 10));
 }

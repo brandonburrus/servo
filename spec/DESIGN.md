@@ -834,6 +834,8 @@ inferred from the words, and the kinds never trade places.
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
 - **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+  The wheel moves the cursor a row a notch and stops at the ends, where the keys
+  wrap.
   These are the `picker` context's defaults and the only context where a plain
   letter can be bound, because a box has nothing to type into; a modifier held
   with a bound key is ignored, so `Ctrl+J` moves like `j`.
@@ -879,7 +881,9 @@ inferred from the words, and the kinds never trade places.
   `Expand`).
 - **It is modal, and says so to the end.** An approval question that arrives behind
   it is answered only after the box closes: the first Esc or Enter closes the box,
-  and the second answers the question. The wheel still scrolls the transcript.
+  and the second answers the question.
+- **The wheel scrolls the answer** while there is more of it than the box shows,
+  and the transcript behind when the whole answer is in view.
 - **Closing before the answer lands cancels it.** The surface owns the future the
   answer comes from, and dropping it stops the work. A session switch, a replacing
   box and leaving the surface drop it too.
@@ -946,6 +950,14 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   and hides the question without discarding its draft, chosen rows, or context,
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
   question that was already resolved or cancelled.
+
+The wheel over the box moves it: to the next or previous choice, or to the next
+or previous line of a written answer, stopping at the ends. Anywhere above the box
+it still scrolls the transcript, which is what a person reads to answer. The
+approval box takes the wheel the same way, to scroll a command too long to show,
+and never to move the choice: a scroll nobody meant must not change what `Enter`
+grants. The startup question's two choices move under the wheel as under the
+arrows, without wrapping.
 
 ### Force-stop question
 
@@ -1017,7 +1029,8 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   move and wrap, PageUp and PageDown move by a box, Home and End jump to the ends,
   Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
   screen's own and are not bindings: typing is the search, so a letter cannot also
-  be a command, and the keys cannot be moved from the file.
+  be a command, and the keys cannot be moved from the file. The wheel moves the
+  cursor a row a notch while the screen is browsing.
 - **`ACCENT` here means a person's own.** It marks the label of a row whose keys
   are not the defaults and nothing else on the screen; every key cap stays `KEY`.
 - `/keybinds` is this screen. The surface draws and moves it itself, as it does a
@@ -1049,7 +1062,8 @@ at the size of the band, so the two read as one kind of object.
   ends; `Enter` and Space open a row that has a detail; `Esc` leaves a detail, then
   closes; `Ctrl+C` closes from anywhere. One row at a time wraps in a table, so
   holding the key does not dead-end; a page and the ends stop where the table does.
-  Nothing else is a key.
+  Nothing else is a key. The wheel moves a table a row a notch, stopping at its
+  ends, and scrolls text and an opened detail two lines a notch.
 - **A table has headings and rows.** The headings are `FAINT` on a row that does not
   scroll. Every row is one line, the chosen one marked as the picker's is. A column
   is as wide as its widest cell; when the row does not fit, the last column gives up

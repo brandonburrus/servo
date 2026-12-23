@@ -754,6 +754,7 @@ fn the_draw_reports_where_the_transcript_settled() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view))
@@ -956,6 +957,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -1100,6 +1102,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     let mut chosen = 0;
     for scroll in 0..40 {

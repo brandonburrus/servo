@@ -53,5 +53,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S600** — Answer `--help` or `-h` right after a slash command's name and subcommand names with that command's `/help` page, running nothing. The same words later in a line stay part of it.
   - [x] **S601** — Colour a `diff` fence a line at a time, added lines green and removed lines red, with no word on them coloured as code.
   - [x] **S602** — Draw Markdown footnote references and definitions, keeping the text after a definition.
-  - [ ] **S603** — Move every box with the mouse wheel: pages, pickers, `/keybinds`, the startup question, the owner question, the approval command, and the side answer.
+  - [x] **S603** — Move every box with the mouse wheel: pages, pickers, `/keybinds`, the startup question, the owner question, the approval command, and the side answer.
   - [ ] **S604** — Accept a `$schema` string in a config file, in a user or a project layer, without asking for trust.
