@@ -1860,6 +1860,8 @@ async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_de
             match upstream.accept() {
                 Ok((mut connection, _)) => {
                     accepted_thread.fetch_add(1, Ordering::SeqCst);
+                    // macOS hands on the listener's mode, and a read must wait here.
+                    connection.set_nonblocking(false).expect("blocking");
                     connection
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .expect("timeout");
