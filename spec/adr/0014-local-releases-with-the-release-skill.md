@@ -37,16 +37,17 @@ docs archive, manifests, publish, and tagging in one repeatable procedure.
 Release through the `release` skill at `.claude/skills/release/SKILL.md` and
 remove `.github/workflows/release.yml`.
 
-- **Clean, synced `main`:** every phase starts only from a clean worktree on
-  `main` with `HEAD` equal to `origin/main`. The skill refuses a dirty tree and
-  does not stash or reset.
+- **Clean and synced:** every phase starts only from a clean checkout with `HEAD`
+  equal to `origin/main`. The branch name is not checked, so a linked worktree
+  can release while another checkout holds `main`. The skill refuses a dirty tree
+  and does not stash or reset.
 - **Version selection:** the skill reads commits since the previous final
   `v<major>.<minor>.<patch>` tag, reviews what changed, and chooses a minor or
   patch bump. A breaking change (`!` or `BREAKING CHANGE:`) is classified by
   the change itself rather than forcing a major bump; major is used only when
   the owner explicitly asks for major. Prereleases use
   `v<major>.<minor>.<patch>-rc.<n>` only when explicitly requested.
-- **Phase 1 — one release PR:** on clean synced `main`, the skill checks tags
+- **Phase 1 — one release PR:** from a clean checkout synced to `main`, the skill checks tags
   and the crates.io sparse index for every published crate derived from the
   manifests, writes
   `CHANGELOG.md` and `docs/content/changelog/<slug>.md`, archives the outgoing
@@ -56,7 +57,7 @@ remove `.github/workflows/release.yml`.
   dependency constraints, and `Cargo.lock`. It commits those files together as
   `chore: release v<version>` on a `release/v<version>` branch and opens a PR to
   `main`. Nothing is published or tagged in this phase.
-- **Phase 2 — publish after merge:** on clean synced `main` after the release
+- **Phase 2 — publish after merge:** from a clean checkout synced to `main` after the release
   PR merges, the skill confirms the merged release commit, changelog, and docs
   metadata, then runs `scripts/publish-crates.sh` with the owner's local cargo
   credentials. The script derives the published set and dependency order from the
@@ -75,8 +76,8 @@ remove `.github/workflows/release.yml`.
   `CARGO_REGISTRY_TOKEN`; GitHub operations use `gh auth`. No crates.io secret is
   stored in GitHub, and no Trusted Publisher configuration is required.
 - **Recovery:** published versions are immutable and never reused. A partial
-  publish resumes by rerunning `scripts/publish-crates.sh` from clean synced
-  `main`; a missing GitHub Release is created from the tag and changelog without
+  publish resumes by rerunning `scripts/publish-crates.sh` from a clean
+  checkout synced to `main`; a missing GitHub Release is created from the tag and changelog without
   republishing. A new publishable crate sets `publish = true` in its manifest,
   and [ADR-0042](0042-published-set-from-manifests.md) derives its membership
   and order before its first release.
@@ -99,7 +100,7 @@ remove `.github/workflows/release.yml`.
 - **Cons:** Version selection, changelog style, docs archiving, manifest bumps,
   publish order, and tagging are easy to mismatch or partially repeat.
 - **Why rejected:** The skill records the exact sequence and recovery rules,
-  including the clean synced `main` requirement.
+  including the clean, synced checkout requirement.
 
 ### Tag and publish automatically when the release PR merges
 

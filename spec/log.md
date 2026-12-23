@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+- The terminal surface no longer waits in its loop for a sent turn to start. A send is answered at
+  `turn.started`, which a locked keychain holds back, so the wait froze the surface and
+  `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
+  [plugin system](tech/plugin-system.md) now say so.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or
@@ -9,6 +13,9 @@
 - The trust fingerprint finds `.servo.json` and `SKILL.md` by the names their loaders open. It
   compared listed names exactly, so on a case-insensitive filesystem `.SERVO.json` or `skill.md`
   loaded without ending trust.
+- A release starts from any clean checkout whose `HEAD` equals `origin/main`
+  ([ADR-0014](adr/0014-local-releases-with-the-release-skill.md)). It required the branch `main`,
+  which a linked worktree cannot check out while another checkout holds it.
 
 ## 2026-12-22
 

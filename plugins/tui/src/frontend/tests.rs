@@ -1184,9 +1184,15 @@ async fn a_first_prompt_goes_to_the_session_the_manager_moved_it_to() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert_eq!(replacement.sent(), ["fix it"]);
     assert!(original.sent().is_empty(), "the original was sent nothing");
@@ -1202,9 +1208,15 @@ async fn the_session_a_first_prompt_moved_away_from_is_closed() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert_eq!(manager.closed(), [SessionId::new("original")]);
 }
@@ -1253,9 +1265,15 @@ async fn the_note_of_a_move_is_in_the_replacements_transcript() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
@@ -1277,9 +1295,15 @@ async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
@@ -1303,9 +1327,15 @@ async fn a_prompt_whose_placement_failed_is_not_sent() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the surface carries on");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the surface carries on");
 
     assert!(original.sent().is_empty(), "nothing was sent");
     assert!(
@@ -1326,9 +1356,15 @@ async fn a_held_prompt_leaves_the_line_before_it_marked_as_run() {
     shared.app().slashed("/model a/b");
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the surface carries on");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the surface carries on");
 
     assert!(
         matches!(
@@ -1347,9 +1383,15 @@ async fn a_held_prompt_is_put_back_in_the_field() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the surface carries on");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the surface carries on");
 
     assert_eq!(shared.app().input.text(), "fix it");
     assert!(shared.app().queued.is_empty(), "nothing waits to be sent");
@@ -1365,9 +1407,15 @@ async fn a_second_prompt_is_sent_without_asking_again() {
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
     for line in ["one", "two"] {
-        deliver(&shared, &mut session, &caps(&manager), line.to_owned())
-            .await
-            .expect("the prompt is delivered");
+        deliver(
+            &shared,
+            &mut session,
+            &caps(&manager),
+            &mut Monitor::default(),
+            line.to_owned(),
+        )
+        .await
+        .expect("the prompt is delivered");
     }
 
     assert_eq!(manager.asked(), 1);
@@ -1387,9 +1435,15 @@ async fn a_prompt_after_a_failed_placement_asks_again() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
     for _ in 0..2 {
-        deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-            .await
-            .expect("the surface carries on");
+        deliver(
+            &shared,
+            &mut session,
+            &caps(&manager),
+            &mut Monitor::default(),
+            "fix it".to_owned(),
+        )
+        .await
+        .expect("the surface carries on");
     }
 
     assert_eq!(manager.asked(), 2);
@@ -1403,9 +1457,15 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
     let manager = Arc::new(Where::default());
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
-    deliver(&shared, &mut session, &caps(&manager), "one".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "one".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
     let next = Taking::named("next");
     let _stream = switch(
         &shared,
@@ -1417,9 +1477,15 @@ async fn a_switched_to_sessions_first_prompt_asks_again() {
     .await
     .expect("the switch is made");
 
-    deliver(&shared, &mut session, &caps(&manager), "two".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "two".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert_eq!(manager.asked(), 2);
     assert_eq!(next.sent(), ["two"]);
@@ -1456,12 +1522,120 @@ async fn a_quietly_kept_session_says_nothing_and_takes_the_prompt() {
     let original = Taking::named("original");
     let mut session: Arc<dyn SessionHandle> = original.clone();
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert!(shared.app().blocks.is_empty(), "nothing was said");
     assert_eq!(original.sent(), ["fix it"]);
+}
+
+/// Whether the transcript carries `problem` as a failure.
+fn says_failed(shared: &Shared, problem: &str) -> bool {
+    shared
+        .app()
+        .blocks
+        .iter()
+        .any(|block| matches!(block, Block::Failure { problem: said, .. } if said == problem))
+}
+
+/// A turn that cannot start yet, as one whose key waits on a locked keychain, does
+/// not hold the loop: the prompt is with the session and shown as owed a turn, and
+/// the send is left for the loop to hear.
+#[tokio::test]
+async fn a_prompt_whose_turn_has_not_started_does_not_hold_the_loop() {
+    let (start, started) = tokio::sync::oneshot::channel::<()>();
+    let original = Taking::answering("original", async move {
+        started.await.expect("the test starts the turn");
+        Ok(TurnId::new("turn"))
+    });
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let mut session: Arc<dyn SessionHandle> = original.clone();
+    let mut monitor = Monitor::default();
+
+    within(deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut monitor,
+        "fix it".to_owned(),
+    ))
+    .await
+    .expect("the prompt is delivered");
+
+    assert_eq!(original.sent(), ["fix it"]);
+    assert!(shared.app().status.busy(), "a turn is owed");
+    assert!(monitor.watching.is_some(), "the turn is watched");
+    assert_eq!(monitor.sending.len(), 1);
+
+    start.send(()).expect("the send is still held");
+    let sent = within(monitor.sending.next()).await.expect("one send");
+    assert!(sent.is_ok(), "the turn started");
+    assert!(monitor.sending.is_empty());
+}
+
+/// A turn the session gives up on after taking the prompt is still reported, with
+/// what was said about the line's mentions dropped along with it.
+#[tokio::test]
+async fn a_turn_that_fails_to_start_later_is_reported() {
+    let (fail, failed) = tokio::sync::oneshot::channel::<()>();
+    let original = Taking::answering("original", async move {
+        failed.await.expect("the test fails the turn");
+        Err(Error::Other("the log is full".to_owned()))
+    });
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let session: Arc<dyn SessionHandle> = original;
+    shared
+        .app()
+        .restore_mention_notes("fix it", vec![note("read as text")]);
+    let mut monitor = Monitor::default();
+
+    monitor
+        .send(&session, "fix it".to_owned(), "fix it")
+        .expect("nothing is refused yet");
+    fail.send(()).expect("the send is still held");
+    let Some(Err(unsent)) = within(monitor.sending.next()).await else {
+        panic!("the failure is heard");
+    };
+    unsent.report(&shared);
+
+    assert!(says_failed(&shared, "the log is full"));
+    assert!(shared.app().take_mention_notes("fix it").is_empty());
+}
+
+/// A session that refuses a prompt outright says so where it was sent, and leaves
+/// nothing for the loop to wait on.
+#[tokio::test]
+async fn a_prompt_refused_at_once_is_reported_at_once() {
+    let original = Taking::answering("original", async {
+        Err(Error::Other("the session is gone".to_owned()))
+    });
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let mut session: Arc<dyn SessionHandle> = original;
+    let mut monitor = Monitor::default();
+
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut monitor,
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the surface carries on");
+
+    assert!(says_failed(&shared, "the session is gone"));
+    assert!(monitor.sending.is_empty());
+    assert!(monitor.watching.is_none(), "there is no turn to watch");
 }
 
 /// The prompt is the replacement's turn on screen: it waits in the
@@ -1473,9 +1647,15 @@ async fn a_moved_first_prompt_is_the_replacements_turn_on_screen() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     assert_eq!(shared.app().queued, ["fix it"]);
     assert!(shared.app().status.busy(), "the replacement owes a turn");
@@ -1494,9 +1674,15 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
     let shared = surface(&manager, None);
     let mut session: Arc<dyn SessionHandle> = Taking::named("original");
 
-    deliver(&shared, &mut session, &caps(&manager), "fix it".to_owned())
-        .await
-        .expect("the prompt is delivered");
+    deliver(
+        &shared,
+        &mut session,
+        &caps(&manager),
+        &mut Monitor::default(),
+        "fix it".to_owned(),
+    )
+    .await
+    .expect("the prompt is delivered");
 
     let app = shared.app();
     let said: Vec<&str> = app
@@ -1577,6 +1763,8 @@ async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
 /// it, and only the handle can name the directory it works in.
 struct Taking {
     id: &'static str,
+    /// What the next send is answered with, once it is; at once and well without one.
+    answer: std::sync::Mutex<Option<BoxFuture<'static, Result<TurnId>>>>,
     dir: Option<PathBuf>,
     sent: std::sync::Mutex<Vec<String>>,
     steered: std::sync::Mutex<Vec<String>>,
@@ -1595,6 +1783,7 @@ impl Taking {
     fn working_in(id: &'static str, dir: Option<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             id,
+            answer: std::sync::Mutex::new(None),
             dir,
             sent: std::sync::Mutex::new(Vec::new()),
             steered: std::sync::Mutex::new(Vec::new()),
@@ -1602,6 +1791,16 @@ impl Taking {
             log: Vec::new(),
             snapshots: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// A session that answers its first send with `answer`.
+    fn answering(
+        id: &'static str,
+        answer: impl Future<Output = Result<TurnId>> + Send + 'static,
+    ) -> Arc<Self> {
+        let session = Self::named(id);
+        *session.answer.lock().expect("the record is not poisoned") = Some(answer.boxed());
+        session
     }
 
     /// A session whose log says it was created in `cwd`.
@@ -1689,7 +1888,15 @@ impl SessionDriver for Taking {
             .lock()
             .expect("the record is not poisoned")
             .push(input.text);
-        Ok(TurnId::new("turn"))
+        let answer = self
+            .answer
+            .lock()
+            .expect("the record is not poisoned")
+            .take();
+        match answer {
+            Some(answer) => answer.await,
+            None => Ok(TurnId::new("turn")),
+        }
     }
 
     async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
