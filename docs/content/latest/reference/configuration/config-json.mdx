@@ -309,8 +309,8 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request. The summarizer child that
-[compaction](/reference/built-in-plugins/compaction/) starts, and the request for a
+request keeps it. `"auto"` and `"none"` go on every request. The summarizer requests of a
+[compaction](/reference/built-in-plugins/compaction/), and the request for a
 session title, are sent no `response_format`, not even one set in `extra_body`, so
 the summary and the title stay plain text.
 
@@ -1207,7 +1207,8 @@ left out below except where shown for the host-owned keys they still accept.
   },
   "compaction": {
     "auto": false,
-    "auto_threshold_percent": 80
+    "auto_threshold_percent": 90,
+    "strategy": "per_message"
   },
   "context_files": {
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],

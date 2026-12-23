@@ -1008,6 +1008,15 @@ pub trait FrontendServices: Send + Sync {
         self.print(message);
     }
 
+    /// Show what the command is busy with now, for as long as it is.
+    ///
+    /// A [`notice`](Self::notice) of the same kind, or a [`warn`](Self::warn), takes
+    /// its place and says how it went. The default shows nothing, for a surface that
+    /// cannot take a line back: what it prints afterwards says enough.
+    fn progress(&self, kind: NoticeKind, message: &str) {
+        let _ = (kind, message);
+    }
+
     /// Send `text` to the model as the next turn, once the command has returned.
     ///
     /// This is how a command hands the model something a person asked for, such as

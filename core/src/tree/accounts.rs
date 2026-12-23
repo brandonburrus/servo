@@ -188,6 +188,13 @@ impl Accounts {
         self.charge(session, bill);
     }
 
+    /// Count a request made beside `session`'s conversation, which is answered already.
+    /// The one its conversation may be waiting on stays as it is.
+    pub(super) fn beside(&mut self, session: &SessionId, bill: Bill) {
+        self.account(session).spent += Spend::new(1, 0, 0);
+        self.charge(session, bill);
+    }
+
     /// `session` waits for no reply. A request that was not sent is not counted.
     pub(super) fn close(&mut self, session: &SessionId) {
         self.account(session).open = None;

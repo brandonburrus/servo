@@ -282,6 +282,22 @@ fn a_request_nothing_reserved_is_counted_when_it_is_sent() {
     assert_eq!((tree.used(&top).requests, tree.used(&top).tokens), (1, 5));
 }
 
+/// It counts against every limit above, and the request that waits for its reply is
+/// still waiting.
+#[test]
+fn a_request_beside_the_conversation_leaves_the_open_one_as_it_is() {
+    let (tree, top, agent, _) = line();
+    let request = tree.request(&agent);
+    assert_eq!(tree.reserve(&agent, None), None);
+    tree.beside(&agent, bill("m", 2, 3));
+    assert_eq!((tree.used(&top).requests, tree.used(&top).tokens), (1, 5));
+
+    request.sent();
+    request.answered(bill("m", 1, 1));
+    drop(request);
+    assert_eq!((tree.used(&top).requests, tree.used(&top).tokens), (2, 7));
+}
+
 #[test]
 fn an_agents_larger_limit_does_not_lift_the_one_above_it() {
     let tree = Tree::new();

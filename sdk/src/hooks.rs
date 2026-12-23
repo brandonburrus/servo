@@ -259,6 +259,12 @@ impl SessionState {
         *lock(&self.cells.noticer) = Some(Noticer(noticer));
     }
 
+    /// Say where a plugin's progress goes: called with the kind and the text.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_progress(&self, progress: NoticeFn) {
+        *lock(&self.cells.progress) = Some(Noticer(progress));
+    }
+
     /// Say how the host scrubs text it is about to record, or that it does not.
     ///
     /// The host sets it when the session gets its redaction boundary and again when
@@ -436,6 +442,18 @@ impl SessionCtx {
         }
     }
 
+    /// Tell the person what this plugin is busy with now, for as long as it is.
+    ///
+    /// Nothing is recorded. A surface shows it until a [`notice`](Self::notice) of
+    /// the same kind, or a [`warn`](Self::warn), says how it went. Dropped when the
+    /// host has nowhere to put it.
+    pub fn progress(&self, kind: NoticeKind, message: &str) {
+        let progress = lock(&self.state.progress).clone();
+        if let Some(progress) = progress {
+            (progress.0)(kind, message);
+        }
+    }
+
     /// Whether this `SessionEnd` belongs to a session closing for good rather
     /// than a reload removing the plugin that registered the hook.
     ///
@@ -529,6 +547,8 @@ struct StateMap {
     warner: Mutex<Option<Warner>>,
     /// Where a plugin's notices go.
     noticer: Mutex<Option<Noticer>>,
+    /// Where what a plugin is busy with now goes.
+    progress: Mutex<Option<Noticer>>,
     /// How the host scrubs text it records.
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.

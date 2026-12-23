@@ -262,8 +262,9 @@ A limit on a session covers that session and everything below it.
 - **An agent's own limit** comes from the flag, else the definition, else
   `agents.limits`. It can be larger than what is left above it, but the limit above still
   applies. Nothing is limited by default.
-- **Totals survive a restart.** They are rebuilt from the logs of the whole tree. Children
-  the compaction summarizer starts count too, which closes a gap ADR-0029 names.
+- **Totals survive a restart.** They are rebuilt from the logs of the whole tree.
+- **The requests compaction makes to the summarizer count** once each is answered. They are
+  in the session's own log, so they count after a restart too.
 - With `budgeting` disabled, an option or definition that sets a limit is refused, so a
   limit is never ignored.
 
@@ -372,7 +373,7 @@ the tool's current tags before it calls:
 |---|---|
 | `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
 | `readOnlyHint: true`, and not tagged destructive | Runs |
-| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. Allowing one by name comes with command permissions (`S585`) |
+| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. Allowing one by name comes with command permissions (`S590`) |
 
 - A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
   the list marks the tools that cannot be called.

@@ -8,24 +8,28 @@ fn read(settings: serde_json::Value) -> Result<Settings> {
 }
 
 #[test]
-fn nothing_configured_means_auto_off_at_eighty_percent() {
+fn nothing_configured_means_auto_off_at_ninety_percent_keeping_what_was_said() {
     assert_eq!(
         read(serde_json::json!({})).unwrap(),
         Settings {
             auto: false,
-            auto_threshold_percent: 80
+            auto_threshold_percent: 90,
+            strategy: Strategy::PerMessage,
         }
     );
 }
 
 #[test]
-fn auto_and_the_threshold_are_read() {
-    let settings = read(serde_json::json!({"auto": true, "auto_threshold_percent": 60}));
+fn every_setting_is_read() {
+    let settings = read(serde_json::json!({
+        "auto": true, "auto_threshold_percent": 60, "strategy": "full_window"
+    }));
     assert_eq!(
         settings.unwrap(),
         Settings {
             auto: true,
-            auto_threshold_percent: 60
+            auto_threshold_percent: 60,
+            strategy: Strategy::FullWindow,
         }
     );
 }
@@ -48,7 +52,25 @@ fn a_wrong_type_or_an_unknown_key_is_refused() {
         serde_json::json!({"auto_threshold_percent": "80"}),
         serde_json::json!({"auto_threshold_percent": -1}),
         serde_json::json!({"threshold": 80}),
+        serde_json::json!({"strategy": "everything"}),
+        serde_json::json!({"strategy": "PerMessage"}),
     ] {
         assert!(read(bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn an_unknown_strategy_is_refused_by_name_with_the_ones_there_are() {
+    let said = read(serde_json::json!({"strategy": "per_word"}))
+        .expect_err("no such strategy")
+        .to_string();
+
+    for part in [
+        "compaction.strategy",
+        "per_word",
+        "per_message",
+        "full_window",
+    ] {
+        assert!(said.contains(part), "`{part}` in: {said}");
     }
 }

@@ -355,10 +355,14 @@ impl ConfiguredProviders {
     /// The summarizer role endpoint is invalid or its api has no enabled
     /// factory.
     pub fn lazy_summarizer(&self) -> Result<ResolvedProvider> {
-        let (model, endpoint) = self
+        let (model, mut endpoint) = self
             .config
             .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        // It is asked with no tool, and an endpoint rejects these without one.
+        for knob in ["tool_choice", "parallel_tool_calls"] {
+            endpoint.extra_body.remove(knob);
+        }
         let reasoning = self.config.reasoning_profile(&model);
         let choice = ModelChoice {
             provider: model.provider.clone(),

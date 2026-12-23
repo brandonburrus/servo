@@ -1,10 +1,19 @@
-//! Context compaction: summarize the older part of a conversation with a child
-//! session on the summarizer model, and commit one edit that replaces it.
+//! Context compaction: have the summarizer model summarize older parts of a
+//! conversation, and commit an edit for each summary that puts it in their place.
 
+mod activity;
 mod auto;
+mod auto_setting;
 mod command;
 mod compact;
+#[cfg(test)]
+mod fake;
+mod fit;
+mod full_window;
+mod per_message;
 mod settings;
+mod strategy;
+mod view;
 
 use std::sync::Arc;
 
@@ -13,7 +22,9 @@ use servo_agent_sdk::{
     SessionSnapshot,
 };
 
+use activity::Activity;
 use auto::AutoCompact;
+use auto_setting::AutoSetting;
 use command::Compact;
 use settings::Settings;
 
@@ -40,13 +51,21 @@ impl Plugin for Compaction {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.context_policy(Arc::new(CompactionPolicy));
-        registry.slash_command(Arc::new(Compact));
-        // Without `auto` there is nothing to watch: no hook runs on any turn.
-        if settings.auto {
-            registry.hook_turn_start(Arc::new(AutoCompact {
-                threshold_percent: settings.auto_threshold_percent,
-            }));
-        }
+        let activity = Activity::default();
+        let auto = Arc::new(AutoSetting::new(settings.auto, config));
+        registry.status(Arc::new(activity.clone()));
+        registry.slash_command(Arc::new(Compact {
+            settings,
+            auto: Arc::clone(&auto),
+            activity: activity.clone(),
+        }));
+        // Registered whether or not `auto` is on, because `/compact auto` can turn it
+        // on in the middle of a session. Off, it returns before it reads anything.
+        registry.hook_turn_start(Arc::new(AutoCompact {
+            settings,
+            auto,
+            activity,
+        }));
         Ok(())
     }
 }

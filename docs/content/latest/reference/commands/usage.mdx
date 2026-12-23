@@ -74,7 +74,7 @@ TOTAL                            4      4         37,300  3,300   22,400      - 
 | `DAY (UTC)` | The UTC day the requests were sent. |
 | `MODEL` | `provider/model` as the session asked for it. |
 | `TURNS` | Turns that sent at least one request in this row. |
-| `REQUESTS` | Model requests, one for each round trip; a retry is not another. |
+| `REQUESTS` | Model requests, one for each round trip; a retry is not another. The summaries a [compaction](/reference/built-in-plugins/compaction/) asked for are counted here and in no turn. |
 | `INPUT`, `OUTPUT` | Tokens the provider reported for the replies. `INPUT` is the whole prompt, including any tokens read from or written to a prompt cache, and `COST` prices those at their own cache rates. |
 | `CACHE READ`, `CACHE WRITE` | Tokens the providers reported as read from, and written to, their prompt cache. They are parts of `INPUT`, not additions to it. `-` when no request in the row reported the figure, which is what a provider that does not report its cache looks like. A reported zero is shown as `0`. |
 | `HIT RATE` | `CACHE READ` as a share of `INPUT`, shown as a percentage to one decimal (`72.9%`), counting only the requests that reported cache reads, so a request whose provider reports no cache figure is left out of both sides. `-` when no request in the row reported one. |

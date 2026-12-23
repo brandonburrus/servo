@@ -13,7 +13,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
-**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md)
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0066](0066-compaction-keeps-the-conversation.md)
 
 ## Context
 
@@ -182,10 +182,12 @@ where there is one.
    a fresh budget, and `SERVO_CONFIG=/other.json servo run` can drop the limits,
    because `SERVO_BASH` is a guardrail and not containment; a real fix passes the
    parent's remaining budget down to the nested run.
-2. A child that a plugin waits for (the compaction summarizer) counts toward its
-   parent since [ADR-0056](0056-subagents-are-background-jobs.md), and one stopped by a
-   limit reaches its parent only as a turn that ended without a reply; the way up is
-   the stop reason carried in that error.
+2. A child that a plugin waits for counts toward its parent since
+   [ADR-0056](0056-subagents-are-background-jobs.md), and one stopped by a limit
+   reaches its parent only as a turn that ended without a reply; the way up is the stop
+   reason carried in that error. The compaction summarizer is no child since
+   [ADR-0066](0066-compaction-keeps-the-conversation.md): each of its requests counts
+   as one of the session's, and no limit is asked before it.
 3. A round refused after the `ModelRequest` hook gives its request back, because core
    counts one where the loop commits `model.request`. The turn it opened still counts
    toward `turns` until the next resume or reload reads the log again.

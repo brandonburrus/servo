@@ -26,6 +26,8 @@ pub(crate) struct Sized {
     pub(crate) role: &'static str,
     /// The text the message adds, in bytes, with the results of its tool calls.
     pub(crate) bytes: usize,
+    /// Whether it is an assistant message that called tools.
+    pub(crate) tool_calls: bool,
 }
 
 /// The messages an edit can name, in transcript order, and what each adds.
@@ -75,6 +77,7 @@ pub(crate) fn sized<'a>(
         let Some(id) = id else {
             continue;
         };
+        let mut tool_calls = false;
         let (role, bytes) = match message {
             Message::User { .. } => ("user", text_len(message)),
             Message::Developer { .. } => ("developer", text_len(message)),
@@ -85,6 +88,7 @@ pub(crate) fn sized<'a>(
                     if let AssistantBlock::ToolCall(call) = block {
                         owners.insert(&call.call_id, sizes.len());
                         arguments += call.arguments_raw.len();
+                        tool_calls = true;
                     }
                 }
                 ("assistant", text_len(message) + arguments)
@@ -96,6 +100,7 @@ pub(crate) fn sized<'a>(
             id: id.clone(),
             role,
             bytes,
+            tool_calls,
         });
     }
     sizes

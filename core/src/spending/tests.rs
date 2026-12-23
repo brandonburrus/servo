@@ -114,6 +114,24 @@ fn a_log_counts_each_round_once_at_the_price_of_its_model() {
     assert_eq!(used.cost_micros, Some(11_000_000));
 }
 
+/// A compaction summary is a request of its session, by whichever model wrote it.
+#[test]
+fn a_request_beside_the_conversation_is_counted_too() {
+    let host = Arc::new(Logs::default());
+    let top = log(vec![
+        created(None),
+        request("small", 1),
+        json!({"type": "model.side_request", "req_id": "side_1", "purpose": "compaction",
+            "provider": "mock", "model": "large", "finish_reason": "stop",
+            "usage": {"input_tokens": 1_000_000, "output_tokens": 0}, "latency_ms": 1}),
+        reply(1_000_000),
+    ]);
+    let used = tree(&host, None, &top).used(&id("top"));
+
+    assert_eq!((used.requests, used.tokens), (2, 2_000_000));
+    assert_eq!(used.cost_micros, Some(11_000_000));
+}
+
 /// The session a fork was copied from paid for what the copy holds, and started the
 /// agents it names.
 #[test]

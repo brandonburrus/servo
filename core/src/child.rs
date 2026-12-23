@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
     Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, Spawned, TurnOutcome,
+    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
 };
 use servo_agent_sdk::{
     AgentWorktree, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit, ContextInfo, Event,
@@ -30,6 +30,7 @@ use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
+use crate::side_request::{Summarizer, ask_summarizer};
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
 
@@ -435,6 +436,8 @@ struct Published {
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
+    /// Who answers the session's side requests now, for a handle that asks one.
+    summarizer: Mutex<Option<Summarizer>>,
 }
 
 /// The most characters of one message's text, call arguments, or result a reader of
@@ -479,6 +482,23 @@ impl SharedContext {
             .info
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
+    }
+
+    /// Publish who answers the session's side requests, or that nobody does.
+    pub(crate) fn set_summarizer(&self, summarizer: Option<Summarizer>) {
+        *self
+            .0
+            .summarizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = summarizer;
+    }
+
+    fn summarizer(&self) -> Option<Summarizer> {
+        self.0
+            .summarizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Bring the published transcript up to `transcript`: append what is new, or
@@ -1240,6 +1260,24 @@ impl SessionOps for CurrentSession {
             ))),
             None => Ok(()),
         }
+    }
+
+    async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
+        let hosting = &self.lineage.hosting;
+        let summarizer = hosting.context.summarizer().ok_or_else(|| {
+            Error::Invalid("this session has no summarizer model to ask".to_owned())
+        })?;
+        // What the request uses is recorded, and a log opens with the session's own
+        // record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        ask_summarizer(
+            &summarizer,
+            &hosting.redaction(),
+            &self.lineage.emitter,
+            |bill| hosting.place().tree.beside(&hosting.id, bill),
+            request,
+        )
+        .await
     }
 
     // A name is a record in the log, like an edit, so it is committed from here

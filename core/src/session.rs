@@ -63,6 +63,7 @@ use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::Steering;
 use crate::tree::Turnstile;
@@ -767,6 +768,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many context edits the request behind `last_usage` carried.
+    measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
     /// than the model's window. Set when that failure ends a turn, replaced by
     /// the next answer from the endpoint, and not read back from the log on a
@@ -910,6 +913,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
+            measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
@@ -1035,7 +1039,8 @@ impl Session {
         session.announce_source = "resume";
         session.reasoning = reasoning;
         session.ids = Ids::starting(recovery.last_counter + 1);
-        session.last_usage = measured;
+        session.last_usage = measured.map(|(usage, _)| usage);
+        session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         session.publish_aside();
         session
@@ -1567,7 +1572,17 @@ impl Session {
                             .and_then(|providers| providers.summarizer_window()),
                     )
                     .with_prompt_cache(self.settings.reasoning.caching != CacheMode::None)
-                    .with_rejected_for_length(self.rejected_for_length),
+                    .with_rejected_for_length(self.rejected_for_length)
+                    .with_measured_edits(self.measured_edits),
+            );
+            shared.set_summarizer(
+                self.settings
+                    .providers
+                    .as_ref()
+                    .map(|providers| Summarizer {
+                        providers: Arc::clone(providers),
+                        retry: self.settings.retry,
+                    }),
             );
         }
     }
@@ -1599,7 +1614,9 @@ impl Session {
             .into_iter()
             .map(|size| {
                 let steered = self.transcript.is_steered(&size.id);
-                ContextEntry::new(size.id, size.role, size.bytes).with_steered(steered)
+                ContextEntry::new(size.id, size.role, size.bytes)
+                    .with_steered(steered)
+                    .with_tool_calls(size.tool_calls)
             })
             .collect()
     }
@@ -3972,8 +3989,13 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// context edit or a model change has followed, which would leave a resumed
 /// session acting on the size of a request it no longer sends. A reply that
 /// reported none is passed over, as it is while the session runs.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::Usage> {
-    events
+///
+/// With it comes how many context edits its request carried. An edit can be logged
+/// while the reply is on its way, so where the reply stands in the log does not say;
+/// a request that is not there counts as having carried none, which makes the
+/// reading a stale one as soon as the log holds an edit.
+fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+    let (req_id, usage) = events
         .iter()
         .rev()
         .take_while(|event| {
@@ -3989,9 +4011,20 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::
             )
         })
         .find_map(|event| match &event.payload {
-            EventPayload::ModelResponse { usage, .. } if usage.input_tokens > 0 => Some(*usage),
+            EventPayload::ModelResponse { req_id, usage, .. } if usage.input_tokens > 0 => {
+                Some((req_id, *usage))
+            }
             _ => None,
-        })
+        })?;
+    let edits = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            req_id: asked,
+            context_edits,
+            ..
+        } if asked == req_id => Some(*context_edits as usize),
+        _ => None,
+    });
+    Some((usage, edits.unwrap_or(0)))
 }
 
 /// Why a resumed session's first request cannot read the cache its last one wrote.
@@ -4357,7 +4390,7 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 const ATTACHMENTS_WARNING: &str = "attachments";
 
 /// The ending an endpoint's content filter gives a reply it cut.
-const CONTENT_FILTER_FINISH: &str = "content_filter";
+pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";
 
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
@@ -5070,6 +5103,8 @@ struct Reply {
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
+    /// How many context edits the request it answers carried.
+    context_edits: usize,
     latency_ms: u64,
     /// How long it reasoned before it produced anything. Measured once, at the
     /// first thought, so the number says what the wait was rather than what the
@@ -5088,6 +5123,7 @@ impl Default for Reply {
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
+            context_edits: 0,
             latency_ms: 0,
             thought_ms: None,
         }

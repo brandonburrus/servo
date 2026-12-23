@@ -446,6 +446,25 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot read its context".to_owned(),
         ))
     }
+    /// Send one request to the summarizer model, outside the conversation, and
+    /// answer what it said.
+    ///
+    /// No session is started and no tool is offered, so text in `input` cannot make
+    /// anything run. The session's redaction applies to what is sent and to what
+    /// comes back, a failure worth retrying is retried, and what the request used is
+    /// recorded in the log. Several may be out at once. Dropping the future
+    /// abandons the request.
+    ///
+    /// # Errors
+    ///
+    /// The model could not be reached or its reply broke off. A reply that ended
+    /// early is not an error: [`SummarizerReply::end`] says so. A handle that
+    /// cannot ask, such as a child's, answers with an error.
+    async fn ask_summarizer(&self, _request: SummarizerRequest) -> Result<SummarizerReply> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot ask the summarizer".to_owned(),
+        ))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for
@@ -1173,8 +1192,8 @@ impl ModelInfo {
     }
 }
 
-/// How the child's first turn ended, which says whether its reply can be trusted
-/// to be all of what it meant to say.
+/// How a reply ended (a child's first turn, or a [`SummarizerReply`]), which says
+/// whether it can be trusted to be all of what the model meant to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReplyEnd {
@@ -1188,6 +1207,57 @@ pub enum ReplyEnd {
     Refused,
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
+}
+
+/// One request for [`SessionOps::ask_summarizer`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SummarizerRequest {
+    /// What the model is told it is for, as its system prompt.
+    pub instructions: String,
+    /// The text it works on, as the one user message.
+    pub input: String,
+    /// What the request is for, as `model.side_request` records it.
+    pub purpose: String,
+}
+
+impl SummarizerRequest {
+    /// Ask for what `instructions` say to be done with `input`.
+    #[must_use]
+    pub fn new(
+        purpose: impl Into<String>,
+        instructions: impl Into<String>,
+        input: impl Into<String>,
+    ) -> Self {
+        Self {
+            instructions: instructions.into(),
+            input: input.into(),
+            purpose: purpose.into(),
+        }
+    }
+}
+
+/// What the summarizer model answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SummarizerReply {
+    pub text: String,
+    /// Whether `text` is the whole answer.
+    pub end: ReplyEnd,
+    /// What the endpoint says the request used; zero when it did not say.
+    pub usage: crate::protocol::Usage,
+}
+
+impl SummarizerReply {
+    /// A reply that said `text` and ended as `end` says.
+    #[must_use]
+    pub fn new(text: impl Into<String>, end: ReplyEnd, usage: crate::protocol::Usage) -> Self {
+        Self {
+            text: text.into(),
+            end,
+            usage,
+        }
+    }
 }
 
 /// A child session, and what it answered when it was started.

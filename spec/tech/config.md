@@ -497,7 +497,7 @@ Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`)
 the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
 (`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
 `skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds
-the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`) adds `compaction.auto` and `compaction.auto_threshold_percent` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in
+the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`, `F140`) adds `compaction.auto`, `compaction.auto_threshold_percent`, and `compaction.strategy` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in
 `$SERVO_HOME/trust.json`, not in config; config adds only the user-only
 `trust.deny_behavior` (`quit` default or `no_config`) that selects what the TUI
 does after the TUI's startup trust question is declined, and project layers reject it.
@@ -680,7 +680,7 @@ owning roadmap item; they are not accepted early.
   // would cross `tokens` or `cost`.
   "budgeting": { "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 }, "predictive_stopping": true },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
-  "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
+  "compaction": { "auto": false, "auto_threshold_percent": 90, "strategy": "per_message" }, // shipped (F11, F140): or "full_window"; and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
   "hooks": { "handlers": [] }, // shipped (F51): command and HTTP lifecycle handlers; `hook_timeout_s`, default 600 cap
@@ -785,9 +785,11 @@ Future domains, owned by existing roadmap slices, are:
   error naming the file and key. `predictive_stopping: null` means the default,
   which is on, so it is allowed, and where the user set no number for a limit
   there is nothing to remove. `compaction.auto` (default `false`)
-  with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
-  of the resolved model's context window, used only when `auto` is true; both ship
-  with `F11` and a value outside the range stops the build naming the key),
+  with `compaction.auto_threshold_percent` (integer 1–100, default `90`, percentage
+  of the resolved model's context window: where automatic compaction starts, and what
+  `per_message` has to bring the context under) and `compaction.strategy`
+  (`"per_message"`, the default, or `"full_window"`; a value none of them takes stops the
+  build naming the key),
   `checkpoints.max_history` (integer 1 to 1000, default `50`, the restore points `/undo`
   keeps) and `checkpoints.exclude` (list of gitignore-style patterns, default `[]`;
   both ship with `F52`, and a value outside the range or of the wrong type stops

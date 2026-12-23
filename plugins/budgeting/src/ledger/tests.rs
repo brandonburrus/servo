@@ -22,7 +22,7 @@ fn a_request_and_its_reply_make_one_record_with_the_usage_the_reply_reported() {
     assert_eq!(
         ledger.requests,
         [RequestRecord {
-            turn_id: TurnId::from("turn_1"),
+            turn_id: Some(TurnId::from("turn_1")),
             req_id: ReqId::from("req_1"),
             provider: "openai".to_owned(),
             model: "gpt-5".to_owned(),
@@ -57,7 +57,7 @@ fn rounds_are_kept_in_the_order_they_were_sent_across_turns_and_days() {
         .iter()
         .map(|r| {
             (
-                r.turn_id.as_str(),
+                r.turn_id.as_ref().map_or("", TurnId::as_str),
                 r.req_id.as_str(),
                 r.model.as_str(),
                 r.day.as_str(),
@@ -580,4 +580,42 @@ fn a_log_reached_through_a_linked_directory_still_reads() {
     std::os::unix::fs::symlink(&real, &linked).unwrap();
 
     assert!(read(&linked.join("events.jsonl")).is_ok());
+}
+
+/// A compaction summary spends tokens and is no turn, and it does not hide a retry
+/// of the round it landed beside.
+#[test]
+fn a_side_request_is_counted_with_its_usage_and_no_turn() {
+    let ledger = Log::default()
+        .created()
+        .turn("turn_1")
+        .request("turn_1", "req_1", 1)
+        .side("side_1", 900, 40)
+        .request("turn_1", "req_2", 2)
+        .reply("req_2", 100, 10)
+        .parsed()
+        .expect("a readable log");
+
+    let [round, side] = &ledger.requests[..] else {
+        panic!("one round and one side request: {:?}", ledger.requests);
+    };
+    assert_eq!(round.usage.unwrap().input_tokens, 100);
+    assert_eq!(side.turn_id, None);
+    assert_eq!(side.model, "gpt-5-mini");
+    assert_eq!(side.day, "2026-12-18");
+    assert_eq!(side.usage.unwrap().input_tokens, 900);
+
+    let tally = crate::usage::Tally::from_ledger(&ledger, &servo_agent_sdk::PriceTable::default());
+    assert_eq!((tally.turns(), tally.requests()), (1, 2));
+    assert_eq!((tally.input_tokens(), tally.output_tokens()), (1000, 50));
+}
+
+#[test]
+fn a_side_request_with_an_unreadable_time_is_refused_like_any_other() {
+    let mut record = Log::default().created().side("side_1", 1, 1).0.remove(1);
+    record["ts"] = serde_json::json!("yesterday");
+
+    let error = Log::default().created().push(record).parsed().unwrap_err();
+
+    assert!(error.to_string().contains("no UTC timestamp"), "{error}");
 }

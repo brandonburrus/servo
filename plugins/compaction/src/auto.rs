@@ -1,18 +1,25 @@
 //! Compacting on its own: remember each reply's size, and at the start of a turn
 //! compact when the last request came within the threshold of the window.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContextInfo, FaultPolicy, ModelRef, NoticeKind, Result, SessionCtx, SessionOps,
-    TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ContextInfo, FaultPolicy, ModelRef, NoticeKind, Result, SessionCtx, TurnStartAnswer,
+    TurnStartHook, TurnStartInput,
 };
+use tokio::time::Instant;
 
-use crate::compact::{Outcome, Trigger, compact};
+use crate::activity::{Activity, RUNNING};
+use crate::auto_setting::AutoSetting;
+use crate::compact::{Outcome, Run, Trigger, compact};
+use crate::settings::Settings;
+use crate::view::last_turn;
 
-/// The automatic compaction hook asks the host for a bounded timeout, leaving time
-/// to report the failure before the hook chain's own timeout disables the hook.
+/// How long the summaries are waited for. It ends inside the time the plugin asks
+/// the host for, so a stalled summarizer is reported, and the summaries that did
+/// arrive are used, before the hook chain's own timeout disables the hook.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// At most this many turn starts are skipped between failed attempts.
@@ -21,9 +28,6 @@ const MAX_BACKOFF_TURNS: u32 = 15;
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
 struct Reading {
-    /// The reply usage a compaction already acted on, until a new reply reports
-    /// different usage.
-    compacted_input: Option<u64>,
     /// Whether the person was already told the model's window is unknown.
     warned_unknown_window: bool,
     /// The summarizer attempt that failed and the context it failed on.
@@ -53,19 +57,10 @@ struct ContextMark {
 }
 
 fn context_mark(info: &ContextInfo) -> ContextMark {
-    let older_entries = info
-        .entries
-        .iter()
-        .rposition(|entry| entry.role == "user" && !entry.steered)
-        .unwrap_or(0);
     ContextMark {
         edits: info.edits.len(),
-        older_entries,
+        older_entries: last_turn(info).unwrap_or(0),
     }
-}
-
-async fn read_context_mark(session: &dyn SessionOps) -> Option<ContextMark> {
-    session.context().await.ok().as_ref().map(context_mark)
 }
 
 fn retry_skip(attempts: u32) -> u32 {
@@ -77,10 +72,11 @@ fn retry_skip(attempts: u32) -> u32 {
 ///
 /// It never stops the turn: whatever goes wrong, the turn runs on the context it
 /// had, and the person is told.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct AutoCompact {
-    /// The percentage of the window at which to compact.
-    pub threshold_percent: u8,
+    pub(crate) settings: Settings,
+    pub(crate) auto: Arc<AutoSetting>,
+    pub(crate) activity: Activity,
 }
 
 #[async_trait]
@@ -90,6 +86,9 @@ impl TurnStartHook for AutoCompact {
     }
 
     async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
+        if !self.auto.is_on() {
+            return Ok(TurnStartAnswer::Continue);
+        }
         // Nothing measured: the first turn of a session, or a resume whose last
         // reply was followed by a context edit or a model change.
         let info = ctx.info();
@@ -100,9 +99,6 @@ impl TurnStartHook for AutoCompact {
         else {
             return Ok(TurnStartAnswer::Continue);
         };
-        if ctx.with_state(|reading: &mut Reading| reading.compacted_input == Some(used)) {
-            return Ok(TurnStartAnswer::Continue);
-        }
         let Some(window) = info.context_window else {
             let first = ctx.with_state(|reading: &mut Reading| {
                 !std::mem::replace(&mut reading.warned_unknown_window, true)
@@ -118,7 +114,8 @@ impl TurnStartHook for AutoCompact {
             }
             return Ok(TurnStartAnswer::Continue);
         };
-        if u128::from(used) * 100 < u128::from(window) * u128::from(self.threshold_percent) {
+        let threshold = self.settings.auto_threshold_percent;
+        if u128::from(used) * 100 < u128::from(window) * u128::from(threshold) {
             // The context came back below the threshold, so the next crossing is
             // a fresh attempt cycle rather than a continuation of a failure.
             ctx.with_state(|reading: &mut Reading| reading.failure = None);
@@ -128,7 +125,17 @@ impl TurnStartHook for AutoCompact {
             return Ok(TurnStartAnswer::Continue);
         };
         let model = info.model;
-        let mark = read_context_mark(&*session).await;
+        // A context that cannot be read is left to the attempt, which says why.
+        let context = session.context().await.ok();
+        // An edit made since the last reply, a compaction's own included, makes its
+        // count one of a context that is gone: the next reply measures the new one.
+        if context
+            .as_ref()
+            .is_some_and(|context| context.edits.len() > context.measured_edits)
+        {
+            return Ok(TurnStartAnswer::Continue);
+        }
+        let mark = context.as_ref().map(context_mark);
         let retry = ctx.with_state(|reading: &mut Reading| {
             let Some(failure) = reading.failure.as_mut() else {
                 return true;
@@ -153,30 +160,21 @@ impl TurnStartHook for AutoCompact {
         if !retry {
             return Ok(TurnStartAnswer::Continue);
         }
-        let attempt =
-            match tokio::time::timeout(ATTEMPT_TIMEOUT, compact(&*session, Trigger::Auto)).await {
-                Ok(result) => result,
-                Err(_) => Err(format!(
-                    "the summarizer did not finish within {} seconds",
-                    ATTEMPT_TIMEOUT.as_secs()
-                )),
-            };
-        match attempt {
-            Ok(Outcome::Nothing) => {
+        let run = Run {
+            trigger: Trigger::Auto,
+            choice: self.settings.choice(),
+            deadline: Some(Instant::now() + ATTEMPT_TIMEOUT),
+            activity: &self.activity,
+            started: &|| ctx.progress(NoticeKind::Compaction, RUNNING),
+            finished: &|done| ctx.notice(NoticeKind::Compaction, &done.describe()),
+        };
+        match compact(&*session, run).await {
+            Ok(Outcome::Nothing(_) | Outcome::Compacted(_)) => {
                 ctx.with_state(|reading: &mut Reading| reading.failure = None);
             }
             // A hook declined before anything was read or committed: the context
             // is exactly as it was, so the reading still describes it.
             Ok(Outcome::Blocked { .. }) => {}
-            Ok(compacted) => {
-                // The count described the context before it was replaced; the next
-                // reply measures the new one.
-                ctx.with_state(|reading: &mut Reading| {
-                    reading.compacted_input = Some(used);
-                    reading.failure = None;
-                });
-                ctx.notice(NoticeKind::Compaction, &compacted.describe());
-            }
             Err(reason) => {
                 let skip = ctx.with_state(|reading: &mut Reading| {
                     let attempts = reading

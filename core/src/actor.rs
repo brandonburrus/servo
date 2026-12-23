@@ -627,6 +627,13 @@ impl SessionOps for Driven {
     async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
         self.hosted.context_text(ids).await
     }
+
+    async fn ask_summarizer(
+        &self,
+        request: servo_agent_sdk::SummarizerRequest,
+    ) -> Result<servo_agent_sdk::SummarizerReply> {
+        self.hosted.ask_summarizer(request).await
+    }
 }
 
 #[async_trait]

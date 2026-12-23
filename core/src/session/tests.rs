@@ -13784,9 +13784,43 @@ async fn a_reply_made_after_a_context_edit_is_read_on_resume() {
         .await
         .expect("turn");
 
+    assert_eq!(
+        super::standing_usage(&keeps.events()).map(|(_, edits)| edits),
+        Some(1)
+    );
     let read = read_after_resume(keeps.events(), settings(&cwd)).await;
 
     assert_eq!(read, measured_at(500));
+}
+
+/// An edit made while the reply was on its way is logged before it and was not in
+/// what it measured, so the count of edits comes from the request.
+#[tokio::test]
+async fn a_resume_counts_the_edits_the_measured_request_carried() {
+    let is_response = |event: &Event| {
+        matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ModelResponse { .. }
+        )
+    };
+    let (session, keeps) = log_measuring(&[500]).await;
+    session.emitter().commit(an_edit());
+    let mut events = keeps.events();
+    let edit = events.pop().expect("the edit");
+    let reply = events.iter().position(is_response).expect("a reply");
+    let counted = |events: &[Event]| super::standing_usage(events).map(|(_, edits)| edits);
+
+    let mut during = events.clone();
+    during.insert(reply, edit);
+    assert_eq!(counted(&during), Some(0), "asked before the edit");
+
+    during.retain(|event| {
+        !matches!(
+            event.payload,
+            servo_agent_sdk::EventPayload::ModelRequest { .. }
+        )
+    });
+    assert_eq!(counted(&during), Some(0), "a request nobody logged");
 }
 
 #[tokio::test]

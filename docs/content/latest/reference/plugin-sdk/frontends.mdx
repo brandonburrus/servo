@@ -47,9 +47,12 @@ otherwise hold the surface until it is done.
 A command that answers `true` is dropped where it waits, so it must commit
 nothing until it has finished, and it must not read keys of its own (`ask` and
 `pick`). The terminal interface keeps drawing while it waits, drops the command
-on Esc or Ctrl-C, says `` `/name` was cancelled; nothing was changed``, and
-ignores every other key typed meanwhile. The default is `false`: the command
-runs to the end, as before.
+on Esc or Ctrl-C, and ignores every other key typed meanwhile. The default is
+`false`: the command runs to the end, as before.
+
+A cancelled command is reported as `/name was cancelled; nothing was changed`.
+When it had shown a compaction with `progress`, that line becomes
+`Compaction cancelled; nothing was changed.` instead.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
@@ -73,6 +76,7 @@ every workspace the surface opens (`Theme::dark()` by default).
 | `print` | Write a line to the frontend's output. |
 | `warn` | Show a `Warning` (`message` and a required `hint`) as a warning, drawn the way the frontend draws its own. The TUI draws `▲ Warning:` with a `✦ Hint:` row below; the default prints `Warning: <message>`. |
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is the current kind. The TUI draws it as a dim `▰` with no label or hint; the default prints the message plainly and ignores the kind. |
+| `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -358,6 +362,7 @@ pub trait SessionOps: SessionRef {
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
+    async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
 }
 
 #[async_trait]
@@ -523,6 +528,12 @@ edit can name, with its id, `user` or `assistant` role, and size in bytes),
 `last_input_tokens`, the model's `limit`, the summarizer model's
 `summarizer_limit`, and the `edits` so far.
 
+An entry's `tool_calls` is true for an assistant message that called tools, so
+the last one of a turn that did not is the turn's answer. `measured_edits` is how
+many of the `edits` the request behind `last_input_tokens` already carried. When
+`edits` holds more than that, the count describes a context that has since
+changed.
+
 `edit_context` commits a `context.edit` built with `ContextEdit::drop_messages`
 , `summarize`, `pin`, or `unpin`; an edit that names no message, a message the
 session does not hold, or a summary with no text is refused and commits nothing.
@@ -533,6 +544,27 @@ characters; an id the session does not hold is refused. Unlike `snapshot`, they
 work from the handle a command runs with, because a command cannot ask the
 session it runs inside; the handle a frontend drives delegates to it. A child
 handle uses the defaults, which return an error.
+
+`ask_summarizer` sends one request to the `summarizer` model role, outside the
+conversation, and answers with a `SummarizerReply`:
+
+```rust
+let reply = session
+    .ask_summarizer(SummarizerRequest::new("compaction", instructions, input))
+    .await?;
+```
+
+- The first argument is the `purpose` recorded in the `model.side_request` event.
+  `instructions` is sent as the system prompt and `input` as the one user
+  message.
+- `SummarizerReply` carries `text`, `end` (a `ReplyEnd`), and `usage`. Treat the
+  text as an answer only when `end` is `Complete`.
+- No session is started and no tool is offered, so text in `input` cannot make
+  anything run. No `ModelRequest` or `ModelResponse` hook sees the request, but
+  the session's redaction applies to what is sent and what comes back.
+- A failure worth retrying is retried. Several requests may be out at once, and
+  dropping the future abandons its request.
+- The default returns an error, and so does a child's handle.
 
 `ephemeral_fork` returns a handle on a copy of the session that lives only in
 memory, for a question that must leave nothing behind (`/btw` uses it). The copy

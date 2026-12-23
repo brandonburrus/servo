@@ -209,8 +209,8 @@ fn the_table_says_which_column_is_empty() {
         .find(|line| line.starts_with("compaction"))
         .expect("compaction is listed");
     assert_eq!(
-        compaction.split_whitespace().take(5).collect::<Vec<_>>(),
-        ["compaction", env!("CARGO_PKG_VERSION"), "on", "-", "-"],
+        compaction.split_whitespace().take(4).collect::<Vec<_>>(),
+        ["compaction", env!("CARGO_PKG_VERSION"), "on", "-"],
         "a column with nothing in it reads as `-`"
     );
 }

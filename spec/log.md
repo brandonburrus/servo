@@ -19,11 +19,17 @@
   `turn.started`, which a locked keychain holds back, so the wait froze the surface and
   `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
   [plugin system](tech/plugin-system.md) now say so.
+- Compaction keeps the conversation by default and summarizes the work between messages. It asks the
+  summarizer directly instead of through a child session
+  ([ADR-0066](adr/0066-compaction-keeps-the-conversation.md)). One summary of everything lost what
+  the person had asked for, and a child put a session id on the screen for one request.
+- Automatic compaction starts at 90% by default, and the context meter warns the model at 85%, so the
+  model can choose what goes first.
 - Subagents (`F54`) are built, and [subagents](tech/subagents.md) describes what ships.
   [ADR-0056](adr/0056-subagents-are-background-jobs.md) is accepted and amends ADR-0015 too, for the
   read-only form of the `macos` executor. By owner decision an answer is a message kind of its own,
   each ending is recorded as `agent.ended`, `/quit` asks before it stops work, and allowing an
-  untagged MCP tool by name moved to `F38` as `S585`. `agents.project_dirs` takes only folders that
+  untagged MCP tool by name moved to `F38` as `S590`. `agents.project_dirs` takes only folders that
   trust covers.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root

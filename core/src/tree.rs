@@ -221,6 +221,12 @@ impl Tree {
         }
     }
 
+    /// Count a request made beside `session`'s conversation, such as a compaction
+    /// summary, once it is answered. No limit is asked first.
+    pub(crate) fn beside(&self, session: &SessionId, bill: Bill) {
+        self.state().accounts.beside(session, bill);
+    }
+
     /// What `session` and everything below it have used.
     #[must_use]
     pub fn used(&self, session: &SessionId) -> Used {

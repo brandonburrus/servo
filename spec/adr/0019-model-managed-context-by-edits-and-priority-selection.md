@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md) · [ADR-0066](0066-compaction-keeps-the-conversation.md)
 
 ## Context
 

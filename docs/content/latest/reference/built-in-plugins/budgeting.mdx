@@ -246,7 +246,8 @@ record types a newer Servo adds.
   session alone.
 
 The requests that title a session and the side questions asked with `/btw` are not
-recorded.
+recorded. A compaction's summarizer requests are recorded in the session's log and
+count toward `requests`, `tokens`, and `cost` at once, and never as turns.
 [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail) lists
 what the budget does not cover.
 

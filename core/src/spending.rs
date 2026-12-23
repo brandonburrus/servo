@@ -99,6 +99,18 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                     });
                 }
             }
+            EventPayload::ModelSideRequest {
+                provider,
+                model,
+                usage,
+                ..
+            } => {
+                history.requests += 1;
+                history.bills.push(Bill {
+                    model: ModelRef::new(provider, model),
+                    usage: *usage,
+                });
+            }
             EventPayload::ChildSpawned { child_id, spec, .. } => {
                 tree.found(child_id, session, spec.limits.into());
             }

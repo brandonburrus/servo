@@ -178,8 +178,11 @@ A budget stops a model doing its job. It cannot stop one working around it.
   budget. Servo refuses `SERVO_CONFIG` and similar overrides there, but that is
   a guardrail a shell can get around.
 - `turns` counts each session alone. `requests`, `tokens`, and `cost` also cover
-  the helper sessions a session starts, such as compaction's summarizer, so a
-  helper stops when the session that started it is at its limit.
+  the sessions a session starts, so a helper stops when the session that started
+  it is at its limit.
+- A limit does not stop a [compaction](/docs/use/context-management/). What its
+  requests used counts toward requests, tokens, and cost right after, and never
+  as turns.
 - A fork starts a fresh budget and is not charged for its copied history.
 - A failed or retried attempt that gave no reply records no tokens, so a retry
   storm can leave `tokens` and `cost` below what the provider billed. The

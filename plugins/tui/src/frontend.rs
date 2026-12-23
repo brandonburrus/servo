@@ -32,7 +32,7 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
-use crate::app::{Action, App, Block};
+use crate::app::{Action, App, Block, Compactor};
 use crate::commands;
 use crate::editor::Edited;
 use crate::history::{self, History};
@@ -1517,7 +1517,9 @@ async fn slash(
         return None;
     }
     let before = shared.app().blocks.len();
-    if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
+    let failure = caught(&name, command.run(args, shared, Arc::clone(session))).await;
+    shared.app().compaction_abandoned();
+    if let Some(said) = failure {
         shared.app().failed(said.problem, said.hint);
         // A command that failed has sent nothing, whatever it asked for first.
         shared.take_submitted();
@@ -1630,9 +1632,7 @@ async fn slash_cancellable(
     signals: &Signals,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, _) = route(line);
-    shared
-        .app()
-        .remark(format!("/{name} is running; Esc cancels it"));
+    shared.app().cancellable = true;
     let _ = shared.draw();
     let before = shared.app().blocks.len();
     let waiting = async {
@@ -1665,7 +1665,10 @@ async fn slash_cancellable(
             }
         }
     };
-    if let Some(ran) = race(slash(shared, session, line), waiting).await {
+    let ran = race(slash(shared, session, line), waiting).await;
+    shared.app().cancellable = false;
+    if let Some(ran) = ran {
+        let _ = shared.draw();
         return ran;
     }
     cancelled(shared, &name, before, signals.shutdown_requested()).await
@@ -1683,13 +1686,18 @@ async fn cancelled(
     leaving: bool,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let opened = shared.take_switch();
-    let outcome = match (&opened, leaving) {
-        (Some(_), false) => "the session it had opened is shown",
-        _ => "nothing was changed",
-    };
-    shared
-        .app()
-        .remark(format!("/{name} was cancelled; {outcome}"));
+    {
+        let mut app = shared.app();
+        if !app.compaction_cancelled(Compactor::Command) {
+            let outcome = match (&opened, leaving) {
+                (Some(_), false) => "the session it had opened is shown",
+                // It said what it did and was waiting on something after that.
+                _ if app.blocks.len() > before => "what it had already said stands",
+                _ => "nothing was changed",
+            };
+            app.remark(format!("/{name} was cancelled; {outcome}"));
+        }
+    }
     let moved = match opened {
         Some(unshown) if leaving => {
             shared.discard(unshown).await;
