@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+- A refused `/dev/tty` no longer raises the escalation question. `bash` opens it as it starts, so
+  since v0.11.0 every command that failed, even `false`, asked to leave the sandbox. It stays
+  unwritable. [Executors](tech/executors.md) says which refusals count.
 - The terminal surface no longer waits in its loop for a sent turn to start. A send is answered at
   `turn.started`, which a locked keychain holds back, so the wait froze the surface and
   `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the

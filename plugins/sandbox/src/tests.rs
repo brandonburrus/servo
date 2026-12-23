@@ -862,14 +862,6 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
 
     let (status, denials) = run_granted(&executor, &workspace, &write, None).await;
     assert!(!status.success());
-    let raw = denials;
-    // The shell also probes the controlling tty; it is denied, but it is
-    // not what this grant is about.
-    let denials: Vec<Denial> = raw
-        .iter()
-        .filter(|denial| denial.target != "/dev/tty")
-        .cloned()
-        .collect();
     assert_eq!(
         denials,
         vec![Denial::new(
@@ -877,7 +869,7 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
             target.to_string_lossy().into_owned()
         )]
     );
-    let offered = executor.grant_for(&raw).expect("a narrow grant");
+    let offered = executor.grant_for(&denials).expect("a narrow grant");
     assert_eq!(
         offered.write,
         vec![canonical(&outside).to_string_lossy().into_owned()]
@@ -910,6 +902,20 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
     let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
     assert!(status.success());
     std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_refused_only_the_terminal_reports_no_refusal() {
+    let root = home_scratch("terminal");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("dir");
+    let executor = executor_in(root.path(), &workspace);
+
+    let (status, denials) = run_granted(&executor, &workspace, "echo text > /dev/tty", None).await;
+
+    assert!(!status.success(), "the terminal was written");
+    assert_eq!(denials, Vec::new());
 }
 
 #[cfg(target_os = "macos")]

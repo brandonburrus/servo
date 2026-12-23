@@ -136,8 +136,9 @@ messages carrying its tag, started before its first command.
 
 After a command fails, the executor causes a tagged refusal of its own and reads
 the stream until that appears, so earlier refusals have been read. Only file and
-network refusals count. In `allowlist` mode, the destinations the broker refused
-are tracked against the command's proxy credential and reported without the log.
+network refusals count, and a refused `/dev/tty` does not. In `allowlist` mode,
+the destinations the broker refused are tracked against the command's proxy
+credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the

@@ -129,7 +129,8 @@ the network half behaves differently.
 When a command fails and the sandbox refused something while it ran, Servo can
 run that whole command once more with more access. It asks only when the command
 exits unsuccessfully on its own. It does not ask after a timeout or interrupt,
-or when the command succeeded despite a refusal.
+or when the command succeeded despite a refusal. A refused write to your
+terminal, `/dev/tty`, never raises the question and is not listed in it.
 
 The question takes the prompt's place and lists what was refused. It appears for
 a command you ran with `!` too. It also shows the whole command in a box you
@@ -170,8 +171,7 @@ or when any refusal involves:
 - A protected path or a file read.
 - Git metadata, `.servo.json`, or anywhere in shared temporary space.
 - A write-protected path in the workspace, such as git hooks and config.
-- A direct network connection, a deny rule, `/dev/tty`, or another program's
-  Unix socket.
+- A direct network connection, a deny rule, or another program's Unix socket.
 
 When a narrowly granted or unsandboxed run ends, Servo stops its process group
 so a background process it left does not keep access.

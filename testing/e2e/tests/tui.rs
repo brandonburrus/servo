@@ -3678,8 +3678,15 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("Run once without the sandbox");
     surface.wait_for("› Deny");
     surface.wait_for("Allow once: write /Users/Shared");
-    // The box names the command it would run again.
+    // The box names the command it would run again, and only the refusal that
+    // matters: the terminal is refused to every command.
     surface.wait_for("Command: echo ok >");
+    surface.wait_for("The sandbox refused: file-write-create");
+    assert!(
+        !surface.screen.text().contains("/dev/tty"),
+        "{}",
+        surface.screen.text()
+    );
     // The box ignores `Enter` until it has stood long enough to be read.
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "Run once without the sandbox");
@@ -3732,8 +3739,45 @@ fn a_refused_command_is_answered_at_the_surface() {
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
+/// `bash` opens `/dev/tty` as it starts and the sandbox refuses that, which says
+/// nothing about why a command failed: a plain failure goes to the model without
+/// a question.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_failed_command_does_not_ask_to_leave_the_sandbox() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let fails = Reply {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": "false",
+                "description": "Fail for a reason of its own",
+            }),
+        }],
+        ..Reply::default()
+    };
+    let told = Reply {
+        assert: Assert {
+            last_tool_result: Some(r"^exit=1[^\[]*$".to_owned()),
+            ..Assert::default()
+        },
+        text: Some("told it failed".to_owned()),
+        ..Reply::default()
+    };
+    let mock = Mock::start(vec![fails, told]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("fail\r");
+    surface.wait_for("told it failed");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A sandboxed command cannot write to the terminal through `/dev/tty`, so it
-/// cannot set the clipboard with OSC 52 or repaint over the approval box.
+/// cannot set the clipboard with OSC 52 or repaint over the approval box. No
+/// question offers to lift that.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_write_to_the_terminal() {
@@ -3756,7 +3800,7 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     };
     let refused = Reply {
         assert: Assert {
-            last_tool_result: Some("(?s)^exit=1.*Not rerun: refused by the user".to_owned()),
+            last_tool_result: Some("(?s)^exit=1.*/dev/tty: Operation not permitted".to_owned()),
             ..Assert::default()
         },
         text: Some("tty blocked".to_owned()),
@@ -3771,8 +3815,6 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
     surface.type_at("try tty\r");
-    surface.wait_for("Run once without the sandbox");
-    surface.type_at("\u{1b}");
     surface.wait_for("tty blocked");
     assert!(
         !surface.raw.contains("\u{1b}]52;c;c2VjcmV0\u{7}"),
