@@ -293,7 +293,8 @@ impl<'a> ModelRound<'a> {
                 attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
                     emitter.commit(CommittedPayload::ModelRetry {
                         req_id: last_req(&last),
-                        attempt: notice.attempt,
+                        // Counted across both sends, which the notice is not.
+                        attempt: attempts.load(Ordering::Relaxed),
                         error_kind: notice.kind(),
                         status: notice.status(),
                         retry_in_ms: notice.retry_in_ms(),

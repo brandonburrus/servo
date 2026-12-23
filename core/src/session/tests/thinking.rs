@@ -107,6 +107,18 @@ fn rejects() -> Attempt {
     .into())]
 }
 
+fn fails_for_now() -> Attempt {
+    vec![Err(ProviderError::Status {
+        status: 529,
+        message: "Overloaded".to_owned(),
+        retry_after_ms: Some(0),
+        code: None,
+        error_type: Some("overloaded_error".to_owned()),
+        param: None,
+    }
+    .into())]
+}
+
 impl Run {
     fn new(attempts: impl IntoIterator<Item = Attempt>) -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -329,6 +341,28 @@ async fn a_rejected_signature_is_answered_by_sending_once_more_without_thinking(
     assert_eq!(retries, 1);
 }
 
+#[tokio::test]
+async fn attempts_are_counted_on_through_a_rejected_signature() {
+    let mut run = Run::new([
+        says("a", "one"),
+        fails_for_now(),
+        rejects(),
+        fails_for_now(),
+        says("b", "two"),
+    ]);
+    run.say("one").await;
+    run.say("two").await;
+    let attempts: Vec<_> = run
+        .events()
+        .iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::ModelRetry { attempt, .. } => Some(attempt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts, [1, 2, 3]);
+}
+
 /// With no thinking in the request there is nothing to leave out, so sending it
 /// again would only be refused again.
 #[tokio::test]
@@ -428,4 +462,91 @@ async fn a_request_states_its_output_limit_and_its_cache_lifetime_only_with_mark
     assert_eq!(bodies[0]["max_tokens"], 64_000);
     assert_eq!(bodies[0]["cache_control"]["ttl"], "1h");
     assert!(!bodies[1].to_string().contains("ttl"), "{}", bodies[1]);
+}
+
+/// What a compaction commits. The summary stands where the thinking's own
+/// conversation was, so only what came after it is still valid.
+#[tokio::test]
+async fn a_compaction_drops_the_thinking_made_from_what_it_replaced() {
+    let mut run = Run::new(["a", "b", "c", "d"].map(|name| says(name, name)));
+    run.session
+        .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+    run.say("one").await;
+    run.say("two").await;
+    let edit = ContextEdit::new(
+        ContextOp::Summarize,
+        vec![run.replies()[0].clone()],
+        Some("it said a".to_owned()),
+    );
+    run.session
+        .emitter()
+        .commit(CommittedPayload::ContextEdit { edit });
+    run.say("three").await;
+    run.say("four").await;
+    assert_eq!(run.signatures(), [vec![], vec!["a"], vec![], vec!["c"]]);
+}
+
+#[tokio::test]
+async fn a_reload_that_changes_the_prompt_drops_all_the_thinking_before_it() {
+    let mut run = Run::new(["a", "b", "c"].map(|name| says(name, name)));
+    run.say("one").await;
+    let changed = reload_prompt("another prompt");
+    run.open
+        .write_blob(changed.text().as_bytes())
+        .expect("stored");
+    let provider = Arc::clone(&run.provider);
+    let cwd = run.dir.path().to_path_buf();
+    run.session
+        .set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, changed.clone());
+            fresh.api = "messages".to_owned();
+            fresh.provider = Arc::clone(&provider) as Arc<dyn Provider>;
+            fresh.context_policy = Arc::new(servo_agent_sdk::IdentityContextPolicy);
+            Ok(fresh)
+        })));
+    run.session.reload().await.expect("the reload succeeds");
+    run.say("two").await;
+    run.say("three").await;
+    assert_eq!(run.signatures(), [vec![], vec![], vec!["b"]]);
+}
+
+/// The hook runs on every request, so what it changes is the same each time and
+/// only the replies from before it was there lose their thinking.
+#[tokio::test]
+async fn a_request_hook_drops_only_the_thinking_made_without_it() {
+    let mut run = Run::new(["a", "b", "c"].map(|name| says(name, name)));
+    run.say("one").await;
+    run.session.settings.hooks = vec![pointed(
+        "adds",
+        servo_agent_sdk::HookPoint::ModelRequest,
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ModelRequest { request } = event else {
+                panic!("asked at another point");
+            };
+            request.system_prompt.push_str(" Be brief.");
+            // The session decides this, whatever a hook asks for.
+            request.replay_thinking.insert(1);
+            Ok(TestOutcome::Continue)
+        },
+    )];
+    run.session.hooks = super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.say("two").await;
+    run.say("three").await;
+    assert_eq!(run.signatures(), [vec![], vec![], vec!["b"]]);
+}
+
+#[tokio::test]
+async fn a_secret_learned_later_drops_the_thinking_after_the_place_it_was_in() {
+    let mut run = Run::new(["a", "b", "c", "d"].map(|name| says(name, name)));
+    let redaction = test_redaction();
+    run.session.set_redaction(redaction.clone());
+    run.say("one").await;
+    run.say("the word is swordfish").await;
+    redaction.add_seeds(["swordfish"]);
+    run.say("three").await;
+    run.say("four").await;
+    assert_eq!(
+        run.signatures(),
+        [vec![], vec!["a"], vec!["a"], vec!["a", "c"]]
+    );
 }
