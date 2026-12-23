@@ -160,6 +160,8 @@ pub(crate) struct Shared {
     terminal: Mutex<Tty>,
     /// Opened on the first read rather than with the surface: opening it takes
     /// the controlling terminal, which a test has none of.
+    /// The one stream for the life of the process: see [`Shared::into_terminal`] for
+    /// the key a second one, or a dropped one, loses.
     keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
@@ -222,6 +224,11 @@ impl Shared {
     ///
     /// The editor is told apart from the other failures by what the person can do
     /// about it: there is none to run, which is the one with a hint.
+    ///
+    /// The loop awaits this, so nothing polls keys meanwhile, but the stream is kept
+    /// and its reader could in principle compete with the editor for stdin. The
+    /// end-to-end editors never read stdin, so no test covers that: open the line
+    /// with `EDITOR=vi` by hand after changing this path.
     pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
         let Some(editor) = editor::resolve(|name| std::env::var(name).ok()) else {
             return Err((
