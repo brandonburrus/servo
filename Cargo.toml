@@ -210,7 +210,7 @@ rmcp = { version = "=3.16.0", default-features = false, features = [
 ] }
 # Parses the event stream of the legacy HTTP+SSE MCP transport, the one transport
 # rmcp no longer carries. It is the parser rmcp itself uses.
-sse-stream = "0.2"
+sse-stream = "0.3"
 # Absolute URLs for MCP endpoints and OAuth redirects.
 url = "2"
 
