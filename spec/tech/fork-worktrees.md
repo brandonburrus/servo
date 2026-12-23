@@ -41,8 +41,9 @@ servo session take <id> [--yes | --undo]
 - **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox.
 
 **When a worktree cannot be made**, the fork works in place and says why: the folder is not a Git
-checkout, has no commit, is in the middle of a merge or rebase, or the `worktree` plugin is off. It
-then has the current files, whichever turn it was forked from. If the source session is open, the message adds that both now edit the same files.
+checkout, has no commit, is in the middle of a merge or rebase, or the `worktree` plugin is off.
+It then has the current files, whichever turn it was forked from. If the source session is open,
+the message adds that both now edit the same files.
 
 This is about forks a person makes. `/btw`, and agents started with `--fork`, are not affected.
 

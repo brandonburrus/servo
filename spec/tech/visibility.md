@@ -118,7 +118,8 @@ views:
 - **`checkpoints`** contributes the turn and session views, from the shadow repository it
   already keeps for `/undo`. Its restore points are taken around commands, so they miss edits
   made before a turn's first command and after its last. It therefore also takes a snapshot
-  when a turn starts and when it ends, and one before the session's first turn. These have
+  when a turn starts and when it ends, and one before the session's first turn. The end of a turn needs a
+  new typed hook, since only the hooks a user configures have that point today. These have
   their own refs, which `max_history` does not drop: the session's start, and the start and
   end of the latest turn. A turn that Servo did not see end, after a crash, is compared with
   the files at the next start, and the first line says so.
@@ -149,8 +150,9 @@ Cost                                              $1.84 of $5.00
 - **Limits** show what is used of each one that is set, and whose it is when it is an agent's.
 - **Cache savings** are what the cached input would have cost at the plain input price, less
   what it did cost, writes included. A negative figure is shown as such.
-- The figures come from the `budgeting` plugin and match `servo usage --session` for each
-  session. With it disabled, `/cost` says that the plugin is needed.
+- The figures come from the `budgeting` plugin and match `servo usage --session` for each session,
+  except where a price is missing. There `servo usage` gives the part it can price. With it
+  disabled, `/cost` says that the plugin is needed.
 - The screen updates while it is open.
 
 **A model with no known price makes the total unknown.** A partial sum would look like the
@@ -204,7 +206,7 @@ The keys are user-only.
 | Event | Fires when |
 |---|---|
 | `needs_you` | A question, a permission request, or a sandbox rerun waits for an answer, from this session or an agent |
-| `error` | A turn fails, or a limit stops it |
+| `error` | A turn fails, or a limit or a hook fault stops it |
 | `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
 
 - **`finished` is one event for turns and agents.** A turn that ends while agents still run is

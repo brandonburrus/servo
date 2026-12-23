@@ -12,9 +12,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they can only be listed by folder and opened. This spec adds finding one by
-what was said in it, writing one to a file, hiding it, and deleting it. Limits on space are in
-[storage](storage.md).
+Sessions pile up, and today they cannot be searched, exported, archived, or deleted. This spec
+adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
+on space are in [storage](storage.md).
 
 The owner approved the commands, flags, and keys below. A change to one goes back to the owner before
 it is built.
@@ -79,11 +79,12 @@ Sessions                                                     All projects
   number, kind, time, and line. Finding nothing is not an error.
 
 **There is no index.** A search reads the logs, so nothing can be out of date and nothing more is
-stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seconds with every core and
-up to 3 with one, with the files already in memory. Lines are checked as bytes first, for the words as
-they are written in JSON, and only those that can match are read as events. A word with letters
-outside ASCII skips that check. A search never loads a whole log into memory, and a new letter
-cancels the one before.
+stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seconds with every
+core and up to 3 with one, with the files already in memory. Logs are read with the SDK's
+`visit_committed`, which gives one line at a time and refuses links and logs from a newer Servo.
+Lines are checked as bytes first, for the words as they are written in JSON, and only those that
+can match are read as events. A word with letters outside ASCII skips that check. A search never
+loads a whole log into memory, and a new letter cancels the one before.
 
 ### Recalling a prompt
 

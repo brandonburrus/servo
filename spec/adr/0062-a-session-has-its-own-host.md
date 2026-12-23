@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md)
+**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md)
 
 ## Context
 
@@ -68,13 +68,16 @@ stays true. What changes is that the process is no longer the surface.
 
 - **Easier**: closing a window is safe, and every later surface connects the same way.
 - **Harder**: every surface call has to work over a socket, slash commands move, and the session has to
-  keep the queue and the reply in progress, which the terminal keeps today. That is most of the work.
+  keep the reply in progress, which the terminal keeps today. That is most of the work.
 - **A new terminal can meet an old host** after an update. When their protocol differs, the session has
   to be stopped and opened again.
 - **Jobs live as long as the host**, not the terminal.
 - **Each host starts its own MCP servers**, and they end with it. If many running sessions need too much
   memory, sharing them is the next question, and it would mix access between projects.
 - One published crate joins the set, for the slash commands.
+- **Three risks that ADR-0050 accepted are taken up again**: slash commands that ship only with the
+  terminal (`ARCH-28`), commands that run inside its loop (`ARCH-29`), and input without a record of
+  who wrote it (`ARCH-30`).
 
 ## Revisit When
 

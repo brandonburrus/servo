@@ -80,7 +80,7 @@ once, as `/resume <id>` does today.
 
 `Enter` opens the selected session: a running one is attached to, and a saved one is resumed. If its
 project is not trusted, or its config has changed since, that is asked first, as when Servo starts
-there.
+there. The check has to take any folder, where today it covers only the one Servo was started in.
 
 **Switching never stops anything and never asks.** The session that was left goes on, as after
 `/detach`, and an empty one ends by itself after 10 minutes. This replaces the rule in

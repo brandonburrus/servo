@@ -84,7 +84,9 @@ is changed in the keybinds file like any other.
   terminal goes away. One that stops answering for 5 seconds is killed. One runs at a time on a
   machine, and a second terminal is told that voice is in use.
 - `servo storage` lists the files, and [trimming](storage.md) never removes them. `servo voice rm`
-  does. It and the helper are refused from a `bash` call.
+  does. It is built into the CLI, since plugins do not add verbs
+  ([ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md)). It and the helper are refused from a `bash`
+  call.
 
 ## Privacy
 
@@ -124,9 +126,10 @@ source. In `auto`, a language tag that the model adds after a sentence is remove
 
 ## Tests
 
-- **Unit**: partial and settled text, `Esc`, both `record` values, with a short press, a lost focus, a
-  terminal that does not report releases, and speech before the model has loaded, the time limit, locale checks, and the
-  download's hash and resume behavior, with a fake source of audio and a fake recognizer.
+- **Unit**: partial and settled text, `Esc`, both `record` values, with a short press, a lost
+  focus, a terminal that does not report releases, and speech before the model has loaded, the
+  time limit, locale checks, and the download's hash and resume behavior, with a fake source of
+  audio and a fake recognizer.
 - **End to end**: a recorded clip in place of the microphone produces text in the prompt
   field, nothing is sent until Enter, and no audio is left on disk. The helper ends when it is
   idle and when its terminal is killed, and one that hangs or crashes leaves the settled text. `Enter`

@@ -125,9 +125,9 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
 |---|---|---|
 | `queued` | Waiting for a slot | Added to its task |
 | `running` | Anything that is not one of the states below | Reaches its next model request |
-| `finished` | Its last turn completed, and it has no live agent, no armed `job wake`, and no result it has not read | Starts a new turn |
-| `failed` | A turn ended on an error | Starts a new turn |
-| `limited` | A budget stopped it | Refused while the limit still holds |
+| `finished` | Its last turn completed, or a hook ended it on purpose, and it has no live agent, no armed `job wake`, and no result it has not read | Starts a new turn |
+| `failed` | A turn ended on an error or a hook fault | Starts a new turn |
+| `limited` | A limit stopped it, a budget's or another plugin's | Refused while the limit still holds |
 | `stopped` | Stopped by the parent or the owner | Starts a new turn |
 | `interrupted` | Servo exited while it ran | Starts a new turn |
 
@@ -198,7 +198,7 @@ When an agent leaves `running` for any other state, its parent is told, once per
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that
 completed, it stays until no agent is live and every result has been read. A turn that
-failed, was interrupted, or was stopped by a limit ends the run as it does today. Running
+failed, was interrupted, or was stopped by a limit or a hook fault ends the run as it does today. Running
 agents are stopped, stderr names them, and the exit code is that turn's.
 
 `agent transcript` prints the messages, the commands with shortened output, and the
@@ -222,12 +222,12 @@ model needs the command because the sandbox hides session files from it.
 - **Depth** counts sessions below the top one. `1` allows no nesting, and `0` turns agents
   off. The largest value is 255, the store's own limit.
 - **`max_running` covers the tree.** The queue is first in, first out.
-- **An agent that is waiting on its own agents holds no slot.** That is one inside
-  `agent run`, or one whose turn has ended while its agents work. One waiting for the owner
-  to answer a [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot back,
-  ahead of the queue, before its next model request. Without this, eight agents each waiting
-  on a child would block forever. An agent that polls with `agent list` in a loop is not
-  waiting and keeps its slot, so `agent --help` says to end the turn or use `agent run`.
+- **An agent that is waiting on its own agents holds no slot.** That is one inside `agent run`, or
+  one whose turn has ended while its agents work. One waiting for the owner to answer a
+  [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot
+  back, ahead of the queue, before its next model request. Without this, eight agents each waiting
+  on a child would block forever. An agent that polls with `agent list` in a loop is not waiting
+  and keeps its slot, so `agent --help` says to end the turn or use `agent run`.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
@@ -261,7 +261,9 @@ A limit on a session covers that session and everything below it.
 
 `--worktree`, or `worktree: true` in a definition, gives the agent a linked git worktree on
 its own branch, made by the same host path as every other Servo worktree. It inherits the
-source's trust.
+source's trust when the files that trust covers are the same in both
+([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)), which they are in a copy of
+the parent's checkout.
 
 **No repository hook runs.** The model can now cause host-side git commands, and a hook
 folder inside the project, such as `.husky`, is something it can write. Every git command
@@ -458,12 +460,15 @@ Each is additive. A plugin built against today's contract still compiles.
 
 ## Security
 
-- **An agent never has more access than its parent**: commands, command permissions, directory trust, sandbox,
-  redaction, read-only, and depth all come from the parent and can only get narrower.
+- **An agent never has more access than its parent**: commands, command permissions, directory
+  trust, sandbox, redaction, read-only, and depth all come from the parent and can only get
+  narrower.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox and permissions still apply.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust
-  covers their content the way it covers skills.
+  covers their content the way it covers skills. The digest that trust is bound to has to include them,
+  which amends [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md). Today it
+  covers `.servo.json` and `SKILL.md`.
 - **A copied working tree stays local.** It is a commit in the owner's own repository.
   Untracked files that are not ignored are in it, so pushing the agent's branch would push
   them. The start message says how many were copied.

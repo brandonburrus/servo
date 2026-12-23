@@ -71,7 +71,9 @@ servo session stop <id>... | --all
 - **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
   switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
   `/new` look in the session's folder, not the one the terminal was opened in.
-- **`servo session ls`** gains a state: `working`, `needs you`, `idle`, or none for a saved session.
+- **`servo session ls`** changes its STATUS column. A running session is `working`, `needs you`, or
+  `idle`. A saved one keeps `interrupted` or `error` when its last turn ended that way, and is blank
+  otherwise.
 - **`servo session stop`** interrupts the work, stops jobs and agents, and ends the host. The
   session is saved, and [nothing starts again by itself](#queued-messages). If the host does not
   answer within 10 seconds it is killed, and the next resume settles what it left, as after a
@@ -97,8 +99,9 @@ Quitting with `Ctrl+C` follows the same rule. While another surface is attached,
 
 ### When the terminal is lost
 
-A closed window, a dropped SSH connection, or a killed client is not a `/quit`. The user sets what
-happens, once no other surface is attached:
+A closed window, a dropped SSH connection, or a killed client is not a `/quit`. Today the hangup signal
+takes the same path as `/quit`, so it needs its own, or it would ask a question nobody sees. The user
+sets what happens, once no other surface is attached:
 
 ```jsonc
 "session": { "on_disconnect": "detach" }   // "detach", "finish_turn", or "stop"
@@ -193,9 +196,9 @@ servo run -d "Update the dependencies and fix what breaks"
 - **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
   `--permissions`, `--attach`, `--output-schema`, and `--resume`. `--no-session` is refused, since
   there would be nothing to come back to.
-- **The run ends** at the first turn that fails or is stopped by a limit, or when the session is first
-  finished. Its outcome is recorded then. Agents that still work after a failure go on, since the
-  owner may come back to them.
+- **The run ends** at the first turn that fails or is stopped by a limit or a hook fault, or when
+  the session is first finished. Its outcome is recorded then. Agents that still work after a
+  failure go on, since the owner may come back to them.
 - **Limits, the schema, and `--on-ask` hold until the run ends**, and are in the log, so a session
   that is opened again after a crash still has them. After that it is an ordinary session, with
   the limits of its config.
@@ -216,7 +219,7 @@ servo session send <id> "message" [--steer] [--attach FILE] [--from NAME] [--wai
 ```
 
 - **To a running session**, the message is queued for after the current turn. `--steer` gives it to
-  the turn that is running.
+  the turn that is running, with its files.
 - **To a saved session**, a host is started, takes the message, and ends 10 minutes after it is
   finished, like any other.
 - **It does not answer a question that waits.** The message is queued behind it.
@@ -257,12 +260,14 @@ never waits behind it.
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer` |
 | Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
-| What a slash command shows | Client draws | `ui.print`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.edit`, `ui.switch` |
+| What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.edit`, `ui.switch`, and `ui.submit`, with which a skill sends its turn |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
 | Closing an aside, which ends its work | Host | `aside.close` |
 | Data behind `/diff`, `/cost`, `/agents`, `/storage`, `/permissions` | Host | `data`, with the source's name |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
+| Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |
+| Config, plugins, worktrees, and models, for slash commands | Host | Never offered |
 | Child sessions, hooks, plugin folders, redaction | Host | Never offered |
 
 - **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it.
@@ -270,25 +275,41 @@ never waits behind it.
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,
   the queue, waiting questions, and a position. Events follow from that position, so none is missed
-  or shown twice. The host has to keep the reply in progress and the queue for this, which only the
-  terminal does today.
+  or shown twice. The session already holds the
+  queue, but nothing can list it or take from it. The reply in progress is kept by the terminal alone,
+  where [ADR-0052](../adr/0052-sdk-contract-shape.md) left it (`ARCH-14`), and moves to the session.
 - **A client that lost its connection for a moment** sends its last position. Committed events are
   replayed from the log. Pieces of a reply are not, and come from the next `open`.
 - **A slow client never holds the session up.** Past 8 MiB of waiting data, its pieces of a reply are
-  dropped, and committed events are read from the log when it catches up.
+  dropped, and committed events are read from the log when it catches up. This takes the place of
+  today's limit of 1,024 events.
 - **`ui.switch`** names a session, or a new one with its folder and whether it gets a worktree,
   since a new session has nothing stored yet.
 - **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal.
 - **A question to a client that leaves** is answered "cancelled".
 
+**Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are already typed
+for external plugins. `ui.edit` and `queue.take` are new, and nothing like them exists today.
+
+**What has to change in the SDK**, each of which breaks plugins that use it:
+
+- `switch_to` takes a session's ID, or the options for a new one. Today it takes a session that the
+  command has already opened, which a host cannot do for another one.
+- `steer` takes the same input as `send`, so a file can go with it.
+- Several types that cross the connection cannot be written as JSON yet, such as `Page`,
+  `Presentation`, `ModelInfo`, and `Input`. Adding that breaks nothing.
+
 The terminal has to change where it assumes a session in the same process. For example, it reads
-"whatever is ready now" for its first frame, and asks whether a turn is running without waiting.
+"whatever is ready now" for its first frame, asks whether a turn is running without waiting, and
+remembers its scroll position by block number, which an older page would shift.
 
 ### Slash commands move
 
 Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session,
 and live in the terminal's crate today. A host that serves the desktop app must not link the
-terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`. The terminal keeps
+terminal, so they move to a plugin of their own, `servo-agent-plugin-commands`.
+[ADR-0050](../adr/0050-accepted-review-risks.md) left them there until a second surface needs them
+(`ARCH-28`). The terminal keeps
 those that act on it alone: `/detach`, `/quit`, `/new`, `/sessions`, `/help`, `/copy`, `/theme`,
 `/keybinds`, and `/changelog`. A command says which side it is for when it registers, and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
@@ -427,8 +448,8 @@ A loopback test also runs a whole session over the connection inside one process
 
 1. **The rule, from now on**: a surface reaches a session only through the session interface and plain
    data. Screens built for agents and permissions follow it, so they need no change later.
-2. The session's slash commands move to their own plugin, and the queue and the reply in progress move
-   into the session. Both are useful without a host.
+2. The session's slash commands move to their own plugin, the queue can be read and taken from, and the
+   reply in progress moves into the session. All are useful without a host.
 3. The connection, tested inside one process.
 4. The host, with the terminal as its first client.
 5. `/detach`, attaching, `/quit`, and notifications.

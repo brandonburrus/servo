@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0036](0036-session-owned-background-jobs.md)
+**Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 
 ## Context
 

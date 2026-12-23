@@ -89,9 +89,9 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
   else uses `model.decision` later gets both kinds without knowing which it has.
 - **A decision model cannot hold a conversation**, so naming one as `model.default`,
   `model.summarizer`, or a backup of either is a config error. `/model` does not list them.
-- **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config sets one for
-  it, and a structured answer where it supports one. Elsewhere it is told the format, and an
-  answer that does not fit counts as a failed review.
+- **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config
+  sets one for it, and a structured answer where it supports one. Elsewhere it is told the format,
+  and an answer that does not fit counts as a failed review.
 - **A `backup` list works as [elsewhere](provider-setup.md#backup-models)**, and may mix both
   kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
   come before the question about the command.
@@ -339,11 +339,11 @@ Claude Haiku 5.5 before caching.
 
 ## Records
 
-`permission.reviewed` holds the line, the context level, each question's answer, the cutoff,
-the result, the reason, the model, the wording's version, the time, and the usage. What the
-reviewer saw can be rebuilt from the log, and what the log does not hold, such as a script's text,
-is kept beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can name the reviewer as its cause. A resume restores
-the counts from these events.
+`permission.reviewed` holds the line, the context level, each question's answer, the cutoff, the
+result, the reason, the model, the wording's version, the time, and the usage. What the reviewer
+saw can be rebuilt from the log, and what the log does not hold, such as a script's text, is kept
+beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can
+name the reviewer as its cause. A resume restores the counts from these events.
 
 ## Components
 
