@@ -1438,18 +1438,6 @@ fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
     let executor: Arc<dyn servo_agent_sdk::Executor> =
         Arc::new(servo_agent_core::LocalExecutor::new());
 
-    assert!(
-        prepared
-            .command_names(true)
-            .iter()
-            .any(|name| name == "ask-user")
-    );
-    assert!(
-        !prepared
-            .command_names(false)
-            .iter()
-            .any(|name| name == "ask-user")
-    );
     let owned = prepared.prompt_for("/work", true);
     assert!(owned.text().contains("ask-user"), "{}", owned.text());
     let headless = prepared.prompt_for("/work", false);

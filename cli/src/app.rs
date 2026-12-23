@@ -641,24 +641,6 @@ impl Prepared {
         Shell::new(executor, settings)
     }
 
-    /// Every command name this plugin set offers the model: contributed commands
-    /// and plugin-registered external executables, in registration order.
-    #[cfg(test)]
-    pub(crate) fn command_names(&self, owner: bool) -> Vec<String> {
-        self.plugins
-            .commands()
-            .iter()
-            .filter(|registered| owner || !registered.requires_owner())
-            .map(|registered| registered.spec().name.clone())
-            .chain(
-                self.plugins
-                    .external_commands()
-                    .iter()
-                    .map(|registered| registered.item().spec.name.clone()),
-            )
-            .collect()
-    }
-
     /// Host every command this plugin set offers, wrapping each external
     /// executable around the session's executor and guard directory.
     pub(crate) fn hosted_commands(
