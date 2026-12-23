@@ -119,29 +119,34 @@ impl Role {
         }
     }
 
+    /// Whether the prompt lists the commands that only an owner answers. A copy of a
+    /// session with an owner lists them and has none.
+    fn lists_owner_commands(&self) -> bool {
+        self.owner() || self.copied()
+    }
+
     /// Whether the prompt lists commands this session may not use.
     fn copied(&self) -> bool {
         matches!(self, Self::Child { agent: Some(agent), .. } if agent.verbatim.is_some())
     }
 
-    /// The commands of `offered` this role hosts. A read-only session gets only the
-    /// ones that keep to that, and one whose prompt was copied gets the others as
-    /// refusals, because its prompt lists them.
+    /// The commands of `offered` this role hosts. A session with no owner gets none that
+    /// only an owner answers, and a read-only one only those that keep to that. One
+    /// whose prompt was copied gets the others as refusals, because its prompt lists
+    /// them.
     fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
         offered
             .into_iter()
             .filter(|registered| self.keeps(&registered.spec().name))
             .filter_map(|registered| {
-                if !read_only || registered.command().honors_read_only() {
-                    Some(registered)
-                } else if self.copied() {
-                    Some(Withheld::replace(
-                        &registered,
-                        "refused, because this session has no write access to the project",
-                    ))
+                let why = if registered.requires_owner() && !self.owner() {
+                    "refused, because nobody can answer a question here"
+                } else if read_only && !registered.command().honors_read_only() {
+                    "refused, because this session has no write access to the project"
                 } else {
-                    None
-                }
+                    return Some(registered);
+                };
+                self.copied().then(|| Withheld::replace(&registered, why))
             })
             .collect()
     }
@@ -282,7 +287,11 @@ impl SessionPlan {
             place.read_only,
         )?;
         let commands = role.commands(
-            prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner()),
+            prepared.hosted_commands(
+                executor.clone(),
+                Some(&open.run_dir()),
+                role.lists_owner_commands(),
+            ),
             place.read_only,
         );
         let hosted = names_of(&commands);
@@ -542,7 +551,11 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         )
         .map_err(|fail| Error::Other(fail.message()))?;
     let commands = role.commands(
-        prepared.hosted_commands(executor.clone(), Some(&open.run_dir()), role.owner()),
+        prepared.hosted_commands(
+            executor.clone(),
+            Some(&open.run_dir()),
+            role.lists_owner_commands(),
+        ),
         read_only,
     );
     let hosted = names_of(&commands);
