@@ -9,14 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Voice input
 
-**Status**: Planned, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
 machine and never sends a message.
 
-The config keys, the key binding, `/voice`, and the SDK contribution below are proposals until the
-owner approves this spec.
+The owner approved the config keys, the key binding, the commands, and the SDK contribution below, and
+approves the size and speed after the [trial](../adr/0055-local-voice-input.md#the-trial). A change to
+one goes back to the owner before it is built.
 
 ## Using it
 
@@ -33,8 +34,20 @@ owner approves this spec.
 Recording also stops when the surface leaves its session, opens the editor, shows a question, or
 reaches the time limit. It works while a turn runs, since it only fills the prompt field.
 
-The key starts and stops. Holding it down to talk is not offered, because most terminals do not
-report when a key is let go.
+### Toggle or hold
+
+`"record": "toggle"` is the default: one press starts, the next stops. With `"hold"`, recording lasts for
+as long as the key is held, and letting go stops it as a second press would.
+
+- **Holding needs a terminal that reports when a key is let go.** kitty, Ghostty, WezTerm, iTerm2,
+  Alacritty, foot, Rio, and Warp do, and Servo already asks them to. In others, such as Apple's
+  Terminal and inside tmux, Servo says so once and the key toggles.
+- **Nothing said is lost at the start.** Recording begins with the press, also while the model is still
+  loading, and that audio is recognized once it has.
+- A press shorter than 0.3 seconds records nothing and shows `Hold to record`.
+- When the terminal loses focus while the key is down, recording stops, because letting go may not be
+  reported.
+- `/voice` always toggles, since there is no key to hold.
 
 ## Configuration
 
@@ -43,6 +56,9 @@ report when a key is let go.
   // "en" (default): the English model. A locale such as "de-DE", or "auto" to detect
   // the language: the multilingual model, which transcribes 32 locales.
   "language": "en",
+  // "toggle" (default): press to start, press again to stop. "hold": record while the
+  // key is held.
+  "record": "toggle",
   // The longest one recording runs, in seconds.
   "max_recording_s": 300
 }
@@ -108,7 +124,8 @@ source. In `auto`, a language tag that the model adds after a sentence is remove
 
 ## Tests
 
-- **Unit**: partial and settled text, `Esc`, the time limit, locale checks, and the
+- **Unit**: partial and settled text, `Esc`, both `record` values, with a short press, a lost focus, a
+  terminal that does not report releases, and speech before the model has loaded, the time limit, locale checks, and the
   download's hash and resume behavior, with a fake source of audio and a fake recognizer.
 - **End to end**: a recorded clip in place of the microphone produces text in the prompt
   field, nothing is sent until Enter, and no audio is left on disk. The helper ends when it is

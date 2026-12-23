@@ -2,11 +2,11 @@
 
 ## 2026-12-22
 
-- Brought two waiting designs in line with the ones approved since. Model discovery
+- The owner approved two designs that were waiting, brought in line with the ones approved since. Model discovery
   ([ADR-0053](adr/0053-discover-models-and-capabilities.md), `F126`) lists models only when the owner
   does something that needs it, and has a rule for each value that sources disagree on. Voice input
   ([voice](tech/voice.md), [ADR-0055](adr/0055-local-voice-input.md), `F128`) runs in the terminal
-  with a helper process, and its trial has limits to pass.
+  with a helper process, its key toggles or is held, and its trial has limits to pass.
 - Added detached sessions (`F136`) as `M9` by owner decision, after permissions, with the session
   connection (`F65`) moved up to it. [Milestones](roadmap/milestones.md) `M9` to `M17` became `M10`
   to `M18`. The owner approved the planned [detached sessions](tech/detached-sessions.md) spec, with
