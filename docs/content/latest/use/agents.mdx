@@ -74,15 +74,17 @@ and the answer comes with the branch and a command that takes only the agent's
 work:
 
 ```text
-git cherry-pick 4be1c02..9d3f6aa
+git -c core.useReplaceRefs=false cherry-pick 4be1c02..9d3f6aa
 ```
 
-Servo prints whole commit IDs, so the command takes exactly what the answer
-describes. If your checkout had uncommitted changes, the command uses `git apply` instead,
-because git refuses to cherry-pick over them. Servo never merges for you.
+Servo prints whole commit IDs and turns off git's replacement refs, so the command
+takes exactly what the answer describes. If your checkout had uncommitted changes,
+the command uses `git apply` instead, because git refuses to cherry-pick over them.
+Servo never merges for you.
 
-An agent that changed nothing leaves nothing behind. Otherwise the worktree is
-removed when your session ends and the branch stays.
+When an agent changed nothing, its worktree and branch are removed. Otherwise the
+worktree is removed when your session ends and the branch stays. A worktree with an
+ignored file in it, such as `.env`, is kept either way, and the answer says where it is.
 
 ## Let one look without touching
 

@@ -49,11 +49,14 @@ arrives in your conversation when the agent ends.
 
 `/agents send <id> <message>` does what typing in an agent's conversation does. A
 running agent reads the message at its next model request, a queued one gets it
-with its task, and one that has ended starts a new turn. `/agents stop <id>` takes
-several IDs, and stops each agent with everything it started.
+with its task, and one that has ended starts a new turn. An agent started by
+another agent that has ended is refused, so continue that one first.
+`/agents stop <id>` takes several IDs, and stops each agent with everything it
+started.
 
 The model is told at its next request what you started, sent, or stopped. Telling
-it does not start a turn.
+your session does not start a turn. An agent whose own agent you stop is told at
+once, because it may be waiting for that one.
 
 ## As text
 

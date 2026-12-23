@@ -1021,7 +1021,7 @@ may work and how deep, what each may spend, and where definitions are read from.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `max_depth` | integer | `2` | Levels of agents below a session, from 0 through 255. `0` turns agents off. |
-| `caution_at` | integer | `4` | Starting an agent while more than this many are running or queued prints one line about the added cost. |
+| `caution_at` | integer | `4` | Starting an agent prints one line about the added cost when it brings the agents running or queued to more than this many. |
 | `max_running` | integer | `8` | Agents of one session's tree that work at once, at least 1. The rest wait in a queue. |
 | `limits` | object | none | `requests`, `tokens`, and `cost` in US dollars for each agent that sets none itself. |
 | `models` | object | none | Short model names used in definitions, each with a `provider/model`. |

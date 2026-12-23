@@ -32,6 +32,9 @@ first.
   keeps it, because its prompt is a copy that lists it, and is refused when it calls.
 - A model name with no `/` in a definition is only ever looked up in `agents.models`.
   Never guess one: another model would be asked and paid for.
+- **`agents.global_dirs` is user-only, and `agents.project_dirs` takes only folders that
+  trust covers** (`settings.rs`). A definition is instructions, so a project may not
+  name a place where one could change without ending its trust.
 - `definition.rs` takes each field it reads out of the frontmatter map, and what is
   left is reported as not used. Read a new field with `remove`, or it is reported.
 - The command summary, help, and prompt block say what agents do and never when to
