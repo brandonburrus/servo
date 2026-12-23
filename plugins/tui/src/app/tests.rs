@@ -7191,3 +7191,88 @@ fn a_turn_that_starts_settles_a_compaction_nobody_finished() {
         Some("Compaction cancelled; nothing was changed.")
     );
 }
+
+/// A person can compact while the session does so on its own. Each line ends with
+/// its own outcome, whichever ends first.
+#[test]
+fn two_compactions_at_once_each_settle_their_own_line() {
+    let mut app = app();
+    app.apply(compaction_progress());
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    assert_eq!(app.blocks.len(), 2, "said twice, it is still one line");
+
+    app.compacted(Compactor::Command, "by hand");
+    app.apply(compaction_notice("on its own"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(compaction_note(&app, 0), Some("on its own"));
+    assert_eq!(compaction_note(&app, 1), Some("by hand"));
+}
+
+/// Whatever a command warns about while the session compacts is not how that went.
+#[test]
+fn a_commands_warning_leaves_the_sessions_compaction_running() {
+    let mut app = app();
+    app.apply(compaction_progress());
+
+    app.compaction_failed(
+        Compactor::Command,
+        "that session is gone".to_owned(),
+        "pick another".to_owned(),
+    );
+
+    assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
+    assert!(matches!(app.blocks[1], Block::Warning { .. }));
+}
+
+#[test]
+fn a_block_removed_above_a_running_compaction_moves_its_line() {
+    let mut app = app();
+    app.remark("a startup remark");
+    app.apply(compaction_progress());
+    app.remark("something else");
+
+    app.remove_block(0);
+    app.apply(compaction_notice("Compaction complete"));
+
+    assert_eq!(app.blocks.len(), 2);
+    assert_eq!(compaction_note(&app, 0), Some("Compaction complete"));
+}
+
+/// A reader who scrolled back reads what was there when they did, rows they had not
+/// reached yet included.
+#[test]
+fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut app = App::new(String::new(), History::at(None));
+    app.apply(compaction_progress());
+    for at in 0..400 {
+        app.remark(format!("line {at}"));
+    }
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("terminal");
+    let mut draw = |app: &mut App| {
+        let mut settled = crate::view::Settled::default();
+        terminal
+            .draw(|frame| {
+                settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+            })
+            .expect("draw");
+        app.settle(settled);
+        terminal.backend().to_string()
+    };
+    draw(&mut app);
+    app.follow = false;
+    app.scroll = app.scroll.saturating_sub(3);
+    let above = draw(&mut app);
+    assert!(app.frozen.is_some() && !above.contains("Compaction"));
+
+    app.apply(compaction_notice("Compaction complete"));
+    app.scroll = 0;
+    let top = draw(&mut app);
+
+    assert!(top.contains("Compaction is running..."), "{top}");
+    assert!(!top.contains("Compaction complete"), "{top}");
+}

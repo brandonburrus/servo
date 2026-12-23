@@ -3024,10 +3024,20 @@ async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
     );
 }
 
-/// A command that compacts, and either finishes or waits to be cancelled.
-struct Compacts {
-    finishes: bool,
+/// How a command that says it is compacting goes on.
+#[derive(Clone, Copy)]
+enum Goes {
+    /// To the end.
+    Through,
+    /// Nowhere: it waits to be cancelled.
+    Waits,
+    /// To its outcome, and then waits on something else.
+    OnAfterwards,
+    /// To a return with no word of how the compaction went.
+    Silent,
 }
+
+struct Compacts(Goes);
 
 #[async_trait]
 impl SlashCommand for Compacts {
@@ -3051,10 +3061,15 @@ impl SlashCommand for Compacts {
     ) -> Result<()> {
         let kind = servo_agent_sdk::NoticeKind::Compaction;
         services.progress(kind.clone(), "Compaction is running...");
-        if !self.finishes {
-            std::future::pending::<()>().await;
+        match self.0 {
+            Goes::Waits => std::future::pending::<()>().await,
+            Goes::Silent => return Ok(()),
+            Goes::Through | Goes::OnAfterwards => {}
         }
         services.notice(kind, "Compaction complete");
+        if matches!(self.0, Goes::OnAfterwards) {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
 }
@@ -3063,12 +3078,13 @@ impl SlashCommand for Compacts {
 /// the key that cancels it is taught only while it does.
 #[tokio::test]
 async fn a_cancellable_command_leaves_only_what_it_came_to() {
-    for (finishes, said) in [
-        (true, "Compaction complete"),
-        (false, "Compaction cancelled; nothing was changed."),
+    for (goes, said) in [
+        (Goes::Through, "Compaction complete"),
+        (Goes::Waits, "Compaction cancelled; nothing was changed."),
+        (Goes::Silent, "Compaction stopped before it finished."),
     ] {
         let shared = surface(&Arc::new(Where::default()), None);
-        shared.replace_slash_commands(vec![entry(Compacts { finishes })]);
+        shared.replace_slash_commands(vec![entry(Compacts(goes))]);
         let session: Arc<dyn SessionHandle> = Taking::named("s");
 
         slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
@@ -3080,6 +3096,33 @@ async fn a_cancellable_command_leaves_only_what_it_came_to() {
         assert_eq!(text, said);
         assert!(!app.cancellable, "the command is over");
     }
+}
+
+/// Once it has said what it did, a cancel cannot claim that nothing was changed.
+#[tokio::test]
+async fn cancelling_a_command_that_said_what_it_did_does_not_deny_it() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    shared.replace_slash_commands(vec![entry(Compacts(Goes::OnAfterwards))]);
+    let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+    slash_cancellable(&shared, &session, "/compact", &Signals::raised()).await;
+
+    let app = shared.app();
+    let said: Vec<&str> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Note { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Compaction complete",
+            "/compact was cancelled; what it had already said stands"
+        ]
+    );
 }
 
 /// A command with nothing of its own to say still says that it was cancelled.

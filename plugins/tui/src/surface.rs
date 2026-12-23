@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
 
-use crate::app::{App, Block};
+use crate::app::{App, Block, Compactor};
 use crate::editor::{self, Edited};
 use crate::frontend::{TICK, here};
 use crate::history;
@@ -852,22 +852,26 @@ impl FrontendServices for Shared {
     }
 
     fn warn(&self, warning: &Warning) {
-        // A command that says it is compacting warns only to say that failed.
-        self.app()
-            .compaction_failed(warning.message.clone(), warning.hint.clone());
+        // The command being run is the only one that can have said it is compacting,
+        // and one that has warns only to say that failed.
+        self.app().compaction_failed(
+            Compactor::Command,
+            warning.message.clone(),
+            warning.hint.clone(),
+        );
         let _ = self.draw();
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
         if kind == NoticeKind::Compaction {
-            self.app().compacted(message);
+            self.app().compacted(Compactor::Command, message);
             let _ = self.draw();
         }
     }
 
     fn progress(&self, kind: NoticeKind, message: &str) {
         if kind == NoticeKind::Compaction {
-            self.app().compaction_running(message);
+            self.app().compaction_running(Compactor::Command, message);
             let _ = self.draw();
         }
     }

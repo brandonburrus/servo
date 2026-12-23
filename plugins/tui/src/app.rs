@@ -34,7 +34,7 @@ use crate::menu::{Candidate, Menu};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
-pub(crate) use conversation::Conversation;
+pub(crate) use conversation::{Compactor, Conversation};
 
 /// How much of a running command's output is kept to draw.
 ///
