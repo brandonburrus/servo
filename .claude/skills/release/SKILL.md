@@ -7,11 +7,11 @@ description: Cuts a Servo release from the changes since the previous version ta
 
 Cut a Servo release in two phases. Phase 1 prepares one release commit and opens a PR. Phase 2 runs only after that PR is merged into `main`: it publishes the crates locally, pushes the release tag, and creates the GitHub Release that deploys the docs.
 
-Both phases require a clean checkout synced from `main`.
+Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the main checkout or a linked worktree.
 
 ## Rules
 
-- **Clean, synced `main`:** start only when `git status --porcelain` is empty, the current branch is `main`, and after `git fetch origin` `HEAD` equals `origin/main`. Stop and report otherwise; never stash, reset, or work around a dirty tree.
+- **Clean and synced:** start only when `git status --porcelain` is empty and, after `git fetch origin`, `HEAD` equals `origin/main`. The branch name does not matter, because the commit decides what is released and Git lets only one checkout hold `main`. In a clean linked worktree that is on another commit, run `git switch --detach origin/main` first. In the main checkout, stop and report instead. Never stash, reset, or work around a dirty tree.
 - **One release commit:** put the changelog, its embedded CLI snapshot, archived docs, `docs/versions.json`, workspace version bump, and `Cargo.lock` in one `chore: release v<version>` commit on a `release/v<version>` branch, opened as a pull request to `main`.
 - **Strictly user-facing changelog:** write `CHANGELOG.md` and `docs/content/changelog/$SLUG.md` for end users: new capabilities, configuration, commands, behavior changes, and observable fixes. Omit internal refactors, implementation details, test/build/CI/dependency churn, and developer API or SDK symbol inventories. Describe what a user can do or observe, not the APIs or internals added to implement it.
 - **Choose the version from the changes:** inspect commits since the previous final `v<major>.<minor>.<patch>` tag, review what changed, and choose between a minor and a patch bump. Use a minor bump for new features or capabilities and a patch bump for fixes, docs, tests, refactors, build, CI, or chores. A breaking change (`!` or `BREAKING CHANGE:`) does not require a major bump: classify it by what changed, like any other commit. Use a major bump only when the owner explicitly asks for major; never prompt for one on your own.
@@ -26,7 +26,6 @@ Both phases require a clean checkout synced from `main`.
 
 1. **Preflight.** Run from the repository root and stop unless every check passes:
    - `git status --porcelain` is empty.
-   - `git branch --show-current` is `main`.
    - `git fetch origin` succeeds and `git rev-parse HEAD` equals `git rev-parse origin/main`.
    - `gh auth status >/dev/null` succeeds.
    - Check whether a release commit has already merged for the workspace version (`[workspace.package] version` in `Cargo.toml`):
@@ -145,20 +144,20 @@ Both phases require a clean checkout synced from `main`.
    - Review `git diff --cached --stat`; do not include unrelated files.
    - Commit with `git commit -m "chore: release v$VERSION" -m "Refs: ADR-0014"`.
    - Push the branch with `git push -u origin "release/v$VERSION"`.
-   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `CHANGELOG.md` and `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that publishing, tagging, and the GitHub Release happen after merge by rerunning `/release` on clean synced `main`.
-   - Stop and report the PR URL. Tell the owner to merge the PR, sync `main`, and run `/release` again. Do not publish, tag, or create the GitHub Release in Phase 1.
+   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `CHANGELOG.md` and `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that publishing, tagging, and the GitHub Release happen after merge by rerunning `/release` from a clean checkout synced to `main`.
+   - Stop and report the PR URL. Tell the owner to merge the PR and run `/release` again. Do not publish, tag, or create the GitHub Release in Phase 1.
 
 ## Phase 2: publish after the release PR merges
 
-Run this only from a clean checkout synced from `main`.
+Run this only from a clean checkout synced to `main`, by the same rule as Phase 1. A worktree that prepared the PR is still on `release/v<version>`, so it needs `git switch --detach origin/main`.
 
-1. **Confirm the merged release state.** Check `git status --porcelain`, branch `main`, and `HEAD == origin/main` after `git fetch origin`. Read the workspace version from `Cargo.toml` (`[workspace.package] version`) or `cargo metadata --locked --no-deps --format-version 1`. Set `VERSION` and `SLUG` for it, then verify:
+1. **Confirm the merged release state.** Check that `git status --porcelain` is empty and `HEAD` equals `origin/main` after `git fetch origin`. Read the workspace version from `Cargo.toml` (`[workspace.package] version`) or `cargo metadata --locked --no-deps --format-version 1`. Set `VERSION` and `SLUG` for it, then verify:
    - `CHANGELOG.md` contains a `## [$VERSION]` section, `cli/changelog/$VERSION.md` exists, and `docs/content/changelog/$SLUG.md` exists.
    - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
    - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the tag and the GitHub Release both exist, report that the release is already complete and stop. If the tag exists but the GitHub Release does not, skip publishing and continue at step 3.
 
-2. **Publish the manifest-defined crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. The script derives the ordered published set from the manifests, preflights with `cargo package --workspace --locked` (excluding unpublished crates), skips versions already in the sparse index, and waits for each new version before publishing its dependents. If it fails partway, fix the cause, return to clean synced `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
+2. **Publish the manifest-defined crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. The script derives the ordered published set from the manifests, preflights with `cargo package --workspace --locked` (excluding unpublished crates), skips versions already in the sparse index, and waits for each new version before publishing its dependents. If it fails partway, fix the cause, return to a clean checkout synced to `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
 
 3. **Tag and create the GitHub Release.**
    - Create the annotated tag on the release commit when it does not exist, then push it:
@@ -183,8 +182,8 @@ Run this only from a clean checkout synced from `main`.
 
 ## Recovery
 
-- **Release PR needs changes:** push updates to the release branch. Keep one release commit while the PR is open (`git commit --amend --no-edit` is fine); if the version changes, close the PR, delete the branch, and restart Phase 1 on clean synced `main`.
-- **Publish failed partway:** rerun `scripts/publish-crates.sh` from clean synced `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not create the tag until all derived published crates are published.
+- **Release PR needs changes:** push updates to the release branch. Keep one release commit while the PR is open (`git commit --amend --no-edit` is fine); if the version changes, close the PR, delete the branch, and restart Phase 1 from a clean checkout synced to `main`.
+- **Publish failed partway:** rerun `scripts/publish-crates.sh` from a clean checkout synced to `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not create the tag until all derived published crates are published.
 - **Tag pushed but GitHub Release missing:** create the GitHub Release with `gh release create ... --verify-tag` from the changelog. Do not republish.
 - **Mistake after publish:** crates.io versions are immutable. Stop, do not reuse the version, and cut a new version with the normal flow.
 
