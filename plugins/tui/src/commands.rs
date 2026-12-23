@@ -615,6 +615,34 @@ fn explained(docs: &[CommandDoc], name: &str) -> String {
     explained_at(docs, name, None)
 }
 
+/// The command path, such as `jobs logs`, whose help a line asks for with `--help`
+/// or `-h`, or `None` when the line is the command's own.
+///
+/// The flag counts only where a subcommand could stand: right after the command's
+/// name and any subcommand names. Further along it is part of the text, so
+/// `/btw what does --help do` still reaches the model.
+pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<String> {
+    let named = |doc: &CommandDoc, word: &str| {
+        doc.name == word || doc.aliases.iter().any(|alias| alias == word)
+    };
+    let mut doc = docs.iter().find(|doc| named(doc, name))?;
+    let mut path = doc.name.clone();
+    for word in args.split_whitespace() {
+        if matches!(word, "--help" | "-h") {
+            return Some(path);
+        }
+        doc = doc.subcommands.iter().find(|sub| named(sub, word))?;
+        path.push(' ');
+        path.push_str(&doc.name);
+    }
+    None
+}
+
+/// The page `/help <path>` prints in this terminal.
+pub(crate) fn help_page(docs: &[CommandDoc], path: &str) -> String {
+    explained_at(docs, path, terminal_width())
+}
+
 /// What `/help <name>` says, with tables cut to the terminal's `width` when known.
 ///
 /// A target may name a subcommand path (`/jobs list`, `jobs list`, `"/jobs list"`),

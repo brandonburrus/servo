@@ -49,8 +49,16 @@ not listed above, such as `Ctrl+Shift+Enter`, does nothing.
 | `Ctrl+End` | Follow the newest output again. |
 | `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
 
-The mouse wheel scrolls the transcript by two rows per notch. Servo has no click
-or drag actions. While it holds the mouse, most terminals still let you select
+The mouse wheel scrolls the transcript by two rows per notch. While a box is up,
+it moves the box instead:
+
+- A page, such as `/system-prompt`, a picker, and the `/keybinds` screen take the
+  wheel wherever the pointer is.
+- A side answer takes it while there is more of the answer to show.
+- A question or approval box takes it over its own rows. Above the box, the
+  wheel still scrolls the transcript. It never changes an approval's choice.
+
+Servo has no click or drag actions. While it holds the mouse, most terminals still let you select
 text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
 last reply without selecting.
 

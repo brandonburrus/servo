@@ -187,6 +187,14 @@ impl Editor {
         self.follow();
     }
 
+    /// Move the cursor a row for a notch of the wheel, while the screen is
+    /// browsing: a key being waited for is not asked about another row.
+    pub(crate) fn wheel(&mut self, down: bool) {
+        if self.mode == Mode::Browse {
+            self.shift(if down { 1 } else { -1 });
+        }
+    }
+
     /// What a keypress does on the screen.
     pub(crate) fn key(&mut self, event: &KeyEvent) -> Outcome {
         // A held key repeats, and a repeat is how a key held down for the question

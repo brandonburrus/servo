@@ -885,6 +885,15 @@ const PERMISSIONS: Node = Node::Object(&[entry(
 
 /// Every core domain.
 const ROOTS: &[Entry] = &[
+    // What an editor reads to complete and check the file. Servo only takes it as
+    // written, so naming a schema never asks a project for trust.
+    entry(
+        "$schema",
+        Project,
+        Reload,
+        doc(Unset, "The JSON Schema an editor checks the file against."),
+        Node::String,
+    ),
     entry(
         "model",
         Project,

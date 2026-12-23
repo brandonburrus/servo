@@ -744,3 +744,26 @@ fn every_line_step_changes_what_is_on_screen() {
     up.reverse();
     assert_eq!(up, down, "the way back is the way there");
 }
+
+#[test]
+fn the_wheel_moves_a_table_a_row_and_stops_at_its_ends() {
+    let mut pager = listing(3);
+    pager.wheel(false, 2);
+    assert_eq!(pager.cursor.picked, 0, "no wrap to the last row");
+    pager.wheel(true, 2);
+    assert_eq!(pager.cursor.picked, 1);
+    pager.wheel(true, 2);
+    pager.wheel(true, 2);
+    assert_eq!(pager.cursor.picked, 2, "no wrap to the first row");
+}
+
+#[test]
+fn the_wheel_scrolls_a_page_of_text_within_its_ends() {
+    let mut pager = reading(100);
+    let _ = frame(&pager, 80, 24);
+    pager.wheel(true, 2);
+    assert_eq!(pager.scroll, 2);
+    pager.wheel(false, 2);
+    pager.wheel(false, 2);
+    assert_eq!(pager.scroll, 0);
+}
