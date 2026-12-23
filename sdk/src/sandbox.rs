@@ -534,6 +534,10 @@ pub struct ExecutorContext {
     pub temp_dir: PathBuf,
     /// Paths refused to sandboxed reads, in addition to core protections.
     pub read_deny: Vec<PathBuf>,
+    /// Files the owner's entries guard, each with the verdict `ask` or `deny`.
+    /// A spawn's [`FileAccess`](crate::FileAccess) says which `ask` rules it is
+    /// let past. They add to every other protection and lift none.
+    pub file_rules: Vec<crate::FileRule>,
     /// The effective network policy.
     pub policy: NetworkPolicy,
     /// Where denied connections are recorded, when auditing is wired.
@@ -556,6 +560,7 @@ impl fmt::Debug for ExecutorContext {
             .field("user_config", &self.user_config)
             .field("temp_dir", &self.temp_dir)
             .field("read_deny", &self.read_deny)
+            .field("file_rules", &self.file_rules)
             .field("policy", &self.policy)
             .field("audit_path", &self.audit_path)
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
@@ -589,6 +594,7 @@ impl ExecutorContext {
             user_config,
             temp_dir: temp_dir.into(),
             read_deny,
+            file_rules: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -600,6 +606,7 @@ impl ExecutorContext {
         with_session_dir => session_dir: Option<PathBuf>,
         with_session_id => session_id: Option<SessionId>,
         with_read_deny => read_deny: Vec<PathBuf>,
+        with_file_rules => file_rules: Vec<crate::FileRule>,
         with_policy => policy: NetworkPolicy,
         with_audit_path => audit_path: Option<PathBuf>,
         with_audit => audit: Option<Arc<dyn AuditSink>>,

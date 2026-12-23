@@ -140,6 +140,27 @@ pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf 
     servo_home.join(LOGS_DIR).join(NETWORK_DENIALS_FILE)
 }
 
+/// `path` with every link in the part of it that exists followed.
+///
+/// The rest is kept as it is, so a file that is not there yet still gets the path
+/// it will have. A relative path is taken from the process's directory.
+#[must_use]
+pub fn resolve_links(path: &std::path::Path) -> std::path::PathBuf {
+    let mut existing = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut missing = Vec::new();
+    loop {
+        if let Ok(mut resolved) = std::fs::canonicalize(&existing) {
+            resolved.extend(missing.iter().rev());
+            return resolved;
+        }
+        let Some(name) = existing.file_name().map(std::ffi::OsStr::to_os_string) else {
+            return path.to_path_buf();
+        };
+        missing.push(name);
+        existing.pop();
+    }
+}
+
 /// The default `sandbox.read_deny` entries, as configuration strings.
 #[must_use]
 pub fn default_read_deny() -> Vec<String> {

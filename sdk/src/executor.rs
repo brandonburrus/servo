@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{Capabilities, Denial, Grant, Result};
+use crate::{Capabilities, Denial, FileAccess, Grant, Result};
 
 /// How a child's standard input is wired at spawn time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub struct SpawnSpec {
     /// What this one spawn is allowed beyond the executor's policy, once it has
     /// been approved. An executor that cannot honor it stays confined.
     pub grant: Option<Grant>,
+    /// How the executor's file rules apply to this spawn. An executor that has
+    /// none ignores it.
+    pub files: FileAccess,
 }
 
 impl SpawnSpec {
@@ -59,6 +62,7 @@ impl SpawnSpec {
             stdin: Stdin::Null,
             command_id: None,
             grant: None,
+            files: FileAccess::default(),
         }
     }
 
@@ -68,6 +72,7 @@ impl SpawnSpec {
         with_stdin => stdin: Stdin,
         with_command_id => command_id: Option<String>,
         with_grant => grant: Option<Grant>,
+        with_files => files: FileAccess,
     );
 }
 
