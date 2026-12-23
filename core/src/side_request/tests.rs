@@ -23,6 +23,8 @@ struct Scripted {
     attempts: Mutex<VecDeque<Attempt>>,
     asked: Mutex<Vec<ModelRequest>>,
     cancelled: Arc<AtomicBool>,
+    /// A key the first `prepare` resolves, and where it is then known.
+    key: Option<(&'static str, RedactionBoundary)>,
 }
 
 impl Scripted {
@@ -31,6 +33,7 @@ impl Scripted {
             attempts: Mutex::new(attempts.into_iter().collect()),
             asked: Mutex::new(Vec::new()),
             cancelled: Arc::default(),
+            key: None,
         })
     }
 
@@ -43,6 +46,13 @@ impl Scripted {
 impl Provider for Scripted {
     fn id(&self) -> &str {
         "test"
+    }
+
+    async fn prepare(&self) -> Result<()> {
+        if let Some((key, known)) = &self.key {
+            known.add_seeds([*key]);
+        }
+        Ok(())
     }
 
     fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
@@ -258,6 +268,45 @@ async fn a_secret_is_scrubbed_from_what_is_sent_and_from_what_comes_back() {
     assert_eq!(reply.unwrap().text, "the key is [redacted]");
 }
 
+/// Scrubs whatever values it is told are known, and nothing else.
+struct HidesKnown;
+
+impl servo_agent_sdk::Redactor for HidesKnown {
+    fn id(&self) -> &str {
+        "hides-known"
+    }
+
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+        let count = known.iter().map(|value| text.matches(value).count()).sum();
+        let text = known.iter().fold(text.to_owned(), |text, value| {
+            text.replace(value, "[redacted]")
+        });
+        servo_agent_sdk::Redaction::new(text, count)
+    }
+}
+
+/// The summarizer's own key can come out of the keychain for this very request. It is
+/// a secret from then on, in what is sent and in what comes back.
+#[tokio::test]
+async fn a_key_resolved_for_the_request_is_scrubbed_from_it() {
+    const KEY: &str = "opaque-value-1234567890";
+    let boundary = RedactionBoundary::new(Some(Arc::new(HidesKnown)), None);
+    let mut provider = Scripted::new([says(&format!("it is {KEY}"), FinishReason::STOP)]);
+    Arc::get_mut(&mut provider).unwrap().key = Some((KEY, boundary.clone()));
+
+    let reply = ask_summarizer(
+        &summarizer(&provider, ReasoningProfile::default()),
+        &boundary,
+        &Emitter::new(Arc::new(Log::default())),
+        SummarizerRequest::new("compaction", "shorten this", format!("KEY={KEY}")),
+    )
+    .await
+    .expect("an answer");
+
+    assert_eq!(provider.asked()[0].messages[0].text(), "KEY=[redacted]");
+    assert_eq!(reply.text, "it is [redacted]");
+}
+
 #[tokio::test]
 async fn a_failure_worth_retrying_is_retried_and_one_that_is_not_ends_it() {
     let provider = Scripted::new([unavailable(), says("short", FinishReason::STOP)]);
@@ -293,6 +342,7 @@ async fn a_reply_that_ended_early_says_so_and_still_counts() {
         (FinishReason::LENGTH, ReplyEnd::Truncated),
         (FinishReason::REFUSAL, ReplyEnd::Refused),
         ("content_filter", ReplyEnd::Refused),
+        (FinishReason::ERROR, ReplyEnd::Interrupted),
     ] {
         let provider = Scripted::new([says("as far as it got", reason)]);
 

@@ -968,11 +968,6 @@ impl Session {
         let measured = (model.is_none() && provider_name.is_none())
             .then(|| standing_usage(&log.events))
             .flatten();
-        let logged_edits = log
-            .events
-            .iter()
-            .filter(|event| matches!(event.payload, EventPayload::ContextEdit { .. }))
-            .count();
         let mut reasoning = ReasoningMemory::from_events(&log.events);
         let effort = reasoning.resume(
             &mut settings,
@@ -1033,9 +1028,8 @@ impl Session {
         session.announce_source = "resume";
         session.reasoning = reasoning;
         session.ids = Ids::starting(recovery.last_counter + 1);
-        session.last_usage = measured;
-        // A reading that stands was followed by no edit, so it counted them all.
-        session.measured_edits = logged_edits;
+        session.last_usage = measured.map(|(usage, _)| usage);
+        session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         session.publish_aside();
         session
@@ -3834,8 +3828,13 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// context edit or a model change has followed, which would leave a resumed
 /// session acting on the size of a request it no longer sends. A reply that
 /// reported none is passed over, as it is while the session runs.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::Usage> {
-    events
+///
+/// With it comes how many context edits its request carried. An edit can be logged
+/// while the reply is on its way, so where the reply stands in the log does not say;
+/// a request that is not there counts as having carried none, which makes the
+/// reading a stale one as soon as the log holds an edit.
+fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+    let (req_id, usage) = events
         .iter()
         .rev()
         .take_while(|event| {
@@ -3851,9 +3850,20 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::
             )
         })
         .find_map(|event| match &event.payload {
-            EventPayload::ModelResponse { usage, .. } if usage.input_tokens > 0 => Some(*usage),
+            EventPayload::ModelResponse { req_id, usage, .. } if usage.input_tokens > 0 => {
+                Some((req_id, *usage))
+            }
             _ => None,
-        })
+        })?;
+    let edits = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            req_id: asked,
+            context_edits,
+            ..
+        } if asked == req_id => Some(*context_edits as usize),
+        _ => None,
+    });
+    Some((usage, edits.unwrap_or(0)))
 }
 
 /// Why a resumed session's first request cannot read the cache its last one wrote.

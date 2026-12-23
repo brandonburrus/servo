@@ -86,6 +86,8 @@ pub(crate) async fn ask_summarizer(
 ) -> Result<SummarizerReply> {
     let (provider, choice, profile) = summarizer.providers.resolve_summarizer()?;
     let mut params = profile.request.clone();
+    // Those the endpoint's `extra_body` sets are left out where the provider is
+    // resolved.
     params.remove("tool_choice");
     params.remove("parallel_tool_calls");
     // The answer is prose, whatever format the endpoint's `extra_body` asks for on
@@ -102,16 +104,19 @@ pub(crate) async fn ask_summarizer(
         Media::default(),
     );
     wanted.dialect = profile.dialect;
-    let pass = redaction.pass();
-    if let Some(pass) = &pass {
-        pass.request(&mut wanted);
-    }
 
     let started = Instant::now();
     // Never cancelled: whoever stops waiting drops this future, which drops the
     // attempt in flight with it.
     let never = CancellationToken::new();
     let attempt = || async {
+        // First, because the key a provider resolves on first use is a secret to
+        // scrub from then on, and the text may hold it.
+        provider.prepare().await?;
+        let mut wanted = wanted.clone();
+        if let Some(pass) = redaction.pass() {
+            pass.request(&mut wanted);
+        }
         let said = send(&*provider, &wanted).await?;
         if said.finish.is_none() {
             return Err(Error::Stream(
@@ -124,7 +129,7 @@ pub(crate) async fn ask_summarizer(
         .await
         .map_err(|error| redaction.redact_error(error))?
         .ok_or_else(|| Error::Other("the summarizer request was cancelled".to_owned()))?;
-    if let Some(pass) = &pass {
+    if let Some(pass) = redaction.pass() {
         pass.text(&mut said.text);
     }
 
@@ -132,6 +137,12 @@ pub(crate) async fn ask_summarizer(
         ReplyEnd::Refused
     } else if said.finish.as_ref().is_some_and(FinishReason::is_length) {
         ReplyEnd::Truncated
+    } else if said
+        .finish
+        .as_ref()
+        .is_some_and(|finish| finish.as_str() == FinishReason::ERROR)
+    {
+        ReplyEnd::Interrupted
     } else {
         ReplyEnd::Complete
     };
