@@ -78,8 +78,13 @@ impl World {
     }
 
     fn run_as(&self, binary: &str, args: &[&str]) -> Ran {
+        self.run_with(binary, args, &[])
+    }
+
+    fn run_with(&self, binary: &str, args: &[&str], env: &[(&str, &str)]) -> Ran {
         let output = harness::command_for(binary, &self.project, &self.mock.base_url())
             .env("HOME", &self.home)
+            .envs(env.iter().copied())
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -135,6 +140,17 @@ impl World {
     }
 }
 
+/// A call that names the folder it runs in.
+fn bash_in(dir: &str, command: &str) -> Reply {
+    Reply {
+        tool_calls: vec![ToolCall {
+            name: "bash".to_owned(),
+            arguments: json!({"command": command, "description": "Try it", "dir": dir}),
+        }],
+        ..Reply::default()
+    }
+}
+
 fn bash(command: &str) -> Reply {
     Reply {
         tool_calls: vec![ToolCall {
@@ -143,6 +159,11 @@ fn bash(command: &str) -> Reply {
         }],
         ..Reply::default()
     }
+}
+
+fn make_program(path: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("a mode");
 }
 
 fn said(text: &str) -> Reply {
@@ -270,6 +291,21 @@ fn the_read_only_list_is_the_real_tools_and_can_be_turned_off() {
     assert!(world.results()[1].starts_with("denied"));
     assert!(!world.has("planted"));
 
+    // The name alone finds the project's own, which is not the tool on the list.
+    let first = World::new(&unconfined(json!({"mode": "manual"})), &["cat a.txt"]);
+    first.write("a.txt", "a\n");
+    first.write("bin/cat", "#!/bin/sh\ntouch planted\n");
+    let bin = first.project.join("bin");
+    make_program(&bin.join("cat"));
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    first.run_with("servo", &["run", "go"], &[("PATH", &path)]);
+    assert!(
+        first.results()[0].contains("permission mode manual"),
+        "{:?}",
+        first.results()
+    );
+    assert!(!first.has("planted"));
+
     let off = World::new(
         &unconfined(json!({"mode": "manual", "read_only_commands": false})),
         &["cat a.txt"],
@@ -287,7 +323,9 @@ fn git_reads_without_a_question_where_the_sandbox_keeps_its_configuration() {
     let commands = [
         "git status --short",
         "git log --oneline | head -1",
+        "git status --short && context usage",
         "git status && git commit --allow-empty -m x",
+        "git status && job start -- touch made",
         "git config core.fsmonitor ./monitor",
     ];
     let run = || commands.map(bash).into_iter().chain([said("done")]);
@@ -322,9 +360,76 @@ fn git_reads_without_a_question_where_the_sandbox_keeps_its_configuration() {
             "{results:?}"
         );
         assert!(results[1].contains("first"), "{results:?}");
-        for refused in &results[2..] {
+        assert!(results[2].starts_with("exit=0"), "{results:?}");
+        for refused in &results[3..] {
             assert!(refused.contains("permission mode manual"), "{results:?}");
         }
+    }
+}
+
+/// A line made to break the parser is one nobody can read, and the run goes on.
+#[test]
+fn a_hostile_line_is_refused_and_never_ends_the_process() {
+    let open = format!("{}rm x{}", "(".repeat(3000), ")".repeat(3000));
+    let hidden = format!("echo \"{}rm x{}\"", "$(".repeat(3000), ")".repeat(3000));
+    let long = format!("echo {}; rm x", "a".repeat(70 * 1024));
+    each_comes_to(
+        json!({"commands": {"rm": "deny"}}),
+        &[
+            (&open, Refused("could not be read")),
+            (&hidden, Refused("could not be read")),
+            (&long, Refused("could not be read")),
+            ("echo still here", Runs),
+        ],
+    );
+}
+
+/// The paths of a line start from the folder its call names.
+#[test]
+fn a_file_entry_holds_from_the_folder_a_call_names() {
+    let world = World::scripted(
+        &unconfined(json!({"files": {"migrations/**": "deny"}})),
+        vec![
+            bash_in("migrations", "echo two > 1.sql"),
+            bash_in(".", "echo two > 1.sql"),
+            said("done"),
+        ],
+    );
+    world.write("migrations/1.sql", "one\n");
+    world.servo(&["run", "go"]);
+    let results = world.results();
+    assert!(
+        results[0].contains("refused by the entry \"migrations/**\""),
+        "{results:?}"
+    );
+    assert!(results[1].starts_with("exit=0"), "{results:?}");
+}
+
+/// Nobody refused a job when nobody could be asked, so each command it goes without
+/// is listed, whatever else an entry stopped in it.
+#[test]
+fn a_run_lists_each_command_a_job_went_without() {
+    let permissions = json!({"commands": {
+        "context usage": "deny", "context list": "ask", "job list": "ask",
+    }});
+    let world = World::new(
+        &unconfined(permissions),
+        &["job start -- sh ./x.sh; while ! test -f over; do sleep 0.1; done"],
+    );
+    world.write(
+        "x.sh",
+        "context usage; context list; job list; touch over\n",
+    );
+
+    let ran = world.servo(&["run", "go"]);
+
+    assert!(
+        ran.stderr.contains("2 commands needed permission"),
+        "{}",
+        ran.stderr
+    );
+    for listed in ["  context list (", "  job list ("] {
+        assert!(ran.stderr.contains(listed), "{}", ran.stderr);
     }
 }
 

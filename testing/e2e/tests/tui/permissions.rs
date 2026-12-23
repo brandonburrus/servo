@@ -60,6 +60,27 @@ impl World {
         surface
     }
 
+    /// The id of the one session there is.
+    fn session(&self) -> String {
+        std::fs::read_dir(self.path().join(".servo/sessions"))
+            .expect("the store")
+            .filter_map(Result::ok)
+            .find(|entry| entry.path().join("events.jsonl").is_file())
+            .expect("a session")
+            .file_name()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn servo(&self, args: &[&str]) -> String {
+        let output = harness::command_for("servo", self.path(), &self.mock.base_url())
+            .args(args)
+            .output()
+            .expect("servo runs");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
     fn done(&self) {
         assert!(
             self.mock.failures().is_empty(),
@@ -168,6 +189,115 @@ fn an_answer_for_the_session_outlives_the_process_until_it_is_forgotten() {
     surface.wait_for(ASKED);
     surface.type_at(ESC);
     surface.wait_for("sixth done");
+    world.done();
+    leave(surface);
+}
+
+/// A wider glob covers what the suggestion did not, a `deny` added later beats it,
+/// and a fork starts without it.
+#[test]
+fn an_edited_answer_covers_more_until_an_entry_denies_it_and_a_fork_has_none() {
+    let world = World::manual(vec![
+        runs("mkdir ab"),
+        after("^exit=0", "first done"),
+        runs("mkdir ac"),
+        after("^exit=0", "second done"),
+        runs("mkdir ba"),
+        after("the owner refused", "third done"),
+        runs("mkdir ad"),
+        after("the owner refused", "fork done"),
+        runs("mkdir ae"),
+        after("refused by the entry", "fourth done"),
+    ]);
+    let mut surface = world.open(&[]);
+    surface.type_at("one\r");
+    surface.wait_for("Command: mkdir ab");
+    surface.type_at(&format!("{DOWN}{DOWN}"));
+    surface.wait_for("› This session");
+    surface.press_until_gone("\r", ASKED);
+    surface.wait_for("covers mkdir ab");
+    surface.type_at(" b");
+    surface.wait_for("does not cover mkdir ab");
+    surface.type_at("\u{7f}a*");
+    surface.wait_for("› mkdir a*");
+    surface.wait_until_gone("does not cover");
+    surface.press_until_gone("\r", "Allow for this session");
+    surface.wait_for("first done");
+    surface.wait_until_idle();
+    surface.type_at("two\r");
+    surface.wait_for("second done");
+    surface.wait_until_idle();
+    surface.type_at("three\r");
+    surface.wait_for("Command: mkdir ba");
+    surface.type_at(ESC);
+    surface.wait_for("third done");
+    surface.wait_until_idle();
+    leave(surface);
+
+    let id = world.session();
+    let forked = world.servo(&["session", "fork", &id]);
+    let fork = forked
+        .rsplit_once("servo session resume ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the fork names how to resume it: {forked}"))
+        .to_owned();
+    let mut surface = world.open(&["session", "resume", &fork]);
+    surface.wait_for("Manual permissions");
+    surface.type_at("four\r");
+    surface.wait_for("Command: mkdir ad");
+    surface.type_at(ESC);
+    surface.wait_for("fork done");
+    surface.wait_until_idle();
+    leave(surface);
+
+    let config = json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"mode": "manual", "commands": {"mkdir": "deny"}},
+    });
+    std::fs::write(world.path().join(".servo/config.json"), config.to_string())
+        .expect("the config");
+    let mut surface = world.open(&["session", "resume", &id]);
+    surface.type_at("five\r");
+    surface.wait_for("fourth done");
+    surface.wait_until_idle();
+    world.done();
+    leave(surface);
+}
+
+/// The log is what holds an answer, so one is in force after Servo was killed.
+#[test]
+fn an_answer_and_a_mode_survive_a_killed_servo() {
+    let world = World::new(
+        "{\"sandbox\": {\"mode\": \"none\"}}",
+        vec![
+            runs("touch kept"),
+            after("^exit=0", "first done"),
+            runs("touch kept"),
+            runs("mkdir other"),
+            after("the owner refused", "second done"),
+        ],
+    );
+    let mut surface = world.open(&["--permissions", "manual"]);
+    surface.type_at("one\r");
+    surface.wait_for("Command: touch kept");
+    surface.type_at(&format!("{DOWN}{DOWN}"));
+    surface.wait_for("› This session");
+    surface.press_until_gone("\r", ASKED);
+    surface.wait_for("covers touch kept");
+    surface.press_until_gone("\r", "Allow for this session");
+    surface.wait_for("first done");
+    surface.wait_until_idle();
+    surface.child.kill().expect("it is stopped");
+    surface.child.wait().expect("it is gone");
+    drop(surface);
+
+    let mut surface = world.open(&["session", "resume"]);
+    surface.wait_for("Manual permissions");
+    surface.type_at("two\r");
+    surface.wait_for("Command: mkdir other");
+    surface.type_at(ESC);
+    surface.wait_for("second done");
+    surface.wait_until_idle();
     world.done();
     leave(surface);
 }
