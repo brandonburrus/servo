@@ -651,12 +651,14 @@ impl Dispatcher {
         // it would have written is lost either way, and a close that never
         // returns is worse than one that reports a short log.
         let waited = tokio::time::timeout(SHUTDOWN_GRACE, self.running.quiet()).await;
+        // Counted before the connections go: aborting one drops its command's
+        // place in the map, on another worker, so a later read can miss it.
+        let unrecorded = self.running.unrecorded();
         // Invocations stop before the connections go, because the connection is
         // what records the cancelled command's completion. What is left waiting
         // on a request line or a reply has nothing to finish and is stopped now,
         // so closing the dispatcher does not leave tasks behind its listener.
         self.connections.stop();
-        let unrecorded = self.running.unrecorded();
         let _ = std::fs::remove_file(&self.socket);
         if waited.is_err() {
             return Err(servo_agent_sdk::Error::Other(format!(

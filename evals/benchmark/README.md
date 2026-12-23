@@ -16,11 +16,8 @@ The harness is implemented: the Harbor installed-agent adapter installs the
 musl `servo` binary in each task container, runs
 `servo run --no-stream --json -`, and writes an atomic JSON report. The fixed
 10-task subset and the three-task smoke subset are committed. The `Lint` CI job
-runs the harness's ruff checks and unit tests through `task invariants`; the
-`Invariants` job builds the musl binary on `main` and on manual dispatch and
-uploads it as the `servo-musl-x86_64` artifact. The weekly
-`evals` workflow runs the three-task smoke subset on its schedule and on manual
-dispatch. Recording the first live
+runs the harness's ruff checks and unit tests through `task invariants`. No
+workflow runs tasks against a model. Recording the first live
 10-task baseline is still `S173` and needs a frontier-model run; the compare
 command, the guarded report comparison, and the unmeasured template are in
 place for it.
