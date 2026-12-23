@@ -4416,6 +4416,7 @@ fn read_only_in(root: &Path, workspace: &Path) -> (Arc<dyn Executor>, PathBuf) {
     (executor, scratch)
 }
 
+#[cfg(target_os = "macos")]
 fn write_to(path: &Path) -> Option<Grant> {
     Some(Grant::Capabilities(Capabilities::new(
         vec![path.to_str().expect("utf-8").to_owned()],
