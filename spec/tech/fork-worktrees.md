@@ -77,6 +77,9 @@ Fork from turn 4
   session is older than this feature, the folder could not have a worktree then, the snapshot
   failed or was dropped, or its commit is gone.
 
+**The repository's filters run in the sandbox**, as [for agents](subagents.md#worktrees), whenever a
+fork or `take` records files or writes them.
+
 **Ignored files are not copied**, such as `node_modules` or `.env`, and submodules are left empty, as
 for every worktree. The fork may need its dependencies installed again.
 

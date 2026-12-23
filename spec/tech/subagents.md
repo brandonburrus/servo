@@ -269,6 +269,12 @@ the parent's checkout.
 folder inside the project, such as `.husky`, is something it can write. Every git command
 Servo runs for an agent turns hooks, the file-system monitor, and commit signing off.
 
+**Filters stay on, inside the sandbox.** Git also runs the repository's filters, such as Git LFS's,
+when it records files or writes them. Without them, files would be recorded or written wrong. A
+filter can be a script in the project that the model has changed, so recording the parent's
+changes, filling the worktree, and the last commit run in the session's sandbox, and can write no
+more than a command of the agent could.
+
 **It starts from what the owner has now.** If the parent's checkout has uncommitted
 changes, Servo records them as one commit on the agent's branch and starts there. It
 includes staged, unstaged, and untracked files, and leaves out ignored ones. It is built
@@ -285,16 +291,26 @@ nothing uncommitted, the agent starts at `HEAD`.
   # started at HEAD
   git cherry-pick 4be1c02..agents/parser
   # started from uncommitted changes
-  git diff --binary 4be1c02 agents/parser | git apply
+  git -C ~/api diff-tree -p --binary 4be1c02 agents/parser | git -C ~/api apply
   ```
 
   The second form exists because git refuses to cherry-pick onto the files the parent still
   has uncommitted. Applying the difference works there, and leaves the agent's work
   uncommitted beside the parent's. If the parent has since changed the same lines, git
-  refuses it and changes nothing.
+  refuses it and changes nothing. Both halves run at the root of the parent's checkout,
+  because `git apply` silently skips files outside the folder it is run in. `diff-tree` is
+  used because the owner's `diff` settings can break what `git diff` prints.
 - With no changes, the worktree and branch are removed.
 - Otherwise both stay for follow-ups. At session end the worktree is removed and the branch
   kept. `agent send` makes the worktree again when it needs one.
+- **A worktree with an ignored file in it, such as `.env`, is never removed by itself**, and is
+  named instead. No commit holds that file, and the owner may have put it there. A folder
+  that is ignored as a whole, such as `target/` or `node_modules/`, counts as build output
+  and does not keep the worktree.
+- **What the agent started from is kept** when it was a commit of uncommitted changes. It stays
+  under `refs/servo/agents/<session>/` until the parent's session is deleted, also when the
+  branch is removed. The parent goes on editing, so it can be the only copy of what the
+  owner had then.
 - After a crash, the same steps run when the parent is resumed. A worktree is removed only
   once its work is committed. If that fails, it stays and is named.
 
@@ -509,7 +525,7 @@ test for `F54`.
 | Delivery | During a turn, while idle, several at once, a long answer, a headless run that waits, and an agent that must read its last child's result before it finishes |
 | Limits | The caution at five; the ninth queues; depth refused and the command hidden; agents waiting on agents at a full cap still finish |
 | Budgets | A shared limit stops the tree; `requests` exact with eight in parallel; an agent's own limit; totals after a restart; `budgeting` disabled |
-| Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty; no repository hook runs; no changes cleans up; each refusal |
+| Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty, from a subfolder, and with the owner's `diff` settings; no repository hook runs; a filter in the project runs in the sandbox, and a filtered file is recorded and written as Git would; no changes cleans up; an ignored file keeps the worktree and an ignored folder does not; the starting point survives cleanup and `git gc --prune=now`; each refusal |
 | Read-only | A write is refused, and so is `git update-ref` from a linked worktree; a grant cannot allow it; it passes down; refused under `none`; an MCP tool for each row of the tag table, and a tag that changes while the agent runs; a command that does not honor read-only is not offered |
 | Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |

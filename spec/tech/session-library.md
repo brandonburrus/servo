@@ -83,8 +83,10 @@ stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seco
 core and up to 3 with one, with the files already in memory. Logs are read with the SDK's
 `visit_committed`, which gives one line at a time and refuses links and logs from a newer Servo.
 Lines are checked as bytes first, for the words as they are written in JSON, and only those that
-can match are read as events. A word with letters outside ASCII skips that check. A search never
-loads a whole log into memory, and a new letter cancels the one before.
+can match are read as events. Two cases skip that check, because the bytes differ where the letters
+match: a word with letters outside ASCII, and a line that holds one of the 19 characters outside ASCII
+that match plain letters when case is ignored, such as the Kelvin sign for `k` or `ß` for `ss`. A search
+never loads a whole log into memory, and a new letter cancels the one before.
 
 ### Recalling a prompt
 
@@ -148,11 +150,11 @@ Delete "Rate limiter for the API"?
 |---|---|
 | The session and its agents' sessions, with everything stored in them | Forks of it, which are copies |
 | Its prompts in prompt recall, found by their text in its log | A worktree with unmerged or uncommitted work, with ignored files such as `.env`, that another session works in, or that Servo did not make |
-| Servo's own refs for it, under `refs/servo/forks/` | Branches that are not merged, its agents' included |
+| Servo's own refs for it, under `refs/servo/forks/` and `refs/servo/agents/` | Branches that are not merged, its agents' included |
 | An empty worktree that Servo made, with its trust entry | |
 
-- **A fork's starting point can be the only copy of uncommitted work.** It is one when no branch,
-  tag, or other ref outside the session's own contains it. The box then says so in its first line.
+- **The starting point of a fork or an agent can be the only copy of uncommitted work.** It is one when
+  no branch, tag, or other ref outside the session's own contains it. The box then says so in its first line.
   A repository that cannot be read counts as that case.
 - **A running session is refused.** The message names `servo session stop`, or the process when it is a
   plain `servo run` or an older Servo. The session that is open cannot delete itself.
@@ -193,11 +195,11 @@ End-to-end tests must cover every row. They are the acceptance test for `F23`.
 
 | Area | Cases |
 |---|---|
-| Search | A title, a prompt, a reply, and a command; not output, thinking, or a mentioned file; several words, quotes, a quote mark, a backslash, a line break, and capital letters outside ASCII; this folder first; a fork beside its source and without it; an archived, a running, and an agent's session; opens at the match; a broken log; a secret in a result; each flag |
+| Search | A title, a prompt, a reply, and a command; not output, thinking, or a mentioned file; several words, quotes, a quote mark, a backslash, a line break, and capital letters outside ASCII; plain letters that find the Kelvin sign and `ß`; this folder first; a fork beside its source and without it; an archived, a running, and an agent's session; opens at the match; a broken log; a secret in a result; each flag |
 | Recall | From another session; edited and not sent; a deleted session's prompts are gone; an older Servo reads the file |
 | Export | Markdown with a fence and a heading inside output, a refused command, an agent, a mention, and an attachment; `--thinking`; `--json` read back; a secret learned later; a file that exists; a running session |
 | Archive | Hidden and found; brought back by use, also in an older Servo; passed over without an ID; its agents; refused while running |
-| Delete | Yes and no; one agent alone; each reason a worktree stays; an unmerged branch; a fork's only copy, with `--yes` too, and with the repository gone; running, in each way; several; a crash after each step |
+| Delete | Yes and no; one agent alone; each reason a worktree stays; an unmerged branch; a fork's and an agent's only copy, with `--yes` too, and with the repository gone; running, in each way; several; a crash after each step |
 | Refused | Each command from a `bash` call |
 
 ## Decisions

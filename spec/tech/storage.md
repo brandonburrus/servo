@@ -41,8 +41,8 @@ The defaults, all optional:
 |---|---|
 | `limit` | The most that stored sessions may take together |
 | `session_limit` | The most that one session's checkpoints and snapshots may take, also while it is open |
-| `over_limit` | `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes nothing |
-| `trim` | Which extras may be removed, in this order. One that is not listed is never removed by itself |
+| `over_limit` | What happens over `limit`. `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes nothing |
+| `trim` | Which extras may be removed, in this order. One that is not listed is never removed by itself, except past the counts set by `worktree.snapshots` and `checkpoints.max_history` |
 | `trim_after_days` | Extras of a session unused for this long are removed even under the limit |
 | `worktree.snapshots` | How many [turn snapshots](fork-worktrees.md#turn-snapshots) a session keeps |
 | `checkpoints.max_file_size` | A larger file is left out of checkpoints, so `/undo` does not cover it |
@@ -80,9 +80,13 @@ outputs were removed.
 ### While a session is open
 
 When its checkpoints and snapshots pass `session_limit`, the session drops its own oldest snapshots,
-then its oldest checkpoints, and frees their space at once. It never drops the restore point from
-the owner's latest message, which [auto permissions](auto-permissions.md#plain-project-edits) rely
-on. If that alone is too large, new ones stop, and the session says so once.
+then its oldest checkpoints, and frees their space at once. It drops only the kinds that `trim`
+lists, and never the restore point from the owner's latest message, which
+[auto permissions](auto-permissions.md#plain-project-edits) rely on.
+
+If what has to stay is too large by itself, new checkpoints and snapshots stop, and the session says
+so once, with the reason. `/undo` does not cover changes made then, so in `auto`, project edits are
+reviewed.
 
 This runs whatever `over_limit` says, because an open session is what grows fastest.
 
@@ -108,8 +112,8 @@ repositories of sessions that closed since the last pass.
 - **A session and its agents are one unit**, and all of their locks are held.
 - **A session can be kept.** `/session keep` protects the current one until `/session keep off`.
 - **`delete` skips a session that holds work**, and names it: a worktree with unmerged or uncommitted
-  changes, its own or an agent's, or a fork's starting point that is the only copy of uncommitted
-  changes.
+  changes, its own or an agent's, or the starting point of a fork or an agent that is the only copy of
+  uncommitted changes.
 - **The owner is told** how much was freed, and from how many sessions.
 
 **When the total stays over the limit**, because the rest is open, kept, or not allowed to go, Servo
@@ -247,7 +251,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 | Area | Cases |
 |---|---|
 | Trimming | By age; by size, in order; stops at 90%; each kind on its own; one left out of `trim`; `warn` and `delete`; `none`; more than one pass needed |
-| One session | Over `session_limit` while open; the latest message's restore point stays; too large by itself |
+| One session | Over `session_limit` while open; the latest message's restore point stays; too large by itself; `checkpoints`, `snapshots`, and both left out of `trim`, which stops new ones and drops none |
 | Protected | Open, kept, and crashed with a process left; running agents; under `delete`, a worktree with work, an agent's, and a fork's only copy |
 | After | A resume; a fork from the latest and an old turn after each kind; `/undo`, `/diff`, and `/fork` explain; a missing output; a trimmed attachment is replaced by a note; the session's place in the list is the same |
 | Interrupted | A crash at each step; a folder that cannot be removed; two processes; a resume during a trim |

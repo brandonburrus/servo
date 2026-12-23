@@ -84,7 +84,8 @@ every session is budgeted alone, so a limit on the parent does not bound what it
   compaction summarizer starts count too.
 - **The jobs plugin stops choosing IDs.** It asks the service, and its stored records keep
   their format.
-- **The model can now cause host-side git commands**, so those run with repository hooks off.
+- **The model can now cause host-side git commands**, so those run with repository hooks off,
+  and those that run the repository's filters run in the sandbox.
 - The log's schema version goes up for the new event kinds.
 - A new published crate, `servo-agent-plugin-agents`, joins the set when it ships.
 

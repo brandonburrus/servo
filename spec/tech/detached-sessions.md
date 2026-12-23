@@ -327,6 +327,11 @@ session's lock.
   never delete the file. The next host of that session replaces it.
 - **The file appears complete and already locked**: it is written under another name, locked, and
   renamed. Every update does the same.
+- **A free lock counts only on the file that is still there.** An update replaces the file, so a reader
+  that opened the old one a moment before can lock it while the host is alive. The reader compares the
+  file it holds with the one now under that name, by device and inode, and looks again if they differ.
+  In a trial with a host that updated its file without a pause, 3 of 100 looks called it dead without
+  this check, and none of 327,000 with it.
 - In a trial with three readers in a loop, 4,000 starts and 4,000 updates had no refused start, no
   running host that could not be found, and no half-written file. Testing the session's lock and
   removing files that look dead, as a first design did, failed about one start in 200.
@@ -437,7 +442,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F65` an
 | Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal |
 | `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; a job that never ends |
 | `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
-| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
+| Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
 | Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; an older host; an older client |
 | Refused | Each command from a `bash` call; a connection from the sandbox in each network mode; another user |
 | The table | Every row, with every built-in slash command; a client that leaves in the middle of a list; a file of 32 MiB sent while a turn is interrupted; a message of 3 MB in the conversation |
