@@ -105,7 +105,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F146](roadmap/open/e03-tui.md) | Transcript legibility | P1 |  |  |
 | [F147](roadmap/open/e03-tui.md) | Command completion | P1 |  |  |
 | [F54](roadmap/open/e05-plugins.md) | Subagents | P1 | M7 | `F5`, `F6` |
 | [F38](roadmap/open/e04-execution.md) | Command permissions | P1 | M8 | `F36`, `F37` |
@@ -173,7 +172,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [22](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [10](roadmap/open/e03-tui.md) | [14](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [9](roadmap/open/e03-tui.md) | [15](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |

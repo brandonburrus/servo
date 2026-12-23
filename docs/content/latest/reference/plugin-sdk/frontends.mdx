@@ -505,10 +505,10 @@ running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
 hooks, commands, and context policy as one transaction, commits
 `session.reloaded` on success, and returns `ReloadReport` with the new prompt
 hash/blob, enabled plugins, the names of the rebuilt slash commands, and
-`warnings` as typed `Warning` values (message and required hint) for the person at the surface. The report is serializable data; read
+`warnings` as typed `Warning` values (message and required hint) for the person at the surface. `attention` holds those of them to show even where the rest are not: how commands are confined changed, a setting is ignored, or the reasoning effort was cleared. The report is serializable data; read
 the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
-`with_plugins`, `with_slash_commands`, and `with_warnings`.
+`with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.

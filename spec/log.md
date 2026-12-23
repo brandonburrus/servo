@@ -18,6 +18,9 @@
   names are coloured, MCP calls are counted, web and mail links are clickable, and a `mermaid` fence
   is drawn as a diagram only where every label survives
   ([ADR-0070](adr/0070-mermaid-drawn-or-shown-as-source.md)).
+- A command's short answer is a muted `✦` feedback message, and `/reload` is one line that warns only
+  about weaker containment, an ignored setting, or a cleared reasoning effort. Its cache and plugin
+  notes stay in the report and are no longer shown.
 - `/resume` opens a session from words of its title, from any checkout of the repository, and
   command help is a lead and bullets (`F147`, in part).
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`

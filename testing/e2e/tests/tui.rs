@@ -1770,8 +1770,7 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
-    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for("Reloaded config, plugins, and the system prompt");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin ls\r");
@@ -1791,9 +1790,6 @@ fn reload_and_plugin_work_from_the_surface() {
     assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
-    // The plugin's block left the prompt, and a prompt another request did not
-    // send is a prompt the provider's cache has not seen.
-    surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
@@ -1808,8 +1804,8 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
 
-    // A reload says what a start would have warned about, and what it changed
-    // about how commands are confined, without refusing either.
+    // A reload warns about a setting it ignores and about a change to how
+    // commands are confined, without refusing either.
     std::fs::write(
         &config,
         r#"{"sandbox": {"mode": "fixture_mode"},
@@ -4394,10 +4390,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     assert!(config.contains("\"added\""), "{config}");
 
     surface.type_at("/reload\r");
-    // The reload report now lists every plugin and slash command, long enough that its
-    // opening lines have scrolled off by the time the screen is read, so the wait is
-    // on a line of the body.
-    surface.wait_for("Enabled plugins:");
+    surface.wait_for("Reloaded config");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");

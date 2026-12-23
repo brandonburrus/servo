@@ -9933,6 +9933,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         slash_commands: Vec::new(),
         approval: None,
         warnings: Vec::new(),
+        ignored: Vec::new(),
         on_commit: None,
     }
 }
@@ -10235,7 +10236,7 @@ async fn reload_warnings(
     before: Posed,
     after: Posed,
     host: &[&str],
-) -> Vec<servo_agent_sdk::Warning> {
+) -> servo_agent_sdk::ReloadReport {
     let cwd = tempfile::tempdir().expect("temp dir");
     let shell =
         |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
@@ -10258,50 +10259,65 @@ async fn reload_warnings(
         let mut fresh = refresh(&path, reload_prompt("before"));
         fresh.shell = shell(Posed(name, network.clone()), &path);
         fresh.warnings.clone_from(&host);
+        fresh.ignored = host
+            .iter()
+            .filter(|warning| warning.message.ends_with("is ignored"))
+            .cloned()
+            .collect();
         Ok(fresh)
     })));
-    session
-        .reload()
-        .await
-        .expect("a warning never stops it")
-        .warnings
+    session.reload().await.expect("a warning never stops it")
 }
 
 #[tokio::test]
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
-    let warnings = reload_warnings(
+    let report = reload_warnings(
         Posed("tight", policy(Off, &[], &[])),
         Posed(
             "loose",
             policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
         ),
-        &["a plugin warned"],
+        &["a plugin warned", "a setting is ignored"],
     )
     .await;
-    let shown: Vec<_> = warnings
-        .iter()
-        .map(|warning| warning.message.as_str())
-        .collect();
+    let messages = |warnings: &[servo_agent_sdk::Warning]| -> Vec<String> {
+        warnings
+            .iter()
+            .map(|warning| warning.message.clone())
+            .collect()
+    };
+    let confinement = [
+        "the sandbox executor changed from tight to loose",
+        "the sandbox network policy changed from off to \
+             allowlist, allow a.test:443 b.test, deny c.test",
+    ];
     assert_eq!(
-        shown,
+        messages(&report.warnings),
         [
-            "a plugin warned",
-            "the sandbox executor changed from tight to loose",
-            "the sandbox network policy changed from off to \
-                 allowlist, allow a.test:443 b.test, deny c.test",
+            &["a plugin warned", "a setting is ignored"][..],
+            &confinement
         ]
+        .concat()
     );
-    assert!(warnings.iter().all(|warning| !warning.hint.is_empty()));
+    assert_eq!(
+        messages(&report.attention),
+        [&["a setting is ignored"][..], &confinement].concat()
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|warning| !warning.hint.is_empty())
+    );
 }
 
 #[tokio::test]
 async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
     let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
-    assert_eq!(
-        reload_warnings(same(), same(), &[]).await,
-        Vec::<servo_agent_sdk::Warning>::new()
-    );
+    let report = reload_warnings(same(), same(), &[]).await;
+    assert_eq!(report.warnings, Vec::<servo_agent_sdk::Warning>::new());
+    assert_eq!(report.attention, Vec::<servo_agent_sdk::Warning>::new());
 }
 
 struct Reloaded;
@@ -10444,6 +10460,10 @@ async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
         "{warning:?}"
     );
     assert!(!warning.hint.is_empty(), "{warning:?}");
+    assert_eq!(
+        report.attention, report.warnings,
+        "a cleared effort is kept in sight"
+    );
 
     assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
     // The only `reasoning.changed` is the one `set_reasoning` wrote: the

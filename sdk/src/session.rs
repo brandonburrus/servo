@@ -823,6 +823,11 @@ pub struct ReloadReport {
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
     pub warnings: Vec<Warning>,
+    /// The `warnings` to show even where the rest are not: how commands are
+    /// confined changed, a setting is ignored, or the reasoning effort was
+    /// cleared.
+    #[serde(default)]
+    pub attention: Vec<Warning>,
 }
 
 impl ReloadReport {
@@ -835,6 +840,7 @@ impl ReloadReport {
             plugins: Vec::new(),
             slash_commands: Vec::new(),
             warnings: Vec::new(),
+            attention: Vec::new(),
         }
     }
 
@@ -856,6 +862,14 @@ impl ReloadReport {
     #[must_use]
     pub fn with_warnings(mut self, warnings: Vec<Warning>) -> Self {
         self.warnings = warnings;
+        self
+    }
+
+    /// Set the warnings to show even where the rest are not. Each is also one of
+    /// the [`warnings`](Self::warnings).
+    #[must_use]
+    pub fn with_attention(mut self, attention: Vec<Warning>) -> Self {
+        self.attention = attention;
         self
     }
 }

@@ -13,6 +13,7 @@ use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReaso
 
 use super::*;
 use crate::surface::named;
+use servo_agent_sdk::ReloadReport;
 use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
@@ -375,11 +376,20 @@ impl SessionDriver for Fake {
             "1.0.0".into(),
         )])
         .with_slash_commands(vec!["reload".into()])
-        .with_warnings(vec![Warning::new(
-            "the sandbox executor changed from `macos` to `none`",
-            "restart servo with the same executor policy, or keep the policy the running session has",
-        )]))
+        .with_warnings(vec![
+            confinement(),
+            Warning::new("the system prompt changed", "nothing to do"),
+        ])
+        .with_attention(vec![confinement()]))
     }
+}
+
+/// The reload warning a person has to see.
+fn confinement() -> Warning {
+    Warning::new(
+        "the sandbox executor changed from `macos` to `none`",
+        "restart servo with the same executor policy, or keep the policy the running session has",
+    )
 }
 
 /// A manager nothing here reaches: `/model` with a name asks the session.
@@ -3444,10 +3454,7 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
         .expect("the reload succeeds");
     let said = surface.said();
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("**Reloaded**"), "{}", said[0]);
-    assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
-    assert!(said[0].contains("core 1.0.0"), "{}", said[0]);
-    assert!(said[0].contains("/reload"), "{}", said[0]);
+    assert_eq!(said[0], "Reloaded config, plugins, and the system prompt");
     assert_eq!(
         surface.warned(),
         vec!["the sandbox executor changed from `macos` to `none`"],
@@ -3483,7 +3490,7 @@ async fn reload_keeps_what_is_installed_when_the_host_cannot_say() {
             .run("", &surface, Fake::ready())
             .await
             .expect("the reload succeeds");
-        assert!(surface.said()[0].contains("**Reloaded**"));
+        assert!(surface.said()[0].starts_with("Reloaded"));
         assert!(surface.replaced().is_none());
         assert!(surface.replaced_statuses().is_none());
         assert!(surface.replaced_adornments().is_none());

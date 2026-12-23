@@ -16,8 +16,8 @@ use servo_agent_sdk::{
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
     InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page, PagePart, PageRow,
     PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
-    PromptSection, PromptSize, ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta,
-    SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
+    PromptSection, PromptSize, ReasoningInfo, Result, SessionHandle, SessionMeta, SlashCommand,
+    SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
 
 use crate::clipboard::{self, Copied};
@@ -2117,6 +2117,7 @@ impl SlashCommand for Reload {
     fn details(&self) -> &str {
         "Reads config and plugins again and rebuilds the session for the next turn.\n\n\
          - Rebuilds the system prompt, hooks, commands, provider, executor, and context policy\n\
+         - Warns only about weaker containment, ignored settings, or a cleared reasoning effort\n\
          - Refused while a turn or plugin command is running\n\
          - A failed reload keeps everything as it was"
     }
@@ -2137,8 +2138,13 @@ impl SlashCommand for Reload {
                 if let Some(surfaces) = services.surfaces() {
                     crate::frontend::install_surfaces(services, surfaces.as_ref(), &session);
                 }
-                services.print(&reloaded_markdown(&report));
-                say_warnings(services, &report.warnings);
+                services.notice(
+                    NoticeKind::Feedback,
+                    "Reloaded config, plugins, and the system prompt",
+                );
+                // The rest of the report's warnings are about the cache and the
+                // plugins, which a reload is expected to touch.
+                say_warnings(services, &report.attention);
                 Ok(())
             }
             Err(error) => Err(Error::Other(format!(
@@ -2147,37 +2153,6 @@ impl SlashCommand for Reload {
             ))),
         }
     }
-}
-
-/// What a successful `/reload` refreshed, without the prompt or any secret.
-fn reloaded_markdown(report: &ReloadReport) -> String {
-    let hash = report.system_prompt_sha256.as_str();
-    let short = hash.get(..12).unwrap_or(hash);
-    let mut text = String::from("**Reloaded**\n\n");
-    let _ = writeln!(
-        text,
-        "The system prompt was re-rendered (sha256:{short}) and plugin contributions, \
-         commands, provider, executor, and context policy were rebuilt for subsequent turns."
-    );
-    if report.plugins.is_empty() {
-        text.push_str("\nEnabled plugins: none.");
-    } else {
-        let plugins = report
-            .plugins
-            .iter()
-            .map(|plugin| format!("{} {}", plugin.id, plugin.version))
-            .collect::<Vec<String>>()
-            .join(", ");
-        let _ = write!(text, "\nEnabled plugins: {plugins}.");
-    }
-    let commands = report
-        .slash_commands
-        .iter()
-        .map(|name| format!("/{name}"))
-        .collect::<Vec<String>>()
-        .join(", ");
-    let _ = write!(text, "\nSlash commands: {commands}.");
-    text
 }
 
 /// `/plugin`: list installed plugins and enable or disable one.
