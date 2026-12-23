@@ -47,7 +47,7 @@ To use another OpenAI-compatible endpoint, add a provider under `providers`
 with its `base_url` and `api_key_env`, and point `model.default` at it as
 `<provider>/<model-id>`.
 
-Servo supports OpenAI-compatible Chat Completions APIs.
+Servo supports OpenAI-compatible Chat Completions APIs and the Anthropic Messages API.
 
 ## Design Philosophy
 

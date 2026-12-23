@@ -21,12 +21,14 @@ The core ships two providers. `messages` is the Anthropic Messages API, describe
 `ProviderEndpoint`'s `Debug` output redacts the key and every header and
 `extra_body` value, showing only their names, and the userinfo, query, and
 fragment of the base URL, so a plugin that logs one leaks no credential. The
-host's own `Endpoint` and `ProviderConfig`, and the built-in provider, follow
+host's own `Endpoint` and `ProviderConfig`, and the built-in providers, follow
 the same `EndpointSecrets` derivation through `redacted_url`; the built-in
-provider also scrubs status, transport, body-decode, and stream errors with the
-endpoint's derived secrets. The built-in provider joins `/chat/completions` to
-the base URL's path before any query string or fragment, trimming a trailing
-slash on the path.
+providers also scrub status, transport, body-decode, and stream errors with the
+endpoint's derived secrets. `chat_completions` joins `/chat/completions` to the
+base URL's path, and `messages` joins `/messages`, before any query string or
+fragment, trimming a trailing slash on the path. Both follow a redirect only when
+it is a 307 or 308 on the same origin, because another origin would be sent the
+key and the conversation.
 
 ```rust
 pub struct ProviderEndpoint {

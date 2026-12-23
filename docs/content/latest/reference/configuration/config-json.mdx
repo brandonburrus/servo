@@ -161,7 +161,9 @@ itself: `authorization`, `content-type`, and `accept` for `chat_completions`, an
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
 plugin registers the built-in `chat_completions` and `messages` provider factories;
-other plugins can register more `api` factories.
+other plugins can register more `api` factories. The two built-in providers follow a
+redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
+host you did not configure.
 
 ### The Messages API
 
@@ -358,7 +360,9 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request. The summarizer child that
+request keeps it. `"auto"` and `"none"` go on every request. Some Claude models refuse
+`"required"`, among them Opus 5.6 and Sonnet 5.6, and the turn then ends with the
+endpoint's error. The summarizer child that
 [compaction](/reference/built-in-plugins/compaction/) starts, and the request for a
 session title, are sent no `response_format`, not even one set in `extra_body`, so
 the summary and the title stay plain text.

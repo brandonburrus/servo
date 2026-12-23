@@ -2312,12 +2312,12 @@ fn is_enabled(
     Ok(false)
 }
 
-/// What `servo-agent-core` contributes: the loop, the built-in provider and executor,
+/// What `servo-agent-core` contributes: the loop, the built-in providers and executor,
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` provider factory, `none` executor, and identity context
+/// `chat_completions` and `messages` provider factories, `none` executor, and identity context
 /// policy through the same [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;

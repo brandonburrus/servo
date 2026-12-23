@@ -16,7 +16,7 @@ Start here. This document orients a reader in the system as a whole; the deep di
 
 ## Summary
 
-Servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
+Servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint or to the Anthropic Messages API, and records every event to an append-only per-session log.
 
 All other capabilities enter through a plugin registry. Model-facing capabilities are **commands**: executables on the bash `PATH`, listed as one line each in the system prompt and documented through `--help`. Human-facing capabilities are hooks, slash commands, and frontends, and the terminal UI is itself a plugin. Plugins can also drive sessions through the same session API the UI uses, which is what lets subagents, `/btw`, and workflows ship as plugins and not as loop features.
 
@@ -77,7 +77,7 @@ flowchart LR
   subgraph proc[one servo process per session]
     CORE[servo-agent-core<br/>loop + session + registry]
   end
-  CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
+  CORE -->|HTTPS SSE| LLM[(Chat Completions or<br/>Anthropic Messages)]
   CORE -->|spawn via executor| BASH[bash processes]
   BASH -->|hosted commands<br/>Unix socket| CORE
   CORE -->|OTLP/gRPC or HTTP, opt-in| OTEL[(trace backend)]
@@ -114,7 +114,7 @@ flowchart LR
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
 | `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend) and `otlp` (OTLP export in core) | core, sdk, plugin-btw, plugin-checkpoints, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-worktree, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, session and manager fakes, recording sinks, and reply builders | core, sdk |
-| `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
+| `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions and Messages server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
 The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The workspace manifests define the published set: a crate marked `Ships` sets its publish flag for crates.io, while every other crate, including the test-only crates, stays unpublished with `publish = []`. `scripts/publish-plan.py` derives the dependency order from `cargo metadata`, and publishing runs bottom-up from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md) and [ADR-0042](adr/0042-published-set-from-manifests.md); a release packages and verifies every published crate before the first upload.
