@@ -99,7 +99,7 @@ refactor, and needs an ADR in `spec/adr/`.
 task setup            # toolchain, cargo tools, uv sync
 task check            # fast type-check
 task verify:changed   # fmt + clippy + nextest for the crates the diff touches
-task verify           # local gate: fmt, audits, invariants, lint, tests (CI also runs coverage floors, macOS, docs)
+task verify           # local gate: fmt, audits, invariants, spec, lint, tests (CI also runs coverage floors, macOS, docs)
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
@@ -124,15 +124,15 @@ otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
 jobs (`Format`, `Lint`, `Spec`, `Dependency audit`, `Test`, `End-to-end`, `macOS`,
 and `Docs`); a newer push cancels only a pull request's earlier run, so every commit
 on `main` is tested. `Lint` runs `task invariants`, so the
-no-default-features check, strict spec validation, script tests/lint, and eval
-tests/lint gate every PR. Actions are SHA-pinned, checkouts keep no
-credentials, cargo commands use `--locked`, and a weekly advisories workflow
-runs `cargo deny check advisories` (`dependabot.yml` updates dependencies weekly).
-The ruleset on `main` requires `Format`, `Lint`,
-`Test`, `End-to-end`, `macOS`, and `Docs`. `Dependency audit` and `Spec` run but do
-not block a merge; `Lint` repeats the `Spec` checks, so those still gate one. The
-coverage job is the test job: the suite runs once, under instrumentation, and the
-floors are enforced from that one run.
+no-default-features check, script tests/lint, and eval tests/lint gate every PR.
+`Spec` runs `task spec:check`, which `task verify` also runs. Actions are
+SHA-pinned, checkouts keep no credentials, cargo commands use `--locked`, and a
+weekly advisories workflow runs `cargo deny check advisories` (`dependabot.yml`
+updates dependencies weekly).
+The ruleset on `main` requires `Format`, `Lint`, `Spec`,
+`Test`, `End-to-end`, `macOS`, and `Docs`; `Dependency audit` runs but does not
+block a merge. The coverage job is the test job: the suite runs once, under
+instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
 reproduces it, and new code is expected to arrive with the tests that keep its

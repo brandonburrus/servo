@@ -273,7 +273,6 @@ tasks:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
       - task: schema:check
-      - task: spec:check
       - cargo check -p servo-agent --no-default-features --locked
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - python3 scripts/check-sdk-non-exhaustive.py
@@ -327,11 +326,11 @@ tasks:
       - npm run release -- {{.CLI_ARGS}}
 
   verify:
-    desc: Full local gate (format, audits, invariants, lint, tests; CI also runs coverage floors, macOS, and docs)
+    desc: Full local gate (format, audits, invariants, spec, lint, tests; CI also runs coverage floors, macOS, and docs)
     # The gates that do not drive the compiler run together, before it: formatting,
     # the advisory and license audit, the unused-dependency check, the plugin
-    # dependency rule, and the cheap invariants share no state with each other or
-    # with cargo's build. `lint` and `test` stay in `cmds` because they do share
+    # dependency rule, the spec checks, and the cheap invariants share no state with
+    # each other or with cargo's build. `lint` and `test` stay in `cmds` because they do share
     # one target directory, and cargo would only make the second wait for the
     # first.
     deps:
@@ -340,6 +339,7 @@ tasks:
       - task: machete
       - task: deps:rule
       - task: invariants
+      - task: spec:check
     cmds:
       - task: lint
       - task: test

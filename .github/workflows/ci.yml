@@ -92,7 +92,6 @@ jobs:
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The
   # checks are Python over Markdown: no Rust toolchain and nothing to restore.
-  # `Lint` runs them too, inside `task invariants`.
   spec:
     name: Spec
     runs-on: ubuntu-latest
