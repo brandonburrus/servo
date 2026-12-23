@@ -1,0 +1,80 @@
+---
+title: Live statuses
+description: "The StatusContribution trait: let a frontend show what a plugin is waiting on."
+order: 45
+---
+
+A plugin can contribute a live status that a frontend polls while it draws. Use
+one for a wait the person should see, such as an OS keychain unlock, without
+emitting a session event or blocking a turn.
+
+## StatusContributions
+
+```rust
+pub trait StatusContribution: Send + Sync {
+    fn id(&self) -> &str;
+    fn status(&self) -> Option<String>;
+}
+```
+
+`status()` is polled on every draw while a surface is open. It must be cheap and
+side-effect free, and must never read the keychain, touch the network, prompt,
+or read a file; read an in-process flag and return a short label or `None`.
+Whitespace is trimmed, control characters are stripped, and only the first line
+is shown, so return one short sentence without a trailing period.
+
+Register a status with `Registry::status(Arc::new(MyStatus))`. A status id must
+have the shape of a command name and must be unique within its plugin. Two
+plugins may use the same status id: the host orders statuses by plugin priority
+ascending and then registration order, and the first non-empty status wins. An
+empty vector of statuses, or one that returns `None`, is silent.
+
+For example, a plugin tracking a blocking operation in a shared atomic can
+report it like this:
+
+```rust
+struct KeychainStatus;
+
+impl StatusContribution for KeychainStatus {
+    fn id(&self) -> &'static str {
+        "keychain"
+    }
+
+    fn status(&self) -> Option<String> {
+        (WAITING.load(Ordering::Acquire) > 0)
+            .then(|| "Waiting for OS Keychain...".to_owned())
+    }
+}
+```
+
+The `secrets` plugin registers a `keychain` status that reports
+`Waiting for OS Keychain...` this way.
+
+Its wait flag is process-wide, so a store rebuilt by `/reload` or another loader
+is still observed by the surface that started earlier.
+
+## How frontends receive statuses
+
+The host passes the ordered statuses to a frontend in three places:
+
+- `Frontend::install_statuses` once before `Frontend::run`. A frontend with no
+  status row can ignore it.
+- `StartupAnswer::statuses`, returned by `SessionControl::answer_startup`, when
+  they changed.
+- `SessionSurfaces::statuses` after `/reload` and when a frontend switches
+  sessions, because the plugins may differ. The frontend applies them through
+  `FrontendServices::replace_statuses`.
+
+All statuses are handed to the frontend as `Vec<Arc<dyn StatusContribution>>`,
+already ordered.
+
+A frontend shows the first non-empty status ahead of an owner question and its
+own turn status. The TUI draws an accent spinner and a dim one-line label above
+the prompt, hides its duration timers while a status shows, and keeps the
+spinner ticking on an idle surface.
+
+## Listing
+
+`servo plugin ls` shows each status under `STATUSES` as `id@priority`, and
+`servo plugin ls --json` emits them as
+`statuses: [{ "id": "...", "priority": 0 }]`.

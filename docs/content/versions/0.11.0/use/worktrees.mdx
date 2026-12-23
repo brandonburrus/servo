@@ -1,0 +1,105 @@
+---
+title: Worktrees
+description: "Give a session its own git checkout and branch so parallel work stays apart."
+order: 25
+---
+
+Two sessions in the same folder edit the same files and share one branch. A
+worktree gives a session its own checkout and branch in the same repository, so
+parallel work stays out of the way of other sessions.
+
+## What a worktree is
+
+A git worktree is a second working directory backed by the same repository. It
+has its own files and branch while sharing commits, history, and remotes with
+the checkout it came from.
+
+Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<name>`, on
+a new branch named `servo/<name>`. Once it exists, git and your editor treat it
+like any other checkout, and `git worktree list` shows it beside the rest.
+
+## Create a worktree
+
+There are three ways to get one:
+
+- `servo run --worktree` creates one before the task runs.
+- `/worktree new` creates one and switches you to a fresh session in it,
+  branched from the session where you typed it.
+- `worktree.auto` gives every new top-level session one automatically, the first
+  time you send a prompt. If you open `servo` and quit without typing, nothing
+  is created.
+
+```jsonc title="~/.servo/config.json"
+{
+  "worktree": { "auto": true }
+}
+```
+
+With `auto` on, a bare `servo`, `/new`, and a plain `servo run` each get a
+worktree. Resuming keeps the directory a session already has. If the folder is
+not a git checkout, is already a worktree, or has no commit to branch from,
+Servo runs in place and says why.
+
+Leave the name out and Servo draws one under an `agents/` segment, such as
+`agents/mechanical-dragon-7d2`. Name it yourself with `/worktree new fix-login`
+or `servo run --worktree=fix-login` when you expect to come back. The name is
+also the branch, `servo/fix-login`, and appears in `git worktree list` and
+`servo session ls`.
+
+Set `worktree.default_prefix` to change or turn off the drawn prefix. See the
+[worktree plugin reference](/reference/built-in-plugins/worktree/) for naming
+and location settings.
+
+## Find your way around
+
+A worktree is still a directory, so the usual session views tell you where you
+are:
+
+- Your current folder and branch stay visible while you work, and update as you
+  switch branches.
+- `servo session ls` includes a `BRANCH` column.
+- `/worktree` reports the main repository, the branch, and any other session in
+  the same checkout.
+- `/worktree ls` lists every worktree of the repository, including ones you
+  created outside Servo, and who is working in each.
+
+Run `/branch <name>` to switch branches in place without changing the
+conversation. Servo refuses a switch that would strand uncommitted changes or
+take a branch another worktree has checked out.
+
+## Trust follows the worktree
+
+Servo records [trust](/docs/customize/configuration-and-trust/) per project
+root, and a linked worktree is a root of its own. Instead of asking you to trust
+each worktree it creates, Servo copies the decision from the source checkout
+when the new worktree's `.servo.json` and `SKILL.md` files match the source's.
+
+If they differ, the worktree starts untrusted and Servo asks for it. An
+untracked `.servo.json` in the source is the usual cause, because a fresh
+checkout does not contain it. Removing a worktree also removes its trust.
+
+## Clean up a worktree
+
+`/worktree rm` removes a worktree Servo made and never forces it. Servo refuses
+when the worktree has uncommitted changes, naming the files, or when a live
+session is working in it. Once removed, Servo deletes the `servo/*` branch if
+git agrees nothing else needs it and keeps the branch, named, otherwise. A
+branch you renamed away from that pattern is left for you to remove.
+
+A worktree you made yourself with `git worktree add` is yours to remove with
+`git worktree remove`.
+
+## Recap
+
+- A worktree is a separate checkout and branch for one session.
+- Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
+- `/worktree ls` and `servo session ls` show where each session works.
+- Servo copies trust to a new worktree when its config and skill files match the
+  source's.
+- `/worktree rm` removes only clean worktrees with no live session.
+
+## Next
+
+- [Checkpoints](/docs/use/checkpoints/)
+- [Managing Sessions](/docs/use/sessions/)
+- [Worktree reference](/reference/built-in-plugins/worktree/)

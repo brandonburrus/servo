@@ -1,0 +1,33 @@
+---
+title: /keybinds
+description: "Show, search, and change the keys of the terminal interface."
+order: 51
+---
+
+`/keybinds` opens a screen that lists every key the terminal interface answers,
+with the place it works in and the action it runs, and lets you change them.
+Text after the command starts the list narrowed to what matches:
+
+<Prompt>
+  /keybinds scroll
+</Prompt>
+
+Typing narrows the list by key, context, action name, or description. `Enter` on
+a row waits for the key to give it, and `Ctrl+R` puts a row back on its default
+keys. If another action already runs the key you press, the screen names it and
+asks before moving the key. `Esc` or `Ctrl+C` closes the screen.
+
+Every change is written to `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`
+when set) as you make it and applies at once, with no restart. The file keeps
+its comments and every entry you did not change, and a file that is not valid
+JSONC is left untouched. Edits you make to the file by hand are read when
+`servo` starts. The keys and their rules are in
+[Keybinds](/reference/configuration/keybinds/#change-keys-from-inside-servo).
+
+Only the terminal interface has this screen. A running turn's output waits while
+it is open and appears when you close it.
+
+## See also
+
+- [Keybinds](/reference/configuration/keybinds/)
+- [Slash commands](/reference/slash-commands/)
