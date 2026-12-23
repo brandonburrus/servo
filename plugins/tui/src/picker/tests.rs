@@ -103,6 +103,18 @@ fn the_box_is_centred_in_the_band_it_covers() {
     assert_eq!(short.height, 3);
 }
 
+/// A question longer than its rows is what a person is answering, so the box is
+/// wide enough for all of it.
+#[test]
+fn a_title_wider_than_every_row_is_drawn_whole() {
+    let title = "Remove worktree agents/mechanical-dragon-7d2?";
+    let rows = vec![PickItem::new("Keep"), PickItem::new("Remove")];
+    let open = Picker::new(title, rows, 10);
+    let drawn = boxed(Rect::new(0, 0, 80, 30), &open);
+    let edge = top(drawn.width as usize, &open, "", palette()).to_string();
+    assert!(edge.contains(title), "{edge}");
+}
+
 /// A frame shorter than the room the terminal last reported draws a pulled-up
 /// window rather than a cut one, so the row the cursor is on is never the row
 /// that falls off — the case a resize leaves behind for one frame.
