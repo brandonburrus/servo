@@ -52,6 +52,7 @@ pub(crate) fn relevant(denial: &Denial) -> bool {
     let operation = denial.operation.as_str();
     (operation.starts_with("file-write")
         || operation.starts_with("file-read")
+        || operation == "file-clone"
         || operation.starts_with("network-"))
         && !matches!(
             denial.target.as_str(),

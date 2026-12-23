@@ -57,6 +57,10 @@ paths stay protected either way. The
 [config.json reference](/reference/configuration/config-json/#sandbox) lists the
 defaults.
 
+A command also cannot move or remove those paths, or clone a folder that holds
+one, because a copy under another name would be readable. A copy that already
+exists elsewhere is an ordinary file, so list its path too.
+
 Commands also inherit only the environment variables that `sandbox.env_allow`
 names, so anything else in your shell does not reach them. Servo then removes
 the variables named by `api_key_env` and `bash.env_strip`, and sets its own
@@ -168,7 +172,9 @@ A granted folder still keeps git metadata and `.servo.json` write-protected.
 A narrow choice is withheld when it would name more than three paths or hosts,
 or when any refusal involves:
 
-- A protected path or a file read.
+- A protected path, a file read, or a clone of a folder that holds something
+  unreadable.
+- A write to a `read_deny` path, or moving or removing a folder that holds one.
 - Git metadata, `.servo.json`, or anywhere in shared temporary space.
 - A write-protected path in the workspace, such as git hooks and config.
 - A direct network connection, a deny rule, or another program's Unix socket.
