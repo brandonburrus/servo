@@ -33,7 +33,7 @@ fn background_jobs_are_hidden_without_jobs_and_spin_with_ticks() {
     assert_eq!(spans[0].text, spinner(0).to_string());
     assert_eq!(spans[0].role, Role::Accent);
     assert_eq!(spans[1].text, " ");
-    assert_eq!(spans[2].text, "Background Job(s): 2");
+    assert_eq!(spans[2].text, "Background Jobs: 2");
     assert_eq!(spans[2].role, Role::Dim);
     let turned = background
         .render(&env(2, WEDGE))
@@ -41,21 +41,30 @@ fn background_jobs_are_hidden_without_jobs_and_spin_with_ticks() {
     assert_eq!(turned[0].text, spinner(1).to_string());
 }
 
-/// Agents are counted on the same piece as the jobs, behind the one spinner.
+/// Agents are counted on the same piece as the jobs, before them and behind the one
+/// spinner.
 #[test]
-fn agents_are_counted_beside_the_jobs() {
+fn agents_are_counted_before_the_jobs() {
     let background = &builtin_slice()[0];
-    let said = |jobs, agents| {
+    let said = |jobs, agents| -> Vec<(String, Role)> {
         background
             .render(&env(jobs, 0).with_agents(agents))
-            .map(|spans| spans[2].text.clone())
+            .into_iter()
+            .flatten()
+            .skip(2)
+            .map(|span| (span.text, span.role))
+            .collect()
     };
-    assert_eq!(said(0, 2).as_deref(), Some("Agents: 2"));
+    assert_eq!(said(0, 2), [("Agents: 2".to_owned(), Role::Dim)]);
     assert_eq!(
-        said(1, 2).as_deref(),
-        Some("Background Job(s): 1 \u{b7} Agents: 2")
+        said(1, 2),
+        [
+            ("Agents: 2".to_owned(), Role::Dim),
+            (" / ".to_owned(), Role::Faint),
+            ("Background Jobs: 1".to_owned(), Role::Dim),
+        ]
     );
-    assert_eq!(said(0, 0), None);
+    assert_eq!(said(0, 0), []);
 }
 
 #[test]

@@ -1411,9 +1411,10 @@ at the size of the band, so the two read as one kind of object.
   scrolled to, because a transcript scrolled away from a live reply looks exactly
   like a surface doing nothing. While any background job runs, the built-in
   `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
-  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock, with
-  `Agents: N` for the agents queued or working (`Background Job(s): 1 · Agents: 2`),
-  so the total session work clock stays visually last at the right edge; the row
+  `Background Jobs: N` in `DIM` in the above-right slot before the turn clock. `Agents: N`
+  comes before it for the agents queued or working, with a `FAINT` slash between the
+  two (`Agents: 2 / Background Jobs: 1`). The total session work clock stays visually
+  last at the right edge, and the row
   stays visible with its spinner turning even while the session is idle. On a
   narrow terminal the turn clock sheds first, then whole right-edge adornments
   from the front, then trailing left-row pieces while more than one remains, and

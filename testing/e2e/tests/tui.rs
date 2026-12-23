@@ -600,7 +600,7 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
     surface.type_at("start it\r");
     surface.wait_for("the job is up");
     surface.wait_until_idle();
-    surface.wait_for("Background Job(s): 1");
+    surface.wait_for("Background Jobs: 1");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("/quit\r");
@@ -608,7 +608,7 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
     surface.wait_for("end everything and quit");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Still running");
-    surface.wait_for("Background Job(s): 1");
+    surface.wait_for("Background Jobs: 1");
 
     surface.type_at("\u{3}");
     surface.wait_for("Still running: 1 job");
@@ -643,7 +643,7 @@ fn a_termination_signal_with_a_job_running_does_not_ask() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
     surface.type_at("start it\r");
-    surface.wait_for("Background Job(s): 1");
+    surface.wait_for("Background Jobs: 1");
     surface.wait_until_idle();
 
     signal(&surface, "-TERM");
@@ -770,10 +770,10 @@ fn agents_at_work_are_counted_beside_the_prompt_as_jobs_are() {
     surface.type_at("look into it\r");
     surface.wait_for("both are up");
     surface.wait_until_idle();
-    surface.wait_for("Background Job(s): 1 \u{b7} Agents: 1");
+    surface.wait_for("Agents: 1 / Background Jobs: 1");
 
     workspace.write("end", "");
-    surface.wait_until_gone("Background Job(s)");
+    surface.wait_until_gone("Background Jobs");
     surface.wait_for("Agents: 1");
 
     workspace.write("go", "");

@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 
 use crate::view::{WEDGE, spinner};
 
-/// Whether background jobs or agents are at work and how many of each.
+/// Whether agents or background jobs are at work and how many of each.
 struct BackgroundJobs;
 
 impl PromptAdornment for BackgroundJobs {
@@ -21,24 +21,30 @@ impl PromptAdornment for BackgroundJobs {
     }
 
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
-        let counted = [
-            ("Background Job(s)", env.background_jobs),
-            ("Agents", env.agents),
-        ]
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(what, count)| format!("{what}: {count}"))
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ");
-        if counted.is_empty() {
+        if env.agents + env.background_jobs == 0 {
             return None;
         }
         let phase = (env.tick / WEDGE) as u8;
-        Some(vec![
+        let mut spans = vec![
             PromptAdornmentSpan::new(spinner(phase).to_string(), Role::Accent),
             PromptAdornmentSpan::new(" ", Role::Dim),
-            PromptAdornmentSpan::new(counted, Role::Dim),
-        ])
+        ];
+        if env.agents > 0 {
+            spans.push(PromptAdornmentSpan::new(
+                format!("Agents: {}", env.agents),
+                Role::Dim,
+            ));
+        }
+        if env.agents > 0 && env.background_jobs > 0 {
+            spans.push(PromptAdornmentSpan::new(" / ", Role::Faint));
+        }
+        if env.background_jobs > 0 {
+            spans.push(PromptAdornmentSpan::new(
+                format!("Background Jobs: {}", env.background_jobs),
+                Role::Dim,
+            ));
+        }
+        Some(spans)
     }
 }
 

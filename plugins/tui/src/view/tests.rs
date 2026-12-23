@@ -4408,12 +4408,12 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .unwrap_or_else(|| panic!("the readout says what it is doing"));
     assert!(
-        readout.contains("Background Job(s): 2"),
+        readout.contains("Background Jobs: 2"),
         "the count is on the readout: {readout}"
     );
     let clock = readout.find("1m 05s").expect("the clock is on the row");
     let jobs = readout
-        .find("Background Job(s): 2")
+        .find("Background Jobs: 2")
         .expect("the count is on the row");
     assert!(jobs < clock, "the count sits before the clock: {readout}");
     assert_eq!(
@@ -4422,7 +4422,7 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         "the clock ends the row at the right edge: {readout}"
     );
     let mark = spinner(0);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     running.adornment_ticks = WEDGE;
     let turned = probe_at(&running, 80, 24);
@@ -4431,13 +4431,13 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
         .find(|row| row.contains("Thinking"))
         .expect("the readout is still drawn");
     let mark = spinner(1);
-    assert!(readout.contains(&format!("{mark} Background Job(s): 2")));
+    assert!(readout.contains(&format!("{mark} Background Jobs: 2")));
 
     // The job count stays when the clock is shed to fit a narrow screen.
     let narrow = probe_at(&running, 36, 24);
     let readout = (1..23)
         .map(|y| narrow.row(y))
-        .find(|row| row.contains("Background Job(s): 2"))
+        .find(|row| row.contains("Background Jobs: 2"))
         .expect("the count stays on a narrow row");
     assert!(
         !readout.contains("1m 05s"),
@@ -4450,11 +4450,11 @@ fn background_jobs_show_before_the_turn_clock_and_while_idle() {
     let frame = probe_at(&resting, 80, 24);
     let readout = (1..23)
         .map(|y| frame.row(y))
-        .find(|row| row.contains("Background Job(s): 3"))
+        .find(|row| row.contains("Background Jobs: 3"))
         .unwrap_or_else(|| panic!("the idle row shows the count"));
     assert!(!readout.contains("Thinking"), "{readout}");
     assert_eq!(cells(readout), 80, "{readout}");
-    assert!(readout.contains(&format!("{} Background Job(s): 3", spinner(0))));
+    assert!(readout.contains(&format!("{} Background Jobs: 3", spinner(0))));
 }
 
 struct TestAdornment<F> {
