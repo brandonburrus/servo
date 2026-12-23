@@ -35,7 +35,13 @@ impl Default for Settings {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Raw {
     /// The largest log each background job keeps, in bytes.
-    #[cfg_attr(feature = "schema", schemars(with = "Option<u64>", extend("default" = DEFAULT_MAX_LOG_BYTES)))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "Option<u64>",
+            extend("default" = DEFAULT_MAX_LOG_BYTES)
+        )
+    )]
     max_log_bytes: Option<Value>,
 }
 

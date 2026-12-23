@@ -335,11 +335,24 @@ struct CommonKeys {
     description: Option<Value>,
     /// Connect on first use, or when the session begins.
     #[serde(deserialize_with = "written")]
-    #[cfg_attr(feature = "schema", schemars(with = "String", extend("enum" = ["lazy", "eager"], "default" = "lazy")))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "String",
+            extend("enum" = ["lazy", "eager"], "default" = "lazy")
+        )
+    )]
     start: Option<Value>,
     /// Seconds one tool call may run.
     #[serde(deserialize_with = "written")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64", range(min = 1), extend("default" = DEFAULT_CALL_TIMEOUT.as_secs())))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "u64",
+            range(min = 1),
+            extend("default" = DEFAULT_CALL_TIMEOUT.as_secs())
+        )
+    )]
     timeout_s: Option<Value>,
 }
 

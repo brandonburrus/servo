@@ -24,7 +24,13 @@ pub(crate) struct Settings {
     /// How full the window may get, as a percentage, before an automatic
     /// compaction. A `/compact` reads it too, to tell whether summarizing the work
     /// alone would free enough.
-    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 100), extend("default" = DEFAULT_THRESHOLD_PERCENT)))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            range(min = 1, max = 100),
+            extend("default" = DEFAULT_THRESHOLD_PERCENT)
+        )
+    )]
     pub auto_threshold_percent: u8,
     /// What a compaction replaces when nobody names a strategy.
     #[serde(deserialize_with = "strategy")]
