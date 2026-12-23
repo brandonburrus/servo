@@ -50,3 +50,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F130 — Bedrock and Vertex sign-in** (M18) (P5) (after `F9`)
   - [ ] **S535** — Sign in to Amazon Bedrock with AWS credentials.
   - [ ] **S536** — Sign in to Google Vertex AI with Google Cloud credentials.
+- [ ] **F151 — A system prompt that holds still and reads in parts** (M12) (P1) (after `F21`) ([ADR-0076](../../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md))
+  - [x] **S690** — State no date or shell in the prompt, and drop `PromptEnv.date`, so a resume on a later day keeps the provider's prompt cache ([prompt](../../../core/src/prompt.rs), [test](../../../core/src/prompt/tests.rs)).
+  - [ ] **S691** — Show the real prompt in `/system-prompt` between two lines, with everything else dimmed and a marker at the right naming the contribution in view, repeated at the top while scrolling through it (after `S71`).
+  - [ ] **S692** — Report where each contribution stands in the prompt, and show the same lines and labels in `servo session inspect --system-prompt`.

@@ -111,6 +111,7 @@ Every open feature, by priority, with deferred ones last:
 | [F139](roadmap/open/e03-tui.md) | Sessions screen | P1 | M9 | `F136` |
 | [F91](roadmap/open/e02-cli.md) | Headless run contract extensions | P1 | M10 | `F18` |
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54` |
+| [F151](roadmap/open/e01-core.md) | A system prompt that holds still and reads in parts | P1 | M12 | `F21` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `S40`, `F87`, `F92` |
 | [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
@@ -169,7 +170,7 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [21](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [10](roadmap/open/e01-core.md) | [21](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [10](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [13](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |

@@ -19,25 +19,19 @@ pub struct PromptEnv {
     pub arch: String,
     /// The root the session's commands run in.
     pub workspace_root: String,
-    /// The date the prompt was rendered, as `YYYY-MM-DD`: the day the session
-    /// started, or the day it was last resumed or reloaded, because each of those
-    /// renders the prompt again.
-    pub date: String,
 }
 
 impl PromptEnv {
-    /// Build the four values the base prompt states.
+    /// Build the three values the base prompt states.
     pub fn new(
         os: impl Into<String>,
         arch: impl Into<String>,
         workspace_root: impl Into<String>,
-        date: impl Into<String>,
     ) -> Self {
         Self {
             os: os.into(),
             arch: arch.into(),
             workspace_root: workspace_root.into(),
-            date: date.into(),
         }
     }
 }

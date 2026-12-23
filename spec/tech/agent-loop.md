@@ -248,8 +248,6 @@ Environment:
 - os: {os}
 - arch: {arch}
 - cwd: {workspace_root}
-- date: {date}
-- shell: bash
 
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
@@ -267,6 +265,7 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
+- The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)).
 - The `shell` clause appears in the tool description once named shells ship. Until then the tool schema has no `shell` field, so no prompt or description names a parameter that would silently do nothing.
 - The index section is omitted entirely when no command is visible to the model, headings included. An owner-capable session lists the core `ask-user` command; a headless or child session has no owner and omits it. A command's `Command::requires_owner` filters commands from the prompt index, `PATH` shims, and dispatcher catalog together.
 - `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.

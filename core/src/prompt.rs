@@ -49,7 +49,7 @@ const CLOSING: &str = "When the task is complete, reply with an overview summary
 /// The most bytes of workspace path the environment block prints, ellipsis included.
 ///
 /// The base prompt budget is fixed while a valid checkout path is not, so the one
-/// variable part is bounded: with the rest of the base at 197 bytes a 120-byte
+/// variable part is bounded: with the rest of the base at 164 bytes a 120-byte
 /// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
 const CWD_MAX_BYTES: usize = 120;
 
@@ -218,11 +218,10 @@ impl PromptContribution for Base {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
+            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}",
             env.os,
             env.arch,
-            clip_cwd(&env.workspace_root),
-            env.date
+            clip_cwd(&env.workspace_root)
         )))
     }
 }

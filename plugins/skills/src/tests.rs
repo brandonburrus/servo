@@ -242,7 +242,7 @@ fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {
 }
 
 fn prompt_text(contributions: &servo_agent_sdk::Contributions) -> Option<String> {
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
+    let env = PromptEnv::new("macos", "aarch64", "/repo");
     contributions
         .prompts()
         .first()

@@ -4,7 +4,7 @@ use servo_agent_sdk::{PromptBlock, Registry};
 use super::*;
 
 fn env() -> PromptEnv {
-    PromptEnv::new("macos", "aarch64", "/Users/u/src/repo", "2026-12-09")
+    PromptEnv::new("macos", "aarch64", "/Users/u/src/repo")
 }
 
 /// The core base alone, which is what a build with no optional plugins has.
@@ -89,12 +89,12 @@ async fn the_prompt_is_the_draft_filled_in() {
 async fn the_environment_block_lists_one_field_per_line() {
     let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
-            prompt.text().contains(
-                "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
-            ),
-            "{}",
-            prompt.text()
-        );
+        prompt.text().contains(
+            "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n\nWhen the task"
+        ),
+        "{}",
+        prompt.text()
+    );
 }
 
 #[tokio::test]
@@ -102,7 +102,7 @@ async fn the_base_prompt_fits_its_budget() {
     // The workspace path is the one valid input with no natural length bound.
     let long_path = format!("/Users/someone/{}", "checkout-name/".repeat(18));
     assert!(long_path.len() > 250, "{}", long_path.len());
-    let long = PromptEnv::new("macos", "aarch64", long_path, "2026-12-09");
+    let long = PromptEnv::new("macos", "aarch64", long_path);
     let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
@@ -188,7 +188,7 @@ async fn a_contribution_below_the_index_renders_between_the_environment_and_it()
     )
     .await;
     let text = prompt.text();
-    let environment = text.find("- shell: bash").expect("environment block");
+    let environment = text.find("- cwd: ").expect("environment block");
     let block = text.find("\n\nstatus").expect("the contribution");
     let index = text.find("installed on PATH").expect("the index");
     assert!(environment < block && block < index, "{text}");
@@ -359,9 +359,9 @@ async fn an_over_budget_prompt_names_its_largest_contributions() {
         "{warning}"
     );
 
-    // Largest first, and the base prompt is the largest part.
+    // Largest first, and this command index is larger than the base prompt.
     let top = prompt.top_contributors(1);
-    assert_eq!(top[0].id, CORE_BASE);
+    assert_eq!(top[0].id, CORE_INDEX);
 }
 
 /// A rendered prompt says which budget it was measured against, so a caller

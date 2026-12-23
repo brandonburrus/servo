@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+- The system prompt no longer states the date or the shell, and `PromptEnv` has no `date`
+  field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
+  can ask for both, and a session resumed on a later day sent a different prefix for the date
+  alone.
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in

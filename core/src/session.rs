@@ -3939,8 +3939,8 @@ fn resume_cache_causes(
     let mut causes = Vec::new();
     if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
         causes.push(
-            "the system prompt differs from the one the last request sent, as a new day, a \
-             plugin, or a config change makes it"
+            "the system prompt differs from the one the last request sent, as a plugin or a \
+             config change makes it"
                 .to_owned(),
         );
     }

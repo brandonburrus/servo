@@ -20,7 +20,7 @@ fn plugins() -> PluginSet {
 
 fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
     let plugins = plugins();
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
+    let env = PromptEnv::new("macos", "aarch64", "/repo");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
     (prompt, vec![bash_tool_schema()], commands)
@@ -61,7 +61,7 @@ fn the_human_report_prints_the_prompt_then_its_sizes() {
 #[test]
 fn the_human_report_spells_bidi_controls_in_the_prompt() {
     let plugins = plugins();
-    let env = PromptEnv::new("macos", "aarch64", "/re\u{202e}po", "2026-12-09");
+    let env = PromptEnv::new("macos", "aarch64", "/re\u{202e}po");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
 
@@ -258,7 +258,7 @@ fn a_refused_replay_becomes_a_two_line_failure() {
 #[test]
 fn a_command_index_shows_up_as_its_own_contribution() {
     let plugins = plugins();
-    let env = PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09");
+    let env = PromptEnv::new("linux", "x86_64", "/repo");
     let entries = [IndexEntry::new("job", "Background jobs")];
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &entries, 2000));
     let text = human(&prompt, &[]);

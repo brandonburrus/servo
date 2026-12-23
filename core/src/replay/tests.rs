@@ -1725,12 +1725,7 @@ fn driven(
         reasoning_effort: None,
     };
     let prompt = futures::FutureExt::now_or_never(crate::render(
-        &servo_agent_sdk::PromptEnv::new(
-            "macos",
-            "aarch64",
-            dir.display().to_string(),
-            "2026-12-09",
-        ),
+        &servo_agent_sdk::PromptEnv::new("macos", "aarch64", dir.display().to_string()),
         &servo_agent_sdk::Contributions::default(),
         &[],
         crate::SYSTEM_PROMPT_WARN_LIMIT,
