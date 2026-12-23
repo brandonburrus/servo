@@ -1598,8 +1598,9 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
 /// own, for [`PluginConfig::layers`](servo_agent_sdk::PluginConfig::layers).
 ///
 /// Like `disabled` and `hook_timeout_s` it is the host's, and the plugin set removes
-/// it before a plugin reads its settings. It starts with `$`, which no config key
-/// can, and the value here replaces anything a file wrote under that name.
+/// it before a plugin reads its settings. It starts with `$`, which no plugin
+/// setting does (the root `$schema` belongs to the file), and the value here
+/// replaces anything a file wrote under that name.
 pub(crate) const PLUGIN_LAYERS_KEY: &str = "$layers";
 
 /// Each file's own block for plugin `id`, user file first and nearest last.
