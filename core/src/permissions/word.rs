@@ -311,10 +311,17 @@ impl<'a> Walker<'a> {
             WordPiece::EscapeSequence(text) => {
                 field.literal(text.strip_prefix('\\').unwrap_or(text));
             }
-            WordPiece::AnsiCQuotedText(text) => match unescaped(text) {
-                Some(text) => field.literal(&text),
-                None => field.unknown(),
-            },
+            WordPiece::AnsiCQuotedText(text) => {
+                // To a smaller shell it is a `$` and then a string that a backslash
+                // does not keep open.
+                if scope.sh {
+                    self.fail("it has quotes that shells read differently");
+                }
+                match unescaped(text) {
+                    Some(text) => field.literal(&text),
+                    None => field.unknown(),
+                }
+            }
             WordPiece::DoubleQuotedSequence(pieces) => {
                 field.quoted = true;
                 for piece in pieces {
@@ -388,7 +395,6 @@ impl<'a> Walker<'a> {
                 base,
                 ..scope.captured()
             },
-            false,
         );
     }
 

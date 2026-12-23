@@ -3,10 +3,13 @@
 //! A wrapper is looked through by reading its own options, because the command it
 //! starts is wherever those end. When that cannot be told, neither can what runs.
 
+use std::path::{Path, PathBuf};
+
 use servo_agent_sdk::NAMES_IGNORE_CASE;
 
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};
+use super::links::plain;
 use super::options::{Given, Grammar, leading};
 use super::walk::{Flow, Scope, Stdin, Walker, add_place, is_name, is_number, moved};
 
@@ -81,8 +84,9 @@ const SET_NAMES: [&str; 12] = [
     "pipefail",
     "verbose",
 ];
-/// The same for `shopt`.
-const SHOPT_NAMES: [&str; 10] = [
+/// The same for `shopt`. `nullglob` is not one, since it takes away a word that
+/// was read as an argument.
+const SHOPT_NAMES: [&str; 9] = [
     "dotglob",
     "failglob",
     "globstar",
@@ -91,7 +95,6 @@ const SHOPT_NAMES: [&str; 10] = [
     "lastpipe",
     "nocaseglob",
     "nocasematch",
-    "nullglob",
     "sourcepath",
 ];
 
@@ -162,7 +165,7 @@ impl Walker<'_> {
             "trap" => self.trap(rest, &inner),
             "bash" | "sh" | "dash" => self.shell(&program, rest, &inner, stdin),
             "zsh" | "ksh" | "mksh" | "ash" | "rbash" | "fish" | "csh" | "tcsh" | "yash" => {
-                self.other_shell(rest);
+                self.other_shell(rest, scope);
             }
             _ => self.check_builtin(&program, rest, scope),
         }
@@ -375,16 +378,16 @@ impl Walker<'_> {
             self.fail("it evaluates text that is known only when it runs");
             return Flow::stay(scope);
         };
-        self.code(&texts.join(" "), scope, false)
+        self.code(&texts.join(" "), scope)
     }
 
     /// Read text that is not in the line as written.
-    fn code(&mut self, text: &str, scope: &Scope, sh: bool) -> Flow {
+    fn code(&mut self, text: &str, scope: &Scope) -> Flow {
         let scope = Scope {
             base: None,
             ..scope.clone()
         };
-        self.text(text, &scope, sh)
+        self.text(text, &scope)
     }
 
     fn trap(&mut self, rest: &[Word], scope: &Scope) {
@@ -400,7 +403,7 @@ impl Walker<'_> {
         match text.known() {
             Some("-") => {}
             Some(text) => {
-                self.code(text, scope, false);
+                self.code(text, scope);
             }
             None => self.fail("it evaluates text that is known only when it runs"),
         }
@@ -461,23 +464,26 @@ impl Walker<'_> {
                 }
             }
         }
-        let sh = program != "bash";
+        let scope = &Scope {
+            sh: program != "bash",
+            ..scope.clone()
+        };
         let operand = rest.get(at);
         if runs_text {
             match operand.map(Word::known) {
                 Some(Some(text)) => {
-                    self.code(text, scope, sh);
+                    self.code(text, scope);
                 }
                 Some(None) => self.fail("a shell is given text that is known only when it runs"),
                 None => {}
             }
         } else if let Some(script) = operand.filter(|_| !from_input) {
-            self.expect_script(script);
+            self.expect_script(script, scope);
         } else {
             match stdin {
                 Stdin::Text(script) if script.known().is_some() => {
                     let text = script.known().unwrap_or_default().to_owned();
-                    self.code(&text, scope, sh);
+                    self.code(&text, scope);
                 }
                 _ => self.fail(INPUT),
             }
@@ -485,20 +491,38 @@ impl Walker<'_> {
     }
 
     /// A shell whose text the parser would misread.
-    fn other_shell(&mut self, rest: &[Word]) {
+    fn other_shell(&mut self, rest: &[Word], scope: &Scope) {
         match rest.first() {
             Some(word) if matches!(word.known(), Some("--version" | "--help")) => {}
             Some(script) if script.is_operand() && script.known() != Some("-") => {
-                self.expect_script(script);
+                self.expect_script(script, scope);
             }
             _ => self.fail("it runs text in a shell that is not read here"),
         }
     }
 
-    /// A script is a program like any other, unless it comes from the line.
-    pub(super) fn expect_script(&mut self, script: &Word) {
-        let path = script.lead();
-        if path.is_empty() || path.starts_with("/dev/") || path.starts_with("/proc/") {
+    /// A script is a program like any other, unless it comes from the line. The
+    /// file that stands for the input has more than one spelling.
+    pub(super) fn expect_script(&mut self, script: &Word, scope: &Scope) {
+        let whole = script.known().is_some();
+        let lead = script.lead();
+        // A pattern only comes to files that are there, and never goes up. Any
+        // other unknown part could lead to any file.
+        let certain = whole || matches!(script.text, Text::Pattern(_));
+        let is_input = |place: &Option<PathBuf>| {
+            let path = match place {
+                Some(place) => plain(&place.join(lead)),
+                None if lead.starts_with('/') => plain(Path::new(lead)),
+                // From somewhere nobody knows, it may go up to the top.
+                None => plain(&Path::new("/").join(lead)),
+            };
+            let path = path.to_string_lossy().to_lowercase();
+            ["/dev/", "/proc/"].iter().any(|folder| {
+                path.starts_with(folder)
+                    || !whole && (path == "/" || folder.starts_with(path.as_str()))
+            })
+        };
+        if lead.is_empty() || !certain || scope.places.iter().any(is_input) {
             self.fail(INPUT);
         }
     }
@@ -514,11 +538,33 @@ impl Walker<'_> {
             .iter()
             .map(|word| word.known().unwrap_or("\u{fffd}").to_owned())
             .collect();
-        if let Some(at) = command.starts(&argv)
-            && at < rest.len()
-            && let Some(scope) = self.deeper(scope)
-        {
-            self.run(rest[at..].to_vec(), &scope, &Stdin::Inherited);
+        match command.starts(&argv) {
+            Some(at) => {
+                // Several words in place of one would move where it starts.
+                if !rest.iter().take(at).all(Word::is_one) {
+                    self.fail(UNCLEAR);
+                }
+                if at < rest.len()
+                    && let Some(scope) = self.deeper(scope)
+                {
+                    self.run(rest[at..].to_vec(), &scope, &Stdin::Inherited);
+                }
+            }
+            None => {
+                // It starts nothing as it reads now. The unknown words may still be
+                // options with a command after them, or name another verb.
+                let known = rest.iter().filter_map(Word::known).map(str::to_owned);
+                let probe: Vec<String> = known
+                    .take_while(|word| word != "--")
+                    .chain(["--".to_owned(), "x".to_owned()])
+                    .collect();
+                let hides = rest.first().is_some_and(|verb| verb.known().is_none())
+                    || rest.iter().any(|word| word.known().is_none())
+                        && command.starts(&probe).is_some();
+                if hides {
+                    self.fail(UNCLEAR);
+                }
+            }
         }
     }
 

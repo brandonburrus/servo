@@ -154,6 +154,11 @@ fn a_file_a_line_writes_is_held_against_the_rules() {
             ("cp migrations/1.sql x", &[]),
             ("dd if=migrations/1.sql of=x", &[]),
             ("git diff migrations/1.sql", &[]),
+            ("git -c a.b=c rm -f migrations/1.sql", one),
+            ("git rm :/migrations/1.sql", one),
+            ("git rm ':(top)migrations/1.sql'", one),
+            ("git rm ':(icase)migrations/1.sql'", one),
+            ("git checkout -- ':!migrations/1.sql'", &[]),
             ("echo x > src/main.rs", &[]),
             ("echo x > /dev/null 2>&1", &[]),
             ("echo 'rm migrations/1.sql'", &[]),
@@ -203,6 +208,21 @@ fn a_line_in_another_checkout_is_held_to_both() {
 }
 
 #[test]
+fn a_git_path_can_start_at_the_top_of_the_repository() {
+    let project = project();
+    std::fs::create_dir(project.root.join("work/.git")).expect("a repository");
+    let one: &[&str] = &["write migrations/1.sql"];
+    project.check(
+        &[rule("migrations/**", WRITE, ASK)],
+        &[
+            ("cd src && git rm ':(top)migrations/1.sql'", one),
+            ("git -C src rm :/migrations/1.sql", one),
+            ("cd src && git rm migrations/1.sql", &[]),
+        ],
+    );
+}
+
+#[test]
 fn a_copy_or_a_move_writes_where_it_puts_things() {
     let one: &[&str] = &["write migrations/1.sql"];
     let into: &[&str] = &["write migrations/a"];
@@ -219,6 +239,9 @@ fn a_copy_or_a_move_writes_where_it_puts_things() {
                 &["write migrations/a", "write migrations/main.rs"],
             ),
             ("cp a migrations -S .bak", into),
+            ("cp -S a migrations/1.sql", one),
+            ("install -S a migrations/1.sql", one),
+            ("rsync a migrations/ --exclude x", &["write migrations"]),
             ("mv a migrations", into),
             ("mv migrations/1.sql x", one),
             ("mv -t migrations a", into),

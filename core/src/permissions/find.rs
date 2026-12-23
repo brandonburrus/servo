@@ -137,10 +137,13 @@ pub(super) fn read_find(words: &[Word]) -> Option<Vec<FindWord>> {
                 in_folder: text.ends_with("dir"),
             });
         } else if VALUED.contains(&text) || is_newer(text) {
-            if !words.get(at)?.is_one() {
-                return None;
+            // A file and then a format.
+            for _ in 0..if text == "-fprintf" { 2 } else { 1 } {
+                if !words.get(at)?.is_one() {
+                    return None;
+                }
+                at += 1;
             }
-            at += 1;
             read.push(if WRITES.contains(&text) {
                 FindWord::Acts
             } else {

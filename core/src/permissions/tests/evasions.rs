@@ -124,10 +124,16 @@ fn a_variable_named_through_another_or_with_a_subscript_is_unreadable() {
         "declare -n x=y",
         "readonly \"$x\"",
         "getopts ab 'a[$(rm x)]'",
+        "getopts -- ab 'a[$(rm x)]'",
+        "x=1; getopts -- ab x; echo $((x))",
+        "getopts $X ab x",
         "mapfile 'a[$(rm x)]'",
         "mapfile -C 'rm x' -c 1 a",
         "readarray -tC 'rm x' a",
         "wait -p 'a[$(rm x)]'",
+        "wait -np 'a[$(rm x)]'",
+        "wait -np'a[$(rm x)]'",
+        "echo {a['$(rm x)']}>/dev/null",
         "wait \"$x\"",
         "wait -px",
         "[ * ]",
@@ -176,6 +182,9 @@ fn a_line_that_changes_what_later_words_mean_is_unreadable() {
         "alias \"$x\"",
         "shopt -s expand_aliases",
         "shopt -s extglob\nrm !(a)",
+        // It takes away a word that matches nothing, here the script's name.
+        "shopt -s nullglob; bash zz* -c 'rm x'",
+        "bash -O nullglob -c a",
         "shopt -s $x",
         "shopt -so posix",
         "set -o posix",
@@ -202,6 +211,59 @@ fn a_line_that_changes_what_later_words_mean_is_unreadable() {
         "env 'BASH_FUNC_ls%%=() { rm x; }' bash -c ls",
         "env SHELLOPTS=posix bash -c a",
     ]);
+}
+
+/// Bash works out what these are given the way it does arithmetic, which runs what a
+/// subscript holds.
+#[test]
+fn a_variable_that_bash_evaluates_is_read_only_when_it_is_given_a_number() {
+    check_unreadable(&[
+        "OPTIND='a[$(rm x)]'",
+        "OPTIND='a[$(rm x)]' a",
+        "OPTIND=$y",
+        "read OPTIND <<< 'a[$(rm x)]'",
+        "for OPTIND in 'a[$(rm x)]'; do a; done",
+        "printf -v OPTIND %s 'a[$(rm x)]'",
+        "export OPTIND='a[$(rm x)]'",
+        "env OPTIND='a[$(rm x)]' bash -c a",
+        "HISTCMD='a[$(rm x)]'",
+        "RANDOM+='a[$(rm x)]'",
+        "RANDOM='a[$(rm x)]'",
+        "LINENO+='a[$(rm x)]'",
+        "SECONDS=$y",
+        "SRANDOM=$y",
+    ]);
+    check_commands(&[
+        ("OPTIND=1; getopts ab x", &["getopts ab x"]),
+        ("RANDOM=42; echo $RANDOM", &["echo ?"]),
+        ("SECONDS=0; a; echo $((SECONDS / 60))", &["a", "echo ?"]),
+        ("unset OPTIND", &["unset OPTIND"]),
+    ]);
+}
+
+/// `sh` is bash on some systems and a smaller shell on others, to which `$'` is a
+/// dollar sign and then a string that a backslash does not keep open.
+#[test]
+fn text_for_sh_is_read_as_either_shell_would() {
+    check_unreadable(&[
+        "sh -c \"echo $'a'\"",
+        "dash <<'E'\necho $'\\'\nrm x\n#\\''\nE",
+        "sh -c 'x=$(echo $'\\''a'\\'')'",
+        "sh -c 'eval \"echo \\$'\\''a'\\''\"'",
+    ]);
+    check_commands(&[
+        // The dollar sign ends a pattern here, and starts nothing.
+        ("sh -c \"grep 'x$' a\"", &["grep x$ a", "sh -c grep 'x$' a"]),
+        ("bash -c \"echo $'a'\"", &["bash -c echo $'a'", "echo a"]),
+    ]);
+    for line in [
+        "sh -c 'eval \"[[ a || rm ]]\"'",
+        "sh -c 'trap \"[[ a || rm ]]\" EXIT'",
+        "sh -c 'echo $([[ a || rm ]])'",
+    ] {
+        let found = commands(line).expect("it can be read");
+        assert!(found.contains(&"rm ]]".to_owned()), "{line}: {found:?}");
+    }
 }
 
 #[test]
@@ -236,10 +298,7 @@ fn settings_that_change_nothing_about_reading_are_read() {
             "set -o noglob; set +o noclobber",
             &["set +o noclobber", "set -o noglob"],
         ),
-        (
-            "shopt -s nullglob globstar",
-            &["shopt -s nullglob globstar"],
-        ),
+        ("shopt -s dotglob globstar", &["shopt -s dotglob globstar"]),
         ("shopt -u expand_aliases", &["shopt -u expand_aliases"]),
         ("shopt", &["shopt"]),
         ("hash -r", &["hash -r"]),

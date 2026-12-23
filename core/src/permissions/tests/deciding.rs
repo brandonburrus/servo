@@ -333,6 +333,102 @@ fn a_servo_command_nothing_else_settled_is_left_to_its_own_word() {
     assert_eq!(asked("./job logs", &manual(&[])).1, []);
 }
 
+/// What a Servo command says about itself leaves out the file the shell writes its
+/// output to.
+#[test]
+fn a_servo_command_does_not_speak_for_where_its_output_goes() {
+    for (line, speaks) in [
+        ("job logs", true),
+        ("job logs > /dev/null", true),
+        ("job logs > a", false),
+        ("job logs >> a", false),
+        ("{ job logs; } 2> a", false),
+    ] {
+        let examined = examine(line, &manual(&[]), &hosting());
+        assert_eq!(examined.items.len(), 1, "{line}");
+        assert_eq!(!examined.unsettled.is_empty(), speaks, "{line}");
+    }
+}
+
+/// `> file` empties a file and no command is there to ask about.
+#[test]
+fn a_file_opened_with_no_command_is_asked_about_in_manual() {
+    let raised = |line: &str, policy: &Policy| -> Vec<String> {
+        examine(line, policy, &around())
+            .items
+            .iter()
+            .map(|item| match (&item.path, item.access) {
+                (Some(path), Some(access)) => format!("{} {path}", access.as_str()),
+                _ => words(item),
+            })
+            .collect()
+    };
+    let one: &[&str] = &["write /work/app/a"];
+    let cases: &[(&str, &[&str])] = &[
+        ("> a", one),
+        (">> a", one),
+        ("&> a", one),
+        ("[[ x ]] > a", one),
+        ("{ y=${x?text}; } 2> a", one),
+        ("y=1 > a", one),
+        ("(y=1) > a", one),
+        ("((1)) > a", one),
+        ("if [[ x ]]; then y=1; fi > a", one),
+        ("for x in 1 2; do y=$x; done > a", one),
+        ("> a > b", &["write /work/app/a", "write /work/app/b"]),
+        ("cd b && > a", &["write /work/app/b/a"]),
+        ("> \"$X\"", &["write ..."]),
+        ("[[ x ]] < /dev/tcp/x/80", &["read /dev/tcp/x/80"]),
+        // These open nothing that matters, or a command is asked about for it.
+        ("> /dev/null", &[]),
+        ("< a", &[]),
+        ("[[ x ]] 2>&1", &[]),
+        ("make > a", &["make > a"]),
+        ("{ make; } > a", &["make"]),
+        ("x=$(make > a)", &["make > a"]),
+    ];
+    for (line, expected) in cases {
+        let mut found = raised(line, &manual(&[]));
+        let mut expected: Vec<String> = expected.iter().map(|it| it.replace(" > a", "")).collect();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected, "{line}");
+        let mode = manual(&[]).mode_source;
+        assert_eq!(mode, servo_agent_sdk::PermissionModeSource::Default);
+    }
+    assert!(
+        raised("> a", &guarding(&[("rm", ASK)])).is_empty(),
+        "in all"
+    );
+
+    // A rule or an answer about the file settles it.
+    let file = |verdict| crate::config::GuardedFile {
+        rule: servo_agent_sdk::FileRule::new(
+            servo_agent_sdk::PathGlob::parse("a").expect("a glob"),
+            servo_agent_sdk::PermissionAccess::Write,
+            verdict,
+        ),
+        source: None,
+    };
+    let with = |verdict| Policy {
+        files: vec![file(verdict)],
+        ..manual(&[])
+    };
+    assert!(raised("> a", &with(ALLOW)).is_empty());
+    assert_eq!(raised("> b", &with(ALLOW)), ["write /work/app/b"]);
+    assert_eq!(raised("> a", &with(DENY)), one, "once");
+    let answered = Policy {
+        answers: vec![crate::permissions::Allowed::File(
+            servo_agent_sdk::PathGlob::parse("/work/app/a").expect("a glob"),
+            servo_agent_sdk::PermissionAccess::Write,
+        )],
+        ..manual(&[])
+    };
+    assert!(raised("> a", &answered).is_empty());
+    let item = &examine("> a", &manual(&[]), &around()).items[0];
+    assert_eq!(item.suggested.as_deref(), Some("/work/app/a"));
+}
+
 #[test]
 fn a_command_is_decided_again_as_it_was_invoked() {
     let argv =

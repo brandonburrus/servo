@@ -118,6 +118,8 @@ pub(crate) struct Redirect {
     pub(crate) target: Word,
     pub(crate) access: PermissionAccess,
     pub(crate) places: Places,
+    /// It belongs to no command that could be asked about for it, as in `> file`.
+    pub(crate) bare: bool,
 }
 
 /// Everything read from a line. It holds what could be read even when some of it

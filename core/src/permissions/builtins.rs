@@ -105,7 +105,7 @@ impl Walker<'_> {
             "source" | "." => {
                 if let Some(script) = rest.first() {
                     if script.is_operand() {
-                        self.expect_script(script);
+                        self.expect_script(script, scope);
                     } else {
                         self.fail("what it reads as a script cannot be told");
                     }
@@ -125,6 +125,15 @@ impl Walker<'_> {
             "read" => self.assigned(rest, &READ, "a"),
             "mapfile" | "readarray" => self.assigned(rest, &MAPFILE, ""),
             "getopts" => {
+                let rest = match rest.first() {
+                    Some(first) if first.known() == Some("--") => &rest[1..],
+                    // It could be the `--`, or several words.
+                    Some(first) if !first.is_operand() => {
+                        self.fail(NAME);
+                        return;
+                    }
+                    _ => rest,
+                };
                 if let Some(name) = rest.get(1) {
                     self.assigned_name(name);
                 }
@@ -133,13 +142,19 @@ impl Walker<'_> {
             "wait" => {
                 let mut words = rest.iter();
                 while let Some(word) = words.next() {
-                    if word.known() == Some("-p") {
+                    // The letters before it are options with no value.
+                    let names = word.known().is_some_and(|text| {
+                        text.starts_with('-') && text.find('p') == Some(text.len() - 1)
+                    });
+                    if names {
                         match words.next() {
                             Some(name) => self.assigned_name(name),
                             None => return,
                         }
                     } else if word.text != Text::Number && !word.is_operand() && !is_flag(word)
-                        || word.known().is_some_and(|text| text.starts_with("-p"))
+                        || word
+                            .known()
+                            .is_some_and(|text| text.starts_with('-') && text.contains('p'))
                     {
                         self.fail(NAME);
                     }

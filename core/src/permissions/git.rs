@@ -171,23 +171,25 @@ fn names_signature(format: &str) -> bool {
         .any(|rest| rest.trim_start_matches(['+', '-', ' ']).starts_with('G'))
 }
 
+/// Everything `git` takes in front of a subcommand, for one that is only looked
+/// through for its paths.
+const ANY: Grammar = Grammar {
+    flags: "Pp",
+    valued: "Cc",
+    long: "bare exec-path? git-dir= literal-pathspecs namespace= no-optional-locks \
+           no-pager no-replace-objects paginate work-tree=",
+    ..Grammar::NONE
+};
+
 /// The subcommand, and where it is in the words after `git`.
 pub(super) fn subcommand(arguments: &[Word]) -> Option<(&str, usize)> {
-    // Any setting may be given here, since this only looks for the paths.
-    const ANY: Grammar = Grammar {
-        flags: "Pp",
-        valued: "Cc",
-        long: "bare exec-path? git-dir= literal-pathspecs namespace= no-optional-locks \
-               no-pager no-replace-objects paginate work-tree=",
-        ..Grammar::NONE
-    };
     let (_, at) = leading(arguments, &ANY)?;
     Some((arguments.get(at)?.known()?, at))
 }
 
 /// Where git runs, after its own `-C`.
 pub(super) fn folders(arguments: &[Word], places: &Places) -> Places {
-    let Some((options, _)) = leading(arguments, &GLOBAL) else {
+    let Some((options, _)) = leading(arguments, &ANY) else {
         return vec![None];
     };
     let mut places = places.clone();
@@ -232,6 +234,12 @@ pub(super) fn trusts(folder: &Path, around: &Surroundings, tools: &Tools<'_>) ->
     let Some(git) = tools.real("git") else {
         return false;
     };
+    let folder = &resolve_links(folder);
+    // Git takes a folder in here for a repository of its own, with its own
+    // configuration, even where it is told to use only the ones it is pointed to.
+    if folder.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
+        return false;
+    }
     let root = folder
         .ancestors()
         .find(|above| above.join(".git").exists())
@@ -240,7 +248,7 @@ pub(super) fn trusts(folder: &Path, around: &Surroundings, tools: &Tools<'_>) ->
     if root.join(".gitmodules").exists() || std::env::var_os("GIT_EXTERNAL_DIFF").is_some() {
         return false;
     }
-    let Some(settings) = configured(&git, root, LIMIT) else {
+    let Some(settings) = configured(&git, folder, LIMIT) else {
         return false;
     };
     let own = OwnFiles::of(around);
@@ -342,6 +350,8 @@ impl Setting {
                 let harmless = || tools.real("git-lfs").is_some() || tools.absent("git-lfs", root);
                 !(name == "lfs" && is_lfs(&self.value) && harmless())
             }
+            // A newer git runs these beside the hooks of a repository.
+            ("hook", "command") => true,
             // Programs of Git LFS itself.
             ("lfs", "clean" | "smudge" | "path") => true,
             ("log", "showsignature") => !off,
@@ -373,12 +383,12 @@ fn is_lfs(command: &str) -> bool {
     )
 }
 
-/// Everything git is configured with in `root`. `None` when it does not say in
+/// Everything git is configured with in `folder`. `None` when it does not say in
 /// time.
-fn configured(git: &Path, root: &Path, limit: Duration) -> Option<Vec<Setting>> {
+fn configured(git: &Path, folder: &Path, limit: Duration) -> Option<Vec<Setting>> {
     let mut child = Command::new(git)
         .args(["config", "--list", "--show-origin", "--includes", "-z"])
-        .current_dir(root)
+        .current_dir(folder)
         .envs(hardened_git_env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

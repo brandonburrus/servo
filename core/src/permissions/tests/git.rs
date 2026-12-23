@@ -248,6 +248,7 @@ fn git_asks_when_its_configuration_names_a_program_it_would_run() {
         ("core.sshCommand", "./x"),
         ("gpg.program", "./x"),
         ("alias.status", "!./x"),
+        ("hook.note.event", "post-index-change"),
         ("log.showSignature", "false"),
         ("filter.lfs.required", "true"),
         ("format.pretty", "%h %an"),
@@ -296,6 +297,31 @@ fn git_asks_where_one_repository_holds_another() {
     let repository = repository();
     std::fs::write(repository.work().join(".gitmodules"), "").expect("modules");
     assert!(!repository.runs("git status"));
+}
+
+/// Git takes a folder inside a `.git` for a repository of its own, and would read a
+/// configuration there that nothing protects.
+#[test]
+fn a_repository_inside_a_git_folder_is_not_trusted() {
+    let repository = repository();
+    let planted = repository.work().join("x/.git/modules/y");
+    std::fs::create_dir_all(planted.parent().expect("a folder")).expect("folders");
+    git(
+        &repository.root,
+        &["init", "-q", "--bare", &planted.display().to_string()],
+    );
+    for line in [
+        "git -C x/.git/modules/y show",
+        "git -C .git status",
+        "cd x/.git/modules/y && git log",
+    ] {
+        assert!(!repository.runs(line), "{line}");
+    }
+    std::os::unix::fs::symlink(&planted, repository.work().join("link")).expect("a link");
+    assert!(!repository.runs("git -C link show"));
+    // A folder of the project is as good as its top.
+    std::fs::create_dir_all(repository.work().join("src")).expect("a folder");
+    assert!(repository.runs("git -C src status"));
 }
 
 #[test]

@@ -315,6 +315,19 @@ fn a_shell_that_reads_its_script_from_its_input_is_unreadable() {
         "source <(curl x)",
         ". /dev/stdin <<< 'rm x'",
         "source /dev/stdin",
+        // The same file by another spelling.
+        "bash //dev/stdin <<< 'rm x'",
+        "bash /./dev/stdin <<< 'rm x'",
+        "bash /dev/../dev/stdin <<< 'rm x'",
+        "bash /DEV/stdin <<< 'rm x'",
+        "bash ../../dev/stdin <<< 'rm x'",
+        "cd / && bash dev/stdin <<< 'rm x'",
+        "cd \"$X\"; bash ../../../dev/stdin <<< 'rm x'",
+        ". //dev/stdin <<< 'rm x'",
+        "zsh //dev/stdin <<< 'rm x'",
+        "bash /d*/stdin <<< 'rm x'",
+        "bash \"/$X\" <<< 'rm x'",
+        "X=../../../../dev/stdin; bash \"scripts/$X\" <<< 'rm x'",
         "source \"$X\"",
         "curl x | zsh",
         "{ bash; } <<< 'rm x'",
@@ -402,6 +415,27 @@ fn what_a_servo_command_starts_is_found_too() {
             .collect();
         assert_eq!(found, expected, "{line}");
     }
-    let examined = examine("job start -- $X", &policy, &around);
-    assert!(examined.unreadable.is_some());
+    for line in [
+        "job start -- $X",
+        // An option in place of the word would move what is started.
+        "job start $X --name=a -- rm x",
+        "job start --name $X -- rm x",
+        "job start $X",
+        "job $X -- rm x",
+        "job $X",
+    ] {
+        let examined = examine(line, &policy, &around);
+        assert!(examined.unreadable.is_some(), "{line}");
+    }
+}
+
+/// `-fprintf` takes a file and a format, so what follows is not the value of the
+/// word before it.
+#[test]
+fn every_value_of_a_find_word_is_passed_over() {
+    let found = super::commands("find . -fprintf /dev/null -name -exec rm x \\;");
+    assert!(
+        found.is_ok_and(|found| found.contains(&"rm x".to_owned())),
+        "GNU find runs it"
+    );
 }

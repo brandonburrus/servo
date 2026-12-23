@@ -63,6 +63,67 @@ pub(super) fn check(
     files.items
 }
 
+/// Ask about the files a line opens with no command, as `> file` does. There is
+/// no command to ask about, and in `manual` nothing changes a file unasked. A file
+/// that a rule or an answer is about is settled by that.
+pub(super) fn bare(
+    reading: &Reading,
+    policy: &Policy,
+    around: &Surroundings,
+    links: &Links,
+    cause: &PermissionCause,
+    items: &mut Vec<PermissionItem>,
+) {
+    let opened = reading.redirects.iter().filter(|redirect| redirect.bare);
+    for redirect in opened {
+        let access = redirect.access;
+        let rules = Rules::read(policy, around, links);
+        let allowed: Vec<PathMatcher> = policy
+            .files
+            .iter()
+            .filter(|file| file.rule.verdict == PermissionVerdict::Allow)
+            .filter(|file| file.rule.access == access)
+            .filter_map(|file| file.rule.pattern.resolve(&places(around)).ok())
+            .collect();
+        let settled = |path: &Path| {
+            rules.answered(path, access) || allowed.iter().any(|matcher| matcher.is_match(path))
+        };
+        let mut paths: Vec<(String, bool)> = Vec::new();
+        for place in &redirect.places {
+            let path = match (redirect.target.known(), place) {
+                (Some(text), Some(place)) => plain(&place.join(text)),
+                (Some(text), None) => plain(Path::new(text)),
+                (None, _) => {
+                    paths.push((format!("{}...", redirect.target.lead()), false));
+                    continue;
+                }
+            };
+            if !settled(&path) || !settled(&links.follow(&path)) {
+                let text = path.display().to_string();
+                let itself = path.is_absolute() && names_itself(&path, &text, around);
+                paths.push((text, itself));
+            }
+        }
+        for (text, itself) in paths {
+            let known = |item: &PermissionItem| {
+                item.path.as_deref() == Some(&text) && item.access == Some(access)
+            };
+            if items.iter().any(known) {
+                continue;
+            }
+            let ask = PermissionVerdict::Ask;
+            let mut item = PermissionItem::file(text.clone(), access, ask, cause.clone());
+            if let Some((start, end)) = redirect.target.at {
+                item = item.at(start, end);
+            }
+            if itself {
+                item = item.suggesting(text);
+            }
+            items.push(item);
+        }
+    }
+}
+
 struct Files<'a> {
     policy: &'a Policy,
     around: &'a Surroundings,
@@ -208,7 +269,7 @@ impl Files<'_> {
         if let Some((start, end)) = at {
             item = item.at(start, end);
         }
-        if finding.verdict == PermissionVerdict::Ask && self.names_itself(path, &text) {
+        if finding.verdict == PermissionVerdict::Ask && names_itself(path, &text, self.around) {
             item = item.suggesting(text);
         }
         let same =
@@ -219,14 +280,14 @@ impl Files<'_> {
             None => self.items.push(item),
         }
     }
+}
 
-    /// Whether a path written as a glob names that path and no other.
-    fn names_itself(&self, path: &Path, text: &str) -> bool {
-        !text.contains('*')
-            && PathGlob::parse(text)
-                .and_then(|glob| glob.resolve(&places(self.around)))
-                .is_ok_and(|matcher| matcher.is_match(path))
-    }
+/// Whether a path written as a glob names that path and no other.
+fn names_itself(path: &Path, text: &str, around: &Surroundings) -> bool {
+    !text.contains('*')
+        && PathGlob::parse(text)
+            .and_then(|glob| glob.resolve(&places(around)))
+            .is_ok_and(|matcher| matcher.is_match(path))
 }
 
 fn places(around: &Surroundings) -> PathPlaces<'_> {
@@ -409,8 +470,28 @@ struct Target {
     deep: bool,
 }
 
-/// How the commands known to write take their words.
+/// What the commands known to write are given to write.
 fn written(command: &LineCommand, disk: &Disk) -> Vec<Target> {
+    let mut targets = written_as_read(command, disk);
+    // `-S` takes a value in GNU's tools and none in those of macOS, where the next
+    // word is a file.
+    let suffix = |word: &Word| {
+        word.known().is_some_and(|text| {
+            text.starts_with('-') && !text.starts_with("--") && text.ends_with('S')
+        })
+    };
+    if matches!(program(command.name()).as_str(), "cp" | "install")
+        && command.words[1..].iter().any(suffix)
+    {
+        let mut without = command.clone();
+        without.words.retain(|word| !suffix(word));
+        targets.extend(written_as_read(&without, disk));
+    }
+    targets
+}
+
+/// How they take their words.
+fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
     let words = &command.words[1..];
     let each = |operands: Vec<Word>, deep: bool| -> Vec<Target> {
         operands
@@ -506,6 +587,11 @@ fn written(command: &LineCommand, disk: &Disk) -> Vec<Target> {
                 }
             }
             let mut targets = put(command, &all, None, disk);
+            // The value of a long option can come last, so the folder may be any
+            // word after the first.
+            if let [_, between @ .., _] = all.as_slice() {
+                targets.extend(each(between.to_vec(), true));
+            }
             if has(&["--delete"]) {
                 targets.extend(each(
                     all.into_iter().next_back().into_iter().collect(),
@@ -536,20 +622,51 @@ fn git_writes(command: &LineCommand) -> Vec<Target> {
     }
     paths
         .into_iter()
-        .map(|mut word| {
-            // Git matches a pattern itself, when the shell was kept from it.
-            if let Text::Known(text) = &word.text
-                && text.contains(['*', '?', '['])
-            {
-                word.text = Text::Pattern(text.clone());
+        .filter_map(|mut word| {
+            let mut places = places.clone();
+            if let Text::Known(text) = &word.text {
+                let (path, from_top) = pathspec(text)?;
+                if from_top {
+                    for place in places.iter_mut().flatten() {
+                        let top = place.ancestors().find(|above| above.join(".git").exists());
+                        if let Some(top) = top.map(Path::to_path_buf) {
+                            *place = top;
+                        }
+                    }
+                }
+                // Git matches a pattern itself, when the shell was kept from it.
+                word.text = if path.contains(['*', '?', '[']) {
+                    Text::Pattern(path.to_owned())
+                } else {
+                    Text::Known(path.to_owned())
+                };
             }
-            Target {
-                word,
-                places: places.clone(),
-                deep,
-            }
+            Some(Target { word, places, deep })
         })
         .collect()
+}
+
+/// The path in one of git's own path patterns, and whether it starts at the top of
+/// the repository. `None` when it only leaves something out.
+fn pathspec(text: &str) -> Option<(&str, bool)> {
+    let Some(rest) = text.strip_prefix(':') else {
+        return Some((text, false));
+    };
+    let (path, from_top) = if let Some(rest) = rest.strip_prefix('(') {
+        let (words, path) = rest.split_once(')')?;
+        if words.split(',').any(|word| word == "exclude") {
+            return None;
+        }
+        (path, words.split(',').any(|word| word == "top"))
+    } else {
+        let path = rest.trim_start_matches(['/', '!', '^']);
+        let signs = &rest[..rest.len() - path.len()];
+        if signs.contains(['!', '^']) {
+            return None;
+        }
+        (path, signs.contains('/'))
+    };
+    Some((if path.is_empty() { "." } else { path }, from_top))
 }
 
 /// Where a command that puts files somewhere writes them: under its last word when

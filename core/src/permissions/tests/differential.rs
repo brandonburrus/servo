@@ -483,7 +483,7 @@ const WAYS: [&str; 146] = [
     "x=bab; IFS=a; aa $x",
     "aa $((1)) $((0x1f)) $((2**3)) $[1+1]",
     "aa $- $0 $_ $$ $? $#",
-    "shopt -s nullglob; aa *.zz x",
+    "shopt -s dotglob; aa *.zz x",
     "set -f; aa *",
     "exec >x1; aa",
     "exec 3<x1; aa <&3",
@@ -549,6 +549,31 @@ fn every_way_of_running_a_program_is_found() {
         assert!(super::commands(line).is_ok(), "{line:?} is read");
         assert!(!ran(line).is_empty(), "{line:?} runs something");
         hold(line);
+    }
+}
+
+/// Each of these ran a program that reading once missed. The `bash` of macOS runs all
+/// of them; a newer one has closed some.
+#[test]
+fn a_program_a_line_hides_is_why_nobody_can_read_it() {
+    for line in [
+        "OPTIND='a[$(aa)]'",
+        "read OPTIND <<< 'a[$(aa)]'",
+        "for OPTIND in 'a[$(aa)]'; do :; done",
+        "printf -v OPTIND %s 'a[$(aa)]'",
+        "RANDOM+='a[$(aa)]'",
+        "LINENO+='a[$(aa)]'",
+        "x=1; OPTIND=1; o='a[$(aa)]'; getopts -- o x -o; echo $((x))",
+        "shopt -s nullglob; /bin/bash zz* -c aa",
+        "/bin/bash -O nullglob -c '/bin/bash zz* -c aa'",
+        "/bin/bash //dev/stdin <<< aa",
+        "/bin/bash /./dev/stdin <<< aa",
+        ". //dev/stdin <<< aa",
+    ] {
+        assert!(super::commands(line).is_err(), "{line:?} is unreadable");
+        if cfg!(target_os = "macos") {
+            assert!(!ran(line).is_empty(), "{line:?} runs something");
+        }
     }
 }
 

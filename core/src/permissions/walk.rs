@@ -43,6 +43,10 @@ pub(super) struct Scope {
     pub(super) loud: bool,
     /// A `SERVO_` variable is changed or missing for what runs here.
     pub(super) servo_env: bool,
+    /// The text is given to `sh`, which may be bash or a smaller shell that has no
+    /// `[[` or `((`, and to which `[[ a || b ]]` is two commands. It is read both
+    /// ways.
+    pub(super) sh: bool,
 }
 
 impl Scope {
@@ -132,13 +136,16 @@ pub(super) struct Walker<'a> {
     pub(super) visited: Places,
     /// A `SERVO_` variable is changed for the rest of the line.
     pub(super) servo_env: bool,
+    /// The redirections of the command being read that do more than look at a
+    /// file, by their place in the reading.
+    opened: Vec<usize>,
     spent: usize,
 }
 
 impl<'a> Walker<'a> {
     pub(super) fn read_line(line: &str, setting: &Setting) -> Reading {
         Self::read(setting, |walker, scope| {
-            walker.text(line, scope, false);
+            walker.text(line, scope);
         })
     }
 
@@ -180,6 +187,7 @@ impl<'a> Walker<'a> {
             numbers,
             visited: start.clone(),
             servo_env: false,
+            opened: Vec::new(),
             spent: 0,
         };
         walk(
@@ -191,6 +199,7 @@ impl<'a> Walker<'a> {
                 depth: 0,
                 loud: false,
                 servo_env: false,
+                sh: false,
             },
         );
         if walker.servo_env {
@@ -230,10 +239,8 @@ impl<'a> Walker<'a> {
         })
     }
 
-    /// Read `text` as code. A `sh` may be bash or a smaller shell that has no
-    /// `[[` or `((`, and to which `[[ a || b ]]` is two commands, so its text is
-    /// read both ways.
-    pub(super) fn text(&mut self, text: &str, scope: &Scope, sh: bool) -> Flow {
+    /// Read `text` as code.
+    pub(super) fn text(&mut self, text: &str, scope: &Scope) -> Flow {
         let Some(mut scope) = self.deeper(scope) else {
             return Flow::stay(scope);
         };
@@ -247,7 +254,9 @@ impl<'a> Walker<'a> {
         };
         let from = self.reading.commands.len();
         let flow = self.program(&program, &scope);
-        if sh && let Ok(program) = parsed(text, true) {
+        if scope.sh
+            && let Ok(program) = parsed(text, true)
+        {
             let both = self.reading.commands.len();
             self.program(&program, &scope);
             let again = self.reading.commands.split_off(both);
@@ -350,10 +359,17 @@ impl<'a> Walker<'a> {
                     self.record(timed, scope);
                 }
                 let mut scope = scope.clone();
+                let around = std::mem::take(&mut self.opened);
                 for redirect in redirects.iter().flat_map(|list| &list.0) {
                     self.redirect(redirect, &mut scope);
                 }
-                self.compound(compound, &scope)
+                let opened = std::mem::replace(&mut self.opened, around);
+                let from = self.reading.commands.len();
+                let flow = self.compound(compound, &scope);
+                if self.reading.commands.len() == from {
+                    self.leave_bare(&opened);
+                }
+                flow
             }
             ast::Command::Function(function) => {
                 self.function(function, scope);
@@ -518,7 +534,15 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// Note that no command stands for these redirections.
+    fn leave_bare(&mut self, opened: &[usize]) {
+        for at in opened {
+            self.reading.redirects[*at].bare = true;
+        }
+    }
+
     fn simple(&mut self, command: &ast::SimpleCommand, timed: Vec<Word>, scope: &Scope) -> Flow {
+        let around = std::mem::take(&mut self.opened);
         let mut scope = scope.clone();
         let mut stdin = Stdin::Inherited;
         let alone = command.word_or_name.is_none();
@@ -600,7 +624,9 @@ impl<'a> Walker<'a> {
                 }
             }
         }
+        let opened = std::mem::replace(&mut self.opened, around);
         if words.is_empty() {
+            self.leave_bare(&opened);
             return Flow::stay(&scope);
         }
         self.run(words, &scope, &stdin)
@@ -763,19 +789,26 @@ impl<'a> Walker<'a> {
     fn sent(&mut self, words: Vec<Word>, access: PermissionAccess, scope: &mut Scope) {
         for target in words {
             // Bash makes a network connection of these names.
+            let connects = |path: &str, whole: bool| {
+                ["/dev/tcp/", "/dev/udp/"]
+                    .iter()
+                    .any(|name| path.starts_with(name) || !whole && name.starts_with(path))
+            };
             let harmless = match (access, target.known()) {
-                (PermissionAccess::Read, Some(path)) => {
-                    !path.starts_with("/dev/tcp/") && !path.starts_with("/dev/udp/")
-                }
+                (PermissionAccess::Read, Some(path)) => !connects(path, true),
                 (_, Some(path)) => path == "/dev/null",
-                (PermissionAccess::Read, None) => !target.lead().is_empty(),
+                (PermissionAccess::Read, None) => !connects(target.lead(), false),
                 _ => false,
             };
             scope.loud |= !harmless;
+            if !harmless {
+                self.opened.push(self.reading.redirects.len());
+            }
             self.reading.redirects.push(Redirect {
                 target,
                 access,
                 places: scope.places.clone(),
+                bare: false,
             });
         }
     }
@@ -803,6 +836,9 @@ impl<'a> Walker<'a> {
         }
         if runs_its_value(name) {
             self.fail("it sets a variable that bash runs as code");
+        }
+        if !number && is_evaluated(name) {
+            self.fail("it sets a variable that bash evaluates");
         }
         self.reading.assigns |= !name.contains(|letter: char| letter.is_ascii_lowercase());
         let number = number && !is_set_by_bash(name);
@@ -1018,6 +1054,24 @@ fn runs_its_value(name: &str) -> bool {
         )
 }
 
+/// Whether bash works out what it is given for this variable, as it does
+/// arithmetic, which can run a command in it.
+fn is_evaluated(name: &str) -> bool {
+    matches!(
+        name,
+        "BASHPID"
+            | "BASH_MONOSECONDS"
+            | "EPOCHREALTIME"
+            | "EPOCHSECONDS"
+            | "HISTCMD"
+            | "LINENO"
+            | "OPTIND"
+            | "RANDOM"
+            | "SECONDS"
+            | "SRANDOM"
+    )
+}
+
 /// Whether a command's name could be an assignment to bash, with the command after
 /// it. Whether a letter outside ASCII may be in a variable's name depends on the
 /// system, and a subscript goes on past spaces: `a[1 + 1]=2 b` runs `b`.
@@ -1027,11 +1081,11 @@ fn hides_assignment(raw: &str) -> bool {
         || raw.split_once('[').is_some_and(|(name, _)| is_name(name))
 }
 
-/// Whether `raw` before a redirection is `{name}`.
+/// Whether `raw` before a redirection is `{name}` or `{name[subscript]}`.
 fn names_descriptor(raw: &str) -> bool {
     raw.strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
-        .is_some_and(is_name)
+        .is_some_and(|rest| is_name(rest.split('[').next().unwrap_or(rest)))
 }
 
 /// Whether every shell agrees on which line ends the here-document.

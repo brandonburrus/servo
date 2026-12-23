@@ -154,7 +154,20 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
     examined
         .items
         .extend(files::check(reading, policy, around, &links));
+    if policy.mode == PermissionMode::Manual {
+        let cause = mode_cause(policy);
+        files::bare(reading, policy, around, &links, &cause, &mut examined.items);
+    }
     examined
+}
+
+/// The mode as what asks.
+fn mode_cause(policy: &Policy) -> PermissionCause {
+    let source = match &policy.mode_source {
+        PermissionModeSource::Config(file) => Some(file.clone()),
+        _ => None,
+    };
+    PermissionCause::mode(policy.mode, source)
 }
 
 const SHADOWED: &str = "it gives a command it uses another meaning";
@@ -250,7 +263,8 @@ impl Check<'_> {
     /// mode, so that its own word settles it.
     fn can_say(&self, command: &LineCommand) -> bool {
         let words = command.argv();
-        self.around.hosted.contains_key(command.name())
+        command.quiet
+            && self.around.hosted.contains_key(command.name())
             && words.iter().all(Option::is_some)
             && matches!(
                 self.against(command, &words),
@@ -361,16 +375,8 @@ impl Check<'_> {
             .entries
             .about(&name, PermissionVerdict::Allow)
             .any(|rule| self.covers(&rule.glob, command, words));
-        (!allowed && policy.mode == PermissionMode::Manual).then(|| {
-            let source = match &policy.mode_source {
-                PermissionModeSource::Config(file) => Some(file.clone()),
-                _ => None,
-            };
-            (
-                PermissionVerdict::Ask,
-                PermissionCause::mode(policy.mode, source),
-            )
-        })
+        (!allowed && policy.mode == PermissionMode::Manual)
+            .then(|| (PermissionVerdict::Ask, mode_cause(policy)))
     }
 
     /// Whether a glob allows a command. One that names `cargo` does not allow
@@ -398,14 +404,15 @@ impl Check<'_> {
     }
 
     /// The arguments of a Servo command that only the mode asks about, when they
-    /// are all known. It can then say itself whether it does anything.
+    /// are all known. It can then say itself whether it does anything, and it cannot
+    /// speak for a file its output goes to.
     fn speaks_for_itself(
         &self,
         command: &LineCommand,
         item: &PermissionItem,
     ) -> Option<Vec<String>> {
         let undecided = matches!(item.cause, PermissionCause::Mode { .. });
-        (undecided && self.around.hosted.contains_key(command.name()))
+        (undecided && command.quiet && self.around.hosted.contains_key(command.name()))
             .then(|| item.words[1..].iter().cloned().collect())
             .flatten()
     }
