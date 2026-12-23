@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Accepted, amended by [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md) · [ADR-0061](0061-storage-is-trimmed-before-sessions.md)
 
 ## Context
 

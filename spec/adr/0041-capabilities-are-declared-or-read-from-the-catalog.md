@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)
+**Amended by**: [ADR-0053](0053-discover-models-and-capabilities.md)
 
 ## Context
 

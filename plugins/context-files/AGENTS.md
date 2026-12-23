@@ -4,7 +4,7 @@
 repository's own instructions in front of the model: `AGENTS.md` and relatives,
 Cursor `*.mdc` rules, and Copilot `*.instructions.md` files. User-facing
 behavior is documented in `docs/content/latest/reference/built-in-plugins/context-files.mdx`;
-the slices are `S132`, `S441`, `S442`, and `S469` in `spec/ROADMAP.md`.
+the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
 
 ## How it fits
 

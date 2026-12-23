@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,6 +68,17 @@ class SpecLintTests(unittest.TestCase):
             "- [ ] **M1 — Milestone.**\n  - [x] **F1 — Feature.**\n    - [x] **S1** — Slice.\n"
         )
         self.assertEqual(self.errors(), [])
+
+    def test_split_roadmap_files_are_checked(self) -> None:
+        self.write_roadmap("# Roadmap\n")
+        epic = self.spec_dir / "roadmap" / "open" / "e01-core.md"
+        epic.parent.mkdir(parents=True)
+        epic.write_text("- [x] **F1 — Feature.**\n  - [ ] **S1** — Slice.\n", encoding="utf-8")
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            code = spec_lint.main(["spec-lint.py", str(self.spec_dir)])
+        self.assertEqual(code, 1)
+        self.assertIn("F1 is checked but children are unchecked: S1", output.getvalue())
 
     def test_broken_relative_link_fails(self) -> None:
         self.write_roadmap(

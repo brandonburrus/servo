@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T16:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0049](0049-tool-after-redaction-faults-and-inline-replies.md) · [ADR-0052](0052-sdk-contract-shape.md)
+**Amended by**: [ADR-0049](0049-tool-after-redaction-faults-and-inline-replies.md) · [ADR-0052](0052-sdk-contract-shape.md) · [ADR-0063](0063-provider-apis-and-thinking.md)
 
 ## Context
 

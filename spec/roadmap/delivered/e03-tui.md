@@ -1,0 +1,111 @@
+---
+type: Roadmap
+title: "E3 TUI: delivered"
+description: "Finished features and slices of the TUI epic."
+tags: [spec, roadmap]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# E3 — TUI: delivered
+
+**Index**: [Roadmap](../../ROADMAP.md) · **Open**: [e03-tui.md](../open/e03-tui.md)
+
+- [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../../../plugins/tui/src), [PTY tests](../../../testing/e2e/tests/tui.rs))
+  - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
+  - [x] **S63** — Persist input history in `~/.servo/history` (or `SERVO_HOME`); Up/Down recall it at the prompt's first/last line and move within multiline input otherwise.
+  - [x] **S64** — Show command description, command, live output, exit status, and duration with expandable captured output.
+  - [x] **S65** — Show model on the status row, directory and branch on the title row, with stable scroll and resize behavior.
+  - [x] **S66** — Restore the terminal and print a resume hint on exit.
+- [x] **F106 — Surface visual system** (M1) (`sdk/src/palette.rs`, `sdk/src/theme/themes.rs`, `plugins/tui/src/palette_style.rs`, `view.rs`; `spec/DESIGN.md`)
+  - [x] **S379** — Draw every terminal surface from one sixteen-role table with a 16-colour floor and capability detection.
+  - [x] **S380** — Fill title and status rows from workspace, branch, model, and keys, dropping whole groups when narrow.
+  - [x] **S381** — Draw user turns with a `◆` on a band covering only the submitted words.
+  - [x] **S382** — Dock queued turns above the field with headings, previews, and a remaining count.
+  - [x] **S383** — Draw the composer as a rounded dim frame whose `→` reports what Enter will do.
+  - [x] **S384** — Draw command blocks at `description`, `command`, or `output` verbosity, overridable by `--bash-verbosity`.
+  - [x] **S385** — Draw command and file completion as part of the prompt field with a seam, bold match, and marked pick.
+  - [x] **S386** — Highlight fenced code using the editor scheme’s groups, with keyword italics and no colour fallback.
+  - [x] **S387** — Draw `servo run` blocks in matching roles, emitting no escapes on redirected or `NO_COLOR` streams.
+  - [x] **S388** — Show running commands with a four-frame accent spinner settling to success, failure, or stop marks.
+  - [x] **S392** — Space every transcript block with exactly one blank page row, excluding band padding.
+  - [x] **S393** — Open replies in the turn mark column, showing thought above body with duration and `Ctrl+O` expansion.
+  - [x] **S398** — Draw no mark or blank row for an empty reply body while retaining any command blocks.
+  - [x] **S403** — Give notes distinct `~`, `?`, and `!` marks, with stopped turns drawn as failure blocks.
+  - [x] **S402** — Mark commands in actionable lines as one accent span while keeping piped and no-colour output plain.
+  - [x] **S401** — Colour workspace marks `⤷`, `$`, and `●` in the accent tone, settling the spinner into that ink.
+  - [x] **S400** — Draw failures with `!`, `Error:`, and `Hint:` matching `servo run`; mark skipped turns alert.
+  - [x] **S399** — Align every mark in one column, using `↳` for command continuation and a shared body inset.
+  - [x] **S404** — Draw activity, spinner, and timing on a fixed readout row above the prompt, reserved while idle.
+  - [x] **S409** — Fill the status row with focus-aware key hints chosen from the active keymap.
+  - [x] **S410** — Settle replies with a filled `●` and align command output with the body column.
+  - [x] **S439** — Use consistent capitalized messages and labels; refine `/help`, `/model`, `/q`, and `/plugin` output.
+  - [x] **S461** — Clear startup warnings on the first message; scope process warnings to the first session and render via `warn`.
+  - [x] **S462** — Draw loaded skills as one dim row, with `Ctrl+O` showing the underlying command.
+  - [x] **S405** — Support wheel, PageUp/Down, Shift+Arrow, and Ctrl+Shift+Arrow scrolling, with mouse capture and clean release.
+  - [x] **S406** — Toggle the newest expandable block with `Ctrl+O` and collapse with `Esc` without moving scroll.
+  - [x] **S407** — Grow the prompt upward while keeping five transcript rows visible.
+  - [x] **S408** — Set the title row’s branch glyph one cell from the path.
+- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [frontend](../../../plugins/tui/src/frontend.rs))
+  - [x] **S67** — Use Enter to send, Shift-Enter for newline, and alternate submit for inverse mode; paste bypasses slash routing.
+  - [x] **S390** — Show running turns with the reply’s leading wedge settling into its filled disc.
+  - [x] **S389** — Draw selection boxes with keys in the title, truncated metadata, numbered overflow, and shared navigation.
+  - [x] **S68** — Make `/help` list routable slash commands, including plugin commands, without starting a model turn.
+  - [x] **S69** — Make `/resume [id]` open a session or workspace picker while preserving the current session on cancel or lock.
+  - [x] **S70** — Make `/model [provider/model]` choose a configured model, refusing during turns and preserving it on failure.
+  - [x] **S224** — `/new` opens a fresh workspace session and switches only after it opens successfully. `/clear` is its alias (`S231`).
+  - [x] **S225** — `/quit` closes the current session and exits the terminal surface.
+  - [x] **S226** — `/exit` is an alias for `/quit`, including the same cleanup and resume hint.
+  - [x] **S227** — Match slash names case-insensitively, pass arguments, and point unknown commands to `/help`.
+  - [x] **S270** — Interrupt running work with Ctrl-C or Esc; at idle clear a nonempty prompt before Ctrl-C exits.
+  - [x] **S271** — Page Up/Down scroll the transcript; Ctrl-Home moves to the start and Ctrl-End returns to following new output.
+  - [x] **S272** — Bind Home, End, editing keys, Ctrl-W, and Ctrl-U to prompt navigation and deletion.
+- [x] **F110 — Reasoning stream** (M3) (`sdk/src/protocol/event.rs`, `core/src/provider/chat_completions.rs`, `plugins/tui/src/view.rs`; after `F87`)
+  - Reasoning is echoed back on the next request, not only drawn, because a thinking-mode endpoint sent tools rejects a request that drops it.
+  - [x] **S394** — Decode reasoning fields from provider chunks additively without inventing content.
+  - [x] **S395** — Carry reasoning as distinct delta and event kinds that round-trip without reasoning.
+  - [x] **S396** — Fill the thought line from reasoning events, collapsing to a timed line when finished.
+- [x] **F111 — A surface that shows it is working** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/compose.rs`, `plugins/tui/src/view.rs`; after `F110`, `S404`)
+  - [x] **S413** — Draw a tool call while arguments stream, taking over its row once execution starts.
+  - [x] **S414** — Clock the active phase and turn duration on the readout tick, both absent while idle.
+  - [x] **S415** — Name activity as `thinking`, `working`, or `executing`, retiring older readout verbs.
+- [x] **F113 — The clock, the mark and the case** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `core/src/session.rs`; after `F111`)
+  - [x] **S427** — Capitalize surface-authored labels while preserving copied text, with the rule documented in design.
+  - [x] **S428** — Show turn and command timing on the readout and command rows, not the status row.
+  - [x] **S429** — Turn the mark of a still-writing call and let execution take over the same row.
+  - [x] **S430** — Show `Thinking…` while reasoning streams, settling to measured `Thought for` once complete.
+- [x] **F114 — A transcript that holds still** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `plugins/tui/src/surface.rs`; after `F113`)
+  - [x] **S433** — Keep transcript scroll stable, freeze new rows while viewing, clamp live blocks, and fold completed blocks.
+- [x] **F117 — Compact transcript mode** (M3)
+  - [x] **S446** — Add condensed transcript rollup grouping contiguous thoughts, commands, jobs, questions, and skills.
+- [x] **F29 — Ask User Questions** (M5) (P2) (after `F37`) ([ADR-0035](../../adr/0035-owner-questions.md), [command](../../../core/src/ask_user.rs), [registry](../../../core/src/session/owner.rs), [TUI](../../../plugins/tui/src/app.rs), [E2E](../../../testing/e2e/tests/tui.rs), `a_model_question_is_answered_on_the_surface_and_returns_to_the_model`)
+  - [x] **S81** — Let the model ask the owner an open-ended question and return the answer without treating it as approval.
+- [x] **F92 — Turn delivery control** (M5) (P2) (after `F88`) ([setting](../../../core/src/config/extract.rs), [keys and docks](../../../plugins/tui/src/app.rs), [send control](../../../plugins/tui/src/view.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S297** — Configure `tui.submit_while_running` as `steer` or `queue` and show the pending outcome before submit.
+  - [x] **S298** — Bind Ctrl-Enter, or Alt-Enter fallback, to inverse submit mode and report where the line goes.
+- [x] **F112 — Chat Completions field coverage** (M11) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`) ([ADR-0041](../../adr/0041-capabilities-are-declared-or-read-from-the-catalog.md))
+  - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop. Every slice is additive and defaulted like `S394`: an endpoint that does not send a field behaves as it does today.
+  - [x] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the surface reports tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero, and the count is part of `output_tokens`, never added to it. The thought line reads `Thought for 1.5s, 420 tokens` and the title row's token counts append `420 reasoning` after the output count; a reply that reports none leaves both lines as they are, and a folded group's summary row never carries the count.
+  - [x] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
+  - [x] **S419** — Keep the error envelope's `type`, `code`, and `param` on `Error::Status`; stop retrying a 429 that is permanent (`insufficient_quota`), and surface `context_length_exceeded` as the over-limit signal `S26` reads: a `context_length` error kind plus a `ContextInfo` flag, set on the failure and cleared by the next reply, which `context usage` and the meter report (no new hook point). Retry stays kind-based; a permanent status gets its own `quota` kind, and a `context_length` failure keeps its own kind and arrives as a 400, which is never retried.
+  - [x] **S420** — Record the served `model`, `system_fingerprint`, and `service_tier` with `model.response`: a fingerprint change is reported as a cache-prefix change (warning `prompt_cache`, once per distinct new fingerprint per session and not when caching mode is `none`; the previous fingerprint is held in memory only, is forgotten by a model switch or a reload, and does not survive a resume), and a served model that is not the requested one is named rather than assumed (warning `served_model`, once per distinct value per session): it is the same model when the two ids are equal, or one extends the other with `@...` or `:...` (a tag), or with `-` and a segment of at least three digits (a dated build such as `-2025-08-07`, `-0613`, or `-001`).
+  - [x] **S421** — Read `reasoning` and `reasoning_details` beside `reasoning_content`, and echo reasoning back in the shape declared per provider/model (`capabilities.reasoning.echo`: `reasoning_content`, `reasoning`, `reasoning_details` kept verbatim, or `none`) rather than guessed per reply. Declared config wins; an undeclared echo is read per model from the models.dev catalog cache (`S456`), never from the endpoint. A declared or cataloged echo sends every thought under the field it names; with neither, only a thought that arrived as `reasoning_content` is sent back, and one that arrived as `reasoning` is recorded (`reasoning_field`) and not sent. An endpoint that sent none is sent none.
+  - [x] **S422** — Decode deprecated `function_call` replies and finish reasons so older local models execute calls.
+  - [x] **S423** — End the turn on an unenumerated ending (`content_filter` and any reason servo does not know) with a named warning instead of a silent empty stop: a refusal commits `refusal`, `content_filter` commits `content_filter`, and any other unknown ending commits `finish_reason`, while calls in such a reply still run. Refuse `n > 1` and the answer-discarding knobs rather than dropping every choice but the first: where the provider is configured (session start and model switch, before any credential is read) for `extra_body`, and at encode time for the merged body.
+  - [x] **S424** — Give `tool_choice`, `parallel_tool_calls`, `response_format`/`json_schema`, `strict` tool schemas, `max_completion_tokens`, and `seed` first-class knobs, set through the typed, user-only `request` object on the model profile (`tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed`; keys and values in [config](../../tech/config.md)). A knob is checked at config load against the declared `capabilities.request_params` and the models.dev catalog facts (declared wins; unknown means sent; `reasoning_effort` is already first-class from `F87`), and refused when either says the model lacks it. A knob whose response servo discards (`logprobs`, `top_logprobs`, `modalities`, `audio`, `web_search_options`) is refused instead of sent and ignored.
+  - [x] **S425** — Emit `developer` in place of `system` where a provider/model `capabilities.system_role` declaration says so, carry the per-message `name` on user and assistant messages (never tool; a blank name is absent), and encode audio parts as `input_audio` unless `capabilities.parts` is declared without `audio` (an undeclared list sends every kind, as it does for images and PDFs). Audio parts are attachable as wav and mp3. Image and PDF encoding and the `capabilities.parts` declaration shipped with `F14`. With `parts` undeclared at both levels, the models.dev catalog's audio input fact decides: a model it lists with other inputs but not audio refuses a recording, one it lists with audio or says nothing about is sent every kind, and a declaration always wins ([ADR-0041](../../adr/0041-capabilities-are-declared-or-read-from-the-catalog.md)).
+  - [x] **S426** — Honor `retry-after-ms`, then `Retry-After` in seconds, then its HTTP-date form (the IMF-fixdate servers must send), in that order, so a paced wait is the endpoint's number rather than backoff.
+- [x] **F28 — Editing ergonomics** (M12) (P3) ([input](../../../plugins/tui/src/input.rs), [completion](../../../plugins/tui/src/menu.rs), [files](../../../plugins/tui/src/files.rs), [mentions](../../../plugins/tui/src/mention.rs), [editor](../../../plugins/tui/src/editor.rs), [clipboard](../../../plugins/tui/src/clipboard.rs), [`!` in the core](../../../core/src/session/person_shell.rs), [ADR-0030](../../adr/0030-person-run-shell-commands.md), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S77** — Add `@` file mentions over a bounded, gitignore-aware workspace walk with cached background reads.
+  - [x] **S78** — Handle paste as pasted bytes, collapse large pastes behind one purple placeholder, and never treat pasted text as commands. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted))
+  - [x] **S79** — Decline tabs in favour of one session per process and limit mouse control to wheel scrolling. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted), [ADR-0005](../../adr/0005-process-per-session.md))
+  - [x] **S230** — `/copy [n]` copies an earlier model reply as Markdown through the platform clipboard or OSC 52, reporting failures. ([spec](../../tech/surfaces.md))
+  - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session and reporting how to resume it.
+  - [x] **S293** — Expand `@path` file mentions when the surface sends a line, sandboxed, escaped, redacted, and reported inline. ([spec](../../tech/surfaces.md))
+  - [x] **S294** — Run leading `!` lines through `SessionHandle::run_shell` outside turns and record them for the model. ([ADR-0030](../../adr/0030-person-run-shell-commands.md))
+  - [x] **S295** — Complete file mentions, slash commands, and skills from one popup with stated sources and clear states.
+  - [x] **S327** — Add `Ctrl+E` external editor composition with private temporary files and safe failure handling.
+- [x] **F27 — Themes** (M14) (P4) ([ADR-0033](../../adr/0033-themes.md), [palette](../../../sdk/src/palette.rs), [built-in themes](../../../sdk/src/theme/themes.rs), [loader](../../../core/src/config/theme.rs), [command](../../../plugins/tui/src/commands.rs))
+  - [x] **S75** — Provide selectable built-in themes with a fixed sixteen-slot colour floor.
+  - [x] **S76** — Load custom themes from the servo themes directory, extending a built-in selected by stem.
+  - [x] **S353** — Add `/theme` live preview and persistence rejecting unknown names, persisted by stem only.

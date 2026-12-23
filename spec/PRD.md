@@ -32,7 +32,7 @@ Today the owner copes by switching between harnesses per task and living with be
 |---|---|---|
 | Daily driver (the owner) | Solo developer using an agent harness for most coding work in the terminal now, in a desktop app later | Uses frontier models only; wants to see and change everything the harness does |
 | Plugin author (the owner) | Extends Servo with new commands, providers, executors, and UI | Writes Rust first, Python second, TypeScript third |
-| Evaluator (the owner) | Measures Servo against FreeHand and first-party harnesses after changes | Needs repeatable, comparable runs with score, cost, and time |
+| Evaluator (the owner) | Measures Servo against its own recorded baseline after changes | Needs repeatable, comparable runs with score, cost, and time |
 
 Other people using Servo is possible later (source-available license), but no v1 decision is made for them.
 
@@ -45,7 +45,6 @@ Other people using Servo is possible later (source-available license), but no v1
 | Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 100 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
-| Eval parity | On the same 10-task subset and model, Servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
 | Warm-prefix reuse | On a provider that caches, a turn whose prefix is unchanged bills fewer full-price input tokens than the same turn without caching | Recorded usage per turn, compared per provider |
 | Habitual use | Servo is used for at least 5 sessions per week for 4 consecutive weeks | Session store counts |
 
@@ -76,7 +75,7 @@ or automated-testing tracing, never for product analytics.
 - A swappable agent loop: the loop is fixed and small; plugins observe, modify, and drive it but never replace it. Reopen if two or more planned features cannot be built on the extension points.
 - Tuning for weaker models: Servo targets frontier models, matching FreeHand's finding that minimal harnesses underperform with weaker ones. Reopen if the owner needs a cheaper model as a daily driver.
 - Interactive programs inside bash (editors, password prompts, pagers): commands run without a terminal attached. Reopen if a common workflow cannot avoid them.
-- Always-on background service: each session runs in its own process. Reopen if the desktop app needs sessions that outlive every client.
+- A background service that owns sessions: each session runs in a process of its own, which can outlive its terminal ([ADR-0062](adr/0062-a-session-has-its-own-host.md)). A small service for schedules and triggers may come with automations. It starts sessions and never holds one.
 - A sandbox as a Terminal MVP requirement: local commands run with the owner's permissions, as in FreeHand. Containment is a separate delivery goal.
 - Homebrew distribution and a plugin marketplace: no audience yet. Reopen when other users appear.
 - Providers other than OpenAI-compatible Chat Completions in the core: they are plugins.

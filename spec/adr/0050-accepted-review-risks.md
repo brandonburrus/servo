@@ -12,6 +12,7 @@ generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md)
 
 ## Context
 

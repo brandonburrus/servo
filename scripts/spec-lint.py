@@ -4,13 +4,14 @@
 Usage: spec-lint.py [SPEC_DIR]
 
 Checks:
-- every M/E/F/S deliverable ID in ROADMAP.md is defined once;
+- every M/E/F/S deliverable ID is defined once in each roadmap file
+  (`roadmap.py --check` compares them across files);
 - a feature or epic checkbox is checked exactly when all its child
   deliverables are checked (milestones track Requires and exit gates
   instead of a parent checkbox);
 - relative Markdown links under the spec directory resolve to an existing
   path;
-- ROADMAP.md lines stay within 1000 characters, so a slice carries an
+- roadmap lines stay within 1000 characters, so a slice carries an
   outcome and evidence rather than a second copy of its tech spec.
 """
 
@@ -131,7 +132,11 @@ def main(argv: list[str]) -> int:
     if not roadmap.is_file():
         print(f"error: {roadmap} not found", file=sys.stderr)
         return 1
-    errors = check_roadmap(roadmap) + check_links(spec_dir)
+    errors = [
+        error
+        for path in (roadmap, *sorted((spec_dir / "roadmap").rglob("*.md")))
+        for error in check_roadmap(path)
+    ] + check_links(spec_dir)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

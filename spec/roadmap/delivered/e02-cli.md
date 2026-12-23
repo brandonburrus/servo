@@ -1,0 +1,59 @@
+---
+type: Roadmap
+title: "E2 CLI: delivered"
+description: "Finished features and slices of the CLI epic."
+tags: [spec, roadmap]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
+---
+
+# E2 — CLI: delivered
+
+**Index**: [Roadmap](../../ROADMAP.md) · **Open**: [e02-cli.md](../open/e02-cli.md)
+
+- [x] **F17 — Setup, configuration, and help** (M1) ([args](../../../cli/src/args.rs), [config](../../../core/src/config/mod.rs))
+  - [x] **S42** — Load JSONC config, layer environment and CLI values, resolve roles, and resume using the stored workspace.
+  - [x] **S43** — Refuse project overrides of security, telemetry, session-behavior, and plugin settings; report file and remedy.
+  - [x] **S44** — Resolve model roles and endpoints before starting, failing early on missing configuration or credentials.
+  - [x] **S45** — Show the short command index with `servo --help`, `servo -h`, or `servo help`.
+  - [x] **S217** — Provide topic help through `servo help <command> [subcommand...]` and `--help`.
+- [x] **F18 — Headless execution** (M1) ([runner](../../../cli/src/run.rs), [entry point](../../../cli/src/main.rs))
+  - [x] **S46** — Run `servo run <task|->` headlessly with documented exit codes `0` through `3`.
+  - [x] **S47** — With `servo run --json <task|->`, reserve stdout for JSON lines and leave diagnostics on stderr.
+  - [x] **S48** — Support `servo run -r|--resume[=ID]` continuing an explicit or newest workspace session.
+  - [x] **S49** — Run without invoking a TUI frontend, even when that plugin is disabled.
+  - [x] **S218** — Use `servo run --no-stream <task|->` to request a complete response instead of SSE deltas.
+  - [x] **S397** — Draw streaming reply deltas as they arrive while `--no-stream` and `--json` preserve equivalent output.
+  - [x] **S219** — Use `servo run -q <task|->` or `servo run --quiet <task|->` to suppress progress without suppressing failures.
+  - [x] **S220** — Add `servo run -m|--model <model>` to select a configured model for new or resumed tasks.
+- [x] **F19 — Session discovery and interactive entry points** (M1) ([sessions](../../../cli/src/sessions.rs), [manager](../../../cli/src/manager.rs))
+  - [x] **S50** — List workspace sessions newest first with `servo session [ls]`, supporting `--all` and `--json`.
+  - [x] **S51** — Restore a unique session by ID or prefix in `servo session resume`, reporting ambiguity or lock errors.
+  - [x] **S52** — Skip unreadable entries with diagnostics and preserve the newest-session ordering when cached metadata is stale.
+  - [x] **S221** — Open a fresh interactive session from bare `servo`, pointing to `servo run` when TUI is disabled.
+- [x] **F20 — Plugin diagnostics** (M1) ([plugin listing and routing](../../../cli/src/plugins.rs), [scenarios](../../../testing/e2e/tests/scenarios.rs))
+  - [x] **S53** — List installed plugins, enablement, and contributions with `servo plugin [ls] [--json]`.
+- [x] **F21 — Prompt inspection** (M1) ([CLI report](../../../cli/src/inspect.rs))
+  - [x] **S55** — `servo session inspect --system-prompt [--json]` renders the prompt, command index, and tool schema without a configured model.
+  - [x] **S56** — Report per-contribution sizes, budget estimates, and warnings in text and JSON.
+- [x] **F22 — Stored-request replay** (M2) (after `F15`)
+  - [x] **S57** — Add `servo session inspect request` to replay and verify a recorded request against its body hash.
+  - [x] **S58** — Inspect a committed request from a session another process owns without taking its writer lock.
+  - [x] **S59** — Report a missing blob, incompatible encoder, non-request event, or hash mismatch rather than presenting an unverified body as exact.
+- [x] **F84 — Full response inspection** (M2) (after `F15`)
+  - [x] **S222** — Settle original-wire versus parsed-reply fidelity with the [inspectability requirements](../../product/requirements.md#inspectability) without weakening credential redaction.
+  - [x] **S223** — Expose the full response locally for inspection while distinguishing parsed blobs from raw wire bytes.
+- [x] **F89 — Configuration commands** (M13) (after `F17`) ([CLI](../../../cli/src/config.rs), [writes](../../../core/src/config/write.rs), [keys](../../../core/src/config/keys.rs), [timing](../../../core/src/config/apply.rs), [ADR-0023](../../adr/0023-config-commands-and-overrides.md))
+  - [x] **S285** — Add `servo config get|set|ls|unset` preserving JSONC, comments, order, and validating complete files. ([E2E](../../../testing/e2e/scenarios/config-admin.yaml))
+  - [x] **S286** — Add repeatable `-c <key>=<value>` overrides below dedicated flags and refuse them under `SERVO_BASH`. ([E2E](../../../testing/e2e/scenarios/config-override.yaml))
+  - [x] **S287** — Report whether each changed config key applies after `/reload`, next session, or restart. ([table](../../../core/src/config/schema.rs))
+  - [x] **S325** — Add `servo config edit` opening an editor, validating JSONC, preserving failed drafts, and reporting apply timing. ([E2E](../../../testing/e2e/scenarios/config-edit.yaml))
+  - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../../../plugins/tui/src/commands.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+- [x] **F105 — Command surface conventions** (M13) (P2) (after `F89`) ([verb table and inventory test](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/scenarios/command-aliases.yaml), [TUI E2E](../../../testing/e2e/tests/tui.rs), `list_is_ls_on_the_slash_commands_that_list`)
+  - [x] **S377** — Resolve conventional command aliases everywhere and list them in each surface’s help.
+  - [x] **S378** — Test one command inventory covering every CLI verb and slash command, its aliases, and help line.
+- [x] **F90 — Environment diagnostics** (M12) (P3)
+  - [x] **S288** — Add `servo doctor [--json]` checking install, configuration, credentials, trust, terminal, and Git.
+  - [x] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
+  - [x] **S326** — Add `/changelog` showing the running version’s changelog or reporting a missing file.
+  - [x] **S372** — Print version and build target from `servo --version` and `-V` without resolving config.

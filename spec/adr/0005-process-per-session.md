@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Accepted
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md)
 
 ## Context
 

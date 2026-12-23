@@ -241,14 +241,28 @@ tasks:
       - python3 scripts/check-plugin-deps.py
 
   spec:validate:
-    desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML; task spec:validate -- --strict)
+    desc: Check OKF v0.3 conformance and the roadmap (needs PyYAML; task spec:validate -- --strict)
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
+      - python3 scripts/roadmap.py --check spec
+      - python3 -m unittest discover -s scripts/tests
+
+  spec:roadmap:
+    desc: Rewrite the tables in spec/ROADMAP.md from spec/roadmap/, and print the next free IDs
+    cmds:
+      - python3 scripts/roadmap.py spec
 
   spec:lint:
     desc: Check roadmap IDs, checkboxes, relative links, and roadmap line length
     cmds:
       - python3 scripts/spec-lint.py spec
+
+  spec:check:
+    desc: Run every spec check, as the Spec CI job does
+    cmds:
+      - task: spec:lint
+      - python3 scripts/roadmap.py --check spec
+      - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
 
   schema:check:
     desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
@@ -259,10 +273,8 @@ tasks:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
       - task: schema:check
-      - task: spec:lint
       - cargo check -p servo-agent --no-default-features --locked
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
-      - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
       - python3 scripts/check-sdk-non-exhaustive.py
       - python3 -m unittest discover -s scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
@@ -314,11 +326,11 @@ tasks:
       - npm run release -- {{.CLI_ARGS}}
 
   verify:
-    desc: Full local gate (format, audits, invariants, lint, tests; CI also runs coverage floors, macOS, and docs)
+    desc: Full local gate (format, audits, invariants, spec, lint, tests; CI also runs coverage floors, macOS, and docs)
     # The gates that do not drive the compiler run together, before it: formatting,
     # the advisory and license audit, the unused-dependency check, the plugin
-    # dependency rule, and the cheap invariants share no state with each other or
-    # with cargo's build. `lint` and `test` stay in `cmds` because they do share
+    # dependency rule, the spec checks, and the cheap invariants share no state with
+    # each other or with cargo's build. `lint` and `test` stay in `cmds` because they do share
     # one target directory, and cargo would only make the second wait for the
     # first.
     deps:
@@ -327,6 +339,7 @@ tasks:
       - task: machete
       - task: deps:rule
       - task: invariants
+      - task: spec:check
     cmds:
       - task: lint
       - task: test
