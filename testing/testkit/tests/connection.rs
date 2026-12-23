@@ -1166,26 +1166,39 @@ async fn an_answer_does_not_overtake_events_held_back_for_a_slow_client() {
     raw.greet().await;
     raw.call(2, "open", serde_json::json!({})).await;
     raw.call(3, "send", serde_json::json!({"text": "go"})).await;
+    host.model.flood(0, 1_800).await;
+    raw.write(r#"{"jsonrpc":"2.0","id":4,"method":"send","params":{"text":"later"}}"#)
+        .await;
+    soon("it is queued", async {
+        let waiting = || host.session.watch(WatchFrom::Newest(1));
+        while waiting().await.unwrap().moment.queue.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(listed_before(&mut raw, 4).await.unwrap(), ["later"]);
+}
+
+/// The answer could not reach a client that is far behind, and the message would then
+/// be nowhere.
+#[tokio::test]
+async fn a_message_is_not_taken_back_for_a_client_that_does_not_read() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    raw.call(2, "open", serde_json::json!({})).await;
+    raw.call(3, "send", serde_json::json!({"text": "go"})).await;
     raw.call(4, "send", serde_json::json!({"text": "later"}))
         .await;
     host.model.flood(0, 1_800).await;
     raw.write(r#"{"jsonrpc":"2.0","id":5,"method":"queue.take","params":{"queue_id":"queue_1"}}"#)
         .await;
-    soon("it is taken back", async {
-        while !host
-            .session
-            .watch(WatchFrom::Newest(1))
-            .await
-            .unwrap()
-            .moment
-            .queue
-            .is_empty()
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert_eq!(listed_before(&mut raw, 5).await, Some(Vec::new()));
+    // Not held up by the call before it, and lets the message's turn come up.
+    raw.write(r#"{"jsonrpc":"2.0","id":6,"method":"interrupt","params":{}}"#)
+        .await;
+    host.model.say(1, "it ran").await;
+    let outcome = soon("the turns end", host.session.wait_idle()).await;
+    assert_eq!(outcome.unwrap().text, "it ran");
 }
 
 /// A client stops reading once it is told the session has ended, so that comes last.

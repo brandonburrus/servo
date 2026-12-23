@@ -38,9 +38,8 @@ in a host of their own (`F136`), so the tests are the only clients.
   `working` until then. A session is over when its log is let go of, not when it is asked
   to end: a hook can take minutes in between.
 - **Events wait in the session's stream, not in a lane**, so the ordered lane orders only
-  what was pushed. `tell_events` empties the stream before `state` and before each answer
-  that keeps its place, and such an answer waits in `Served::held` while the client is too
-  far behind for the events.
+  what was pushed. `state` and each answer that keeps its place go through `Served::due`,
+  which gives one only after the events made before it, and no more than there is room for.
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an

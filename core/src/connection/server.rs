@@ -42,8 +42,8 @@ use crate::store::SessionStore;
 const PAGE: usize = 400;
 /// The most a client may ask a page to hold.
 const PAGE_MOST: usize = 4_000;
-/// How much may wait for a client before its events are held back, and with them the
-/// answers that come after them. What it misses then is only pieces of a reply or of
+/// How much may wait for a client before its events are held back, and with them what
+/// comes after them. What it misses then is only pieces of a reply or of
 /// output: the session's stream recovers the rest.
 const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// The most one message from a client may hold: the largest file, in base64, and what
@@ -252,6 +252,15 @@ enum Then {
     Finish,
 }
 
+/// What a client is owed in its place: the events made by a time, then what had changed
+/// around the conversation by then, then an answer.
+struct Due {
+    at: u64,
+    /// Nothing for a client that has not been greeted.
+    state: Option<State>,
+    answer: Option<Done>,
+}
+
 /// Why serving stopped.
 enum Stopped {
     Left(Left),
@@ -269,8 +278,10 @@ struct Served {
     turnstile: Arc<tokio::sync::Mutex<()>>,
     greeting: Greeting,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
-    /// Answers that keep their place, for which there was no room yet.
-    held: VecDeque<Done>,
+    /// What there was no room for yet, oldest first.
+    due: VecDeque<Due>,
+    /// Nothing follows what is due, so it is given whether or not there is room.
+    closing: bool,
     /// The session's events, once the client has asked to be given them.
     events: Option<Fuse<EventStream>>,
     /// What the client knows of what surrounds the conversation.
@@ -312,7 +323,8 @@ impl Served {
             turnstile: Arc::default(),
             greeting: Greeting::Awaited,
             calls: FuturesUnordered::new(),
-            held: VecDeque::new(),
+            due: VecDeque::new(),
+            closing: false,
             events: None,
             told: State::default(),
             told_commands: Told::default(),
@@ -343,7 +355,7 @@ impl Served {
         let mut look = tokio::time::interval(STATE_EVERY);
         look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            if let Some(left) = self.give_held(false) {
+            if let Some(left) = self.give_due() {
                 return Stopped::Left(left);
             }
             let full = !self.has_room();
@@ -389,6 +401,7 @@ impl Served {
 
     /// The session has ended: answer what is still being asked, and say so.
     async fn ended(&mut self) -> Left {
+        self.closing = true;
         // A command that waits for the person would hold up its own ending.
         self.link.close();
         let _ = tokio::time::timeout(PATIENCE, async {
@@ -397,62 +410,21 @@ impl Served {
             }
         })
         .await;
-        self.give_held(true);
-        self.tell_what_changed(true);
+        self.owe(None, true);
+        self.give_due();
         Left::Ended
     }
 
     fn has_room(&self) -> bool {
-        self.out.waiting() < UNREAD_MOST
+        self.closing || self.out.waiting() < UNREAD_MOST
     }
 
     /// Tell the client what changed around the conversation since it was last told. One
-    /// that is not reading is told once it does: what it knows is compared then too.
+    /// that is behind is told once it has caught up: what it knows is compared then too.
     fn tell_state(&mut self) {
-        if self.has_room() {
-            self.tell_what_changed(false);
-        }
-    }
-
-    /// Tell the client what changed, after the events that led to it. A client stops at
-    /// the ending, so that is said only when it is `over`, with every event given. Until
-    /// then the session is ending, which is work.
-    fn tell_what_changed(&mut self, over: bool) {
-        if self.greeting != Greeting::Given {
-            return;
-        }
-        let mut now = self
-            .shared
-            .surfaces
-            .read(&*self.shared.session, &mut self.told_commands);
-        if let Some(activity) = &mut now.activity {
-            activity.phase = match activity.phase {
-                _ if over => Phase::Ended,
-                Phase::Ended => Phase::Working,
-                phase => phase,
-            };
-        }
-        self.tell_events();
-        if let Some(change) = now.changes_since(&self.told) {
-            self.link.tell(&change);
-            self.told.merge(change);
-        }
-    }
-
-    /// Tell the client every event the session has made by now.
-    fn tell_events(&mut self) {
-        let Some(events) = &mut self.events else {
-            return;
-        };
-        let now = unix_us();
-        // Not held to a task's share of work, which would end it with events left.
-        while let Some(Some(item)) = unconstrained(events.next()).now_or_never() {
-            self.link.tell(&item);
-            // One made since is not owed, and a session that never pauses would keep
-            // this going.
-            if matches!(item, StreamItem::Event { queued_at_unix_us: Some(at), .. } if at > now) {
-                break;
-            }
+        if self.due.is_empty() && self.has_room() {
+            self.owe(None, false);
+            self.give_due();
         }
     }
 
@@ -461,30 +433,82 @@ impl Served {
         if self.slash.as_ref().is_some_and(|slash| slash.id == done.id) {
             self.slash = None;
         }
-        if !done.ordered {
-            // Before the answer: a client that was told its message is queued should not
-            // read after it that the session is idle.
+        if done.ordered {
+            self.closing |= matches!(done.then, Then::Finish);
+            self.owe(Some(done), false);
+            self.give_due()
+        } else {
             self.tell_state();
-            return self.give(done);
+            self.give(done)
         }
-        let leaving = matches!(done.then, Then::Finish);
-        self.held.push_back(done);
-        self.give_held(leaving)
     }
 
-    /// Give the answers that keep their place, each behind the events and the state that
-    /// come before it. While there is no room for those the answer waits as they do,
-    /// unless `all` of them are due because nothing follows.
-    fn give_held(&mut self, all: bool) -> Option<Left> {
-        while (all || self.has_room())
-            && let Some(done) = self.held.pop_front()
+    /// Owe the client what surrounds the conversation as it is now, behind every event the
+    /// session has made, and with it an `answer`: a client that was told its message is
+    /// queued should not read after it that the session is idle.
+    ///
+    /// A client stops at the ending, so that is said only when it is `over`. Until then
+    /// the session is ending, which is work.
+    fn owe(&mut self, answer: Option<Done>, over: bool) {
+        let state = (self.greeting == Greeting::Given).then(|| {
+            let mut state = self
+                .shared
+                .surfaces
+                .read(&*self.shared.session, &mut self.told_commands);
+            if let Some(activity) = &mut state.activity {
+                activity.phase = match activity.phase {
+                    _ if over => Phase::Ended,
+                    Phase::Ended => Phase::Working,
+                    phase => phase,
+                };
+            }
+            state
+        });
+        // After the state is read, so that it is never ahead of the events before it.
+        let at = unix_us();
+        self.due.push_back(Due { at, state, answer });
+    }
+
+    /// Give what is due for as long as there is room, and say whether the client is done
+    /// with.
+    fn give_due(&mut self) -> Option<Left> {
+        while let Some(at) = self.due.front().map(|due| due.at)
+            && self.tell_events(at)
+            && let Some(due) = self.due.pop_front()
         {
-            self.tell_what_changed(false);
-            if let Some(left) = self.give(done) {
+            if let Some(state) = due.state
+                && let Some(change) = state.changes_since(&self.told)
+            {
+                self.link.tell(&change);
+                self.told.merge(change);
+            }
+            if let Some(answer) = due.answer
+                && let Some(left) = self.give(answer)
+            {
                 return Some(left);
             }
         }
         None
+    }
+
+    /// Tell the client the events made by `at`, and say whether there was room for all of
+    /// them.
+    fn tell_events(&mut self, at: u64) -> bool {
+        while self.has_room() {
+            let Some(events) = &mut self.events else {
+                return true;
+            };
+            // Not held to a task's share of work, which would look like the last event.
+            let Some(Some(item)) = unconstrained(events.next()).now_or_never() else {
+                return true;
+            };
+            self.link.tell(&item);
+            if matches!(item, StreamItem::Event { queued_at_unix_us: Some(made), .. } if made > at)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn give(&mut self, done: Done) -> Option<Left> {
@@ -550,6 +574,7 @@ impl Served {
         let session = Arc::clone(&shared.session);
         let files = Arc::clone(&self.files);
         let turnstile = Arc::clone(&self.turnstile);
+        let out = self.out.clone();
         match method {
             Hello::METHOD => match parsed::<Hello>(params) {
                 Ok(hello) => self.greet(id, &hello),
@@ -588,6 +613,9 @@ impl Served {
                 })
             }),
             TakeQueued::METHOD => self.run(id, params, |asked: TakeQueued| async move {
+                // A client this far behind may never read the answer, and the message
+                // would be nowhere: it stays in the queue until the answer can go out.
+                out.below(UNREAD_MOST).await;
                 let input = session.take_queued(&asked.queue_id).await?;
                 Ok(Taken::new(
                     input.text,
@@ -1013,3 +1041,6 @@ impl Files {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+#[cfg(test)]
+mod tests;

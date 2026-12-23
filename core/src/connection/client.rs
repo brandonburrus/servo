@@ -27,7 +27,8 @@ use crate::socket;
 /// The most one message from a host may hold. A host sends its own log, which it
 /// refuses to read past this size.
 const MESSAGE_MOST: usize = 256 * 1024 * 1024;
-/// How much the host may say before the surface has to take some of it, as JSON.
+/// How much of what the host said may wait for the surface, as JSON, before no more is
+/// read, or no more pieces are kept while a call waits for its answer.
 const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// How long a host has to answer the greeting.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -99,9 +100,13 @@ pub enum Connected {
 
 /// Everything the host says without being asked, in the order it said it.
 ///
-/// It is for the surface to take without delay. One that falls 8 MiB behind is sent no
-/// more until it has caught up, and has then missed pieces of a reply or of a command's
-/// output, which [`StreamItem::Lagged`] counts.
+/// It is for the surface to take without delay. Past 8 MiB that it has not taken, the
+/// connection is not read, so the host holds back too. What is then lost, if it goes on
+/// for long, is pieces of a reply or of a command's output, which
+/// [`StreamItem::Lagged`] counts.
+///
+/// A call that waits for its answer keeps the connection read. Pieces are dropped then,
+/// and everything else is kept, however much it is.
 #[derive(Debug)]
 pub struct FromHost {
     said: mpsc::UnboundedReceiver<(HostSaid, usize)>,

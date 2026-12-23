@@ -1,8 +1,8 @@
 //! The messages a person sent that the model has not read yet, as a surface sees them.
 //!
-//! What waits is in two places: turns queued behind the running one, which the task
-//! that drives the session holds, and input steered into the running turn, which is
-//! in its inbox ([`Steering`](crate::steer::Steering)). A surface wants one list, and
+//! What waits is in two places: turns queued behind the running one, which the session's
+//! handles share with the task that drives it, and input steered into the running turn,
+//! which is in its inbox ([`Steering`](crate::steer::Steering)). A surface wants one list, and
 //! one that joins late wants it as it stands. Both places therefore keep a [`Board`]
 //! up to date, and the board tells the session's stream each time it changes.
 //!

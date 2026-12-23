@@ -1494,3 +1494,10 @@ fn a_turn_of_long_rounds_is_cut_at_a_request() {
     assert!(page.more);
     assert_eq!(seqs(&fanout.history(5, 400).events), [1, 2, 3, 4]);
 }
+
+#[test]
+fn a_clock_that_is_set_back_takes_no_time_with_it() {
+    let latest = AtomicU64::new(0);
+    let times = [100, 98, 99, 101].map(|now| no_earlier(&latest, now));
+    assert_eq!(times, [100, 100, 100, 101]);
+}

@@ -566,12 +566,20 @@ impl HookSpan {
 }
 
 /// Now on the wall clock, which is how a stream item says when it was queued: a
-/// reader in another process can compare it with its own.
+/// reader in another process can compare it with its own. It never goes back in this
+/// process, whatever the clock does, so that items can be told apart by it too.
 pub(crate) fn unix_us() -> u64 {
-    SystemTime::now()
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    no_earlier(&LATEST, now)
+}
+
+/// `now`, or the latest there has been if that is later.
+fn no_earlier(latest: &AtomicU64, now: u64) -> u64 {
+    latest.fetch_max(now, Ordering::Relaxed).max(now)
 }
 
 fn is_logging_warning(payload: &EventPayload) -> bool {
