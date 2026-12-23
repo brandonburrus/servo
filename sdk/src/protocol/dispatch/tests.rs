@@ -1,4 +1,5 @@
 use super::*;
+use crate::ApiError;
 
 /// The shim and the server are two processes, so every message here is read
 /// back from the JSON it would travel as.
@@ -112,4 +113,54 @@ fn a_failure_from_a_newer_peer_keeps_its_message() {
     )
     .unwrap();
     assert_eq!(Error::from(read), Error::Other("m".to_owned()));
+}
+
+/// Whether to try again is the sender's to say, and what it saw to say it by does not
+/// all cross.
+#[test]
+fn a_failure_that_is_not_to_be_retried_is_still_not_on_this_side() {
+    let quota = Error::Status {
+        status: 429,
+        message: "You exceeded your current quota".to_owned(),
+        retry_after_ms: None,
+        api_error: Some(Box::new(ApiError {
+            code: Some("insufficient_quota".to_owned()),
+            ..ApiError::default()
+        })),
+    };
+    assert!(!quota.is_retryable());
+    let read = across(&quota);
+    assert!(!read.is_retryable(), "{read:?}");
+    assert!(read.is_quota(), "{read:?}");
+    assert_eq!(read.status(), Some(429));
+    assert_eq!(read.message(), "You exceeded your current quota");
+
+    let limited = Error::Status {
+        status: 429,
+        message: "slow down".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    };
+    assert_eq!(across(&limited), limited);
+}
+
+/// A build that knows better than this one which failures last is believed.
+#[test]
+fn a_class_this_build_would_retry_is_not_when_the_sender_says_so() {
+    for (code, status) in [("timeout", None), ("provider_status", Some(503))] {
+        let sent = serde_json::json!({
+            "code": -32003, "message": "it is gone for good",
+            "data": {
+                "code": code, "message": "it is gone for good", "retryable": false, "status": status,
+            },
+        });
+        let read = Error::from(serde_json::from_value::<RpcError>(sent).unwrap());
+        assert!(!read.is_retryable(), "{read:?}");
+        assert!(read.to_string().contains("gone for good"), "{read:?}");
+    }
+}
+
+fn across(error: &Error) -> Error {
+    let sent = serde_json::to_string(&RpcError::failed(error)).unwrap();
+    serde_json::from_str::<RpcError>(&sent).unwrap().into()
 }
