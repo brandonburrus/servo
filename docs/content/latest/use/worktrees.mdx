@@ -14,8 +14,8 @@ A git worktree is a second working directory backed by the same repository. It
 has its own files and branch while sharing commits, history, and remotes with
 the checkout it came from.
 
-Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<name>`, on
-a new branch named `servo/<name>`. Once it exists, git and your editor treat it
+Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<branch>`, on
+a new branch such as `agents/fix-login`. Once it exists, git and your editor treat it
 like any other checkout, and `git worktree list` shows it beside the rest.
 
 ## Create a worktree
@@ -40,13 +40,14 @@ worktree. Resuming keeps the directory a session already has. If the folder is
 not a git checkout, is already a worktree, or has no commit to branch from,
 Servo runs in place and says why.
 
-Leave the name out and Servo draws one under an `agents/` segment, such as
-`agents/mechanical-dragon-7d2`. Name it yourself with `/worktree new fix-login`
-or `servo run --worktree=fix-login` when you expect to come back. The name is
-also the branch, `servo/fix-login`, and appears in `git worktree list` and
+Leave the name out and Servo draws one, such as `agents/mechanical-dragon-7d2`.
+Name it yourself with `/worktree new fix-login` or
+`servo run --worktree=fix-login` when you expect to come back. Either way the
+branch goes under `agents/`, and it appears in `git worktree list` and
 `servo session ls`.
 
-Set `worktree.default_prefix` to change or turn off the drawn prefix. See the
+Set `worktree.default_prefix` to change the `agents` prefix, or to `""` for
+none. See the
 [worktree plugin reference](/reference/built-in-plugins/worktree/) for naming
 and location settings.
 
@@ -83,9 +84,9 @@ ones git ignores, make no difference.
 
 `/worktree rm` removes a worktree Servo made and never forces it. Servo refuses
 when the worktree has uncommitted changes, naming the files, or when a live
-session is working in it. Once removed, Servo deletes the `servo/*` branch if
+session is working in it. Once removed, Servo deletes the branch it created if
 git agrees nothing else needs it and keeps the branch, named, otherwise. A
-branch you renamed away from that pattern is left for you to remove.
+branch you switched the worktree to is left for you to remove.
 
 A worktree you made yourself with `git worktree add` is yours to remove with
 `git worktree remove`.

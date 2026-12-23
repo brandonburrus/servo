@@ -302,6 +302,7 @@ fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
 fn worktree(root: &Path) -> WorktreeCommand {
     WorktreeCommand {
         root: Some(root.to_path_buf()),
+        prefix: "agents".to_owned(),
         home: None,
         cwd: None,
     }
@@ -339,7 +340,7 @@ async fn worktree_alone_names_the_main_checkout_of_a_worktree_and_who_else_is_in
         text.contains(&format!("a worktree of {}", repo.display())),
         "{text}"
     );
-    assert!(text.contains("On branch servo/fix"), "{text}");
+    assert!(text.contains("On branch agents/fix"), "{text}");
     assert!(text.contains("session other (process 4242)"), "{text}");
     assert!(!text.contains("session me"), "{text}");
 }
@@ -385,7 +386,7 @@ async fn worktree_new_opens_a_session_in_a_named_worktree_and_switches_to_it() {
         !text.contains("heads up"),
         "the surface says what the session was opened with: {text}"
     );
-    assert!(text.contains("proj/fix on servo/fix"), "{text}");
+    assert!(text.contains("proj/agents/fix on agents/fix"), "{text}");
     assert_eq!(*said.switched.lock().unwrap(), vec![SessionId::new("new")]);
 }
 
@@ -418,7 +419,7 @@ async fn worktree_new_without_a_name_draws_one() {
         said.manager.created.lock().unwrap()[0].worktree,
         WorktreeChoice::New(None)
     );
-    assert!(said.text().contains("on servo/"), "{}", said.text());
+    assert!(said.text().contains("on agents/"), "{}", said.text());
 }
 
 #[tokio::test]
@@ -450,7 +451,7 @@ async fn worktree_new_blocked_by_a_hook_creates_nothing_and_prints_the_reason() 
     assert_eq!(fired[0].name.as_deref(), Some("fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
 }
 
 #[tokio::test]
@@ -469,7 +470,7 @@ async fn worktree_new_fires_the_create_hook_before_creating_and_continues_when_a
     assert_eq!(fired[0].name.as_deref(), Some("fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     let created = said.manager.created.lock().unwrap().clone();
     let asked: Vec<_> = created
         .iter()
@@ -541,7 +542,7 @@ async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         rows[2].contains("(main)") && rows[2].contains("| no |"),
         "{text}"
     );
-    assert!(rows[3].contains("servo/fix"), "{text}");
+    assert!(rows[3].contains("agents/fix"), "{text}");
     assert!(rows[3].contains("| yes |"), "{text}");
     assert!(rows[3].contains("held (process 77)"), "{text}");
     assert!(rows[3].ends_with("| 1 | 1 |"), "{text}");
@@ -573,7 +574,7 @@ async fn worktree_remove_takes_a_clean_worktree_and_its_merged_branch_once_confi
     );
     assert!(!created.path.exists());
     let text = said.text();
-    assert!(text.contains("and deleted branch servo/fix"), "{text}");
+    assert!(text.contains("and deleted branch agents/fix"), "{text}");
     assert!(said.asked.lock().unwrap()[0].contains("Type yes"));
 }
 
@@ -594,11 +595,11 @@ async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
     );
     assert!(asked.contains("the only change"), "{asked}");
     assert!(
-        said.text().contains("branch servo/fix is kept"),
+        said.text().contains("branch agents/fix is kept"),
         "{}",
         said.text()
     );
-    run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+    run(&repo, &["rev-parse", "--verify", "agents/fix"]);
 }
 
 #[tokio::test]
@@ -620,7 +621,7 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
     assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
     assert!(said.manager.removed.lock().unwrap().is_empty());
     assert!(created.path.exists());
-    run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+    run(&repo, &["rev-parse", "--verify", "agents/fix"]);
     assert!(
         said.text().contains("still need that tree"),
         "{}",
@@ -631,7 +632,7 @@ async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_pri
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
     assert_eq!(fired[0].path, Some(created.path.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
 }
 
@@ -651,7 +652,7 @@ async fn worktree_remove_fires_the_remove_hook_after_confirmation_and_removes_wh
     assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
     assert_eq!(fired[0].path, Some(created.path.display().to_string()));
     assert_eq!(fired[0].root, Some(root.display().to_string()));
-    assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    assert_eq!(fired[0].branch.as_deref(), Some("agents/fix"));
     assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
     assert_eq!(
         *said.manager.removed.lock().unwrap(),
@@ -1060,7 +1061,7 @@ async fn branch_refuses_a_branch_another_worktree_holds_naming_its_session() {
     let text = said.text();
     assert!(text.contains("is checked out in"), "{text}");
     assert!(text.contains("session main-session (process 5)"), "{text}");
-    assert_eq!(git::branch_at(&created.path).as_deref(), Some("servo/fix"));
+    assert_eq!(git::branch_at(&created.path).as_deref(), Some("agents/fix"));
 }
 
 #[tokio::test]
@@ -1111,6 +1112,7 @@ async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
     });
     WorktreeCommand {
         root: Some(root),
+        prefix: "agents".to_owned(),
         home: None,
         cwd: Some(repo.clone()),
     }
@@ -1133,7 +1135,7 @@ async fn commands_show_paths_under_the_host_home() {
         .with_home(home.clone())
         .with_cwd(repo.clone());
     let said = Said::new(Manager::new(&root));
-    WorktreeCommand::from_host(Some(root.clone()), &host)
+    WorktreeCommand::from_host(Some(root.clone()), "agents".to_owned(), &host)
         .run("", &said, Session::at("me", &repo))
         .await
         .unwrap();
@@ -1151,6 +1153,7 @@ async fn commands_show_paths_under_the_host_home() {
 fn the_command_documents_each_form_as_a_subcommand() {
     let forms: Vec<String> = WorktreeCommand {
         root: None,
+        prefix: String::new(),
         home: None,
         cwd: None,
     }

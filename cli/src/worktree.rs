@@ -154,8 +154,8 @@ impl Worktrees {
         })
     }
 
-    /// Remove a worktree Servo created at `path`, never forced, then its
-    /// `servo/` branch when git agrees it is merged, then its trust.
+    /// Remove a worktree Servo created at `path`, never forced, then its branch
+    /// when Servo made that too and git agrees it is merged, then its trust.
     ///
     /// `holder` names a session working in the worktree, which refuses it.
     pub(crate) fn remove(
@@ -227,16 +227,16 @@ impl Worktrees {
         let trust_root = ProjectRoot::resolve(&path).map_err(trust_fail)?;
         git::remove(&main, &path).map_err(refused)?;
         let branch = checkout.branch().map(str::to_owned);
-        let kept_because = match &branch {
-            Some(branch) if branch.starts_with(git::BRANCH_PREFIX) => {
-                // The worktree is already gone, so a git that will not run now
-                // keeps the branch rather than failing a removal that happened.
-                git::delete_branch(&main, branch)
-                    .unwrap_or_else(|refusal| Some(refusal.to_string()))
+        // The worktree is already gone, so a git that will not run now keeps the
+        // branch rather than failing a removal that happened.
+        let kept_because = branch.as_ref().and_then(|branch| {
+            match git::is_servo_branch(&main, branch) {
+                Ok(true) => git::delete_branch(&main, branch),
+                Ok(false) => Ok(Some(format!("{branch} is not a branch Servo created"))),
+                Err(refusal) => Err(refusal),
             }
-            Some(branch) => Some(format!("{branch} is not a branch Servo created")),
-            None => None,
-        };
+            .unwrap_or_else(|refusal| Some(refusal.to_string()))
+        });
         self.trust.revoke(&trust_root).map_err(|error| {
             Fail::new(
                 format!(

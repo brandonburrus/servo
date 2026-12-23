@@ -27,6 +27,8 @@ const LISTED: usize = 20;
 pub(crate) struct WorktreeCommand {
     /// Where Servo creates worktrees; a worktree under it is one Servo made.
     pub(crate) root: Option<PathBuf>,
+    /// The configured `worktree.default_prefix`, which a new branch goes under.
+    pub(crate) prefix: String,
     /// The host's home, for showing paths under `~`.
     pub(crate) home: Option<PathBuf>,
     /// The host's working directory, for a session that has not sent a turn yet.
@@ -34,9 +36,10 @@ pub(crate) struct WorktreeCommand {
 }
 
 impl WorktreeCommand {
-    pub(crate) fn from_host(root: Option<PathBuf>, host: &HostContext) -> Self {
+    pub(crate) fn from_host(root: Option<PathBuf>, prefix: String, host: &HostContext) -> Self {
         Self {
             root,
+            prefix,
             home: host.home().map(Path::to_path_buf),
             cwd: host.cwd().map(Path::to_path_buf),
         }
@@ -78,7 +81,7 @@ impl SlashCommand for WorktreeCommand {
     fn details(&self) -> &str {
         "With no argument it names the checkout this session works in, its branch and \
          upstream, and any other session open in it. `new [name]` creates a worktree on \
-         branch `servo/<name>` from this session's HEAD and switches to a fresh session \
+         branch `<prefix>/<name>` from this session's HEAD and switches to a fresh session \
          in it. `ls` (or `list`) shows every worktree of the repository with the session \
          holding it and its dirty and unmerged counts. `rm [name]` (or `remove`, \
          `delete`) removes a worktree Servo created, never forcing it: a worktree with \
@@ -94,7 +97,7 @@ impl SlashCommand for WorktreeCommand {
             )
             .with_usage("[name]")
             .with_details(
-                "Creates a worktree on branch `servo/<name>` from this session's HEAD and \
+                "Creates a worktree on branch `<prefix>/<name>` from this session's HEAD and \
                  switches to a fresh session in it.",
             ),
             CommandDoc::new("ls", "List the repository's worktrees")
@@ -169,9 +172,7 @@ impl WorktreeCommand {
         payload.name = name.clone();
         payload.cwd = Some(dir.display().to_string());
         payload.root = self.root.as_ref().map(|root| root.display().to_string());
-        payload.branch = name
-            .as_ref()
-            .map(|name| format!("{}{name}", git::BRANCH_PREFIX));
+        payload.branch = name.as_ref().map(|name| git::prefixed(&self.prefix, name));
         if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
             services.print(&format!("Worktree creation was blocked: {reason}"));
             return Ok(());

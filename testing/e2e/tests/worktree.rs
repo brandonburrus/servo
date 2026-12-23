@@ -40,7 +40,7 @@ impl Tree {
 
     /// Where `--worktree=<name>` puts a worktree of `proj` under the default root.
     fn worktree(&self, name: &str) -> PathBuf {
-        self.home.join("worktrees/proj").join(name)
+        self.home.join("worktrees/proj/agents").join(name)
     }
 
     /// Every worktree directory Servo made for `proj`.
@@ -139,13 +139,13 @@ fn a_named_worktree_holds_the_session_and_a_resume_reattaches() {
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
     let path = tree.worktree("fix");
     assert!(path.join("README").is_file(), "{}", stderr(&run));
-    assert!(stderr(&run).contains("servo/fix"), "{}", stderr(&run));
-    assert!(git(&tree.repo, &["branch", "--list", "servo/fix"]).contains("servo/fix"));
+    assert!(stderr(&run).contains("agents/fix"), "{}", stderr(&run));
+    assert!(git(&tree.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"));
 
     let listed = sessions(&tree, &mock);
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(listed[0]["cwd"], path.to_string_lossy().as_ref());
-    assert_eq!(listed[0]["branch"], "servo/fix");
+    assert_eq!(listed[0]["branch"], "agents/fix");
     let id = listed[0]["id"].as_str().expect("an id").to_owned();
 
     let resumed = tree.servo(
@@ -171,7 +171,7 @@ fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
     let mock = Mock::start(vec![answer("done")]);
     let run = tree.servo(&tree.repo, &mock, &["run", "-q", "--worktree", "hi"]);
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
-    assert!(!stderr(&run).contains("servo/"), "{}", stderr(&run));
+    assert!(!stderr(&run).contains("agents/"), "{}", stderr(&run));
     let made = tree.made();
     assert_eq!(made.len(), 1, "{made:?}");
     let leaf = made[0]
@@ -193,7 +193,7 @@ fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
         Some(std::ffi::OsStr::new("agents")),
         "the default prefix nests it under agents/"
     );
-    let branch = format!("servo/agents/{leaf}");
+    let branch = format!("agents/{leaf}");
     assert!(
         git(&tree.repo, &["branch", "--list"]).contains(&branch),
         "{branch}"
@@ -210,7 +210,7 @@ fn what_cannot_get_a_worktree_is_refused_and_leaves_nothing() {
     std::fs::create_dir_all(&elsewhere).expect("a plain directory");
     std::fs::create_dir_all(&empty).expect("an empty repository");
     git(&empty, &["init", "--quiet"]);
-    git(&tree.repo, &["branch", "servo/taken"]);
+    git(&tree.repo, &["branch", "agents/taken"]);
 
     let cases: [(&Path, &[&str]); 7] = [
         (&tree.repo, &["run", "--worktree", "--resume", "hi"]),
@@ -420,7 +420,7 @@ fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
         tree.made()
     );
     assert!(
-        git(&tree.repo, &["branch", "--list", "servo/fix"])
+        git(&tree.repo, &["branch", "--list", "agents/fix"])
             .trim()
             .is_empty(),
         "its branch went with it"

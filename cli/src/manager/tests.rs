@@ -652,9 +652,9 @@ fn new_makes_the_worktree_now_and_prepares_the_session_there() {
         |path| Ok(prepared_in(&config, Path::new(path))),
     )
     .expect("arranged");
-    assert_eq!(prepared.cwd, config.join("home/worktrees/proj/fix"));
+    assert_eq!(prepared.cwd, config.join("home/worktrees/proj/agents/fix"));
     assert!(deferred.is_none());
-    assert!(notes.join("\n").contains("servo/fix"), "{notes:?}");
+    assert!(notes.join("\n").contains("agents/fix"), "{notes:?}");
 }
 
 /// A worktree that cannot be made is the create's failure, with git's reason.
@@ -696,13 +696,13 @@ fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
     )
     .expect_err("prepare_in failed");
     assert!(fail.to_string().contains("rejected config"), "{fail}");
-    let made = dir.join("config/home/worktrees/proj/fix");
+    let made = dir.join("config/home/worktrees/proj/agents/fix");
     assert!(
         !made.exists(),
         "the worktree was discarded, not left behind"
     );
     assert!(
-        crate::worktree::testing::git_in(&repo, &["branch", "--list", "servo/fix"]).is_empty(),
+        crate::worktree::testing::git_in(&repo, &["branch", "--list", "agents/fix"]).is_empty(),
         "its branch went with it"
     );
 }
@@ -1431,7 +1431,7 @@ async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
 
     let error = Error::from(error);
     assert!(error.to_string().contains("pdf input"), "{error}");
-    assert!(!config.join("home/worktrees/proj/fix").exists());
+    assert!(!config.join("home/worktrees/proj/agents/fix").exists());
     assert_eq!(stored_sessions(&dir.join("store")), 0);
 }
 

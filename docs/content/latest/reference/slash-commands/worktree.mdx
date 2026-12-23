@@ -37,8 +37,8 @@ A directory that is not a git checkout is reported as one.
 
 ## `/worktree new [name]`
 
-Creates a worktree at `<worktree.root>/<repo>/<name>` on a new branch
-`servo/<name>`, branched from the session's HEAD, then opens a fresh session in
+Creates a worktree at `<worktree.root>/<repo>/<branch>` on a new branch
+`<prefix>/<name>`, branched from the session's HEAD, then opens a fresh session in
 it and switches to it. The session you leave closes once the switch finishes.
 The new worktree is [trusted](/reference/commands/trust/#worktrees) when its
 project files match a trusted checkout's, and Servo warns you when they do
@@ -47,14 +47,14 @@ not.
 The name follows the
 [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes): a
 lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
-`-`, making a valid git branch name after `servo/`. Without one, Servo draws one
-from a word list under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
+`-`, making a valid git branch name. Without one, Servo draws one from a word
+list. Both go under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
 by default). It is refused, with nothing created, when:
 
 - the session's directory is not a git checkout;
 - the repository has no commit to branch from;
 - the name breaks the naming rules;
-- a worktree with that name, or a `servo/<name>` branch, already exists.
+- a worktree with that name, or its branch, already exists.
 
 ## `/worktree ls`
 
@@ -93,9 +93,9 @@ before the cutoff is still refused, since a change could lie past it. On a yes
 it:
 
 1. removes the worktree with `git worktree remove`, never with `--force`;
-2. deletes its branch with `git branch -d` when the branch is a `servo/` one.
-   When git refuses because the branch has unmerged commits, the branch is kept,
-   and the command names it. Any other branch is always kept.
+2. deletes its branch with `git branch -d` when Servo created the branch. When
+   git refuses because the branch has unmerged commits, the branch is kept, and
+   the command names it. Any other branch is always kept.
 3. revokes the trust of the worktree's root.
 
 ## Who holds a worktree
