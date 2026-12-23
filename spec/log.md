@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+- Corrected the new designs after a review of the pull request that adds them. `roadmap.py` refuses a
+  requirement that names an undefined ID and two files for one epic, and never offers a retired ID.
+  A read-only `git` command and a plain `sed` edit cannot run a project's script, a repository's
+  filters run in the sandbox for agents and forks, and an update of a host's file cannot make its host
+  look dead. An agent's worktree with an ignored file in it stays, and so does what the agent started
+  from. An open session drops only the kinds in `session.storage.trim`. The older contracts for
+  stored sessions in [sessions](tech/sessions.md) and [surfaces](tech/surfaces.md) now point to the
+  specs that replaced them.
 - Merged `main` with the code review remediation (`F122`, `F123`, `E12`). The split roadmap keeps its
   order and takes the shorter slice texts by ID. Two decisions from this branch are renumbered, since
   `main` holds ADR-0057 and ADR-0058: provider APIs is

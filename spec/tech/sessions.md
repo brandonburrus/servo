@@ -71,7 +71,7 @@ How later features map onto the API (validation of "zero loop changes"):
 
 | Feature | Mechanism |
 |---|---|
-| Subagents (planned, `F54`) | `agent` starts a child session held by the background service, and its answer reaches the parent as a developer message ([subagents](subagents.md)) |
+| Subagents (planned, `F54`) | `agent` starts a child session held by the background service, and its answer reaches the parent as a message of its own in the `user` role, apart from the developer message that says it ended ([subagents](subagents.md#results)) |
 | `/btw` (`F55`) | slash command → `ephemeral_fork()` → `ask(framed question)` inside a future handed to `FrontendServices::aside` → the surface shows the answer in a box and drops the future, and with it the fork ([ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)) |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
@@ -165,28 +165,13 @@ temporary fallback, its parent directory.
 
 ## Planned session management
 
-These contracts extend the stored-session surface without changing the layout
-above. Each operation ships on both the CLI and `/session` where noted, and
-renaming remains the existing `servo session rename` / `/rename` behavior.
+None of this is built, and these specs own it:
 
-- **Export and search (`S60`, `S284`).** `servo session export <id> [--out FILE]`
-  writes a read-only transcript without changing its source session, and
-  `/session export [--out FILE]` exposes the same operation in the TUI.
-  `servo session search <query>` searches prompt history within a workspace
-  across sessions, shipped as `/session search <query>`; when the query reaches
-  beyond prompt text, each match reports its session, turn, and timestamp.
-- **Archive (`S61`).** `servo session archive|unarchive` ships with
-  `/session archive|unarchive`; archived sessions stay on disk and are hidden
-  from default listings, and both surfaces report where the session went and
-  how to bring it back.
-- **Delete (`S283`).** `servo session delete <id>` ships with
-  `/session delete <id>`; an explicit deletion happens only on a request naming
-  the session, shows exactly what is removed, and refuses without a typed
-  confirmation of that name. Automatic storage-limit pruning is separate.
-- **Storage limit (`S443`).** `session.storage_limit` (grammar in
-  [config](config.md)) is enforced by pruning the oldest inactive sessions when
-  stored sessions exceed it; an active or locked session is never pruned, and
-  pruning reports what was removed and how much space it freed.
+- [Session library](session-library.md) (`F23`): search, export, archiving, and deletion.
+- [Storage](storage.md) (`F135`): the limit on stored sessions, what is trimmed, and keeping a session.
+- [Sessions screen](sessions-screen.md) (`F139`): the list, and switching between sessions.
+
+Renaming stays `servo session rename` and `/rename`.
 
 ## Event log
 
