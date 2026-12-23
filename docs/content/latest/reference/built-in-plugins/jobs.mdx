@@ -20,7 +20,7 @@ resume.
   exact argv without a shell unless the argv names one, in the caller's working
   directory, with null standard input.
 - The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
-  list jobs, read a job's log, or kill one. It never starts a job.
+  list jobs and agents, read a job's log, or stop one. It never starts a job.
 - A `session_start` hook that applies the configured log cap, reconciles the
   plugin's records with the host, and warns about any unverified job the host
   has not already reported.
@@ -40,6 +40,8 @@ How a job is started, limited, and stopped is covered in the
 bookkeeping on top of the host's service:
 
 - Job ids are whole numbers assigned in increasing order (`1`, `2`, `3`, ...).
+  The host hands them out, so a job and an [agent](/docs/use/agents/) of one
+  session never share one.
   Each job's record lives at `<session>/plugins/jobs/<id>.json`, with directory
   mode `0700` and file mode `0600`, written atomically. It records the id,
   optional name, argv, start and end times, status, truncation flag, exit code

@@ -15,12 +15,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps,
-    without_escapes,
+    AgentState, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundState,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, Error, JOBS_DIR, PLUGIN_STATE_DIR,
+    Result, SESSION_RUN_DIR, SessionCtx, SessionOps, without_escapes,
 };
 use tokio::sync::Mutex;
 
+use crate::agents;
 use crate::settings::ID as PLUGIN_ID;
 
 /// The default number of trailing log lines `job logs` prints.
@@ -104,10 +105,11 @@ pub(crate) struct Listed {
 /// reported as settled instead of armed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WakeOutcome {
-    /// At least one verified running job has a wake armed. `settled` and
+    /// At least one verified running job or agent has a wake armed. `settled` and
     /// `unverified` carry the other jobs the selection observed.
     Armed {
         jobs: Vec<String>,
+        agents: Vec<String>,
         settled: Vec<Record>,
         unverified: Vec<BackgroundUnverified>,
     },
@@ -117,8 +119,10 @@ pub(crate) enum WakeOutcome {
         jobs: Vec<Record>,
         unverified: Vec<BackgroundUnverified>,
     },
-    /// There was no running or unverified job to report.
-    NothingRunning,
+    /// The one agent the request named had already ended.
+    AgentEnded(AgentState),
+    /// There was no running or unverified job to report among the kind asked for.
+    NothingRunning(Option<BackgroundKind>),
 }
 
 /// Which part of a log to read.
@@ -469,7 +473,7 @@ fn resolve(
     (record, changed)
 }
 
-fn natural_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn natural_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     let key = |id: &str| id.parse::<u64>().ok();
     match (key(left), key(right)) {
         (Some(a), Some(b)) => a.cmp(&b).then_with(|| left.cmp(right)),
@@ -528,73 +532,24 @@ async fn sync_after(host: &Host, id: &str) -> Result<Record> {
     Ok(record)
 }
 
-fn scan_ids(dir: Option<&Path>, extension: &str, out: &mut BTreeSet<String>) -> io::Result<()> {
-    let Some(dir) = dir else {
-        return Ok(());
-    };
+/// The highest number a record in `dir` is filed under. A record that cannot be read
+/// still counts, or the next job would be written over it.
+fn highest_recorded(dir: &Path) -> io::Result<u64> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error),
     };
+    let mut highest = 0;
     for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some(extension) {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if safe_id(stem) {
-            out.insert(stem.to_owned());
-        }
+        let number = entry?
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|id| id.parse().ok());
+        highest = highest.max(number.unwrap_or(0));
     }
-    Ok(())
-}
-
-fn occupied_ids(host: &Host) -> io::Result<BTreeSet<String>> {
-    let mut out = BTreeSet::new();
-    scan_ids(host.metadata_dir(), "json", &mut out)?;
-    scan_ids(host.jobs_dir().as_deref(), "log", &mut out)?;
-    scan_ids(host.guard_dir().as_deref(), "guard", &mut out)?;
-    Ok(out)
-}
-
-async fn allocate_id(host: &Host, background: &Arc<dyn BackgroundProcesses>) -> Result<String> {
-    let occupied = {
-        let host = host.clone();
-        in_store(move || occupied_ids(&host)).await?
-    };
-    let highest = occupied
-        .iter()
-        .filter_map(|id| id.parse::<u64>().ok())
-        .chain(
-            background
-                .active_ids()
-                .into_iter()
-                .filter_map(|id| id.parse::<u64>().ok()),
-        )
-        .chain(
-            background
-                .unverified()
-                .into_iter()
-                .filter_map(|job| job.id.parse::<u64>().ok()),
-        )
-        .max()
-        .unwrap_or(0);
-    let mut number = highest
-        .checked_add(1)
-        .ok_or_else(|| Error::Other("background job id space is exhausted".to_owned()))?;
-    loop {
-        let candidate = number.to_string();
-        if !occupied.contains(&candidate) && background.status(&candidate).await.is_none() {
-            return Ok(candidate);
-        }
-        number = number
-            .checked_add(1)
-            .ok_or_else(|| Error::Other("background job id space is exhausted".to_owned()))?;
-    }
+    Ok(highest)
 }
 
 fn record_from_status(
@@ -690,12 +645,11 @@ pub(crate) async fn start(
         ));
     }
     let background = host.background().ok_or_else(unavailable)?;
-    if host.metadata_dir().is_none() {
-        return Err(unavailable());
-    }
+    let dir = host.metadata_dir().ok_or_else(unavailable)?.to_path_buf();
     let _guard = store_lock().lock().await;
     background.set_log_cap(log_cap);
-    let id = allocate_id(host, &background).await?;
+    let highest = in_store(move || highest_recorded(&dir)).await?;
+    let id = background.next_id(highest).await?;
     let status = match background.start(&id, argv, cwd).await {
         Ok(status) => status,
         Err(error) => {
@@ -910,6 +864,12 @@ fn common_prefix_len(left: &str, right: &str) -> usize {
 pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOutcome> {
     match &selector {
         BackgroundWake::Job(id) => {
+            let agent = agents::list(host)
+                .into_iter()
+                .find(|(agent, _)| agent.id == *id);
+            if let Some((_, state)) = agent {
+                return wake_agent(host, id, state).await;
+            }
             let record = {
                 let _guard = store_lock().lock().await;
                 get_locked(host, id).await?.0
@@ -931,9 +891,7 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                     "background job {id} has no live session host to wake on"
                 )));
             };
-            let report = background
-                .wake_with_outcome(BackgroundWake::Job(id.clone()))
-                .await?;
+            let (report, _) = arm(&background, selector.clone()).await?;
             let mut armed = Vec::new();
             let mut settled = Vec::new();
             let mut unverified = Vec::new();
@@ -969,13 +927,14 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
             if !armed.is_empty() {
                 return Ok(WakeOutcome::Armed {
                     jobs: armed,
+                    agents: Vec::new(),
                     settled,
                     unverified,
                 });
             }
             if settled.is_empty() {
                 if unverified.is_empty() {
-                    return Ok(WakeOutcome::NothingRunning);
+                    return Ok(WakeOutcome::NothingRunning(None));
                 }
                 return Err(unverified_wake_error(&unverified));
             }
@@ -984,9 +943,21 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 unverified,
             })
         }
-        BackgroundWake::All | BackgroundWake::Any => {
-            let listed = list(host).await?;
-            let records: Vec<Record> = listed.into_iter().map(|listing| listing.record).collect();
+        BackgroundWake::All
+        | BackgroundWake::Any
+        | BackgroundWake::AllOf(_)
+        | BackgroundWake::AnyOf(_) => {
+            let only = match &selector {
+                BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind) => Some(*kind),
+                _ => None,
+            };
+            let records = if only == Some(BackgroundKind::Agent) {
+                Vec::new()
+            } else {
+                refresh(host).await?
+            };
+            let agent_live = only != Some(BackgroundKind::Command)
+                && agents::list(host).iter().any(|(_, state)| state.is_live());
             let mut running = Vec::new();
             let mut listed_unverified = Vec::new();
             for record in &records {
@@ -999,18 +970,25 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                     running.push(record.id.clone());
                 }
             }
-            if running.is_empty() {
+            if running.is_empty() && !agent_live {
                 if !listed_unverified.is_empty() {
                     return Err(unverified_wake_error(&listed_unverified));
                 }
-                return Ok(WakeOutcome::NothingRunning);
+                return Ok(WakeOutcome::NothingRunning(only));
             }
             let Some(background) = host.background() else {
                 return Err(Error::Invalid(
                     "background jobs have no live session host to wake on".to_owned(),
                 ));
             };
-            let report = background.wake_with_outcome(selector.clone()).await?;
+            let (report, selected) = arm(&background, selector.clone()).await?;
+            // One that ended before the host selected it is left out: its answer
+            // reaches the session without a wake.
+            let agents: Vec<String> = selected
+                .into_iter()
+                .filter(|(_, state)| state.is_live())
+                .map(|(id, _)| id)
+                .collect();
             let mut armed = Vec::new();
             let mut settled = Vec::new();
             let mut unverified: Vec<BackgroundUnverified> = Vec::new();
@@ -1040,17 +1018,18 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
             }
             sort_unverified(&mut unverified);
             sort_records(&mut settled);
-            if !armed.is_empty() {
+            if !armed.is_empty() || !agents.is_empty() {
                 armed.sort_by(|a, b| natural_cmp(a, b));
                 return Ok(WakeOutcome::Armed {
                     jobs: armed,
+                    agents,
                     settled,
                     unverified,
                 });
             }
             if settled.is_empty() {
                 if unverified.is_empty() {
-                    return Ok(WakeOutcome::NothingRunning);
+                    return Ok(WakeOutcome::NothingRunning(only));
                 }
                 return Err(unverified_wake_error(&unverified));
             }
@@ -1063,6 +1042,46 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
             "unsupported background wake selector".to_owned(),
         )),
     }
+}
+
+/// Arm a wake for agent `id`, which stands as `state`.
+async fn wake_agent(host: &Host, id: &str, state: AgentState) -> Result<WakeOutcome> {
+    if !state.is_live() {
+        return Ok(WakeOutcome::AgentEnded(state));
+    }
+    let background = host.background().ok_or_else(unavailable)?;
+    let (_, selected) = arm(&background, BackgroundWake::Job(id.to_owned())).await?;
+    match selected.into_iter().find(|(agent, _)| agent == id) {
+        Some((_, state)) if !state.is_live() => Ok(WakeOutcome::AgentEnded(state)),
+        Some((id, _)) => Ok(WakeOutcome::Armed {
+            jobs: Vec::new(),
+            agents: vec![id],
+            settled: Vec::new(),
+            unverified: Vec::new(),
+        }),
+        None => Err(Error::Process(format!(
+            "agent {id} is still running but the session host did not arm a wake for it"
+        ))),
+    }
+}
+
+type Selected = (Vec<(String, BackgroundStatus)>, Vec<(String, AgentState)>);
+
+/// Arm the wake, and part what the host selected into processes and agents.
+async fn arm(
+    background: &Arc<dyn BackgroundProcesses>,
+    selector: BackgroundWake,
+) -> Result<Selected> {
+    let mut jobs = Vec::new();
+    let mut agents = Vec::new();
+    for entry in background.wake_entries(selector).await? {
+        match entry.state {
+            BackgroundEntryState::Command(status) => jobs.push((entry.id, status)),
+            BackgroundEntryState::Agent(state) => agents.push((entry.id, state)),
+            _ => {}
+        }
+    }
+    Ok((jobs, agents))
 }
 
 fn collect_settled(

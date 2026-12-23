@@ -31,10 +31,15 @@ job in lists. A name is only a label. An ID names one job within its session.
 
 | Command | What it does |
 |---|---|
-| `job list` | Print one line per job with its ID, name, status, age, log size, and any truncated or unverified note. |
+| `job list [--only agents\|commands]` | Print one line per job with its ID, name, status, kind, age, log size, and any truncated or unverified note. |
 | `job logs <id> [--tail LINES] [--from BYTE]` | Read a log. Without flags it prints the last 200 lines. `--tail` and `--from` cannot be combined. |
-| `job wake [all \| any \| <job-id>]` | Wake the session when running jobs stop. |
+| `job wake [all \| any \| <job-id>] [--only agents\|commands]` | Wake the session when running jobs stop. |
 | `job kill <id>` | Stop a job by sending `TERM`, waiting two seconds, then sending `KILL` if needed. |
+
+[Agents](/docs/use/agents/) the session started are jobs too. They share the same
+IDs, appear in `job list` with the kind `agent`, and stop with `job kill`. An
+agent has a conversation instead of a log, so `job logs` refuses one, and it
+reports back when it ends without `job wake`.
 
 A job status is `running`, `exited N` for exit code `N`, or `killed`. When Servo
 can no longer check the job, it reports the job as `unverified` with the reason.
@@ -52,7 +57,7 @@ Without a selector, `all` wakes when every running job stops. `any` wakes when
 the first stops. A job ID wakes when that job stops.
 
 When the selected jobs stop, Servo wakes the session with each job's final
-status and tells the model to continue with `job list` and `job logs`. If a
+status and tells the model where to read more. If a
 turn is running, the wake waits behind it. If the session is idle, the wake
 starts a turn. A job that ends as unverified appears that way in the wake.
 

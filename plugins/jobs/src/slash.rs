@@ -5,16 +5,20 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
 
+use crate::agents;
 use crate::command::{SlashRequest, parse_slash};
 use crate::manager::{self, Host};
-use crate::render::{MARKDOWN_HEADER, render_rows, status_label_with};
+use crate::render::{MARKDOWN_HEADER, list_rows, noun, status_label_with};
 
 const SUMMARY: &str = "List this session's background jobs, read one's log, or kill one.";
-const USAGE: &str = "[list | logs <id> [--tail N | --from BYTE] | kill <id>]";
+const USAGE: &str =
+    "[list [--only agents|commands] | logs <id> [--tail N | --from BYTE] | kill <id>]";
 const DETAILS: &str = "With no arguments, `/jobs` lists the session's background jobs, including \
-     unverified jobs and why they are unverified. Use `/jobs logs <id>` to read a job's log \
+     unverified jobs and why they are unverified. An agent is a job too: `/jobs list --only \
+     agents` or `--only commands` shows one kind. Use `/jobs logs <id>` to read a job's log \
      (the last 200 lines by default, or `--tail N` / `--from BYTE`), and `/jobs kill <id>` to \
-     stop a job. `/jobs` never starts a job; the model starts jobs with the `job` command.";
+     stop a job or an agent. An agent has a conversation and not a log, so read one with \
+     `/agents`. `/jobs` never starts a job; the model starts jobs with the `job` command.";
 
 /// The `/jobs` slash command.
 pub(crate) struct JobsSlash;
@@ -40,17 +44,24 @@ impl SlashCommand for JobsSlash {
     fn subcommands(&self) -> Vec<CommandDoc> {
         vec![
             CommandDoc::new("list", "List this session's background jobs")
-                .with_details("With no arguments, `/jobs` does the same."),
+                .with_usage("[--only agents|commands]")
+                .with_details(
+                    "Lists commands and agents together, or one kind with `--only`. With no \
+                     arguments, `/jobs` does the same.",
+                ),
             CommandDoc::new("logs", "Read a background job's log")
                 .with_usage("<id> [--tail N | --from BYTE]")
                 .with_details(
                     "Reads the job's log: the last 200 lines by default, `--tail N` lines, \
                      or from byte offset `--from BYTE`. `--tail` and `--from` cannot be used \
-                     together.",
+                     together. An agent has no log; open it with `/agents`.",
                 ),
             CommandDoc::new("kill", "Stop a background job")
                 .with_usage("<id>")
-                .with_details("Stops the job with the given id."),
+                .with_details(
+                    "Stops the job with the given id. An agent stops with everything it \
+                     started.",
+                ),
         ]
     }
 
@@ -70,10 +81,9 @@ impl SlashCommand for JobsSlash {
         let host = Host::for_session(session.as_ref());
         let redact = |text: &str| session.redact_text(text);
         match request {
-            SlashRequest::List => match manager::list(&host).await {
-                Ok(jobs) if jobs.is_empty() => services.print("No background jobs"),
-                Ok(jobs) => {
-                    let rows = render_rows(&jobs, &redact);
+            SlashRequest::List { only } => match list_rows(&host, only, &redact).await {
+                Ok(rows) if rows.is_empty() => services.print(&format!("No {}", noun(only))),
+                Ok(rows) => {
                     let mut out = String::from(MARKDOWN_HEADER);
                     for row in rows {
                         out.push('\n');
@@ -84,15 +94,29 @@ impl SlashCommand for JobsSlash {
                 Err(error) => services.print(&session.redact_text(&error.to_string())),
             },
             SlashRequest::Logs { id, selection } => {
-                match manager::logs(&host, &id, selection, &redact).await {
+                let read =
+                    match agents::refuse_log(session.as_ref(), &id, "open it with /agents").await {
+                        Ok(()) => manager::logs(&host, &id, selection, &redact).await,
+                        Err(error) => Err(error),
+                    };
+                match read {
                     Ok(text) => services.print(&text),
                     Err(error) => services.print(&session.redact_text(&error.to_string())),
                 }
             }
-            SlashRequest::Kill { id } => match manager::kill(&host, &id).await {
-                Ok(record) => services.print(&status_label_with(&record, &redact)),
-                Err(error) => services.print(&session.redact_text(&error.to_string())),
-            },
+            SlashRequest::Kill { id } => {
+                let stopped = match agents::stop(session.as_ref(), &id).await {
+                    Ok(Some(agent)) => Ok(agent.state.to_string()),
+                    Ok(None) => manager::kill(&host, &id)
+                        .await
+                        .map(|record| status_label_with(&record, &redact)),
+                    Err(error) => Err(error),
+                };
+                match stopped {
+                    Ok(label) => services.print(&label),
+                    Err(error) => services.print(&session.redact_text(&error.to_string())),
+                }
+            }
         }
         Ok(())
     }

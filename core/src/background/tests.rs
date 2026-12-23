@@ -1620,6 +1620,29 @@ fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one()
     assert!(prompt.ends_with("Use job list or job logs <id> for details, then continue."));
 }
 
+#[test]
+fn the_wake_prompt_never_points_at_the_log_of_an_agent() {
+    let agents = vec![("3".to_owned(), AgentState::Finished)];
+    assert_eq!(
+        wake_prompt(&BackgroundWakeEvent::new(Vec::new()).with_agents(agents.clone())),
+        "Background jobs you asked to wake on settled:\n\
+         - agent 3: finished\n\
+         Use job list or agent transcript <id> for details, then continue."
+    );
+    let exited = status(
+        BackgroundState::Exited(ExitStatus::new(Some(0), None)),
+        None,
+    );
+    assert_eq!(
+        wake_prompt(&BackgroundWakeEvent::new(vec![("1".to_owned(), exited)]).with_agents(agents)),
+        "Background jobs you asked to wake on settled:\n\
+         - 1: exited 0\n\
+         - agent 3: finished\n\
+         Use job list for details, job logs <id> for a command, or agent transcript <id> \
+         for an agent, then continue."
+    );
+}
+
 #[tokio::test]
 async fn a_guard_directory_that_cannot_be_read_is_reported_and_not_treated_as_empty() {
     let root = dir();
@@ -1865,4 +1888,29 @@ async fn without_a_redactor_the_log_keeps_the_commands_own_bytes() {
     .await;
 
     assert_eq!(log, [0xff, b' ', 0xfe, b'\n']);
+}
+
+/// A log keeps its number after the process that wrote it is gone, and one named
+/// with the last number there is leaves none to give.
+#[tokio::test]
+async fn ids_go_on_from_the_logs_and_guards_that_are_there() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let background = Background::new(
+        Arc::new(crate::LocalExecutor::new()),
+        Vec::new(),
+        Duration::from_millis(10),
+        dir.path(),
+    );
+    assert_eq!(background.next_id(0).await.expect("an id"), "1");
+    std::fs::create_dir_all(background.guard_dir()).expect("directories");
+    std::fs::write(background.jobs_dir().join("7.log"), "").expect("a log");
+    std::fs::write(background.guard_dir().join("9.guard"), "").expect("a guard");
+    std::fs::write(background.jobs_dir().join("named.log"), "").expect("a named log");
+    assert_eq!(background.next_id(0).await.expect("an id"), "10");
+    assert_eq!(background.next_id(20).await.expect("an id"), "21");
+    assert_eq!(background.next_id(0).await.expect("an id"), "22");
+
+    std::fs::write(background.jobs_dir().join(format!("{}.log", u64::MAX)), "").expect("a log");
+    let refused = background.next_id(0).await.expect_err("none left");
+    assert!(refused.to_string().contains("no job ids left"), "{refused}");
 }

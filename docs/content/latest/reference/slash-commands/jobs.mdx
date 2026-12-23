@@ -1,6 +1,6 @@
 ---
 title: /jobs
-description: "List this session's background jobs, read one's log, or kill one."
+description: "List this session's background jobs and agents, read a job's log, or stop one."
 order: 36
 ---
 
@@ -23,15 +23,17 @@ With no arguments, `/jobs` lists the session's jobs.
 
 `/jobs list` prints a Markdown table with one row per job:
 
-| ID | Name | Status | Age | Log | Notes |
-|---|---|---|---|---|---|
+| ID | Name | Status | Kind | Age | Log | Notes |
+|---|---|---|---|---|---|---|
 
 - **ID** is the job's session-local id.
 - **Name** is the optional label given at start, or `-` when unnamed.
-- **Status** is `running`, `exited N`, or `killed`.
+- **Status** is `running`, `exited N`, or `killed`. For an agent it is `queued`,
+  `running`, `finished`, `failed`, `limited`, `stopped`, or `interrupted`.
+- **Kind** is `command` or `agent`.
 - **Age** is how long ago the job started, as the largest whole unit: `0s`,
   `12s`, `3m`, `4h`, or `2d`.
-- **Log** is the log size in bytes.
+- **Log** is the log size in bytes, or `-` for an agent, which has none.
 - **Notes** lists `truncated` when output passed the log cap, and
   `unverified: <reason>` when the job's process group cannot be confirmed; `-`
   when neither applies.
@@ -51,11 +53,17 @@ What is displayed has terminal control sequences stripped and the session's
 secrets redacted. The log file on disk is redacted as it is written. A job with
 no log yet prints nothing.
 
+An [agent](/docs/use/agents/) has a conversation and not a log. `/jobs logs`
+refuses one and points to `/agents`.
+
 ## Killing a job
 
 `/jobs kill <id>` sends `TERM` to the job's process group, waits two seconds,
 then sends `KILL` if it is still running, and prints the resulting status. A job
 that already ended is left alone and its status is printed unchanged.
+
+For an agent it does what `/agents stop` does: the agent and everything it
+started stop.
 
 A job marked unverified is first asked to check its guard again through the
 executor. If the guard still cannot be confirmed, the command reports that and
