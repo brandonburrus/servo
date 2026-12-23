@@ -7334,6 +7334,7 @@ fn the_question_about_leaving_takes_the_keys_and_answers_with_enter() {
             commands: 0,
         }));
         drawn(app, 80, 24);
+        app.leaving.as_mut().expect("the question").stand();
     };
     ask(&mut app);
     app.paste("words");

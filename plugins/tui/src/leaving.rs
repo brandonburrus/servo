@@ -6,10 +6,12 @@
 //! leaves nothing to ask about.
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
 use servo_agent_sdk::StartupQuestion;
 
+use crate::app::SETTLE;
 use crate::keymap::{KeyAction, Keymap};
 
 /// What leaving would end.
@@ -64,6 +66,8 @@ pub(crate) struct Leaving {
     /// How many choices the last draw showed: one nobody could read is not one to
     /// take, and before the first draw that is all of them.
     pub(crate) shown: Cell<usize>,
+    /// When `Enter` was last pressed: at first, the one that sent `/quit`.
+    entered: Instant,
 }
 
 impl Leaving {
@@ -79,6 +83,7 @@ impl Leaving {
             ),
             pick: 0,
             shown: Cell::new(0),
+            entered: Instant::now(),
         }
     }
 
@@ -95,18 +100,30 @@ impl Leaving {
             Some(KeyAction::PickerNext | KeyAction::PickerPrevious) => self.pick = 1 - self.pick,
             Some(KeyAction::PickerCancel) => return Answer::Cancel,
             // The Enter that sent `/quit` repeats while it is held, and a repeat must
-            // not be what ends the work.
-            Some(KeyAction::PickerChoose)
-                if key.kind == KeyEventKind::Press && self.pick < self.shown.get() =>
-            {
-                return match self.pick {
-                    0 => Answer::Stop,
-                    _ => Answer::Cancel,
-                };
+            // not be what ends the work. Many terminals report one as a fresh press, so
+            // only its pace tells it from an answer: stopping takes an Enter with none
+            // in the moment before it. A keyboard set to repeat only after longer than
+            // that is not caught. Cancelling ends nothing and needs no such care.
+            Some(KeyAction::PickerChoose) => {
+                let settled = self.entered.elapsed() >= SETTLE;
+                self.entered = Instant::now();
+                if key.kind == KeyEventKind::Press && self.pick < self.shown.get() {
+                    match self.pick {
+                        0 if settled => return Answer::Stop,
+                        0 => {}
+                        _ => return Answer::Cancel,
+                    }
+                }
             }
             _ => {}
         }
         Answer::Stay
+    }
+
+    /// Let the question stand long enough that `Enter` answers it.
+    #[cfg(test)]
+    pub(crate) fn stand(&mut self) {
+        self.entered -= SETTLE;
     }
 }
 

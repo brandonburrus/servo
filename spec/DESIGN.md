@@ -969,7 +969,9 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
   is dropped, and so is a paste.
 - **Nothing unseen is confirmed.** `Enter` takes only a choice the last frame showed, and
-  a held Enter's repeats take nothing. A short terminal gives up the blank row first.
+  a held Enter's repeats take nothing. Some terminals report a repeat as a new press, so
+  `Stop` also wants half a second without an `Enter` before the one that takes it. A short
+  terminal gives up the blank row first.
 - **The counts are live**, and once nothing is left the surface leaves: the person
   already asked to, and there is nothing to ask about.
 - **An approval request goes over it** and gives the place back; an owner question waits

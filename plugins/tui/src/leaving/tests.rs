@@ -6,10 +6,11 @@ fn press(leaving: &mut Leaving, code: KeyCode) -> Answer {
     leaving.key(Keymap::standard(), &KeyEvent::new(code, KeyModifiers::NONE))
 }
 
-/// The question once it has been drawn whole.
+/// The question once it has been drawn whole and has stood for a moment.
 fn drawn(going: Going) -> Leaving {
-    let leaving = Leaving::new(going);
+    let mut leaving = Leaving::new(going);
     leaving.shown.set(2);
+    leaving.stand();
     leaving
 }
 
@@ -71,8 +72,10 @@ fn escape_and_ctrl_c_cancel_and_other_keys_answer_nothing() {
 #[test]
 fn a_question_nobody_has_seen_or_a_held_key_stops_nothing() {
     let mut unseen = Leaving::new(TURN);
+    unseen.stand();
     assert_eq!(press(&mut unseen, KeyCode::Enter), Answer::Stay);
     unseen.shown.set(1);
+    unseen.stand();
     press(&mut unseen, KeyCode::Down);
     assert_eq!(
         press(&mut unseen, KeyCode::Enter),
@@ -82,6 +85,32 @@ fn a_question_nobody_has_seen_or_a_held_key_stops_nothing() {
     let mut leaving = drawn(TURN);
     let held = KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
     assert_eq!(leaving.key(Keymap::standard(), &held), Answer::Stay);
+}
+
+/// A terminal that reports a held key as one press after another: however long it is
+/// held, it answers nothing until it has been let go for a moment.
+#[test]
+fn enter_pressed_over_and_over_stops_nothing_until_it_pauses() {
+    let mut leaving = Leaving::new(TURN);
+    leaving.shown.set(2);
+    assert_eq!(press(&mut leaving, KeyCode::Enter), Answer::Stay);
+    leaving.stand();
+    assert_eq!(press(&mut leaving, KeyCode::Enter), Answer::Stop);
+    assert_eq!(
+        press(&mut leaving, KeyCode::Enter),
+        Answer::Stay,
+        "every press starts the wait again"
+    );
+}
+
+/// Cancelling loses nothing, so no key that does it waits.
+#[test]
+fn cancelling_does_not_wait() {
+    let mut leaving = Leaving::new(TURN);
+    leaving.shown.set(2);
+    assert_eq!(press(&mut leaving, KeyCode::Esc), Answer::Cancel);
+    press(&mut leaving, KeyCode::Down);
+    assert_eq!(press(&mut leaving, KeyCode::Enter), Answer::Cancel);
 }
 
 #[test]

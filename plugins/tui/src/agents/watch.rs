@@ -158,11 +158,15 @@ impl Watch {
                 return false;
             };
             let (what, error) = match told {
+                // The words are nowhere else once the screen is closed.
                 Told::Sent {
                     id,
+                    text,
                     sent: Err(error),
-                    ..
-                } => (format!("the message to agent {id} was not sent"), error),
+                } => (
+                    format!("the message to agent {id} was not sent (\"{text}\")"),
+                    error,
+                ),
                 Told::Stopped {
                     id,
                     stopped: Err(error),

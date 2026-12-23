@@ -416,7 +416,7 @@ async fn a_queued_agent_is_watched_once_it_starts() {
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is added to its task, which waits for a slot")
+        .until("A message is added to its task, which waits for a slot \u{b7} the task of late")
         .await;
     surface.type_line("and the tests");
     surface
@@ -476,12 +476,26 @@ async fn a_refused_message_says_why_and_comes_back_to_the_field() {
         .await;
     assert!(frame.contains("│ go on"), "the line is back: {frame}");
 
-    // A line written meanwhile is not written over.
+    // It goes ahead of a line written meanwhile, which goes on where it was.
     surface.press(KeyCode::Enter);
     surface.press(KeyCode::Char('?'));
     surface.until("Not sent").await;
+    surface.press(KeyCode::Char('!'));
     let opened = surface.screen().opened.as_ref().unwrap();
-    assert_eq!(opened.app.input.text(), "?");
+    assert_eq!(opened.app.input.text(), "go on\n?!");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_refused_after_its_conversation_was_left_is_quoted() {
+    let tree = talking();
+    *tree.get("1").refuses.lock().unwrap() = Some("it is open somewhere else".to_owned());
+    let mut surface = Surface::over(&tree).await;
+    surface.press(KeyCode::Enter);
+    surface.type_line("hello");
+    surface.press(KeyCode::Esc);
+    surface
+        .until("Not sent to agent 1: it is open somewhere else \u{b7} hello")
+        .await;
 }
 
 /// What was asked goes on when the screen closes, and only a refusal is worth a
@@ -501,7 +515,7 @@ async fn a_refusal_after_the_screen_closed_is_said_in_the_transcript() {
     };
     assert_eq!(
         problem,
-        "the message to agent 1 was not sent: it is open somewhere else"
+        "the message to agent 1 was not sent (\"hello\"): it is open somewhere else"
     );
     assert!(!hint.is_empty());
 

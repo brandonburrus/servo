@@ -493,14 +493,24 @@ impl Screen {
                 text,
                 sent: Err(error),
             } => {
-                // What was refused is still what the person wrote.
-                if let Some(opened) = &mut self.opened
-                    && opened.id == id
-                    && opened.app.input.is_empty()
-                {
-                    opened.app.input.replace(text);
+                let why = why(&error);
+                // What was refused is still what the person wrote, and so is what they
+                // have typed since.
+                match self.opened.as_mut().filter(|opened| opened.id == id) {
+                    Some(opened) => {
+                        let input = &mut opened.app.input;
+                        if input.is_empty() {
+                            input.replace(text);
+                        } else {
+                            input.prepend(&format!("{text}\n"));
+                        }
+                        self.refuse(format!("Not sent: {why}"));
+                    }
+                    None => self.refuse(format!(
+                        "Not sent to agent {id}: {why}{DOT}{}",
+                        plain(&text)
+                    )),
                 }
-                self.refuse(format!("Not sent: {}", why(&error)));
             }
             Told::Stopped {
                 id,
@@ -744,7 +754,13 @@ impl Notice {
 fn standing(agent: &AgentInfo) -> Option<String> {
     let meets = match agent.state {
         AgentState::Running => return None,
-        AgentState::Queued => "A message is added to its task, which waits for a slot",
+        // Its conversation is empty, so this is the only place that says what it is for.
+        AgentState::Queued => {
+            return Some(format!(
+                "A message is added to its task, which waits for a slot{DOT}{}",
+                agent.task
+            ));
+        }
         AgentState::Limited => "A message is refused while its limit holds",
         _ => "A message puts it back to work",
     };
