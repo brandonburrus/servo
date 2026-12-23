@@ -850,7 +850,8 @@ inferred from the words, and the kinds never trade places.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
-  and moves it.
+  and moves it. It offers every checkout of the repository, and a row from another
+  checkout starts its detail with that checkout's folder name.
 
 ### Aside box
 
@@ -1108,7 +1109,7 @@ at the size of the band, so the two read as one kind of object.
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,
-  typed exactly as it is typed — arguments included, `` `/resume [session-id]` ``
+  typed exactly as it is typed — arguments included, `` `/resume [title | session-id]` ``
   — and its summary in the second. The name takes the accent and the arguments
   after it take the dim tone, so the column still reads as one clean list of what
   to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
@@ -1496,7 +1497,7 @@ at the size of the band, so the two read as one kind of object.
   `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
   `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
-  space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
+  space — `` `/resume [title | session-id]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is

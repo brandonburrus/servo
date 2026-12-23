@@ -6,6 +6,7 @@
 
 use servo_agent_sdk::{NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -16,13 +17,14 @@ use servo_agent_sdk::{
     InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PagePart, PageRow, PickItem,
     PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
     PromptSection, PromptSize, ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta,
-    SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
+    SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
 
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
 use crate::list;
+use crate::resume::{self, Named};
 use crate::view::{MARK, plain_feedback};
 
 /// The commands this surface contributes, in the order `/help` lists them.
@@ -858,7 +860,7 @@ impl SlashCommand for Copy {
     }
 }
 
-/// `/resume`: a session this directory already ran.
+/// `/resume`: a session this repository already ran.
 struct Resume;
 
 #[async_trait]
@@ -868,17 +870,20 @@ impl SlashCommand for Resume {
     }
 
     fn summary(&self) -> &str {
-        "Open a session this directory already ran"
+        "Open a session already run in this repository"
     }
 
     fn usage(&self) -> &str {
-        "[session-id]"
+        "[title | session-id]"
     }
 
     fn details(&self) -> &str {
-        "Opens a session this directory has run.\n\n\
+        "Opens an earlier session of this repository, its worktrees included.\n\n\
          - With no argument, pick from the list, newest first\n\
+         - With words from a title, open the one session they match, or pick among several\n\
          - With an id, or a prefix only one session has, open it directly\n\
+         - A session runs where it ran before, in its own worktree\n\
+         - Outside a repository, only this directory's sessions are listed\n\
          - A session another process is writing is reported, not opened"
     }
 
@@ -886,14 +891,23 @@ impl SlashCommand for Resume {
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let id = match args.trim() {
-            "" => match choose(services, &here()?).await? {
-                Some(id) => id,
-                None => return Ok(()),
+        let stored = Stored::of(services, &here()?).await?;
+        let line = args.trim();
+        let chosen = match line {
+            "" => stored.pick(services, stored.all()).await?,
+            _ => match resume::named(&stored.entries, line, session.id().as_str()) {
+                Named::Id(id) => Some(id.to_owned()),
+                Named::Several(matched) => stored.pick(services, matched).await?,
+                Named::Nothing => {
+                    services.print(&format!("No session's title matches `{line}`"));
+                    stored.pick(services, stored.all()).await?
+                }
             },
-            id => id.to_owned(),
+        };
+        let Some(id) = chosen else {
+            return Ok(());
         };
         match services
             .switch_to(SwitchTo::Stored(StoredSession::new(id)))
@@ -1579,32 +1593,87 @@ fn pick_label(meta: &SessionMeta) -> String {
     }
 }
 
-/// The session `name` names, or the one picked out of a list.
-async fn choose(services: &dyn FrontendServices, here: &std::path::Path) -> Result<Option<String>> {
-    let listed = services.sessions().list(ListFilter::in_dir(here)).await?;
-    // A session the walk had to leave out is named before the list is shown: the
-    // one the person is looking for may be the one that could not be read.
-    say_warnings(services, &listed.warnings);
-    if listed.entries.is_empty() {
-        services.print("There is no session in this directory to resume");
-        return Ok(None);
-    }
-    let items = listed
-        .entries
-        .iter()
-        .map(|meta| {
-            // The title says which session this is and the id says which one it
-            // is to `--resume`; a session that was never titled is still named by
-            // what it is rather than by the id twice.
-            PickItem::new(pick_label(meta))
-                .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
-                .with_trailing(meta.id.to_string())
+/// The stored sessions `/resume` chooses among: those of every checkout of the
+/// repository it is typed in, or those of the directory itself outside one.
+struct Stored {
+    entries: Vec<SessionMeta>,
+    warnings: Vec<Warning>,
+    checkouts: Vec<PathBuf>,
+    /// The checkout the line was typed in, which a row does not need to name.
+    here: Option<PathBuf>,
+}
+
+impl Stored {
+    async fn of(services: &dyn FrontendServices, here: &Path) -> Result<Self> {
+        let checkouts = resume::checkouts(here);
+        let filter = match checkouts.is_empty() {
+            true => ListFilter::in_dir(here),
+            // The manager filters by one directory, so a repository's sessions
+            // are picked out of all of them.
+            false => ListFilter::all().with_limit(usize::MAX),
+        };
+        let listed = services.sessions().list(filter).await?;
+        let mut entries = listed.entries;
+        if !checkouts.is_empty() {
+            entries.retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
+        }
+        Ok(Self {
+            entries,
+            warnings: listed.warnings,
+            here: resume::checkout_of(here, &checkouts).cloned(),
+            checkouts,
         })
-        .collect();
-    let Some(at) = services.pick("Resume which session?", items).await? else {
-        return Ok(None);
-    };
-    Ok(listed.entries.get(at).map(|meta| meta.id.to_string()))
+    }
+
+    fn all(&self) -> Vec<&SessionMeta> {
+        self.entries.iter().collect()
+    }
+
+    /// The checkout other than this one that a session ran in, by its name.
+    fn elsewhere(&self, meta: &SessionMeta) -> Option<String> {
+        let ran = resume::checkout_of(Path::new(&meta.cwd), &self.checkouts)?;
+        let name = ran.file_name()?.to_string_lossy();
+        (Some(ran) != self.here.as_ref()).then(|| name.into_owned())
+    }
+
+    /// The id of the row picked out of `sessions`, or `None` when none was.
+    async fn pick(
+        &self,
+        services: &dyn FrontendServices,
+        sessions: Vec<&SessionMeta>,
+    ) -> Result<Option<String>> {
+        // A session the walk had to leave out is named before the list is shown:
+        // the one the person is looking for may be the one that could not be read.
+        say_warnings(services, &self.warnings);
+        if sessions.is_empty() {
+            let place = match self.checkouts.is_empty() {
+                true => "directory",
+                false => "repository",
+            };
+            services.print(&format!("There is no session in this {place} to resume"));
+            return Ok(None);
+        }
+        let items = sessions
+            .iter()
+            .map(|meta| {
+                // The title says which session this is and the id says which one
+                // it is to `--resume`; a session that was never titled is still
+                // named by what it is rather than by the id twice.
+                let detail = format!("{} · {}", when(&meta.updated_at), meta.model);
+                let detail = match self.elsewhere(meta) {
+                    Some(checkout) => format!("{checkout} · {detail}"),
+                    None => detail,
+                };
+                PickItem::new(pick_label(meta))
+                    .with_detail(detail)
+                    .with_trailing(meta.id.to_string())
+            })
+            .collect();
+        let Some(at) = services.pick("Resume which session?", items).await? else {
+            return Ok(None);
+        };
+        Ok(sessions.get(at).map(|meta| meta.id.to_string()))
+    }
 }
 
 /// The months a row can say, in the order a calendar has them.

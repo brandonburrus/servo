@@ -59,6 +59,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
 - [ ] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [ ] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
-  - [ ] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
+  - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [ ] **S622** — Complete `/help` with the commands and subcommands it can explain.
   - [x] **S623** — Write each command's help as a short lead and a bullet for each fact.

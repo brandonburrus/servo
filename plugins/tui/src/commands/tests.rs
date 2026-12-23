@@ -592,10 +592,12 @@ impl Sessions for Manager {
 impl SessionSurfaces for Manager {}
 
 /// One stored session, as the list sees it.
+/// A session of the directory the tests run in, which `/resume` reads as its own.
 fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+    let cwd = std::env::current_dir().expect("the tests run in a directory");
     SessionMeta::new(
         SessionId::new(id),
-        "/work".to_owned(),
+        cwd.display().to_string(),
         title.map(ToOwned::to_owned),
         "1970-01-01T00:00:00.000Z".to_owned(),
         "1970-01-01T00:00:00.000Z".to_owned(),
@@ -1281,7 +1283,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/resume [session-id]` | ")),
+            .any(|line| line.starts_with("| `/resume [title \\| session-id]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1733,7 +1735,10 @@ fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
 fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
-    assert!(said.starts_with("**`/resume [session-id]`**"), "{said}");
+    assert!(
+        said.starts_with("**`/resume [title | session-id]`**"),
+        "{said}"
+    );
     assert!(
         said.contains("newest first"),
         "the detail says what the list is: {said}"
@@ -1937,7 +1942,7 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/resume [session-id]`**"),
+        said[0].starts_with("**`/resume [title | session-id]`**"),
         "{:?}",
         said[0]
     );
@@ -2853,7 +2858,7 @@ async fn a_new_session_that_could_not_start_says_so() {
     );
 }
 
-/// Resuming in a directory that never ran a session says there is nothing to
+/// Resuming in a repository that never ran a session says there is nothing to
 /// resume rather than opening an empty list.
 #[tokio::test]
 async fn resuming_a_directory_with_no_session_says_so() {
@@ -2868,7 +2873,7 @@ async fn resuming_a_directory_with_no_session_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["There is no session in this directory to resume".to_owned()]
+        vec!["There is no session in this repository to resume".to_owned()]
     );
     assert!(
         surface.asked().is_empty(),
@@ -2929,6 +2934,50 @@ async fn a_resumed_session_is_the_row_that_was_picked() {
         "the row that was picked is the one that comes back"
     );
     assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+}
+
+/// Words from a title stand in for the id: one answer opens, several are put to
+/// the person, and none says so before offering everything.
+#[tokio::test]
+async fn resume_takes_words_from_a_title() {
+    let sessions = || {
+        vec![
+            meta("a1b2c3d4", Some("fix the sandbox")),
+            meta("e5f6a7b8", Some("fix the schema")),
+        ]
+    };
+    for (line, said, rows, opened) in [
+        ("schema", None, 0, "e5f6a7b8"),
+        ("fix the", None, 2, "a1b2c3d4"),
+        (
+            "kubernetes",
+            Some("No session's title matches `kubernetes`"),
+            2,
+            "a1b2c3d4",
+        ),
+    ] {
+        let manager = Arc::new(Manager::listing(sessions(), &[]));
+        let surface = Said::over(manager.clone()).picking(0);
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        command
+            .run(line, &surface, Fake::ready())
+            .await
+            .expect("words are not an error");
+
+        assert_eq!(surface.said().first().map(String::as_str), said, "{line}");
+        assert_eq!(
+            surface.asked().first().map_or(0, Vec::len),
+            rows,
+            "{line}: the rows offered"
+        );
+        assert_eq!(
+            manager.resumed(),
+            vec![ResumeTarget::Id(opened.to_owned())],
+            "{line}"
+        );
+    }
 }
 
 /// Backing out of the list resumes nothing, and a pick that is no longer a row
