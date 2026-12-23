@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use regex::Regex;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use servo_agent_sdk::{
     ConfigScope, Error, HookPoint, HostContext, PluginConfig, Result, SettingsLayer,
 };
@@ -39,6 +40,42 @@ pub(crate) enum Transport {
 pub(crate) enum HeaderSource {
     Literal(String),
     Secret(String),
+}
+
+/// The `hooks` block as one file writes it.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct BlockKeys {
+    #[serde(deserialize_with = "written")]
+    handlers: Option<Value>,
+}
+
+/// One `handlers` entry as written. A value stays raw JSON until it is checked, so a
+/// refusal names the file and key in the plugin's own words.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct HandlerKeys {
+    #[serde(deserialize_with = "written")]
+    event: Option<Value>,
+    #[serde(rename = "type", deserialize_with = "written")]
+    kind: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    command: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    args: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    url: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    headers: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    matcher: Option<Value>,
+    #[serde(deserialize_with = "written")]
+    timeout_s: Option<Value>,
+}
+
+/// A key written as `null` holds a wrong value; only a key left out is missing.
+fn written<'de, D: Deserializer<'de>>(value: D) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Default)]
@@ -75,20 +112,21 @@ impl Settings {
 
 fn parse_layer(layer: &SettingsLayer, host: &HostContext) -> Result<Vec<HandlerEntry>> {
     let file = layer.file.display().to_string();
-    let mut handlers = Vec::new();
-    for (key, value) in &layer.settings {
-        if key != "handlers" {
-            return Err(fail(&file, key, "unknown key"));
-        }
-        let Some(list) = value.as_array() else {
-            return Err(fail(&file, "handlers", "expected an array"));
-        };
-        for (index, item) in list.iter().enumerate() {
-            let key = format!("handlers[{index}]");
-            handlers.push(parse_handler(item, &file, &key, host)?);
-        }
+    if let Some(key) = layer.settings.keys().find(|key| *key != "handlers") {
+        return Err(fail(&file, key, "unknown key"));
     }
-    Ok(handlers)
+    let block = BlockKeys::deserialize(Value::Object(layer.settings.clone()))
+        .map_err(|error| fail(&file, "handlers", &error.to_string()))?;
+    let Some(value) = block.handlers else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err(fail(&file, "handlers", "expected an array"));
+    };
+    list.iter()
+        .enumerate()
+        .map(|(index, item)| parse_handler(item, &file, &format!("handlers[{index}]"), host))
+        .collect()
 }
 
 fn fail(file: &str, key: &str, problem: &str) -> Error {
@@ -124,7 +162,9 @@ fn parse_handler(
             return Err(fail(file, &format!("{key}.{field}"), "unknown key"));
         }
     }
-    let event_name = string(map, "event", file, key)?;
+    let entry =
+        HandlerKeys::deserialize(value).map_err(|error| fail(file, key, &error.to_string()))?;
+    let event_name = string(entry.event.as_ref(), "event", file, key)?;
     let event = parse_event(event_name).ok_or_else(|| {
         fail(
             file,
@@ -132,8 +172,8 @@ fn parse_handler(
             &format!("unknown event {event_name}"),
         )
     })?;
-    let kind = string(map, "type", file, key)?;
-    let timeout_s = match map.get("timeout_s") {
+    let kind = string(entry.kind.as_ref(), "type", file, key)?;
+    let timeout_s = match &entry.timeout_s {
         None => DEFAULT_TIMEOUT_S,
         Some(Value::Number(number)) => number
             .as_u64()
@@ -153,7 +193,7 @@ fn parse_handler(
             ));
         }
     };
-    let matcher = match map.get("matcher") {
+    let matcher = match &entry.matcher {
         None => None,
         Some(Value::String(pattern)) => Some(
             Regex::new(pattern)
@@ -162,8 +202,8 @@ fn parse_handler(
         Some(_) => return Err(fail(file, &format!("{key}.matcher"), "expected a string")),
     };
     let transport = match kind {
-        "command" => parse_command(map, file, key)?,
-        "http" => parse_http(map, file, key)?,
+        "command" => parse_command(&entry, file, key)?,
+        "http" => parse_http(&entry, file, key)?,
         other => {
             return Err(fail(
                 file,
@@ -180,9 +220,9 @@ fn parse_handler(
     })
 }
 
-fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transport> {
-    for forbidden in ["url", "headers"] {
-        if map.contains_key(forbidden) {
+fn parse_command(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+    for (forbidden, value) in [("url", &entry.url), ("headers", &entry.headers)] {
+        if value.is_some() {
             return Err(fail(
                 file,
                 &format!("{key}.{forbidden}"),
@@ -190,7 +230,7 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
             ));
         }
     }
-    let command = string(map, "command", file, key)?;
+    let command = string(entry.command.as_ref(), "command", file, key)?;
     if command.is_empty() {
         return Err(fail(
             file,
@@ -206,7 +246,7 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
             "expected an absolute program path",
         ));
     }
-    let args = match map.get("args") {
+    let args = match &entry.args {
         None => Vec::new(),
         Some(Value::Array(items)) => {
             let mut args = Vec::with_capacity(items.len());
@@ -228,9 +268,9 @@ fn parse_command(map: &Map<String, Value>, file: &str, key: &str) -> Result<Tran
     })
 }
 
-fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transport> {
-    for forbidden in ["command", "args"] {
-        if map.contains_key(forbidden) {
+fn parse_http(entry: &HandlerKeys, file: &str, key: &str) -> Result<Transport> {
+    for (forbidden, value) in [("command", &entry.command), ("args", &entry.args)] {
+        if value.is_some() {
             return Err(fail(
                 file,
                 &format!("{key}.{forbidden}"),
@@ -238,7 +278,7 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
             ));
         }
     }
-    let raw = string(map, "url", file, key)?;
+    let raw = string(entry.url.as_ref(), "url", file, key)?;
     let url =
         Url::parse(raw).map_err(|error| fail(file, &format!("{key}.url"), &error.to_string()))?;
     let secure = match url.scheme() {
@@ -264,7 +304,7 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
         ));
     }
     let mut headers = BTreeMap::new();
-    match map.get("headers") {
+    match &entry.headers {
         None => {}
         Some(Value::Object(entries)) => {
             for (name, value) in entries {
@@ -308,8 +348,8 @@ fn parse_http(map: &Map<String, Value>, file: &str, key: &str) -> Result<Transpo
     Ok(Transport::Http { url, headers })
 }
 
-fn string<'a>(map: &'a Map<String, Value>, field: &str, file: &str, key: &str) -> Result<&'a str> {
-    match map.get(field) {
+fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> Result<&'a str> {
+    match value {
         Some(Value::String(value)) => Ok(value),
         Some(_) => Err(fail(file, &format!("{key}.{field}"), "expected a string")),
         None => Err(fail(
