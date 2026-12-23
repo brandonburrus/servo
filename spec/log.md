@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-23
+
+- The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
+  or `.worktrees` directory below the root
+  ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or
+  fail at the directory limit, and a worktree's skills ended the parent's grant.
+
 ## 2026-12-22
 
 - CI has a required `Spec` job that runs `task spec:check`: spec lint, the roadmap checks, and strict
