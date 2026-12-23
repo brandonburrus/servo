@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Protocols
-description: "Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol."
+description: "Wire and log formats: the dispatcher protocol, the event schema, the session connection, and the external plugin protocol."
 tags: [spec, tech, protocols]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
@@ -108,6 +108,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?` |
 | `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0030](../adr/0030-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
 | `shell.output` | no | `shell_id`, `data` (text chunk, redacted) |
+| `queue.changed` | no | `queue` [{`id`, `turn_id`, `steering`, `text`, `attachments?`}]. The messages a person sent that the model has not read, whole, each time the list changes: input steered into the running turn first, then the turns queued behind it. `text` is redacted and `attachments` are file names. A wake and an `ask` are not messages a person sent and are not listed, nor is one whose turn starts at once. A message leaves the list when its turn comes up, when the running turn reads or refuses it, or when it is taken back, so one that is listed can be taken back. Between a turn coming up and its `user.message` its hooks run, and the message is in neither. One the running turn ended without reading stays under the same `id`, with a turn of its own. |
 | `shell.finished` | yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`. The `tool.finished` fields less `shell_reset` and `cwd`, plus the command and the id of the message it folds to. |
 | `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -231,9 +232,96 @@ The system message is the session's current system prompt: from the latest `sess
 
 ## Session connection
 
-Planned (`F65`). A surface in another process drives a session over a Unix socket, with the same
-framing as the dispatcher protocol. [Detached sessions](detached-sessions.md#the-connection) holds its
-methods, versions, and rules.
+A surface in another process drives a session over a Unix socket. `servo_agent_core::connection` holds
+both ends (`Server`, `Client`), and `servo_agent_sdk::protocol::connection` the types, each of which names
+its method and its answer. **No released build opens such a socket yet**: the host that does is `F136`.
+Why it works this way is in [detached sessions](detached-sessions.md#the-connection).
+
+- **Transport:** a stream of JSON-RPC 2.0 messages, one per line, with calls in both directions. Each side
+  numbers its own calls. A line is at most 1 MiB, and a longer one ends the connection.
+- **Pieces:** a message over 256 KiB is sent as `piece` notifications `{id, data, last?}`. Joined in order,
+  the `data` of one `id` is the message. Other messages may come between them.
+- **Socket:** `run/servo-<uid>/<ulid>.sock` or the shorter folder, as for the dispatcher, with mode `0600` in a
+  folder of mode `0700`. The host also checks that the other side is the same user. It serves at most 64
+  clients at once.
+- **Greeting:** the first call is `hello`. Before it, and when the protocol number differs, the host answers
+  only `stop` (and `leave`, once greeted) and refuses the rest with `-32010`. `hello` and `stop` never change.
+  A client that has not said hello within 5 seconds is let go.
+
+| Client to host | Params | Answer |
+|---|---|---|
+| `hello` | `protocol`, `version`, `client` (`surface`\|`preview`\|`script`) | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`} |
+| `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `position`. Events follow from there. A `seq` past the log's end is refused |
+| `history` | `before` (a `seq`), `limit?` | `events`, `more` |
+| `send` | `text`, `attachments?` [id] | `turn_id`. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded |
+| `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
+| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}]. Refused once the message has left the list. The message is then the client's: one that is lost before it reads the answer takes it along |
+| `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
+| `interrupt` | `jobs?` | `{}` |
+| `shell` | `command` | `shell_id` |
+| `set` | `{"model": …}`, `{"effort": …}` (null clears it), or `{"name": …}` | `{}` |
+| `reload` | none | the `ReloadReport` |
+| `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
+| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended. One at a time for each client |
+| `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
+| `page.detail` | `page_id`, `row` | `text` |
+| `aside.close` | `aside_id` | `{}` |
+| `data` | `source: "prompt"` | `report`: the prompt, its parts, and the tool definitions |
+| `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
+| `leave`, `stop` | none | `{}` |
+
+| Host to client | Kind | Holds |
+|---|---|---|
+| `event` | told | `{"type":"event","event",…}`, or `{"type":"lagged","dropped"}` |
+| `state` | told | The groups `session`, `model`, `activity`, `guard`, `jobs`, `display`, `commands`, and `prompt`. All of them after the greeting, then each one whole when anything in it changed |
+| `ui.print` | told | `text`, `notice?` |
+| `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol) |
+| `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
+| `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
+| `ui.page` | asked | `page_id`, `title`, `content`: text, or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
+| `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened |
+
+**One moment.** `open` is answered from one hold of the lock every event is recorded under. `live` is the reply and
+command output that no committed event holds yet, as `model.delta`, `tool.output`, and `shell.output` events with their
+pieces joined; of a command's output it keeps the last 64 KiB. `waiting` is the `approval.requested` and
+`question.requested` events with no answer. All of it is events, so a client folds it as it folds the stream. A page
+starts where no call is open: at a message that opens a turn, at `shell.started`, or in a very long turn at a
+`model.request`.
+
+**A page is one message**, so its events are at most 8 MiB as JSON, and more only where a single turn or round of one is
+longer. That holds for `after` too: a client that missed more than a page is given the newest of it. It sees that by a
+first event past `after` + 1, and asks `history` for those between.
+
+**Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `send`, `steer`, `queue.take`,
+`shell`, `set`, `reload`, `slash.run`, `leave`) arrive in the order they were made. The host gives such an answer only
+after every event the session had made when it was ready, and after what had changed in `state` by then. A `state` is never
+ahead of the events before it, and can be a moment behind them. What a slash command says (`ui.*`)
+arrives in its own order and before the command's answer, but may pass an event made just before it. Every other answer of
+up to 256 KiB goes ahead of what is waiting, between two pieces if need be. A client does the same with `interrupt`,
+`answer`, `slash.cancel`, `aside.close`, and `stop`, so an interrupt can overtake a message that is itself long enough to
+go in pieces. Calls are taken in the order they arrive. One that has to wait holds up no other, except that a `send` or
+`steer` waits for the one before it to be taken.
+
+**`state`** is read every 100 ms while a client is connected, since plugins say their statuses and adornments only when
+asked. `activity.phase` is `idle`, `working`, or `ended`. A session that is ending is `working` until its hooks have run
+and its log is closed. `ended` is the last thing a client is told, after every event, and then the connection closes. One
+that closes without `ended` has lost its host.
+
+**A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
+answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and
+of a command's output are dropped and counted in `lagged`. Committed events are recovered from the record, and the last
+`queue.changed` is sent again when it was among the dropped. `Client` does its part for a surface that is busy: past 8 MiB
+that the surface has not taken, it stops reading, which the host then sees. While a call waits for its answer it reads on,
+drops and counts pieces itself, and keeps the rest.
+
+**A client that leaves** in the middle of a slash command does not stop it. What the command asks is then answered with
+nothing: an empty line, no choice, a closed page. Its asides stop. A `reload` it asked for also goes on, for the others.
+
+| Error code | Meaning |
+|---|---|
+| `-32700`, `-32600`, `-32601`, `-32602` | Not JSON (the connection ends), not a call, no such method, wrong parameters |
+| `-32010` | Not greeted, or another protocol |
+| `-32003`, `-32004`, `-32600` with `data` | The session's own refusal. `data` is its error envelope: `code`, `message`, `hint?`, `retryable`, `status?`. A failure that is not `retryable` is not retried, whatever its class |
 
 <a id="external-plugin-protocol-m1"></a>
 
@@ -275,6 +363,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 The parameters of `hook.call`, and the parameters and results of the last eight
 methods, exist as data types with their method-name constants in
 `sdk/src/protocol/plugin_host.rs`; each of the eight takes a `session_id` beside
-what is listed. No transport carries them.
+what is listed. The session connection carries the four `ui.*` ones, and no transport
+carries the rest.
 
 Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.

@@ -2,6 +2,19 @@
 
 ## 2026-12-23
 
+- The session connection (`F65`) is built: a session can be driven from another process over a private
+  Unix socket, and its [contract](tech/protocols.md#session-connection) is in the protocols spec. No
+  released build opens one until sessions have a host (`F136`). By owner decision, creating, opening,
+  and listing sessions (`S249` to `S251`) are not on it, since a host has one session, and are
+  covered by `F136`. The offer to restart an older host moves to `S571`, and logging queued messages
+  stays in `S573`. The `@` files and skills of a typed prompt, and `ui.edit`, wait for `F136` and for a
+  command that needs them.
+- The session keeps the reply in progress and a list of its queue, which
+  [ADR-0052](adr/0052-sdk-contract-shape.md) had left to the terminal (`ARCH-14`). `queue.changed` is a
+  new broadcast event, and the session handle gains `watch`, `history`, `take_queued`, `activity`, and
+  `title`.
+- A message sent while a turn runs has its files checked and stored before it is acknowledged, as a
+  steered one does. They were checked when its turn came up, and a refused file then lost the message.
 - The terminal surface no longer waits in its loop for a sent turn to start. A send is answered at
   `turn.started`, which a locked keychain holds back, so the wait froze the surface and
   `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the

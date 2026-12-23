@@ -10,6 +10,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Error, ErrorEnvelope};
+
 /// The only JSON-RPC version servo writes, and the only one it accepts.
 pub const VERSION: &str = "2.0";
 
@@ -239,6 +241,9 @@ pub struct RpcError {
     pub code: i32,
     /// One line for the shim's stderr.
     pub message: String,
+    /// What a session said went wrong, when the failure is a session's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<ErrorEnvelope>,
 }
 
 impl RpcError {
@@ -248,6 +253,37 @@ impl RpcError {
         Self {
             code: refusal.code(),
             message: message.into(),
+            data: None,
+        }
+    }
+
+    /// An error with a `code` of the protocol's own rather than a [`Refusal`]'s.
+    #[must_use]
+    pub fn with_code(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    /// The error a session's failure is sent as, which [`Error::from`] reads back.
+    #[must_use]
+    pub fn failed(error: &Error) -> Self {
+        let data = error.envelope();
+        Self {
+            code: data.code.json_rpc_code(),
+            message: data.message.clone(),
+            data: Some(data),
+        }
+    }
+}
+
+impl From<RpcError> for Error {
+    fn from(error: RpcError) -> Self {
+        match error.data {
+            Some(envelope) => envelope.into(),
+            None => Self::Other(error.message),
         }
     }
 }

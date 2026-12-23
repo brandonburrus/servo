@@ -347,6 +347,8 @@ pub trait SessionRef: Send + Sync {
     fn sandbox(&self) -> Option<SandboxPosture>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
+    fn title(&self) -> Option<String>;
+    fn activity(&self) -> Activity;
 }
 
 #[async_trait]
@@ -378,6 +380,9 @@ pub trait SessionDriver: SessionOps {
         reply: QuestionReply,
     ) -> Result<()>;
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
+    async fn take_queued(&self, id: &QueueId) -> Result<Input>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
@@ -461,6 +466,39 @@ read a wait that comes out negative as zero, since the wall clock can step
 backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
 omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
 returns `Error::Reentrant`.
+
+`watch` is how a surface joins a session that is already working. It returns
+`Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
+events, the reply and command output still arriving (`live`), approvals and
+questions nobody has answered (`waiting`), messages the model has not read
+(`queue`), and the `position` of the last committed event. `events` continues from
+that moment, with nothing missed and nothing repeated.
+
+`page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
+folds the stream. Apply `page` first, then any `waiting` event the page does not
+hold, then `live`. A running command's output in `live` is its last 64 KiB.
+
+`WatchFrom::Newest(limit)` starts with about `limit` events. `WatchFrom::After(seq)`
+gives a surface that was here before the committed events it missed, and is
+refused when the log has not reached `seq`. `history(before, limit)` returns the
+page that ends just before `before`. A `HistoryPage` says with `more` whether
+older events remain, and starts where no tool call is open.
+
+A page holds at most 8 MiB of events, or one round of a turn when that alone is
+longer. After a long absence `WatchFrom::After(seq)` can therefore start later than
+`seq + 1`. Read the events between with `history`.
+
+`take_queued(id)` takes back a message named in `queue`, with its text as it was
+typed and its files. A message the session has started on is no longer in `queue`
+and is refused, so it is either edited or run.
+
+`activity` answers without waiting: `busy` while a turn or a person's command runs,
+a turn is queued, or the session is ending; `ended` once its hooks have run and its
+log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
+`Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
+
+Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
+return an `Invalid` error, `activity` is idle, and `title` is `None`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,

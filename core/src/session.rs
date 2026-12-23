@@ -8,6 +8,7 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
@@ -1464,8 +1465,8 @@ impl Session {
         let Some(shared) = &self.context_share else {
             return;
         };
-        let tools: Vec<PromptSize> = self
-            .request_tools()
+        let definitions = self.request_tools();
+        let tools: Vec<PromptSize> = definitions
             .iter()
             .map(|tool| {
                 let bytes = serde_json::to_vec(tool).map_or(0, |json| json.len());
@@ -1488,6 +1489,7 @@ impl Session {
             .map(|size| PromptSize::new(size.id.clone(), size.bytes, size.tokens))
             .collect();
         report.tools = tools;
+        report.definitions = definitions;
         report.total_tokens = self.prompt.total_tokens();
         report.base_tokens = self.prompt.base_tokens();
         report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
@@ -2216,6 +2218,21 @@ impl Session {
             .await
     }
 
+    /// [`send_as_with`](Self::send_as_with) for a message whose files were stored
+    /// when it was accepted, for the model the session had then. A model it has since
+    /// moved to that does not take them reads of each in words, as it does of any
+    /// other file in the transcript.
+    pub(crate) async fn send_accepted(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        files: Vec<ContentPart>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, input, files, TurnOrigin::User, cancel)
+            .await
+    }
+
     /// Take a message the harness composed on its own.
     ///
     /// `trigger` names what activated the harness for a transcript to show; a
@@ -2706,6 +2723,16 @@ impl Session {
         }
     }
 
+    /// Close a turn the model has answered.
+    async fn finish_completed(&mut self, turn_id: &TurnId) -> Turn {
+        self.turn_finished(turn_id, TurnReason::Completed, None)
+            .await;
+        Turn {
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }
+    }
+
     /// Close a turn a cancel ended, and report the ending its caller waits on.
     /// The `interrupt` handlers run before the terminal record.
     async fn finish_interrupted(&mut self, turn_id: &TurnId) -> Turn {
@@ -2891,9 +2918,9 @@ impl Session {
     }
 
     /// Take the input steered into this turn since the last round, one message
-    /// each and in the order it arrived.
+    /// each and in the order it arrived, and say whether there was any.
     ///
-    /// Returns the verdict of a `user_message` hook that refused one, which ends
+    /// Breaks with the verdict of a `user_message` hook that refused one, which ends
     /// the turn the way it ends one at its start: nothing is committed for the
     /// refused input, and what was left behind it stays in the inbox for the task
     /// that drives the session to queue. Input left alone because the turn was
@@ -2902,32 +2929,42 @@ impl Session {
         &mut self,
         turn_id: &TurnId,
         cancel: &CancellationToken,
-    ) -> Option<Verdict> {
-        while !cancel.is_cancelled() {
-            let steered = self.turn.steering.pop()?;
-            let mut text = steered.input.text.clone();
+    ) -> ControlFlow<Verdict, bool> {
+        let mut delivered = false;
+        while !cancel.is_cancelled()
+            && let Some((mut text, listed)) = self.turn.steering.next()
+        {
+            let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
-                // cannot be committed as though they had: it goes back as typed,
-                // for the task that drives the session to run as a turn of its own,
+                // cannot be committed as though they had: it stays as typed, for
+                // the task that drives the session to run as a turn of its own,
                 // hooks and all.
                 if cancel.is_cancelled() {
-                    self.turn.steering.restore(steered);
-                    return None;
+                    break;
                 }
                 if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
-                    self.emitter.commit(CommittedPayload::SteerRefused {
-                        turn_id: turn_id.clone(),
-                    });
-                    self.warn_blocked_user_message(&verdict);
-                    return Some(verdict);
+                    refused = Some(verdict);
                 }
             }
-            self.record_user_message(text, steered.files, true);
+            // It waited while the hooks read it, so a person may have it back, and
+            // then what they made of it no longer matters.
+            let Some(message) = self.turn.steering.read(listed.as_ref()) else {
+                continue;
+            };
+            if let Some(verdict) = refused {
+                self.emitter.commit(CommittedPayload::SteerRefused {
+                    turn_id: turn_id.clone(),
+                });
+                self.warn_blocked_user_message(&verdict);
+                return ControlFlow::Break(verdict);
+            }
+            self.record_user_message(text, message.files, true);
+            delivered = true;
         }
-        None
+        ControlFlow::Continue(delivered)
     }
 
     async fn run_turn(
@@ -2969,6 +3006,9 @@ impl Session {
         // True until the turn's first request is built, which is the one that may
         // force a tool call.
         let mut opening = true;
+        // Whether the last reply asked for no work, so that the turn goes on only for
+        // input that was steered into it.
+        let mut answered = false;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2981,8 +3021,18 @@ impl Session {
             // message to read, and every later one has the results of the calls
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
-            if let Some(verdict) = self.deliver_steering(&turn_id, cancel).await {
-                return Ok(self.finish_stopped(&turn_id, &verdict).await);
+            match self.deliver_steering(&turn_id, cancel).await {
+                ControlFlow::Break(verdict) => {
+                    return Ok(self.finish_stopped(&turn_id, &verdict).await);
+                }
+                // That input was taken back, so there is nothing to ask the model.
+                ControlFlow::Continue(false) if answered && !cancel.is_cancelled() => {
+                    if self.turn.steering.close_if_empty() {
+                        return Ok(self.finish_completed(&turn_id).await);
+                    }
+                    continue;
+                }
+                ControlFlow::Continue(_) => {}
             }
 
             // A provider that could not be prepared fails the first round, with no
@@ -3010,6 +3060,7 @@ impl Session {
                 }
             };
 
+            answered = reply.calls().is_empty();
             if let Some(turn) = self.take_reply(&turn_id, reply, cancel).await? {
                 return Ok(turn);
             }
@@ -3204,12 +3255,7 @@ impl Session {
                 // inside the turn they were steered into.
                 return Ok(None);
             }
-            self.turn_finished(turn_id, TurnReason::Completed, None)
-                .await;
-            return Ok(Some(Turn {
-                reason: TurnReason::Completed,
-                stopped_by: None,
-            }));
+            return Ok(Some(self.finish_completed(turn_id).await));
         }
 
         for call in &calls {

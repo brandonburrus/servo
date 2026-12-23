@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 use crate::protocol::{
     ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
     FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
-    QuestionOutcome, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage,
+    id_type,
 };
 
 id_type! {
@@ -1039,6 +1040,10 @@ pub enum TransientPayload {
     /// must not say that something is running which no longer is.
     #[serde(rename = "session.progress")]
     Progress { kind: NoticeKind, message: String },
+    /// Broadcast only: the messages that wait to be read, whole, each time the list
+    /// changes.
+    #[serde(rename = "queue.changed")]
+    QueueChanged { queue: Vec<QueuedInput> },
 }
 
 impl TransientPayload {
@@ -1051,6 +1056,7 @@ impl TransientPayload {
             Self::ToolOutput { .. } => "tool.output",
             Self::ShellOutput { .. } => "shell.output",
             Self::Progress { .. } => "session.progress",
+            Self::QueueChanged { .. } => "queue.changed",
         }
     }
 }
@@ -1061,6 +1067,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "tool.output",
     "shell.output",
     "session.progress",
+    "queue.changed",
 ];
 
 event_payload! {
