@@ -18,6 +18,9 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
 
+#[path = "tui/permissions.rs"]
+mod permissions;
+
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
