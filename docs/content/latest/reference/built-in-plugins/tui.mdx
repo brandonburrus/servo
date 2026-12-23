@@ -27,7 +27,8 @@ can be turned off with `tui.disabled`.
   sandbox's protected paths.
 - `!command`: a line you type that starts with `!` runs as a shell command
   through the session's executor between turns, without a model turn, and the
-  model reads it with your next message.
+  model reads it with your next message. Its line is shown like a message of
+  yours, with a green `$`.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
 - Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
   turns blue, and a line starting with `!` turns the prompt outline and send

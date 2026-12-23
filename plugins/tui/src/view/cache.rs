@@ -163,7 +163,7 @@ impl Key {
                 .filter(|&at| unit.start() <= at && at < unit.end()),
             hide_timers: clock && settings.hide_timers,
             after_tool: settings.commands == CommandLevel::Description
-                && matches!(blocks.get(unit.start()), Some(Block::Tool(_)))
+                && blocks.get(unit.start()).is_some_and(listed_command)
                 && after_tool(blocks, layout, index, settings),
             suppress_thought,
             group,
@@ -278,7 +278,7 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
                 } else if at == start {
                     key.after_tool
                 } else {
-                    matches!(blocks[at - 1], Block::Tool(_))
+                    listed_command(&blocks[at - 1])
                 };
                 arrived += draw(&mut lines, at, after, false, false).0;
                 folded[at - first] = None;
@@ -400,7 +400,7 @@ fn after_tool(blocks: &[Block], layout: &[Unit], index: usize, settings: &Settin
         };
         if shown {
             let last = last_shown(blocks, settings, unit).and_then(|at| blocks.get(at));
-            return matches!(last, Some(Block::Tool(_)));
+            return last.is_some_and(listed_command);
         }
     }
     false

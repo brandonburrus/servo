@@ -3350,8 +3350,7 @@ fn spaced(
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent =
-        commands == CommandLevel::Description && matches!(block, Block::Tool(_)) && after_tool;
+    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -3362,6 +3361,13 @@ fn spaced(
     }
     out.extend(lines);
     (content, start)
+}
+
+/// Whether `block` is a command the model ran, which at the `description` level
+/// sits against the one before it. A person's command keeps its own room, as
+/// their turns do, so two of their bands never run together.
+fn listed_command(block: &Block) -> bool {
+    matches!(block, Block::Tool(tool) if !tool.person)
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -3975,7 +3981,18 @@ fn tool_title(
     // fit side by side. A clipped exit code is a different fact than the whole
     // one, so it moves to a row of its own rather than losing its last digit.
     let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
-    let mut line = lead(CALL, ink.accent);
+    // A command the person ran is something they said, so its line takes their
+    // green and sits on their band, however it ended. What it printed does not.
+    let mark_style = if tool.person { ink.mark } else { ink.accent };
+    let banded = |mut spans: Vec<Span<'static>>| {
+        if !tool.person {
+            return Line::from(spans);
+        }
+        let drawn: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(width.saturating_sub(drawn))));
+        Line::from(spans).style(ink.band)
+    };
+    let mut line = lead(CALL, mark_style);
     line.push(Span::styled(first.clone(), description_style));
     if beside {
         line.push(Span::raw(
@@ -3990,9 +4007,9 @@ fn tool_title(
             line.push(Span::styled(word.clone(), ink.dim));
         }
     }
-    out.push(Line::from(line));
+    out.push(banded(line));
     for row in rest {
-        out.push(Line::from(vec![
+        out.push(banded(vec![
             Span::raw(" ".repeat(MARK)),
             Span::styled(row, description_style),
         ]));

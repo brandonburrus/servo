@@ -8097,3 +8097,64 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
 
     assert_eq!(after, before);
 }
+
+/// A command the person ran is drawn as their turn is: a green `$` and the band
+/// over its own line, green however it ended, with what it printed on the page.
+#[test]
+fn a_command_the_person_ran_sits_on_their_band_and_its_output_does_not() {
+    let mut ran = finished("src");
+    ran.description = "ls missing".to_owned();
+    ran.command = "ls missing".to_owned();
+    ran.person = true;
+    ran.state = ToolState::Failed;
+    ran.exit = Some(1);
+    let blocks = vec![Block::Tool(ran)];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let band = palette().style(Role::Band).bg.expect("a fill");
+
+    let (dollar, row) = frame.find("$ ls missing");
+    assert_eq!(frame.hue(dollar, row), hue(Role::User));
+    for x in 0..48 {
+        assert_eq!(frame.ground(x, row), band, "cell {x} of the command's row");
+    }
+    let (_, printed) = frame.find("src");
+    assert_ne!(
+        frame.ground(MARK, printed),
+        band,
+        "the output is off the band"
+    );
+}
+
+/// The model's command keeps its accent `$` and no band.
+#[test]
+fn a_command_the_model_ran_takes_no_band() {
+    let blocks = vec![Block::Tool(finished("ok"))];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let (dollar, row) = frame.find("$ ");
+    assert_eq!(frame.hue(dollar, row), hue(Role::Accent));
+    assert_ne!(Some(frame.ground(0, row)), palette().style(Role::Band).bg);
+}
+
+/// At the level that sets the model's commands against each other, a person's
+/// keeps the blank row every turn has, so two bands never run together.
+#[test]
+fn a_persons_command_keeps_its_row_of_air_at_the_description_level() {
+    let person = |command: &str| {
+        let mut ran = finished("");
+        ran.description = command.to_owned();
+        ran.command = command.to_owned();
+        ran.person = true;
+        Block::Tool(ran)
+    };
+    let blocks = vec![person("true"), person("false"), Block::Tool(finished(""))];
+    let mut view = view(&blocks, &Status::Idle);
+    view.commands = CommandLevel::Description;
+    let frame = probe_at(&view, 48, 20);
+    let (_, first) = frame.find("$ true");
+    let (_, second) = frame.find("$ false");
+    let (_, model) = frame.find("$ run the tests");
+    assert_eq!(second - first, 2, "a blank row between two of the person's");
+    assert_eq!(model - second, 2, "and before the model's");
+}

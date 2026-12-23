@@ -264,8 +264,9 @@ built-in is ignored. The file format and errors are in
 ### Named Rules
 
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
-Green is your turn, even headings and key caps, never a success. Blue is the send
-control, odd headings and mentions. Cyan is `$`, the spinner, inline code, a typed
+Green is your turn (the `$` of a `!` command among them), even headings, key caps
+and the `✓` of a command that exited 0. Blue is the send
+control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
 send and shell mode. Purple is a held paste.
 
@@ -401,7 +402,8 @@ status row         1       the model, then the keys
 
 There is no elevation: the terminal has one plane, painted by the theme when it
 has a page and the terminal's own when it does not. Depth is two fills over it, the
-turn band, which is the turn's own text rows and nothing else, and the selected row
+turn band, which is the turn's own text rows (a `!` command's line among them) and
+nothing else, and the selected row
 in the completion list, and it is used for exactly those two jobs. The blank rows
 between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
@@ -1258,15 +1260,18 @@ at the size of the band, so the two read as one kind of object.
   closes it. One unit at a time, because a reader who wants one command's output,
   one thought, or one group's detail is not asking to turn the transcript into a
   log.
-- **A command the person ran with `!`** is the same block with the command as its
-  description: `$` in `ACCENT` like every command's (no tone of its own), the
-  command in `PROSE`, no `↳` row because it would say the same thing twice, and
-  the output shown from the start at every level, as an expanded block shows it.
-  It is never folded into a condensed group. Running and settled marks are the
-  model's: `◜` with its clock, then `✓`, `✗` or `■`.
+- **A command the person ran with `!`** is something they said, so its line is
+  drawn as their turn is: `$` in `USER` green, however the command ended, and the
+  turn band over the rows the command takes, the status beside it included. What it
+  printed, and a status that needs a row of its own, sit on the page. It is the
+  same block otherwise, with the command as its description in `PROSE`, no `↳` row
+  because it would say the same thing twice, and the output shown from the start at
+  every level, as an expanded block shows it. It is never folded into a condensed
+  group, and it keeps a blank row above and below at every level. Running and
+  settled marks are the model's: `◜` with its clock, then `✓`, `✗` or `■`.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
-  output is the failure. At `description`, successive command blocks sit directly
+  output is the failure. At `description`, successive commands the model ran sit directly
   against one another with no blank row between them: with the command hidden
   they are a list of the model's labels, and the page keeps its blank rows around
   turns, replies, notes, and the calls' neighbours at other levels.
