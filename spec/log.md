@@ -14,6 +14,12 @@
 - Small terminal fixes (`F145`). `--help` or `-h` right after a slash command prints its help page
   instead of running it, every box takes the mouse wheel, `diff` fences and footnotes are drawn, and
   a config file may name a `$schema` without asking a project for trust.
+- The transcript reads at a glance (`F146`, in part): a `!` line is drawn as a turn, real command
+  names are coloured, MCP calls are counted, web and mail links are clickable, and a `mermaid` fence
+  is drawn as a diagram only where every label survives
+  ([ADR-0070](adr/0070-mermaid-drawn-or-shown-as-source.md)).
+- `/resume` opens a session from words of its title, from any checkout of the repository, and
+  command help is a lead and bullets (`F147`, in part).
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in
