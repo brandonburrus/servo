@@ -3413,6 +3413,7 @@ dependencies = [
  "servo-agent-sdk",
  "sha2 0.11.3",
  "sse-stream",
+ "strsim",
  "tempfile",
  "tokio",
  "tokio-util",
