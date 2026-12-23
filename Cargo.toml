@@ -79,7 +79,7 @@ zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-cr
 axum = "0.8"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
-base64 = "0.22"
+base64 = "0.23"
 # The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
 # the drawing, and the two are versioned together: `ratatui`'s backend and the
 # event reader must be the same `crossterm` or a resize arrives twice.
@@ -90,7 +90,7 @@ proptest = "1"
 # The dispatcher token is 256 bits from the operating system's generator. A token
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.
-getrandom = { version = "0.3", default-features = false }
+getrandom = { version = "0.4", default-features = false }
 # Rule files attach by path pattern (`globs:`, `applyTo:`), the same patterns the
 # editors they come from use. `ignore`'s matcher, so `{a,b}` and `**` behave as
 # users of those tools expect; the `log` feature is dropped, nothing here reads it
@@ -131,7 +131,7 @@ libc = "0.2"
 # `nix` is here for two things: `killpg` on a timed-out command's process group,
 # and the `flock` that gives a stored session a single writer. `unsafe_code` is
 # forbidden, so both libc calls need a wrapper.
-nix = { version = "0.31", default-features = false }
+nix = { version = "0.32", default-features = false }
 # OTLP tracing: the SDK owns the span model, and the exporter speaks gRPC or
 # HTTP. Transports are chosen per build; Servo supplies its own bounded
 # processor and reuses the workspace HTTP client.
@@ -157,7 +157,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 # describes them. Already in the graph through `cargo deny`.
 regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
-sha2 = "0.10"
+sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Derives JSON Schema for the public protocol types behind the SDK `schema`
