@@ -54,7 +54,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
-| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056 | 2026-12-21 |
+| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065 | 2026-12-21 |
 | 0044 | [Hooks stage changes on a scratch copy, and gating points fail closed](0044-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0046 | 2026-12-21 |
 | 0045 | [Triage of the unverified review leads](0045-unverified-review-leads-triage.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0046 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0046-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0044, amended by 0051, 0052 | 2026-12-21 |
@@ -76,3 +76,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036, 0050 | 2026-12-22 |
 | 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064 | 2026-12-22 |
 | 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063 | 2026-12-22 |
+| 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |

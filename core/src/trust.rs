@@ -15,7 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Value};
-use servo_agent_sdk::Sha256Hex;
+use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
 use sha2::{Digest as _, Sha256};
 
 /// The trust store filename under Servo's home directory.
@@ -26,6 +26,9 @@ pub const TRUST_VERSION: u64 = 2;
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
+
+/// `.git`, `commondir`, and `gitdir` each hold one path.
+const MAX_GIT_POINTER_BYTES: u64 = 4096;
 
 /// Approval identities are small, printable names; these bounds keep a malformed
 /// store from carrying unbounded labels.
@@ -190,7 +193,8 @@ impl ProjectContent {
 /// Fingerprint the project files whose content can affect host behavior.
 ///
 /// The path and exact bytes of every `.servo.json` and `SKILL.md` below the root
-/// are hashed in sorted order, skipping only `.git`. Symlinked files and
+/// (see [`add_trust_files`]) are hashed in sorted order, skipping `.git` and the repository's own linked
+/// worktrees nested below the root (see [`is_skipped_worktree`]). Symlinked files and
 /// directories are followed with cycle detection so an out-of-tree target cannot
 /// change under a trusted path unnoticed. Unreadable matching content fails
 /// closed rather than producing a digest that omits it.
@@ -204,6 +208,7 @@ fn project_digest(root: &Path) -> Result<Sha256Hex, TrustError> {
     collect_project_files(
         root,
         Path::new(""),
+        &linked_worktrees(root),
         &mut ancestors,
         &mut directories,
         &mut files,
@@ -244,9 +249,69 @@ fn content_error(path: &Path, error: std::io::Error) -> TrustError {
     )
 }
 
+/// A git pointer file's text. Anything but a small regular file is ignored, so
+/// a FIFO or a device in the registry cannot stall the trust check.
+fn read_git_pointer(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_GIT_POINTER_BYTES {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+/// The canonical roots of the linked worktrees registered with the repository at
+/// `root`. A registry that cannot be read names none, so the walk covers more.
+fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
+    let dot_git = root.join(".git");
+    let git_dir = read_git_pointer(&dot_git)
+        .and_then(|text| Some(root.join(text.strip_prefix("gitdir:")?.trim())))
+        .unwrap_or(dot_git);
+    let common = match read_git_pointer(&git_dir.join("commondir")) {
+        Some(path) => git_dir.join(path.trim()),
+        None => git_dir,
+    };
+    let Ok(registered) = fs::read_dir(common.join("worktrees")) else {
+        return BTreeSet::new();
+    };
+    registered
+        .filter_map(|entry| {
+            let admin = entry.ok()?.path();
+            let back = read_git_pointer(&admin.join("gitdir"))?;
+            fs::canonicalize(admin.join(back.trim()).parent()?).ok()
+        })
+        .collect()
+}
+
+/// Whether the walk leaves out the directory at `path`, whose canonical form is
+/// `canonical`. A linked worktree is its own project with its own trust
+/// decision, so it is skipped when it sits under a `worktrees` or `.worktrees`
+/// directory. That is an allowlist on purpose: no default skill file can be
+/// inside such a tree, whereas excluding skill directories by name misses the
+/// spellings a filesystem folds together. A symlinked entry and a directory that
+/// lost its `.git` file are walked. Ceiling: a custom `skills.project_dirs`
+/// entry that itself names a `worktrees` directory is not fully fingerprinted;
+/// closing it needs that setting before config is trusted.
+fn is_skipped_worktree(
+    path: &Path,
+    relative: &Path,
+    canonical: &Path,
+    worktrees: &BTreeSet<PathBuf>,
+) -> bool {
+    let under_worktrees_dir = relative
+        .ancestors()
+        .skip(1)
+        .filter_map(Path::file_name)
+        .any(|name| name == "worktrees" || name == ".worktrees");
+    under_worktrees_dir
+        && worktrees.contains(canonical)
+        && path.join(".git").is_file()
+        && !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
+}
+
 fn collect_project_files(
     root: &Path,
     relative: &Path,
+    worktrees: &BTreeSet<PathBuf>,
     ancestors: &mut BTreeSet<PathBuf>,
     directories: &mut usize,
     files: &mut Vec<String>,
@@ -263,6 +328,7 @@ fn collect_project_files(
         ));
     }
     let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
+    add_trust_files(root, relative, files)?;
     for entry in entries {
         let entry = entry.map_err(|error| content_error(&directory, error))?;
         let name = entry.file_name();
@@ -278,23 +344,52 @@ fn collect_project_files(
         };
         if metadata.is_dir() {
             let canonical = fs::canonicalize(&path).map_err(|error| content_error(&path, error))?;
-            if !ancestors.insert(canonical.clone()) {
+            if is_skipped_worktree(&path, &child_relative, &canonical, worktrees)
+                || !ancestors.insert(canonical.clone())
+            {
                 continue;
             }
-            collect_project_files(root, &child_relative, ancestors, directories, files)?;
+            collect_project_files(
+                root,
+                &child_relative,
+                worktrees,
+                ancestors,
+                directories,
+                files,
+            )?;
             ancestors.remove(&canonical);
-        } else if metadata.is_file() && (name == ".servo.json" || name == "SKILL.md") {
-            let relative = child_relative.to_str().ok_or_else(|| {
-                TrustError::new(
-                    format!(
-                        "the project file {} has a path that is not valid UTF-8",
-                        path.display()
-                    ),
-                    "rename the project path so its bytes are valid UTF-8",
-                )
-            })?;
-            files.push(relative.to_owned());
         }
+    }
+    Ok(())
+}
+
+/// Record the trust files in one directory, asking for each by the name its
+/// loader opens. Comparing listed names instead would miss `.SERVO.json` or
+/// `skill.md` on a filesystem that ignores case, where the loader reads them.
+fn add_trust_files(
+    root: &Path,
+    relative: &Path,
+    files: &mut Vec<String>,
+) -> Result<(), TrustError> {
+    for name in [PROJECT_FILE, "SKILL.md"] {
+        let child_relative = relative.join(name);
+        let path = root.join(&child_relative);
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(content_error(&path, error)),
+        }
+        let text = child_relative.to_str().ok_or_else(|| {
+            TrustError::new(
+                format!(
+                    "the project file {} has a path that is not valid UTF-8",
+                    path.display()
+                ),
+                "rename the project path so its bytes are valid UTF-8",
+            )
+        })?;
+        files.push(text.to_owned());
     }
     Ok(())
 }
