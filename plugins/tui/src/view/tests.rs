@@ -2216,6 +2216,21 @@ fn a_long_transcript_keeps_the_newest_lines_and_the_prompt() {
     insta::assert_snapshot!(drawn(&view, 12));
 }
 
+/// A feedback message that wraps is one message: its mark is on the first row
+/// only, and the rest hangs in the body column.
+#[test]
+fn a_wrapped_feedback_message_has_one_mark() {
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Feedback,
+        text: "the previous session is the one named here\nand a second line".to_owned(),
+    }];
+
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 20);
+
+    assert_eq!(drawn.matches(HINT).count(), 1, "{drawn}");
+    assert!(drawn.contains("and a second line"), "{drawn}");
+}
+
 /// The whole surface at the width the design was drawn at: a title row, a
 /// status row, and the field between them with a blank row each side.
 #[test]

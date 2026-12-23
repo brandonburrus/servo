@@ -3770,10 +3770,17 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
-    if kind == NoteKind::Compaction {
+    // A compaction and a feedback message are one remark each, so the mark is
+    // on the first row and the rest hangs in the body column.
+    let once = match kind {
+        NoteKind::Compaction => Some(COMPACTED),
+        NoteKind::Feedback => Some(HINT),
+        NoteKind::Question | NoteKind::Wake => None,
+    };
+    if let Some(mark) = once {
         let mut rows = prompt_lines(&text, body).into_iter();
         if let Some(first) = rows.next() {
-            let mut spans = lead(COMPACTED, ink.dim);
+            let mut spans = lead(mark, ink.dim);
             spans.push(Span::styled(first, ink.dim));
             out.push(Line::from(spans));
         }
@@ -3785,19 +3792,17 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
         }
         return;
     }
-    // The mark names the kind and the tone says how much it matters: the
-    // hint's `✦` for a feedback message, `?` while the surface waits on an
-    // answer, and `↵` in the primary cyan accent for the harness waking
-    // itself.
+    // The mark names the kind and the tone says how much it matters: `?` while
+    // the surface waits on an answer, and `↵` in the primary cyan accent for
+    // the harness waking itself.
     let (mark, mark_style, style) = match kind {
-        NoteKind::Feedback => (HINT, ink.dim, ink.dim),
         NoteKind::Question => (ASKED, ink.accent, ink.accent),
         NoteKind::Wake => (
             ACTIVATED,
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Compaction => unreachable!("handled above"),
+        NoteKind::Feedback | NoteKind::Compaction => unreachable!("handled above"),
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left

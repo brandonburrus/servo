@@ -762,6 +762,8 @@ inferred from the words, and the kinds never trade places.
   else — information the surface carried on past is `DIM`, not amber. A feedback
   message or a compaction outcome that was amber would make the tone a decoration, and the one
   time it matters would read as another one.
+- **A feedback message has one mark.** `✦` sits on the first row only, and
+  wrapped rows continue in the body column.
 - **A command's short answer is a feedback message; its report is output.** A
   line or two saying what happened goes through `notice` with the `feedback` kind.
   A table, a listing, a help page, or a report of several parts is printed as the
