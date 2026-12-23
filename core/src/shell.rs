@@ -906,9 +906,7 @@ impl Shell {
                     .with_files(call.files.cloned().unwrap_or_default()),
             )
             .map_err(ShellError::Executor)?;
-        if let Some(root) = call.root {
-            root.started(child.process_id());
-        }
+        let pid = child.process_id();
         // The record is written as the very first thing after `spawn` returns:
         // before any output is read, before the child is asked for anything else,
         // and before stdin could be written. That ordering is the invariant, not an
@@ -916,9 +914,13 @@ impl Shell {
         // group. The shell cannot close the gap between `spawn` returning and the
         // write landing without a supervisor process, so it keeps that gap to one
         // write and nothing else.
-        Supervisor::start(child, self.settings.guard_dir.as_deref())
+        let child = Supervisor::start(child, self.settings.guard_dir.as_deref())
             .await
-            .map_err(unrecorded)
+            .map_err(unrecorded)?;
+        if let Some(root) = call.root {
+            root.started(pid);
+        }
+        Ok(child)
     }
 
     /// What a command that has exited or been stopped reports.

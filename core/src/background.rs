@@ -621,9 +621,6 @@ impl Background {
                 return Err(error);
             }
         };
-        if let Some(pass) = &pass {
-            pass.root.started(child.process_id());
-        }
         if let Err(error) = child.guard(&guard_path) {
             let _ = child.signal_group(Signal::Kill);
             return match child.wait().await {
@@ -638,6 +635,9 @@ impl Background {
                     )))
                 }
             };
+        }
+        if let Some(pass) = &pass {
+            pass.root.started(child.process_id());
         }
         let log_file = match create_private_file(&log_path) {
             Ok(file) => file,
