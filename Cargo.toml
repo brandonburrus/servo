@@ -131,7 +131,7 @@ libc = "0.2"
 # `nix` is here for two things: `killpg` on a timed-out command's process group,
 # and the `flock` that gives a stored session a single writer. `unsafe_code` is
 # forbidden, so both libc calls need a wrapper.
-nix = { version = "0.31", default-features = false }
+nix = { version = "0.32", default-features = false }
 # OTLP tracing: the SDK owns the span model, and the exporter speaks gRPC or
 # HTTP. Transports are chosen per build; Servo supplies its own bounded
 # processor and reuses the workspace HTTP client.

@@ -1970,18 +1970,6 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases 0.2.2",
- "libc",
-]
-
-[[package]]
-name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
@@ -3225,7 +3213,7 @@ dependencies = [
  "insta",
  "jiff",
  "lexopt",
- "nix 0.31.4",
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "servo-agent-core",
@@ -3261,7 +3249,7 @@ dependencies = [
  "insta",
  "jiff",
  "jsonc-parser",
- "nix 0.31.4",
+ "nix 0.32.0",
  "opentelemetry",
  "opentelemetry-http",
  "opentelemetry-otlp",
@@ -3391,7 +3379,7 @@ version = "0.10.0"
 dependencies = [
  "async-trait",
  "futures",
- "nix 0.31.4",
+ "nix 0.32.0",
  "regex",
  "reqwest 0.12.28",
  "serde_json",
@@ -3423,7 +3411,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "http",
- "nix 0.31.4",
+ "nix 0.32.0",
  "reqwest 0.12.28",
  "rmcp",
  "serde",
@@ -3506,7 +3494,7 @@ dependencies = [
  "futures",
  "insta",
  "libc",
- "nix 0.31.4",
+ "nix 0.32.0",
  "regex",
  "schemars",
  "serde",
@@ -3541,7 +3529,7 @@ dependencies = [
  "ignore",
  "insta",
  "jsonc-parser",
- "nix 0.31.4",
+ "nix 0.32.0",
  "pulldown-cmark",
  "ratatui",
  "serde_json",
