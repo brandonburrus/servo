@@ -6,12 +6,12 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    AgentWorktree, CommandFilter, Contributions, EventPayload, FinishReason, Input, ModelDelta,
-    ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing,
-    PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta, TurnStartAnswer,
-    TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    WakeTrigger, WireRequest,
+    AgentWorktree, BackgroundProcesses, CommandFilter, Contributions, EventPayload, FinishReason,
+    Input, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
+    PriceTable, Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -902,6 +902,76 @@ async fn no_more_agents_than_slots_ask_the_model_at_once() {
     assert!(top.world.counts.lock().unwrap().1 <= 4);
 }
 
+/// The wake holds the lock on the session's wakes and then counts its turn, so whoever
+/// looks for a pending wake may not hold the count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_that_fires_while_an_agent_looks_whether_it_is_done_does_not_hang() {
+    let world = Arc::new(World::default());
+    let id = SessionId::from("sess_agent");
+    let place = Place::default();
+    let (session, fanout) = world.session(id.clone(), 1, None, place.clone());
+    let lineage = Lineage {
+        hosting: Hosting::new(id, 1, world.cwd())
+            .with_identity(session.identity())
+            .with_place(place),
+        host: Arc::new(Host(Arc::clone(&world))),
+        emitter: session.emitter().clone(),
+        children: children(),
+        by: By::Model,
+    };
+    let surface = CurrentSession::handle(
+        lineage.hosting.clone(),
+        Arc::clone(&lineage.host),
+        lineage.emitter.clone(),
+        lineage.children.clone(),
+    );
+    let started = crate::actor::start(session, surface, children(), Arc::clone(&fanout));
+    let background = Background::new(
+        Arc::new(LocalExecutor::new()),
+        Vec::new(),
+        Duration::from_millis(50),
+        &world.cwd(),
+    );
+    let argv = ["/usr/bin/true".to_owned()];
+    background
+        .start("1", &argv, &world.cwd())
+        .await
+        .expect("started");
+    background.wait("1", Some(PATIENCE)).await.expect("ended");
+
+    let (fires, fired) = std::sync::mpsc::channel();
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let waits = Mutex::new(waits);
+    let closer = started.closer.clone();
+    background.set_wake_listener(Some(Arc::new(move |event| {
+        fires.send(()).expect("heard");
+        waits.lock().expect("waits").recv().expect("told");
+        closer.wake(&event);
+    })));
+    let open = Open {
+        started,
+        lineage,
+        fanout,
+        background: Some(Arc::clone(&background)),
+    };
+
+    // Not joined: threads that wait for each other would keep the test from failing.
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let job = servo_agent_sdk::BackgroundWake::Job("1".to_owned());
+        runtime.block_on(background.wake(job)).expect("woken");
+    });
+    fired.recv_timeout(PATIENCE).expect("it fires");
+    let (says, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || says.send(open.end_if_quiet(None)));
+    std::thread::sleep(Duration::from_millis(100));
+    goes_on.send(()).expect("told");
+    let quiet = ended
+        .recv_timeout(PATIENCE)
+        .expect("neither waits for the other");
+    assert!(!quiet, "the turn of the wake is still to come");
+}
+
 #[tokio::test]
 async fn an_agent_reads_its_last_childs_answer_before_it_finishes() {
     let top = Top::new().await;
@@ -1498,13 +1568,38 @@ async fn read_only_and_limits_are_recorded_and_passed_down() {
     );
 }
 
+/// The kilobytes of memory this process holds.
+fn resident_kb() -> u64 {
+    let pid = std::process::id().to_string();
+    let printed = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid])
+        .output()
+        .expect("ps");
+    let printed = String::from_utf8_lossy(&printed.stdout);
+    printed.trim().parse().expect("a number")
+}
+
+/// Each that waits may take at most a megabyte. Run by nextest, this process holds no
+/// other test.
 #[tokio::test]
 async fn two_hundred_queued_agents_all_finish() {
     let top = Top::new().await;
+    for number in 0..8 {
+        let agent = top.start(&format!("hold:{number}")).await;
+        in_state(&agent, AgentState::Running).await;
+    }
+    let before = resident_kb();
     for number in 0..200 {
         top.start(&format!("task {number}")).await;
     }
-    top.told(200).await;
+    assert_eq!(top.model.agent_load().queued, 200);
+    let grown = resident_kb().saturating_sub(before);
+    assert!(grown <= 200 * 1024, "{grown} KB for 200 agents");
+
+    for number in 0..8 {
+        top.world.open(&number.to_string());
+    }
+    top.told(208).await;
     assert_eq!(
         top.model.agent_load(),
         servo_agent_sdk::AgentLoad::default()
