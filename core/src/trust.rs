@@ -15,7 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Value};
-use servo_agent_sdk::Sha256Hex;
+use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
 use sha2::{Digest as _, Sha256};
 
 /// The trust store filename under Servo's home directory.
@@ -193,7 +193,7 @@ impl ProjectContent {
 /// Fingerprint the project files whose content can affect host behavior.
 ///
 /// The path and exact bytes of every `.servo.json` and `SKILL.md` below the root
-/// are hashed in sorted order, skipping `.git` and the repository's own linked
+/// (see [`add_trust_files`]) are hashed in sorted order, skipping `.git` and the repository's own linked
 /// worktrees nested below the root (see [`is_skipped_worktree`]). Symlinked files and
 /// directories are followed with cycle detection so an out-of-tree target cannot
 /// change under a trusted path unnoticed. Unreadable matching content fails
@@ -328,6 +328,7 @@ fn collect_project_files(
         ));
     }
     let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
+    add_trust_files(root, relative, files)?;
     for entry in entries {
         let entry = entry.map_err(|error| content_error(&directory, error))?;
         let name = entry.file_name();
@@ -357,18 +358,38 @@ fn collect_project_files(
                 files,
             )?;
             ancestors.remove(&canonical);
-        } else if metadata.is_file() && (name == ".servo.json" || name == "SKILL.md") {
-            let relative = child_relative.to_str().ok_or_else(|| {
-                TrustError::new(
-                    format!(
-                        "the project file {} has a path that is not valid UTF-8",
-                        path.display()
-                    ),
-                    "rename the project path so its bytes are valid UTF-8",
-                )
-            })?;
-            files.push(relative.to_owned());
         }
+    }
+    Ok(())
+}
+
+/// Record the trust files in one directory, asking for each by the name its
+/// loader opens. Comparing listed names instead would miss `.SERVO.json` or
+/// `skill.md` on a filesystem that ignores case, where the loader reads them.
+fn add_trust_files(
+    root: &Path,
+    relative: &Path,
+    files: &mut Vec<String>,
+) -> Result<(), TrustError> {
+    for name in [PROJECT_FILE, "SKILL.md"] {
+        let child_relative = relative.join(name);
+        let path = root.join(&child_relative);
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(content_error(&path, error)),
+        }
+        let text = child_relative.to_str().ok_or_else(|| {
+            TrustError::new(
+                format!(
+                    "the project file {} has a path that is not valid UTF-8",
+                    path.display()
+                ),
+                "rename the project path so its bytes are valid UTF-8",
+            )
+        })?;
+        files.push(text.to_owned());
     }
     Ok(())
 }

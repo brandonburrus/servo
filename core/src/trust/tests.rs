@@ -664,6 +664,42 @@ fn a_registry_entry_that_is_a_fifo_does_not_block_the_fingerprint() {
         .expect("the fingerprint returns");
 }
 
+/// The loaders open trust files by path, so a filesystem that ignores case hands
+/// them a variant spelling. Where it does not, the variant is an ordinary file.
+/// Either way the fingerprint must change exactly when a loader would see it.
+#[test]
+fn a_spelling_the_filesystem_folds_to_a_trust_file_is_fingerprinted() {
+    for (written, loaded) in [
+        (".SERVO.json", ".servo.json"),
+        (".Servo.Json", ".servo.json"),
+        ("skill.md", "SKILL.md"),
+        ("\u{17f}KILL.md", "SKILL.md"),
+    ] {
+        let project = repo();
+        let nested = project.path().join("nested");
+        fs::create_dir(&nested).expect("mkdir");
+        let before = content(project.path());
+        fs::write(nested.join(written), "one").expect("write");
+        let loads = nested.join(loaded).is_file();
+        let added = content(project.path());
+        assert_eq!(added.digest() != before.digest(), loads, "{written}");
+        fs::write(nested.join(written), "two").expect("edit");
+        assert_eq!(
+            content(project.path()).digest() != added.digest(),
+            loads,
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn a_directory_named_like_a_trust_file_is_not_read_as_one() {
+    let project = repo();
+    let before = content(project.path());
+    fs::create_dir(project.path().join("SKILL.md")).expect("mkdir");
+    assert_eq!(content(project.path()).digest(), before.digest());
+}
+
 #[test]
 fn the_store_path_follows_servo_home_and_home() {
     let mut env = BTreeMap::new();
