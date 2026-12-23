@@ -500,24 +500,66 @@ fn a_history_exactly_at_its_byte_cap_loses_nothing_until_one_more_byte() {
     );
 }
 
-/// The prompt just sent has to be recallable whatever its size, and the next send
-/// is what evicts it.
+/// The prompt just sent has to be recallable whatever its size, but one that can
+/// never fit must not cost the prompts that do: it is dropped by the next send, and
+/// they are still there.
 #[test]
-fn a_prompt_larger_than_the_byte_cap_is_kept_until_the_next_send() {
+fn a_prompt_larger_than_the_byte_cap_evicts_nothing_and_goes_with_the_next_send() {
     let path = temporary().join("history");
+    let old: Vec<String> = (0..BYTES / 1024).map(|index| sized(index, 1024)).collect();
+    write(&path, &old).unwrap();
     let mut history = History::at(Some(path.clone()));
-    history.push("before").unwrap();
-    let huge = sized(0, BYTES + 1);
+    let huge = sized(old.len(), BYTES + 1);
     history.push(&huge).unwrap();
-    assert!(
-        read(&path).unwrap() == [huge],
-        "the prompt just sent is kept alone"
-    );
+    let stored = read(&path).unwrap();
+    assert_eq!(stored.len(), old.len() + 1, "a full history is kept whole");
+    assert!(stored[..old.len()] == old && stored[old.len()] == huge);
+    assert!(history.previous("").as_ref() == Some(&huge));
+
     history.push("after").unwrap();
-    assert!(
-        read(&path).unwrap() == ["after"],
-        "a prompt that does not fit goes with the next send"
-    );
+    let stored = read(&path).unwrap();
+    assert_eq!(stored.len(), old.len(), "only what does not fit is dropped");
+    assert!(stored[..old.len() - 1] == old[1..], "the oldest made room");
+    assert_eq!(stored.last().unwrap(), "after");
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// A prompt of exactly the cap fits, alone, so it is counted like any other.
+#[test]
+fn a_prompt_of_exactly_the_byte_cap_is_counted_against_it() {
+    let full = sized(1, BYTES);
+    let mut entries = vec!["before".to_owned(), full.clone()];
+    trim(&mut entries);
+    assert!(entries == [full], "{} prompts are kept", entries.len());
+}
+
+/// A prompt on its way out takes no place from the count either, or a full history
+/// would lose a prompt to one that is not kept.
+#[test]
+fn a_prompt_larger_than_the_byte_cap_takes_no_place_in_the_count() {
+    let mut entries: Vec<String> = (1..LIMIT).map(|index| format!("prompt {index}")).collect();
+    let kept = entries.clone();
+    entries.push(sized(LIMIT, BYTES + 1));
+    entries.push("after".to_owned());
+    trim(&mut entries);
+    assert_eq!(entries.len(), LIMIT);
+    assert_eq!(entries[..LIMIT - 1], kept);
+    assert_eq!(entries[LIMIT - 1], "after");
+}
+
+/// The next send can be another session's, and it leaves what was there before the
+/// prompt that did not fit.
+#[test]
+fn a_prompt_too_large_for_one_session_costs_another_nothing() {
+    let path = temporary().join("history");
+    write(&path, &["before".to_owned()]).unwrap();
+    let mut first = History::at(Some(path.clone()));
+    let mut second = History::at(Some(path.clone()));
+    first.push(&sized(0, BYTES + 1)).unwrap();
+    second.push("from the second").unwrap();
+    assert!(read(&path).unwrap() == ["before", "from the second"]);
+    first.push("from the first").unwrap();
+    assert!(first.entries() == ["before", "from the second", "from the first"]);
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 

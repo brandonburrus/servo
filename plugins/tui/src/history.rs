@@ -206,9 +206,9 @@ impl History {
     ///
     /// A merge moves what this session typed to the end, and can evict the oldest
     /// prompt in the file, so the index a walk is on says nothing about which
-    /// prompt it recalls. The prompt does. One that is gone was the oldest thing
-    /// in the file — the only thing a merge drops — so the walk restarts at the
-    /// oldest prompt still held, leaving the draft still ahead of it.
+    /// prompt it recalls. The prompt does. One that is gone was among the oldest in
+    /// the file, so the walk restarts at the oldest prompt still held, leaving the
+    /// draft still ahead of it.
     fn reseat(&mut self, selected: Option<String>) {
         self.cursor = selected.and_then(|entry| {
             self.entries
@@ -269,23 +269,30 @@ fn remember(entries: &mut Vec<String>, entry: &str) {
 /// Keep the newest prompts within the count and byte caps.
 ///
 /// The newest prompt is kept even when it alone passes the byte cap: the prompt
-/// just sent has to be recallable, and the next send evicts it if it does not fit.
+/// just sent has to be recallable. One that large can never fit beside the others,
+/// so it is not counted against them and the next send drops it. Counting it would
+/// have a single paste evict the whole history.
 fn trim(entries: &mut Vec<String>) {
-    if entries.len() > LIMIT {
-        let excess = entries.len() - LIMIT;
-        entries.drain(..excess);
+    let size = |entry: &str| escape(entry).len() + 1;
+    let Some(newest) = entries.pop() else {
+        return;
+    };
+    entries.retain(|entry| size(entry) <= BYTES);
+    let mut total = size(&newest);
+    if total > BYTES {
+        total = 0;
     }
-    let mut total = 0;
     let kept = entries
         .iter()
         .rev()
+        .take(LIMIT - 1)
         .take_while(|entry| {
-            total += escape(entry).len() + 1;
+            total += size(entry);
             total <= BYTES
         })
-        .count()
-        .max(1);
-    entries.drain(..entries.len().saturating_sub(kept));
+        .count();
+    entries.drain(..entries.len() - kept);
+    entries.push(newest);
 }
 
 /// The prompts a history file holds, in the order it holds them.
