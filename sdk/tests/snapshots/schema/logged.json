@@ -2187,6 +2187,10 @@
               "type": "null"
             }
           ]
+        },
+        "guarded": {
+          "description": "One of the denials is a file the owner's entries refuse. A run without the\nsandbox would touch it, so that choice is not on offer either.",
+          "type": "boolean"
         }
       },
       "required": [

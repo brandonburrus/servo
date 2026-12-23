@@ -93,6 +93,10 @@ pub struct Escalation {
     /// get past the denials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Capabilities>,
+    /// One of the denials is a file the owner's entries refuse. A run without the
+    /// sandbox would touch it, so that choice is not on offer either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guarded: bool,
 }
 
 impl Escalation {
@@ -102,7 +106,15 @@ impl Escalation {
             exit_code,
             denials,
             grant,
+            guarded: false,
         }
+    }
+
+    /// The same request, with a refused file among its denials.
+    #[must_use]
+    pub fn with_guarded(mut self, guarded: bool) -> Self {
+        self.guarded = guarded;
+        self
     }
 }
 
