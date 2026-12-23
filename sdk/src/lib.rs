@@ -120,7 +120,9 @@ pub use admin::{
     ThemeList,
 };
 #[cfg(feature = "plugin")]
-pub use agents::{AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle};
+pub use agents::{
+    AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
+};
 #[cfg(feature = "plugin")]
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,

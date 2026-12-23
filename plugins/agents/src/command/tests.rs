@@ -226,6 +226,24 @@ async fn run_keeps_what_servo_says_about_the_work_apart_from_the_answer() {
 }
 
 #[tokio::test]
+async fn what_was_found_at_the_start_is_said_apart_from_the_id_and_the_answer() {
+    let copied = "Branch agents/work starts from a copy of hunter2, with 3 untracked files.";
+    let shown = "Branch agents/work starts from a copy of [redacted], with 3 untracked files.\n";
+    let stage = Arc::new(Stage {
+        notes: vec![copied.to_owned()],
+        agents: family().agents.clone(),
+        ..Stage::default()
+    });
+    let started = ran(&["start", "--worktree", "t"], &stage).await;
+    assert_eq!(
+        (started.code, started.out.as_str(), started.err.as_str()),
+        (0, "1\n", shown)
+    );
+    let waited = ran(&["run", "--worktree", "t"], &stage).await;
+    assert!(waited.err.starts_with(shown), "{}", waited.err);
+}
+
+#[tokio::test]
 async fn run_exits_by_how_its_agent_ended() {
     for (state, answer, code, said) in [
         (

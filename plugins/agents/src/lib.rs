@@ -28,6 +28,7 @@ use servo_agent_sdk::{ChildSpec, Manifest, NarrowRule, Plugin, PluginConfig, Reg
 use crate::catalog::Catalog;
 use crate::command::AgentCommand;
 use crate::prompt::DefinitionIndex;
+use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING};
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
 
@@ -36,12 +37,13 @@ pub const PLUGIN_ID: &str = "agents";
 
 /// Settings a project layer may only lower.
 const NARROW_RULES: &[NarrowRule] = &[
-    NarrowRule::limit("max_depth"),
-    NarrowRule::limit("caution_at"),
-    NarrowRule::limit("max_running"),
+    NarrowRule::limit_from("max_depth", DEFAULT_MAX_DEPTH as u64),
+    NarrowRule::limit_from("caution_at", DEFAULT_CAUTION_AT as u64),
+    NarrowRule::limit_from("max_running", DEFAULT_MAX_RUNNING as u64),
     NarrowRule::limit("limits.requests"),
     NarrowRule::limit("limits.tokens"),
     NarrowRule::limit("limits.cost"),
+    NarrowRule::user_only("allow_unenforced_read_only"),
 ];
 
 /// The agents plugin, for the CLI composition root.

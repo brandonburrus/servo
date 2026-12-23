@@ -91,23 +91,23 @@ fn the_manifest_is_the_config_key_and_says_what_a_project_may_only_lower() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "agents");
     assert!(Manifest::is_valid_id(&manifest.id));
-    let keys: Vec<&str> = manifest.narrow.iter().map(|rule| &*rule.key).collect();
+    let rules: Vec<(&str, NarrowCheck, Option<u64>)> = manifest
+        .narrow
+        .iter()
+        .map(|rule| (&*rule.key, rule.check, rule.default))
+        .collect();
     assert_eq!(
-        keys,
+        rules,
         [
-            "max_depth",
-            "caution_at",
-            "max_running",
-            "limits.requests",
-            "limits.tokens",
-            "limits.cost",
+            // A cap the owner never set is still one a project cannot raise.
+            ("max_depth", NarrowCheck::Limit, Some(2)),
+            ("caution_at", NarrowCheck::Limit, Some(4)),
+            ("max_running", NarrowCheck::Limit, Some(8)),
+            ("limits.requests", NarrowCheck::Limit, None),
+            ("limits.tokens", NarrowCheck::Limit, None),
+            ("limits.cost", NarrowCheck::Limit, None),
+            ("allow_unenforced_read_only", NarrowCheck::UserOnly, None),
         ]
-    );
-    assert!(
-        manifest
-            .narrow
-            .iter()
-            .all(|rule| rule.check == NarrowCheck::Limit)
     );
 }
 

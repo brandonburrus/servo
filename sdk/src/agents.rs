@@ -14,6 +14,19 @@ use crate::protocol::{AgentState, Event, SessionId, SpendLimits};
 use crate::session::EventStream;
 use crate::{ReasoningEffort, Result};
 
+/// The folders whose `agents/` holds agent definitions, in precedence order: Servo's
+/// own first, then the ones other tools keep them in. Trust in a project covers the
+/// Markdown files directly in one, wherever in the project it is.
+pub const AGENT_DEFINITION_PARENTS: [&str; 7] = [
+    ".servo",
+    ".agents",
+    ".claude",
+    ".gemini",
+    ".opencode",
+    ".github",
+    ".copilot",
+];
+
 /// What an agent is and how far it has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -179,6 +192,13 @@ pub enum AgentSent {
 pub trait ChildHandle: Send + Sync {
     /// The agent as it stands.
     async fn info(&self) -> AgentInfo;
+
+    /// What the host found while it started the agent and whoever started it should
+    /// know, such as how many untracked files went into its worktree. Only the handle
+    /// [`start_child`](crate::SessionOps::start_child) returned has them.
+    fn start_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Tell a working agent something, or continue one that has ended.
     ///

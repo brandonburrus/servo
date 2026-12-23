@@ -101,6 +101,8 @@ pub(crate) struct Stage {
     pub(crate) events: Vec<Event>,
     pub(crate) read_only: bool,
     pub(crate) fails: Option<Error>,
+    /// What is said about each agent that starts.
+    pub(crate) notes: Vec<String>,
 }
 
 impl SessionRef for Stage {
@@ -124,10 +126,16 @@ impl SessionOps for Stage {
     }
 
     async fn start_child(&self, _: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
-        Err(self
-            .fails
-            .clone()
-            .expect("a test that starts one says how it fails"))
+        if let Some(error) = &self.fails {
+            return Err(error.clone());
+        }
+        let started = self.agents.first();
+        let id = started
+            .expect("a test that starts one says which")
+            .id
+            .clone();
+        let stage = self.clone();
+        Ok(Arc::new(Actor { stage, id }))
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
@@ -160,6 +168,10 @@ impl ChildHandle for Actor {
     async fn info(&self) -> AgentInfo {
         let mut agents = self.stage.agents.iter();
         agents.find(|info| info.id == self.id).cloned().unwrap()
+    }
+
+    fn start_notes(&self) -> Vec<String> {
+        self.stage.notes.clone()
     }
 
     async fn send(&self, _: &str) -> Result<AgentSent> {

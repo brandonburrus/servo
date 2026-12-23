@@ -6,10 +6,11 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    CommandFilter, Contributions, EventPayload, FinishReason, Input, ModelDelta, ModelRequest,
-    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv,
-    Provider, RegisteredHook, SessionCtx, SessionHandle, SessionOps, SpendLimits, TextDelta, Usage,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
+    AgentWorktree, CommandFilter, Contributions, EventPayload, FinishReason, Input, ModelDelta,
+    ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing,
+    PromptEnv, Provider, RegisteredHook, SessionCtx, SessionHandle, SessionOps, SpendLimits,
+    TextDelta, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger,
+    WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -123,7 +124,9 @@ impl UserMessageHook for Delegate {
             .and_then(|rest| rest.split_once(": "))
         {
             for _ in 0..count.parse().expect("a count") {
-                session.start_child(ChildSpec::new(task)).await?;
+                let worktree = task.ends_with("in a worktree");
+                let spec = ChildSpec::new(task).with_worktree(worktree);
+                session.start_child(spec).await?;
             }
         }
         if let Some(task) = input.input.strip_prefix("run: ") {
@@ -186,7 +189,8 @@ struct World {
     vetoed: AtomicBool,
     unsendable: AtomicBool,
     unreadable: AtomicBool,
-    retired: Mutex<Vec<String>>,
+    /// The worktrees that were settled, and whether each was to go.
+    settled: Mutex<Vec<String>>,
     dir: Mutex<Option<tempfile::TempDir>>,
 }
 
@@ -320,6 +324,16 @@ impl World {
         (session, fanout)
     }
 
+    fn settled(&self, how: &str, spec: &ChildSpawnSpec) {
+        let branch = &spec.worktree.as_ref().expect("a worktree").branch;
+        let mut settled = self.settled.lock().expect("settled");
+        settled.push(format!("{how} {branch}"));
+    }
+
+    fn was_settled(&self) -> Vec<String> {
+        std::mem::take(&mut *self.settled.lock().expect("settled"))
+    }
+
     fn mint(&self) -> SessionId {
         let number = self.minted.fetch_add(1, Ordering::SeqCst) + 1;
         SessionId::from(format!("sess_{number}"))
@@ -338,10 +352,24 @@ impl ChildHost for Host {
             .0)
     }
 
-    async fn prepare_agent(&self, _request: &ChildRequest<'_>) -> Result<AgentSetup> {
-        match self.0.refuses.lock().expect("refuses").clone() {
-            Some(why) => Err(Error::Invalid(why)),
-            None => Ok(AgentSetup::default()),
+    async fn prepare_agent(&self, request: &ChildRequest<'_>) -> Result<AgentSetup> {
+        if let Some(why) = self.0.refuses.lock().expect("refuses").clone() {
+            return Err(Error::Invalid(why));
+        }
+        let mut setup = AgentSetup::default();
+        if request.spec.worktree {
+            let branch = format!("agents/{}", request.spec.task);
+            setup.worktree = Some(AgentWorktree::new("/src", branch, "abc", None));
+            setup.notes = vec!["2 untracked files were copied".to_owned()];
+        }
+        Ok(setup)
+    }
+
+    async fn close_agent(&self, spec: &ChildSpawnSpec) -> AgentWork {
+        self.0.settled("close", spec);
+        AgentWork {
+            facts: vec!["1 commit on it".to_owned()],
+            files: vec!["src/lib.rs".to_owned()],
         }
     }
 
@@ -372,11 +400,7 @@ impl ChildHost for Host {
     }
 
     async fn retire_agent(&self, spec: &ChildSpawnSpec) {
-        self.0
-            .retired
-            .lock()
-            .expect("retired")
-            .push(spec.task.clone());
+        self.0.settled("retire", spec);
     }
 
     fn stored(&self, session: &SessionId) -> Result<Vec<Event>> {
@@ -1059,6 +1083,61 @@ async fn a_restart_tells_what_was_cut_off_and_what_was_not_told_exactly_once() {
         top.start("next").await.info().await.id,
         "4",
         "numbers go on"
+    );
+}
+
+#[tokio::test]
+async fn a_worktree_is_settled_when_its_agent_ends_and_goes_with_the_session() {
+    let top = Top::new().await;
+    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let agent = top.model.start_child(spec).await.expect("started");
+    assert_eq!(agent.start_notes(), ["2 untracked files were copied"]);
+    top.told(1).await;
+    let (notice, _, _) = top.notices().remove(0);
+    assert!(notice.contains("1 commit on it"), "{notice}");
+    assert!(!notice.contains("untracked"), "said at the start: {notice}");
+    assert!(top.report().contains("src/lib.rs"), "{}", top.report());
+    assert_eq!(top.world.was_settled(), ["close agents/fix it"]);
+
+    top.closer
+        .close(EndReason::Completed)
+        .await
+        .expect("closed");
+    assert_eq!(top.world.was_settled(), ["retire agents/fix it"]);
+}
+
+/// The agents of one that was cut off ended with it, and theirs were made from its own
+/// worktree, so they go first.
+#[tokio::test]
+async fn after_a_crash_worktrees_are_settled_all_the_way_down() {
+    let world = Arc::new(World::default());
+    {
+        let top = Top::over(Arc::clone(&world)).await;
+        let task = "start 1: hold:never in a worktree";
+        let spec = ChildSpec::new(task).with_worktree(true);
+        let agent = top.model.start_child(spec).await.expect("started");
+        in_state(&agent, AgentState::Running).await;
+        eventually(|| {
+            world
+                .was_asked()
+                .contains(&"hold:never in a worktree".to_owned())
+                .then_some(())
+        })
+        .await;
+        world.crash();
+    }
+    // In a world of its own: the first one still ends its agents as the test lets go
+    // of them, which a killed process does not do.
+    let kept = std::mem::take(&mut *world.kept.lock().expect("kept"));
+    let world = Arc::new(World::default());
+    *world.kept.lock().expect("kept") = kept;
+    let _top = Top::over(Arc::clone(&world)).await;
+    assert_eq!(
+        world.was_settled(),
+        [
+            "retire agents/hold:never in a worktree",
+            "close agents/start 1: hold:never in a worktree",
+        ]
     );
 }
 

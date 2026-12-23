@@ -152,14 +152,17 @@ fn a_host_with_no_locations_searches_nowhere() {
 fn a_configured_list_replaces_the_default_and_an_empty_one_turns_it_off() {
     let dirs = read(json!({
         "global_dirs": ["~/team", "/opt/agents"],
-        "project_dirs": ["tools/agents", "./more"],
+        "project_dirs": [".claude/agents", "./packages/api/.servo/agents"],
     }))
     .unwrap()
     .dirs;
     assert_eq!(shown(&dirs.global), ["/home/u/team", "/opt/agents"]);
     assert_eq!(
         dirs.project,
-        [Path::new("/repo/tools/agents"), Path::new("/repo/more")]
+        [
+            Path::new("/repo/.claude/agents"),
+            Path::new("/repo/packages/api/.servo/agents")
+        ]
     );
     let off = read(json!({"global_dirs": [], "project_dirs": []}))
         .unwrap()
@@ -191,6 +194,11 @@ fn a_directory_that_cannot_be_placed_is_refused() {
             "project_dirs entry ../up",
         ),
         (json!({"project_dirs": [" "]}), "project_dirs entry"),
+        // Trust would not notice a definition there change.
+        (
+            json!({"project_dirs": ["tools/agents"]}),
+            "project_dirs entry tools/agents is not a folder that trusting a project covers",
+        ),
     ] {
         let said = refusal(settings);
         assert!(said.starts_with(&format!("agents.{entry}")), "{said}");

@@ -145,6 +145,7 @@ impl AgentCommand {
                 let id = agent.info().await.id;
                 say(io.stdout(), &format!("{id}\n")).await;
                 // Apart from the id, so that a script can keep what is printed.
+                note(agent.start_notes(), session, io).await;
                 if let Some(caution) = self.agents.caution(session.agent_load()) {
                     say(io.stderr(), &format!("caution: {caution}\n")).await;
                 }
@@ -153,6 +154,7 @@ impl AgentCommand {
             Request::Run { options, task } => {
                 let task = task_from(task, invocation)?;
                 let agent = self.agents.start(session, options, task, true).await?;
+                note(agent.start_notes(), session, io).await;
                 run(agent.as_ref(), session, invocation, io).await
             }
             Request::List { all, json } => {
@@ -198,6 +200,13 @@ impl AgentCommand {
     }
 }
 
+/// Print what Servo has to say about an agent, apart from what a script keeps.
+async fn note(notes: Vec<String>, session: &dyn SessionOps, io: &mut CommandIo) {
+    for note in notes {
+        say(io.stderr(), &format!("{}\n", session.redact_text(&note))).await;
+    }
+}
+
 /// Wait for `agent` and print its answer.
 async fn run(
     agent: &dyn ChildHandle,
@@ -223,9 +232,7 @@ async fn run(
         let answer = session.redact_text(answer.trim_end());
         say(io.stdout(), &format!("{answer}\n")).await;
     }
-    for note in &outcome.notes {
-        say(io.stderr(), &format!("{}\n", session.redact_text(note))).await;
-    }
+    note(outcome.notes, session, io).await;
     let info = &outcome.info;
     let (verb, code) = match info.state {
         AgentState::Finished if outcome.answer.is_some() => return Ok(0),

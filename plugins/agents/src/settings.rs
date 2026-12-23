@@ -5,30 +5,18 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
-use servo_agent_sdk::{Error, HostContext, PluginConfig, Result, SpendLimits};
+use servo_agent_sdk::{
+    AGENT_DEFINITION_PARENTS, Error, HostContext, PluginConfig, Result, SpendLimits,
+};
 
 use crate::{PLUGIN_ID, limits};
-
-/// The tool directories searched, in precedence order. Each holds `agents/`.
-///
-/// They are the places other agents keep definitions, so a file written for one of
-/// them loads here with no configuration. The first is Servo's own.
-const PREFIXES: [&str; 7] = [
-    ".servo",
-    ".agents",
-    ".claude",
-    ".gemini",
-    ".opencode",
-    ".github",
-    ".copilot",
-];
 
 /// The directory under each prefix that holds the definitions.
 const AGENTS_DIR: &str = "agents";
 
-const DEFAULT_MAX_DEPTH: u8 = 2;
-const DEFAULT_CAUTION_AT: usize = 4;
-const DEFAULT_MAX_RUNNING: usize = 8;
+pub(crate) const DEFAULT_MAX_DEPTH: u8 = 2;
+pub(crate) const DEFAULT_CAUTION_AT: usize = 4;
+pub(crate) const DEFAULT_MAX_RUNNING: usize = 8;
 
 /// The block as written. A checked value stays raw JSON until then, so the error
 /// names the key and what the owner wrote rather than a serde type.
@@ -197,7 +185,7 @@ impl Dirs {
                 .iter()
                 .map(|entry| project_entry(entry))
                 .collect::<Result<Vec<_>>>()?,
-            None => PREFIXES
+            None => AGENT_DEFINITION_PARENTS
                 .iter()
                 .map(|prefix| Path::new(prefix).join(AGENTS_DIR))
                 .collect(),
@@ -221,7 +209,7 @@ fn default_global(servo_home: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf
     // spelled out.
     let servo = servo_home.map(|servo_home| servo_home.join(AGENTS_DIR));
     let others = home.into_iter().flat_map(|home| {
-        PREFIXES
+        AGENT_DEFINITION_PARENTS
             .iter()
             .skip(1)
             .map(|prefix| home.join(prefix).join(AGENTS_DIR))
@@ -279,6 +267,18 @@ fn project_entry(entry: &str) -> Result<PathBuf> {
             entry,
             "must be relative to the project root and stay inside it",
         ));
+    }
+    // Trust in a project covers its definitions where these folders are and nowhere
+    // else, and one that changed unseen would be instructions nobody agreed to.
+    if !AGENT_DEFINITION_PARENTS
+        .iter()
+        .any(|parent| path.ends_with(Path::new(parent).join(AGENTS_DIR)))
+    {
+        return Err(Error::Invalid(format!(
+            "{PLUGIN_ID}.project_dirs entry {entry} is not a folder that trusting a project \
+             covers; use agents/ under {}, anywhere in the project",
+            AGENT_DEFINITION_PARENTS.join(", ")
+        )));
     }
     Ok(path.to_path_buf())
 }

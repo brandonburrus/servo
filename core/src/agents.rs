@@ -139,7 +139,10 @@ struct Cell {
     stopped: Option<Stop>,
     answer: Option<String>,
     turn: Option<TurnId>,
+    /// What the host said about the work once it ended.
     notes: Vec<String>,
+    /// Its worktree was seen to when the session that started it ended.
+    retired: bool,
     ended_at_ms: Option<u64>,
 }
 
@@ -276,8 +279,13 @@ impl AgentTable {
             return;
         };
         for agent in &agents {
-            let spec = agent.cell().spec.clone();
-            if spec.worktree.is_some() {
+            let spec = {
+                let mut cell = agent.cell();
+                // A driver and its session both end what the session started.
+                let done = std::mem::replace(&mut cell.retired, true);
+                (!done && cell.spec.worktree.is_some()).then(|| cell.spec.clone())
+            };
+            if let Some(spec) = spec {
                 host.retire_agent(&spec).await;
             }
         }
@@ -343,6 +351,7 @@ impl Agent {
                 answer: None,
                 turn: None,
                 notes: Vec::new(),
+                retired: false,
                 ended_at_ms: None,
             }),
             changed,
@@ -373,6 +382,7 @@ impl Agent {
                 answer: None,
                 turn: recorded.turn,
                 notes: Vec::new(),
+                retired: false,
                 ended_at_ms: recorded.ended_at_ms,
             }),
             changed,
@@ -586,7 +596,6 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         recorded,
         spec.awaited,
     ));
-    agent.cell().notes = setup.notes;
     place.agents.insert(Arc::clone(&agent));
     drop(building);
     if lineage.by == By::Owner {
@@ -605,6 +614,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         depth,
         above: false,
         by: lineage.by,
+        start_notes: setup.notes,
     })
 }
 
@@ -626,6 +636,9 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         let mut facts = Vec::new();
         let mut files = Vec::new();
         if cut_off {
+            if let Some(session) = &stored.session {
+                retire_below(&lineage.host, session).await;
+            }
             if stored.spec.worktree.is_some() {
                 let work = lineage.host.close_agent(&stored.spec).await;
                 facts = work.facts;
@@ -666,6 +679,29 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
             wakes: false,
         }));
     }
+}
+
+/// Take down the worktrees of what an agent that a crash cut off had started. They
+/// ended with it, and nobody else would look at them until it is continued. Before its
+/// own, because theirs were made from it.
+fn retire_below<'a>(
+    host: &'a Arc<dyn ChildHost>,
+    session: &'a SessionId,
+) -> futures::future::BoxFuture<'a, ()> {
+    Box::pin(async move {
+        // What cannot be read is left as it is, and is settled if it is continued.
+        let events = stored_events(host, session).await.unwrap_or_default();
+        for below in record::recorded(&events).into_values() {
+            if below.state.is_none()
+                && let Some(session) = &below.session
+            {
+                retire_below(host, session).await;
+            }
+            if below.spec.worktree.is_some() {
+                host.retire_agent(&below.spec).await;
+            }
+        }
+    })
 }
 
 /// Run one stretch of an agent's work on the session's own runtime.
@@ -936,7 +972,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     let place = hosting.place();
     // Nothing below asks the model, so the slot is somebody else's already.
     agent.seat.release();
-    let (spec, session, stopped, awaited, before) = {
+    let (spec, session, stopped, awaited) = {
         let mut cell = agent.cell();
         cell.open = None;
         (
@@ -944,7 +980,6 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
             cell.session.clone(),
             cell.stopped,
             cell.awaited,
-            std::mem::take(&mut cell.notes),
         )
     };
     let work = if spec.worktree.is_some() {
@@ -966,7 +1001,6 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
             .with_reason(ending.reason.clone());
         let info = with_use(info, used_by(&place.tree, session.as_ref()));
         let mut facts = vec![headline(&info, &agent.label)];
-        facts.extend(before.iter().cloned());
         facts.extend(work.facts.iter().cloned());
         Report {
             agent: ReportedAgent::new(id, session.clone(), ending.turn.clone()),
@@ -995,7 +1029,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         cell.answer = ending.answer;
         cell.turn = ending.turn;
         cell.ended_at_ms = Some(now_ms());
-        cell.notes = before.into_iter().chain(work.facts).collect();
+        cell.notes = work.facts;
         cell.awaited = false;
     }
     agent.seat.stands(ending.state);
@@ -1121,6 +1155,7 @@ pub(crate) async fn find(lineage: &Lineage, id: &str) -> Option<AgentHandle> {
                 depth,
                 above,
                 by: lineage.by,
+                start_notes: Vec::new(),
             });
         }
         table = agent.below(&lineage.host, &place.tree).await;
@@ -1142,6 +1177,7 @@ pub(crate) struct AgentHandle {
     /// Whether the caller is further up than the session that started it.
     above: bool,
     by: By,
+    start_notes: Vec<String>,
 }
 
 impl AgentHandle {
@@ -1248,6 +1284,10 @@ impl ChildHandle for AgentHandle {
         self.agent
             .describe(&self.host, &self.tree, self.id.clone(), self.depth)
             .await
+    }
+
+    fn start_notes(&self) -> Vec<String> {
+        self.start_notes.clone()
     }
 
     async fn send(&self, message: &str) -> Result<AgentSent> {

@@ -39,6 +39,9 @@ impl AgentsSlash {
                 let redact = |text: &str| session.redact_text(text);
                 let label = one_line(&info.label, &redact);
                 let mut said = format!("Started agent {} ({label})", info.id);
+                for note in agent.start_notes() {
+                    said.push_str(&format!("\n\n{}", session.redact_text(&note)));
+                }
                 if let Some(caution) = self.agents.caution(session.agent_load()) {
                     said.push_str(&format!("\n\n{caution}"));
                 }

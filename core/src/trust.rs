@@ -25,18 +25,6 @@ pub use servo_agent_sdk::TRUST_FILE;
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;
 
-/// The folders a project's agent definitions are read from: every Markdown file
-/// directly in `agents/` under one of them.
-const AGENT_PARENTS: [&str; 7] = [
-    ".servo",
-    ".agents",
-    ".claude",
-    ".gemini",
-    ".opencode",
-    ".github",
-    ".copilot",
-];
-
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
 
@@ -421,7 +409,7 @@ fn add_agent_files(
     relative: &Path,
     files: &mut Vec<String>,
 ) -> Result<(), TrustError> {
-    for parent in AGENT_PARENTS {
+    for parent in servo_agent_sdk::AGENT_DEFINITION_PARENTS {
         let folder = relative.join(parent).join("agents");
         let path = root.join(&folder);
         let entries = match fs::read_dir(&path) {
