@@ -5033,13 +5033,15 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
 
 /// Answer the question asked before a line that reads a secret. Only macOS has a
 /// sandbox here, so only there is it asked.
+#[cfg(target_os = "macos")]
 fn past_the_sandbox(surface: &mut Surface) {
-    if cfg!(target_os = "macos") {
-        surface.wait_for("Run once without the sandbox");
-        surface.type_at("\u{1b}[B");
-        surface.press_until_gone("\r", "Run once without the sandbox");
-    }
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
 }
+
+#[cfg(not(target_os = "macos"))]
+fn past_the_sandbox(_: &mut Surface) {}
 
 /// `!servo secret get` is a person's to run: a program it is piped into gets the
 /// real value, and the screen, the log, and the model get only the marker, for a
