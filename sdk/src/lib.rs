@@ -143,7 +143,7 @@ pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, NewSession,
     Page, PageContent, PageDetail, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;

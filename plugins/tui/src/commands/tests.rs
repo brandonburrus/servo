@@ -791,8 +791,8 @@ impl FrontendServices for Said {
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let opened = match to {
-            SwitchTo::Stored { id } => {
-                let opts = ResumeOpts::new(ResumeTarget::Id(id), here()?);
+            SwitchTo::Stored(stored) => {
+                let opts = ResumeOpts::new(ResumeTarget::Id(stored.id), here()?);
                 self.manager.resume(opts).await?
             }
             SwitchTo::New(new) => {

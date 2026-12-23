@@ -348,9 +348,7 @@ fn a_command_can_answer_to_aliases_it_owns() {
 fn a_switch_request_and_its_answer_cross_a_wire() {
     for (to, written) in [
         (
-            SwitchTo::Stored {
-                id: "01J".to_owned(),
-            },
+            SwitchTo::Stored(StoredSession::new("01J")),
             serde_json::json!({"type": "stored", "id": "01J"}),
         ),
         (

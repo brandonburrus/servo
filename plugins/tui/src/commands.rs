@@ -4,7 +4,7 @@
 //! crate, so the same `/model` runs in a surface that draws its transcript with
 //! another toolkit. Registration is the plugin's job; this is only the list.
 
-use servo_agent_sdk::{NewSession, SwitchTo};
+use servo_agent_sdk::{NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -877,7 +877,10 @@ impl SlashCommand for Resume {
             },
             id => id.to_owned(),
         };
-        match services.switch_to(SwitchTo::Stored { id }).await {
+        match services
+            .switch_to(SwitchTo::Stored(StoredSession::new(id)))
+            .await
+        {
             Ok(_) => Ok(()),
             // Another process is writing this session, so this one cannot be
             // shown instead: the person is told which process to go back to.
@@ -972,9 +975,7 @@ impl SlashCommand for Fork {
             ended(forked.reason),
             forked.id
         );
-        let to = SwitchTo::Stored {
-            id: forked.id.to_string(),
-        };
+        let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
                 services.print(&format!(

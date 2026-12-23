@@ -33,11 +33,27 @@ use crate::theme::{Role, Theme};
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SwitchTo {
-    /// A stored session, by its id or a prefix long enough to name it alone,
-    /// resolved where the surface runs.
-    Stored { id: String },
+    /// A session that is already stored.
+    Stored(StoredSession),
     /// A session that does not exist yet.
     New(NewSession),
+}
+
+/// Which stored session a command asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct StoredSession {
+    /// Its id, or a prefix long enough to name it alone, resolved where the
+    /// surface runs.
+    pub id: String,
+}
+
+impl StoredSession {
+    /// The stored session `id` names.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
 }
 
 /// What a command wants a session it asks for to be.

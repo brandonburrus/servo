@@ -974,9 +974,9 @@ impl FrontendServices for Shared {
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let sessions = self.host.sessions();
         let opened = match to {
-            SwitchTo::Stored { id } => {
+            SwitchTo::Stored(stored) => {
                 sessions
-                    .resume(ResumeOpts::new(ResumeTarget::Id(id), here()?))
+                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
                     .await?
             }
             SwitchTo::New(new) => {

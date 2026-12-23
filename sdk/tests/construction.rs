@@ -297,3 +297,13 @@ fn reply_blocks_and_deltas_are_built_from_their_text() {
     assert_eq!(thought.block, Some(2));
     assert_eq!(thought.details, Some(Vec::new()));
 }
+
+#[test]
+fn a_switch_request_is_built_from_what_names_the_session() {
+    use servo_agent_sdk::{NewSession, StoredSession, SwitchTo, Switched};
+
+    assert_eq!(StoredSession::new("01J").id, "01J");
+    let new = NewSession::default().with_cwd("/work").without_worktree();
+    assert!(matches!(SwitchTo::New(new), SwitchTo::New(_)));
+    assert_eq!(Switched::new("01J".into()).cwd, None);
+}

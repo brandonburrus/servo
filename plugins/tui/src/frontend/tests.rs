@@ -1,5 +1,6 @@
 use super::*;
 use async_trait::async_trait;
+use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
 use servo_agent_sdk::{NewSession, SwitchTo, WorktreeChoice};
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
@@ -2616,9 +2617,7 @@ async fn switching_to_a_stored_session_resumes_it_by_id_and_says_its_warnings() 
     let shared = surface(&manager, None);
 
     shared
-        .switch_to(SwitchTo::Stored {
-            id: "01J".to_owned(),
-        })
+        .switch_to(SwitchTo::Stored(StoredSession::new("01J")))
         .await
         .expect("the manager resumes it");
 
