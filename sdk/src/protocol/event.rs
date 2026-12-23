@@ -1318,6 +1318,19 @@ event_payload! {
         reply_sha256: Option<Sha256Hex>,
         interrupted: bool,
     },
+    /// A request the harness sent beside the conversation and got an answer to,
+    /// such as a compaction summary. It belongs to no turn and nothing of it is in
+    /// the transcript; it is recorded so what it used is counted.
+    ModelSideRequest("model.side_request") {
+        req_id: ReqId,
+        /// What it was for, such as `compaction`.
+        purpose: String,
+        provider: String,
+        model: String,
+        finish_reason: FinishReason,
+        usage: Usage,
+        latency_ms: u64,
+    },
     ModelError("model.error") {
         req_id: ReqId,
         error_kind: ErrorKind,

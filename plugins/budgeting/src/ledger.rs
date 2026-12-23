@@ -24,7 +24,9 @@ pub(crate) struct Ledger {
 /// One model round: the request, and what the model reported using for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestRecord {
-    pub turn_id: TurnId,
+    /// Absent for a request beside the conversation, such as a compaction summary,
+    /// which spends tokens and money and is no turn.
+    pub turn_id: Option<TurnId>,
     /// The first attempt's id, which names the round.
     pub req_id: ReqId,
     pub provider: String,
@@ -228,13 +230,13 @@ impl Parser {
         let mut fallback_kind = None;
         if !matches!(
             scanned,
-            Some("session.created" | "model.request" | "model.response")
+            Some("session.created" | "model.request" | "model.response" | "model.side_request")
         ) {
             let header: Header =
                 serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
             if matches!(
                 header.kind.as_deref(),
-                Some("session.created" | "model.request" | "model.response")
+                Some("session.created" | "model.request" | "model.response" | "model.side_request")
             ) {
                 // The byte scan can miss an escaped spelling of a used type.
                 fallback_kind = header.kind;
@@ -296,40 +298,51 @@ impl Parser {
                 // Core mints a new `req_id` for every attempt of a round, so a retry
                 // is told apart from a new round by its attempt number, and its reply
                 // arrives under the id of the attempt that worked.
-                let retry = attempt > 1
-                    && self
-                        .ledger
-                        .requests
-                        .last()
-                        .is_some_and(|last| last.turn_id == turn_id);
-                if retry {
-                    self.rounds.insert(req_id, self.ledger.requests.len() - 1);
+                let last = self
+                    .ledger
+                    .requests
+                    .iter()
+                    .rposition(|record| record.turn_id.is_some());
+                let retried = last.filter(|last| {
+                    attempt > 1 && self.ledger.requests[*last].turn_id.as_ref() == Some(&turn_id)
+                });
+                if let Some(round) = retried {
+                    self.rounds.insert(req_id, round);
                 } else {
-                    let day = match ts.as_deref() {
-                        Some(ts) => day_of(ts)
-                            .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?,
-                        None => self.last_day.clone().unwrap_or_default(),
-                    };
                     let round = self.ledger.requests.len();
-                    if ts.is_none() {
-                        self.missing_ts.push(true);
-                        if day.is_empty() {
-                            self.undated.push((round, line_no));
-                        }
-                    } else {
-                        self.missing_ts.push(false);
-                    }
                     self.rounds.insert(req_id.clone(), round);
-                    self.ledger.requests.push(RequestRecord {
-                        turn_id,
-                        req_id,
-                        provider,
-                        model,
-                        day,
-                        usage: None,
-                    });
+                    self.push_request(
+                        RequestRecord {
+                            turn_id: Some(turn_id),
+                            req_id,
+                            provider,
+                            model,
+                            day: String::new(),
+                            usage: None,
+                        },
+                        ts.as_deref(),
+                        line_no,
+                    )?;
                 }
             }
+            EventPayload::ModelSideRequest {
+                req_id,
+                provider,
+                model,
+                usage,
+                ..
+            } => self.push_request(
+                RequestRecord {
+                    turn_id: None,
+                    req_id,
+                    provider,
+                    model,
+                    day: String::new(),
+                    usage: Some(usage),
+                },
+                ts.as_deref(),
+                line_no,
+            )?,
             EventPayload::ModelResponse { req_id, usage, .. } => {
                 if let Some(round) = self.rounds.get(&req_id).copied() {
                     self.ledger.requests[round].usage = Some(usage);
@@ -352,6 +365,29 @@ impl Parser {
                 self.ledger.requests[index].day = day.clone();
             }
         }
+        Ok(())
+    }
+
+    /// Keep `record`, dated by the time its own line carries, else by the nearest
+    /// day the log has given.
+    fn push_request(
+        &mut self,
+        mut record: RequestRecord,
+        ts: Option<&str>,
+        line: usize,
+    ) -> Result<(), LedgerError> {
+        record.day = match ts {
+            Some(ts) => day_of(ts).ok_or_else(|| LedgerError::Line {
+                line,
+                reason: "the request has no UTC timestamp".to_owned(),
+            })?,
+            None => self.last_day.clone().unwrap_or_default(),
+        };
+        if ts.is_none() && record.day.is_empty() {
+            self.undated.push((self.ledger.requests.len(), line));
+        }
+        self.missing_ts.push(ts.is_none());
+        self.ledger.requests.push(record);
         Ok(())
     }
 
@@ -532,6 +568,16 @@ pub(crate) mod fixtures {
                 "text": "ok", "tool_calls": [], "finish_reason": "stop",
                 "usage": usage,
                 "latency_ms": 1, "reply_blob": "sha256:abc", "interrupted": false}),
+            )
+        }
+
+        /// A request beside the conversation, such as a compaction summary.
+        pub(crate) fn side(self, req_id: &str, input_tokens: u64, output_tokens: u64) -> Self {
+            self.push(
+                json!({"type": "model.side_request", "req_id": req_id, "purpose": "compaction",
+                "provider": "openai", "model": "gpt-5-mini", "finish_reason": "stop",
+                "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
+                "latency_ms": 1}),
             )
         }
 

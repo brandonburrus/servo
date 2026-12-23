@@ -305,6 +305,23 @@ impl<'a> Observation<'a> {
             } => new("context.edit", LogLevel::Info)
                 .log("op", op.as_str())
                 .log("message_count", msg_ids.len() as u64),
+            EventPayload::ModelSideRequest {
+                req_id,
+                purpose,
+                provider,
+                model,
+                finish_reason,
+                usage,
+                latency_ms,
+            } => new("model.side_request", LogLevel::Info)
+                .log("req_id", req_id.as_str())
+                .log("purpose", purpose.as_str())
+                .log("provider", provider.as_str())
+                .log("model", model.as_str())
+                .log("finish_reason", finish_reason.as_str())
+                .log("input_tokens", usage.input_tokens)
+                .log("output_tokens", usage.output_tokens)
+                .log("latency_ms", *latency_ms),
             EventPayload::TurnStarted { turn_id } => new("turn.started", LogLevel::Info)
                 .both("turn_id", "turn.id", turn_id.as_str())
                 .trace(

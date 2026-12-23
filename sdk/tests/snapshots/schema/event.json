@@ -688,6 +688,49 @@
     {
       "type": "object",
       "properties": {
+        "finish_reason": {
+          "$ref": "#/$defs/FinishReason"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What it was for, such as `compaction`.",
+          "type": "string"
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.side_request"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "purpose",
+        "provider",
+        "model",
+        "finish_reason",
+        "usage",
+        "latency_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "error_kind": {
           "$ref": "#/$defs/ErrorKind"
         },

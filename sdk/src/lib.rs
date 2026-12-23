@@ -220,7 +220,8 @@ pub use secrets::{
 pub use session::{
     ApprovalReport, ChildSpec, Delivery, EventStream, InspectedMessage, Inspection, ModelInfo,
     PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, TurnOutcome,
+    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
+    TurnOutcome,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

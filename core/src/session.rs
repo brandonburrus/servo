@@ -61,6 +61,7 @@ use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::side_request::Summarizer;
 use crate::steer::Steering;
 use servo_agent_sdk::AttachmentKind;
 
@@ -757,6 +758,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many context edits the request behind `last_usage` carried.
+    measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
     /// than the model's window. Set when that failure ends a turn, replaced by
     /// the next answer from the endpoint, and not read back from the log on a
@@ -899,6 +902,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
+            measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
             tools_refused: false,
@@ -964,6 +968,11 @@ impl Session {
         let measured = (model.is_none() && provider_name.is_none())
             .then(|| standing_usage(&log.events))
             .flatten();
+        let logged_edits = log
+            .events
+            .iter()
+            .filter(|event| matches!(event.payload, EventPayload::ContextEdit { .. }))
+            .count();
         let mut reasoning = ReasoningMemory::from_events(&log.events);
         let effort = reasoning.resume(
             &mut settings,
@@ -1025,6 +1034,8 @@ impl Session {
         session.reasoning = reasoning;
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured;
+        // A reading that stands was followed by no edit, so it counted them all.
+        session.measured_edits = logged_edits;
         session.transcript = transcript;
         session.publish_aside();
         session
@@ -1533,7 +1544,17 @@ impl Session {
                             .and_then(|providers| providers.summarizer_window()),
                     )
                     .with_prompt_cache(self.settings.reasoning.caching != CacheMode::None)
-                    .with_rejected_for_length(self.rejected_for_length),
+                    .with_rejected_for_length(self.rejected_for_length)
+                    .with_measured_edits(self.measured_edits),
+            );
+            shared.set_summarizer(
+                self.settings
+                    .providers
+                    .as_ref()
+                    .map(|providers| Summarizer {
+                        providers: Arc::clone(providers),
+                        retry: self.settings.retry,
+                    }),
             );
         }
     }
@@ -1565,7 +1586,9 @@ impl Session {
             .into_iter()
             .map(|size| {
                 let steered = self.transcript.is_steered(&size.id);
-                ContextEntry::new(size.id, size.role, size.bytes).with_steered(steered)
+                ContextEntry::new(size.id, size.role, size.bytes)
+                    .with_steered(steered)
+                    .with_tool_calls(size.tool_calls)
             })
             .collect()
     }
@@ -4196,7 +4219,7 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 const ATTACHMENTS_WARNING: &str = "attachments";
 
 /// The ending an endpoint's content filter gives a reply it cut.
-const CONTENT_FILTER_FINISH: &str = "content_filter";
+pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";
 
 /// The kind of input a part is and the blob it cites, when it is an attachment.
 fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
@@ -4909,6 +4932,8 @@ struct Reply {
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
+    /// How many context edits the request it answers carried.
+    context_edits: usize,
     latency_ms: u64,
     /// How long it reasoned before it produced anything. Measured once, at the
     /// first thought, so the number says what the wait was rather than what the
@@ -4927,6 +4952,7 @@ impl Default for Reply {
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
+            context_edits: 0,
             latency_ms: 0,
             thought_ms: None,
         }
