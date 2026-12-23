@@ -2,17 +2,14 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::Path;
 use std::process::{Output, Stdio};
 
 use serde_json::Value;
 use tempfile::TempDir;
 
-use common::harness;
-use common::mock::Mock;
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
 
 const CHECK_IDS: [&str; 8] = [
     "install",

@@ -12,6 +12,7 @@ use crate::{Capabilities, Denial, Grant, Result};
 
 /// How a child's standard input is wired at spawn time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Stdin {
     /// Closed at spawn. The `bash` tool passes the command as an argument, so it
     /// never needs a writable stdin.
@@ -27,6 +28,7 @@ pub enum Stdin {
 /// exactly what a command can see, and a sandbox has nothing to strip. Order is
 /// preserved so a spawn is reproducible and a test can pin the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SpawnSpec {
     /// The program to run, resolved by the executor (a sandbox may rewrite it).
     pub program: String,
@@ -59,6 +61,14 @@ impl SpawnSpec {
             grant: None,
         }
     }
+
+    with_fields!(
+        with_args => args: Vec<String>,
+        with_env => env: Vec<(String, String)>,
+        with_stdin => stdin: Stdin,
+        with_command_id => command_id: Option<String>,
+        with_grant => grant: Option<Grant>,
+    );
 }
 
 /// A signal aimed at a whole process group.
@@ -66,6 +76,7 @@ impl SpawnSpec {
 /// Mapped rather than reusing `std`'s platform-specific types so a plugin does not
 /// grow a `cfg` per platform just to kill a child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Signal {
     /// Interrupt, as a terminal would on Ctrl-C.
     Int,
@@ -92,6 +103,7 @@ impl Signal {
 /// as 128 plus the signal number; the transcript records the cause instead of
 /// guessing at a number, so both fields are kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExitStatus {
     /// The exit code, when the child exited on its own.
     pub code: Option<i32>,
@@ -114,6 +126,12 @@ impl ExitStatus {
             (None, None) => -1,
         }
     }
+
+    /// How a process ended: its exit code, or the signal that stopped it.
+    #[must_use]
+    pub const fn new(code: Option<i32>, signal: Option<i32>) -> Self {
+        Self { code, signal }
+    }
 }
 
 /// What happened to a process group a dead servo left behind.
@@ -122,6 +140,7 @@ impl ExitStatus {
 /// knows how its children are grouped, and whether a group it finds now is the one
 /// it started rather than an unrelated process that inherited the number.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Reaped {
     /// The recorded group was still running, and it was killed.
     Stopped {
@@ -162,6 +181,7 @@ pub trait ProcessSignal: Send + Sync {
 
 /// What an executor says about itself, for `servo session inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExecutorInfo {
     /// Whether commands are confined. The model is told, because it changes what
     /// can succeed.
@@ -326,144 +346,4 @@ pub trait ExecChild: Send {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_spec_is_empty_and_has_no_writable_stdin() {
-        let spec = SpawnSpec::new("bash", "/tmp");
-        assert_eq!(spec.program, "bash");
-        assert_eq!(spec.cwd, PathBuf::from("/tmp"));
-        assert!(spec.args.is_empty());
-        assert!(spec.env.is_empty());
-        assert_eq!(spec.stdin, Stdin::Null);
-        assert_eq!(Stdin::default(), Stdin::Null);
-    }
-
-    #[tokio::test]
-    async fn an_executor_with_nothing_to_prepare_is_ready_at_once() {
-        struct Plain;
-        impl Executor for Plain {
-            fn id(&self) -> &str {
-                "plain"
-            }
-            fn info(&self) -> ExecutorInfo {
-                ExecutorInfo::new(false, "plain")
-            }
-            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-                Err(crate::Error::Process("nothing to spawn".to_owned()))
-            }
-        }
-
-        Plain.prepare().await;
-    }
-
-    #[test]
-    fn signals_are_named_the_way_a_transcript_names_them() {
-        assert_eq!(Signal::Int.name(), "INT");
-        assert_eq!(Signal::Term.name(), "TERM");
-        assert_eq!(Signal::Kill.name(), "KILL");
-    }
-
-    #[test]
-    fn success_is_only_a_zero_exit_code() {
-        let exited = |code| ExitStatus {
-            code: Some(code),
-            signal: None,
-        };
-        assert!(exited(0).success());
-        assert!(!exited(1).success());
-        assert!(!exited(128 + 9).success());
-        let killed = ExitStatus {
-            code: None,
-            signal: Some(9),
-        };
-        assert!(!killed.success());
-        assert_eq!(killed.code_or_signal(), 128 + 9);
-    }
-
-    #[test]
-    fn info_carries_the_one_line_summary() {
-        let info = ExecutorInfo::new(false, "no sandbox");
-        assert!(!info.sandboxed);
-        assert_eq!(info.summary, "no sandbox");
-    }
-
-    #[test]
-    fn both_traits_are_usable_as_trait_objects() {
-        fn executor(_: &dyn Executor) {}
-        fn child(_: Box<dyn ExecChild>) {}
-        fn assert_send_sync<T: Send + Sync + ?Sized>() {}
-        assert_send_sync::<dyn Executor>();
-        let _: [fn(&dyn Executor); 1] = [executor];
-        let _: [fn(Box<dyn ExecChild>); 1] = [child];
-    }
-
-    #[test]
-    fn the_default_posture_reports_open_network_and_hosted_boundary_for_confined_executors() {
-        struct Inert;
-        impl Executor for Inert {
-            fn id(&self) -> &str {
-                "inert"
-            }
-            fn info(&self) -> ExecutorInfo {
-                ExecutorInfo::new(true, "inert")
-            }
-            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-                Err(crate::Error::Process("nothing to spawn".to_owned()))
-            }
-        }
-        let posture = Inert.posture();
-        assert_eq!(posture.executor, "inert");
-        assert!(posture.sandboxed);
-        assert_eq!(posture.summary, "inert");
-        assert_eq!(posture.network.mode, crate::NetworkMode::Open);
-        assert!(posture.network.allow.is_empty());
-        assert!(posture.network.deny.is_empty());
-        assert!(posture.egress_broker.is_none());
-        assert!(posture.hosted_boundary_outside_containment);
-
-        struct Unconfined;
-        impl Executor for Unconfined {
-            fn id(&self) -> &str {
-                "unconfined"
-            }
-            fn info(&self) -> ExecutorInfo {
-                ExecutorInfo::new(false, "no sandbox")
-            }
-            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-                Err(crate::Error::Process("nothing to spawn".to_owned()))
-            }
-        }
-        let posture = Unconfined.posture();
-        assert!(!posture.sandboxed);
-        assert!(!posture.hosted_boundary_outside_containment);
-    }
-
-    #[test]
-    fn a_record_and_a_reap_are_inert_unless_an_executor_implements_them() {
-        // The defaults are the whole story for a sandbox whose children die with
-        // the harness: nothing recorded, nothing to reconcile, and a record left by
-        // some other executor is left for that one.
-        struct Inert;
-        impl Executor for Inert {
-            fn id(&self) -> &str {
-                "inert"
-            }
-            fn info(&self) -> ExecutorInfo {
-                ExecutorInfo::new(true, "inert")
-            }
-            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-                Err(crate::Error::Process("nothing to spawn".to_owned()))
-            }
-        }
-        let dir = std::env::temp_dir().join(format!("servo-guard-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let guard = dir.join("one.guard");
-        std::fs::write(&guard, b"another executor\n").unwrap();
-
-        assert_eq!(Inert.reap(&guard).unwrap(), Reaped::Gone);
-        assert_eq!(std::fs::read(&guard).unwrap(), b"another executor\n");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
+mod tests;

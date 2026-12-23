@@ -76,7 +76,7 @@ observation-only event ignores a handler's decision.
 
 | Event | Matcher subject | Handler may |
 |---|---|---|
-| `headless` | Approval policy | Observe. Fires when the session has no owner to ask (`servo run`, a headless frontend, or a child). |
+| `headless` | Approval policy | Observe. Fires when the session has no owner to ask (`servo run` or a child). |
 | `instructions_loaded` | Source path | Observe. Fires once per loaded instruction source. |
 | `session_start` | Source (`start`, `resume`, `reload`) | Observe. |
 | `session_end` | Reason (`completed`, `interrupted`, `error`) | Observe. |
@@ -136,7 +136,8 @@ never allows the action.
 
 ## Ordering and failures
 
-Internal plugin hooks run first in priority order. Configured handlers then run
+Internal plugin hooks run first, by phase (`Early`, `Normal`, `Late`, `Last`)
+and then by plugin id. Configured handlers then run
 after them in merged config order, each seeing a read-only copy of the event as
 the internal hooks left it. The first blocking decision short-circuits the
 remaining handlers for that event. Handlers for one event run one at a time.

@@ -49,14 +49,18 @@ pub(crate) struct Settings {
 impl Settings {
     pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
         let host = config.host();
-        let layers: Vec<SettingsLayer> = if config.layers().is_empty() {
-            vec![SettingsLayer {
-                scope: ConfigScope::User,
-                file: PathBuf::new(),
-                settings: config.settings().clone(),
-            }]
+        let supplied = config
+            .extension::<Vec<SettingsLayer>>()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let layers: Vec<SettingsLayer> = if supplied.is_empty() {
+            vec![SettingsLayer::new(
+                ConfigScope::User,
+                PathBuf::new(),
+                config.settings().clone(),
+            )]
         } else {
-            config.layers().to_vec()
+            supplied.to_vec()
         };
         let mut handlers = Vec::new();
         for layer in layers {

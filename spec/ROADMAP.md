@@ -54,11 +54,12 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
   `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
-  `S315` to `S317`, and `S334` to `S336` (dropped); and `F97` and `S318` (folded into
-  `F54` and `S464`). `S456`, `S457`, `S465`, and
+  `S315` to `S317`, and `S334` to `S336` (dropped); `F97` and `S318` (folded into
+  `F54` and `S464`); and `F30`, `F70`, `S83`, `S190`, and `S191` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
-  elicitation slice is now `S510`. Milestones are the
+  elicitation slice is now `S510`. So was `S477`: the code-review re-verification slice is
+  now `S504`. The code-review slices first given `S478` to `S482` are `S505` to `S509`. Milestones are the
   exception: they are renumbered to follow priority, last on 2026-12-22
   ([mapping](log.md)). A milestone number in an ADR or an older log entry refers to the
   plan as it stood then.
@@ -179,7 +180,8 @@ Each count links to the file that holds those features:
 | E8 | Web Interface | [1](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
 | E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
-| E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [2](roadmap/delivered/e11-sdk.md) |
+| E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
+| E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
 
 ## Deferred

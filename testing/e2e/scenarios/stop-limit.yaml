@@ -1,0 +1,21 @@
+# A limit is a limit whoever set it. The fixture plugin, not `budgeting`, stops
+# the turn for one before the model is asked, and the run exits 4 with that
+# plugin's own reason and advice.
+reply:
+  - text: "never asked"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "fixture-limit"]
+expect:
+  requests: 0
+  processes:
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"hello","reason":"the fixture limit was reached","kind":"limit",'
+      stderr_contains:
+        - "Error: the fixture limit was reached"
+        - "Hint: ask for less"
+  events:
+    - type: session.created
+    - type: turn.finished
+      reason: stopped

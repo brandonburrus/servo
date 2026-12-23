@@ -1,0 +1,165 @@
+//! What `servo run` asks of the manager as the owner of the session it opened.
+//!
+//! A frontend drives a session through the plugin API. `run` is part of this crate
+//! and needs what that API has no words for: a failure with its hint apart, the
+//! warnings apart from the `servo:` notices, the session's background wakes, and
+//! how its close went.
+
+use std::sync::{Arc, PoisonError};
+
+use servo_agent_core::{Background, SinkError, TuiConfig};
+use servo_agent_sdk::{BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle};
+use tokio::task::JoinHandle;
+
+use super::{Manager, Registered, failed, refusal};
+use crate::args::Fail;
+use crate::assemble::{self, OpenError};
+use crate::hint;
+
+/// A session the manager opened, with what it had to say kept apart.
+#[derive(Debug)]
+pub(crate) struct Assembled {
+    pub(crate) session: Arc<dyn SessionHandle>,
+    /// Each is said with `warning:` in front.
+    pub(crate) warnings: Vec<String>,
+    /// Each is said with `servo:` in front.
+    pub(crate) shadowed: Vec<String>,
+    /// Where the worktree it was made in is.
+    pub(crate) notes: Vec<String>,
+}
+
+impl From<Assembled> for Opened {
+    fn from(assembled: Assembled) -> Self {
+        let mut warnings = assembled.warnings;
+        warnings.extend(assembled.shadowed);
+        Self::new(assembled.session).with_warnings(warnings)
+    }
+}
+
+/// Where a session settled before its first prompt.
+pub(crate) enum Move {
+    /// It stays, `note` saying why no worktree was made when there is a why.
+    Kept { note: Option<String> },
+    /// `opened` takes its place, in a worktree `note` names.
+    Moved {
+        opened: Box<Assembled>,
+        note: String,
+    },
+}
+
+/// Why a session could not be opened, kept short of the plugin API's [`Error`]
+/// so a command line still has the hint to print on a line of its own.
+#[derive(Debug)]
+pub(crate) enum Unopened {
+    /// The store refused.
+    Store(OpenError),
+    /// What was asked cannot be done.
+    Refused(Fail),
+    /// Putting it together failed.
+    Failed(Fail),
+    /// The manager's own failure.
+    Manager(Error),
+}
+
+impl Unopened {
+    /// The failure as the command line prints it.
+    pub(crate) fn into_fail(self) -> Fail {
+        match self {
+            Self::Store(error) => error.into_fail(),
+            Self::Refused(fail) | Self::Failed(fail) => fail,
+            Self::Manager(error) => Fail::new(
+                error.to_string(),
+                "run it again, with `--no-worktree` if a worktree was being made",
+            ),
+        }
+    }
+}
+
+impl From<Unopened> for Error {
+    fn from(unopened: Unopened) -> Self {
+        match unopened {
+            Unopened::Store(error) => error.into(),
+            Unopened::Refused(fail) => refusal(fail),
+            Unopened::Failed(fail) => failed(fail),
+            Unopened::Manager(error) => error,
+        }
+    }
+}
+
+impl Manager {
+    /// What `session` is drawn with: its hints' context and terminal settings.
+    pub(crate) fn style(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<(hint::Context, TuiConfig)> {
+        let installed = self.registered(session, |registered| registered.installed.clone())?;
+        let installed = installed.lock().unwrap_or_else(PoisonError::into_inner);
+        Some((installed.hint.clone(), installed.tui().clone()))
+    }
+
+    /// The background service of `session`, whose wakes its owner may take over.
+    pub(crate) fn background(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<Background>> {
+        self.registered(session, |registered| registered.background.upgrade())?
+    }
+
+    /// Run a settled job's wake as a developer turn of `session`.
+    pub(crate) fn wake(&self, session: &Arc<dyn SessionHandle>, event: &BackgroundWakeEvent) {
+        self.registered(session, |registered| registered.closer.wake(event));
+    }
+
+    /// The first write the log of `session` refused.
+    pub(crate) fn log_failure(&self, session: &Arc<dyn SessionHandle>) -> Option<SinkError> {
+        self.registered(session, |registered| registered.closer.log_failure())?
+    }
+
+    /// Close `session`, and say apart what did not stop and what was not written.
+    pub(crate) async fn end(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        reason: EndReason,
+    ) -> (Option<Error>, Option<SinkError>) {
+        let registered = match self.take(session) {
+            Ok(registered) => registered,
+            Err(error) => return (Some(error), None),
+        };
+        let closer = registered.closer;
+        let closed = closer.close(reason).await;
+        let stopping = closed.err().filter(|error| !closer.is_log_failure(error));
+        (stopping, closer.log_failure())
+    }
+
+    pub(super) fn keep_refresh(&self, refresh: JoinHandle<()>) {
+        let mut refreshes = self
+            .refreshes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        refreshes.retain(|kept| !kept.is_finished());
+        refreshes.push(refresh);
+    }
+
+    /// Let the catalog refreshes the sessions started finish.
+    pub(crate) async fn settle_refreshes(&self) {
+        let refreshes = std::mem::take(
+            &mut *self
+                .refreshes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for refresh in refreshes {
+            assemble::settle_refresh(Some(refresh)).await;
+        }
+    }
+
+    /// Read what the registry holds for exactly this instance of a session.
+    fn registered<T>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        read: impl FnOnce(&Registered) -> T,
+    ) -> Option<T> {
+        self.registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(read)
+    }
+}

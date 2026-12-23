@@ -17,47 +17,70 @@
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
 mod approval;
+mod context;
 mod dispatch;
 mod event;
 mod hook;
+mod log;
 mod message;
+mod pick;
+mod plugin_host;
 mod prompt;
 mod question;
 mod session;
 mod snapshot;
 mod text;
 mod tool;
+mod transcript;
 
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
 };
+pub use context::{ContextEntry, ContextInfo};
 pub use dispatch::{
     InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
     OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,
     VERSION,
 };
 pub use event::{
-    BlobRef, CallId, ChildKind, ContextOp, ErrorKind, Event, EventPayload, InvocationId, MsgId,
-    PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId,
-    TurnReason, WakeTrigger,
+    BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
+    ErrorKind, Event, EventPayload, ExecOutcome, InvocationId, LogSchema, Logged,
+    MIN_EVENT_SCHEMA_VERSION, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, Stamp,
+    StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
+    log_schema,
 };
-pub use hook::HookPoint;
+pub use hook::{HookPoint, ModelRef, SessionView};
+pub use log::{LogReadError, visit_committed};
 pub use message::{
-    ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply, ModelRequest,
-    ReasoningEcho, ReasoningEffort, ReasoningField, ServedBy, SystemRole, ToolCall, Usage,
-    WireRequest,
+    AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
+    ModelRequest, ProviderOpaque, ReasoningEcho, ReasoningEffort, ReasoningField, ServedBy,
+    SystemRole, ToolCall, Usage, WireRequest,
+};
+pub use pick::PickItem;
+pub use plugin_host::{
+    AskParams, AskResult, ContextResult, ContextTextParams, ContextTextResult, EditContextParams,
+    EmptyResult, HookCallParams, METHOD_HOOK_CALL, METHOD_SESSION_CONTEXT,
+    METHOD_SESSION_CONTEXT_TEXT, METHOD_SESSION_EDIT_CONTEXT, METHOD_SESSION_WARN, METHOD_UI_ASK,
+    METHOD_UI_PICK, METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SessionContextParams,
+    SubmitParams, WarnParams,
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
-pub use session::{ForkedFrom, SessionMeta, SessionStatus};
+pub use session::{
+    CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,
+};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
-pub use text::without_escapes;
+pub use text::{display_safe, without_escapes};
 pub use tool::{
-    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
-    bash_tool_description, bash_tool_schema, resolve_dir,
+    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, OutputAnnotation,
+    ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema, resolve_dir,
+};
+pub use transcript::{
+    Change, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id, message_ids_hash,
+    neutralised, result_header, safe_string, shell_message_text, tool_result_text,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id
@@ -76,6 +99,7 @@ macro_rules! id_type {
             serde::Serialize,
             serde::Deserialize,
         )]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(transparent)]
         pub struct $name(String);
 

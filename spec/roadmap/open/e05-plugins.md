@@ -31,7 +31,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
   - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
 - [ ] **F53 — External subprocess host** (M16) (P3) (after `F37`, `F81`)
-  - [ ] **S142** — Send `initialize` with API version and config over JSON-RPC stdio; validate the external manifest and declared commands, prompts, hooks, and slash commands.
+  - [ ] **S142** — Initialize external plugins over JSON-RPC stdio and validate manifests, commands, prompts, and hooks.
   - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
   - [ ] **S144** — Keep provider, executor, and frontend implementations in-process.
   - [ ] **S145** — Send `shutdown` on teardown, report initialization timeouts and plugin exit, and fail affected invocations without taking down the session.
@@ -53,13 +53,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S157** — Surface progress, failure, and cancellation without widening session permissions.
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
 - [ ] **F59 — Auto-merge plugin** (M17) (P3) (after `F58`)
-  - [ ] **S159** — Ship the PR review and merge workflow as a dedicated removable `auto-merge` plugin; expose review feedback, checks, and conflicts to a PR-scoped run.
+  - [ ] **S159** — Ship the PR review and merge workflow as a removable `auto-merge` plugin with scoped feedback access.
   - [ ] **S160** — Let the owner review changes and stop the run.
   - [ ] **S161** — Gate merge on explicit authorization and record the outcome.
 - [ ] **F95 — GitHub issue and PR mentions** (M17) (P3) (after `F45`, `F59`)
   - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
-  - [ ] **S313** — `#<number>` in the composer resolves to a repository issue or PR with its title and a bounded body; an inaccessible or ambiguous reference is reported and never guessed.
-  - [ ] **S314** — Treat fetched issue and PR text as untrusted data: quote it into the turn and never let it authorize a command, approval, or merge.
+  - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing.
+  - [ ] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.

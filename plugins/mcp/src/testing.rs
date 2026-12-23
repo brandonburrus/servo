@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::ServiceExt;
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_sdk::ConfigScope;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{self, Client, ElicitationBridge, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
-use crate::connection::{StartFailure, Starter, resolve};
+use crate::connection::{StartContext, StartFailure, Starter, resolve};
 use crate::error::McpError;
 use crate::stdio::StderrTail;
 
@@ -57,6 +57,7 @@ pub(crate) struct Fake {
     attempts: AtomicUsize,
     started_at: Mutex<Vec<Instant>>,
     cwds: Mutex<Vec<PathBuf>>,
+    project_roots: Mutex<Vec<Option<PathBuf>>>,
     resolved: Mutex<Vec<Vec<(String, String)>>>,
     hangups: Mutex<Vec<CancellationToken>>,
     /// How many served connections have not ended on the server side.
@@ -102,6 +103,11 @@ impl Fake {
         lock(&self.cwds).clone()
     }
 
+    /// The project root each start was told about.
+    pub(crate) fn project_roots(&self) -> Vec<Option<PathBuf>> {
+        lock(&self.project_roots).clone()
+    }
+
     /// The environment each serving start resolved, secrets included.
     pub(crate) fn resolved_envs(&self) -> Vec<Vec<(String, String)>> {
         lock(&self.resolved).clone()
@@ -136,7 +142,7 @@ impl Fake {
         lock(&self.script).pop_front().unwrap_or(Step::Serve)
     }
 
-    async fn serve(
+    pub(crate) async fn serve(
         &self,
         name: &str,
         stale: Arc<AtomicBool>,
@@ -163,7 +169,7 @@ impl Fake {
             }
             open.fetch_sub(1, Ordering::SeqCst);
         });
-        match client::serve(client_io, name, stale, elicitation).await {
+        match client::serve(client_io, name, stale, None, elicitation).await {
             Ok(client) => Ok((client, None)),
             Err(StartError::AuthRequired) => Err(StartFailure {
                 error: McpError::needs_login(name),
@@ -185,15 +191,21 @@ impl Fake {
 impl Starter for Fake {
     async fn start(
         &self,
-        def: &ServerDef,
-        cwd: &Path,
-        secrets: &SecretsHandle,
-        stale: Arc<AtomicBool>,
-        elicitation: Arc<ElicitationBridge>,
+        StartContext {
+            def,
+            cwd,
+            project_root,
+            lock_dir: _,
+            pid_dir: _,
+            secrets,
+            stale,
+            elicitation,
+        }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
         lock(&self.started_at).push(Instant::now());
         lock(&self.cwds).push(cwd.to_path_buf());
+        lock(&self.project_roots).push(project_root.map(Path::to_path_buf));
         let name = def.name.as_str();
         match self.next_step(name) {
             Step::Hang => std::future::pending().await,
@@ -241,16 +253,21 @@ pub(crate) fn entry_with_env(
 ) -> Entry {
     Entry {
         def: ServerDef {
+            start: crate::config::Start::Lazy,
             name: name.to_owned(),
             transport: Transport::Stdio {
                 command: "fixture".to_owned(),
                 args: Vec::new(),
                 env,
+                cwd: None,
             },
             description: None,
+            timeout_s: None,
         },
         scope,
         file: PathBuf::from(file),
+        default_cwd: (scope == ConfigScope::User).then(|| PathBuf::from("/home/me/.servo")),
+        approved: true,
     }
 }
 
@@ -267,6 +284,9 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
             })
             .collect(),
         shadowed: Vec::new(),
+        project_root: None,
+        lock_dir: None,
+        pid_dir: None,
     }
 }
 

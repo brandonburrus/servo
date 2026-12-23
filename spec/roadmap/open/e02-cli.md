@@ -19,7 +19,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
   - [ ] **S361** — Give the surface the same operations with `/provider`, applying a change to the open session.
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
-  - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
+  - [ ] **S363** — Refuse provider definitions lacking a build implementation or colliding with configured names.
   - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
 - [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
   - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
@@ -34,14 +34,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
 - [ ] **F100 — Local automations (proposed)** (M15) (P3)
-  - [ ] **S337** — Define an automation as a schedule plus a durable prompt that wakes an existing session with its context, stored as inspectable plain data rather than hidden state.
+  - [ ] **S337** — Define automations as inspectable schedule-plus-prompt data that wakes an existing session.
   - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
-  - [ ] **S339** — Provide `servo automation list|add|remove|enable|disable|run` and `/automation [ls|add|remove|enable|disable|run]`, and record every run as an ordinary session event so it can be reviewed and stopped.
-  - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the limits the owner configured, including those the budgeting plugin (`F12`) enforces when it is installed, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
+  - [ ] **S339** — Add `servo automation` and `/automation` lifecycle commands, recording every run as session events.
+  - [ ] **S340** — Bound automation permissions, limits, and missed-run reporting, requiring an ADR for timer-driven wakes.
 - [ ] **F91 — Headless run contract extensions** (M10) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs))
   - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
   - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`)
-  - [ ] **S269** — Bare `servo` opens the TUI, `servo app` the desktop app, and `servo web` the web app locally (`S359`); `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
-  - [ ] **S358** — `servo app` launches the desktop app against the current workspace and reuses the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix rather than failing obscurely.
+  - [ ] **S269** — Route bare `servo`, `servo app`, and `servo web` to their surfaces, reporting unavailable surfaces with fixes.
+  - [ ] **S358** — Launch the desktop app from `servo app`, reusing the CLI session store and reporting missing dependencies.

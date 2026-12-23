@@ -17,8 +17,16 @@ servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
 
 [dev-dependencies]
+futures.workspace = true
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.cargo-machete]
+# The placeholder keeps its SDK dependency so it participates in the plugin
+# dependency rule and the publish set before F33 implements the plugin.
+ignored = ["servo-agent-sdk"]
 
 [lints]
 workspace = true

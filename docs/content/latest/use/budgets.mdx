@@ -6,7 +6,8 @@ order: 29
 
 Servo has no cap of its own. A model that keeps calling tools runs until the
 task ends, a command fails for good, or you interrupt it. Set a limit under
-`budgeting.limits` to stop a session for using too much.
+`budgeting.limits` to stop a session for using too much. Nothing is stopped
+until you set one.
 
 The `budgeting` key holds limits. The separate `budgets` key in config only
 sizes a warning about the system prompt.
@@ -62,8 +63,8 @@ A stopped turn ends with a reason naming the limit, such as:
 - `budget reached: the next request would bring cost to about $2.01 of $2.00`
 
 Headless `servo run` writes the reason to stderr even with `--quiet` or
-`--json`, then exits `4`. Exit `4` is reserved for budgets, so a script can tell
-a capped run from a failure (`1`) or a finished one (`0`).
+`--json`, then exits `4`. Exit `4` means a limit stopped the run, so a script can
+tell a capped run from a failure (`1`) or a finished one (`0`).
 
 In the terminal, the stop ends the turn with that reason and the session stays
 open. Work done so far is saved. Raise or remove the limit, then `/reload` or
@@ -99,9 +100,19 @@ models that have none of their own. A price you state replaces the catalog
 entirely for that model. Pricing is yours alone. A project file cannot set it,
 trusted or not, so a repository cannot switch your cost cap off.
 
-A request on a model with no known price adds tokens to `tokens` and nothing to
-`cost`. When a cost limit is set, Servo warns once for each such model. The other
-limits keep working.
+A model has no known price when you have not priced it and the catalog does not
+list it, or no catalog is cached on the machine. With a `cost` limit set, Servo
+will not spend against a cap it cannot calculate. It stops the turn before any
+request is sent, and `servo run` exits `4`:
+
+```text
+Error: budget cannot be checked: openai/gpt-4o has no known price for budgeting.limits.cost
+Hint: set a price for the model under `providers.<id>.models.<model>.pricing` or remove `budgeting.limits.cost`, then resume the session with `servo run -r`
+```
+
+A price you state counts as known, even `0`. Without a `cost` limit, an unpriced
+model runs under your other limits, and its replies add to `tokens` but not to
+`cost`.
 
 Cached input is priced apart from uncached input. To state cache rates yourself,
 set `caching.read_per_mtok` and `caching.write_per_mtok` beside `caching.mode` on
@@ -150,16 +161,22 @@ only after you [trust the project](/docs/customize/configuration-and-trust/).
 
 ## When the budget cannot be checked
 
-Servo reads the session log to learn what was used. A log it cannot read stops
-the turn rather than letting the cap lapse. The error names the unreadable line,
-and `servo run` exits `4`.
+A budget Servo cannot check stops the turn rather than letting the cap lapse,
+and `servo run` exits `4`. That happens in two cases:
+
+- Servo cannot read the session log to learn what was used. The error names the
+  unreadable line. Check that the log is readable and whole. Removing every
+  limit also gets past this, but it gives up the cap.
+- A `cost` limit is set and the session's model has no known price, or no model
+  is known. Price the model or remove the cost limit.
 
 ## Limits of the guardrail
 
 A budget stops a model doing its job. It cannot stop one working around it.
 
 - A model with a shell can start a new `servo run`, which starts with a fresh
-  budget. `SERVO_CONFIG` can also point it at a config with no limits.
+  budget. Servo refuses `SERVO_CONFIG` and similar overrides there, but that is
+  a guardrail a shell can get around.
 - Helper sessions such as compaction's summarizer have their own budgets, not
   the parent's total. `servo usage` reports them.
 - A fork starts a fresh budget and is not charged for its copied history.
@@ -172,9 +189,10 @@ A budget stops a model doing its job. It cannot stop one working around it.
   refresh can change what an old session reports.
 - A provider named like one in the catalog, such as `openai`, but pointed at
   another endpoint is priced at the catalog's rates unless you state `pricing`.
-- If the budgeting hook fails, it is switched off for the session and the
-  session runs without a cap. `servo run` warns on stderr and the terminal shows
-  a warning.
+- If the check before a turn or request fails or times out, the turn stops with
+  `the hook faulted:` and a reason, and `servo run` exits `1`. If recording a
+  reply fails, `tokens` and `cost` can be undercounted while `turns` and
+  `requests` stay enforced. Both cases warn you.
 
 ## Turn it off
 
@@ -188,7 +206,7 @@ Remove the limits, set `budgeting.disabled: true`, or run
   and cost.
 - Limits count the whole session, so resuming does not reset them.
 - Predictive stopping refuses a request likely to cross a token or cost limit.
-- Headless `servo run` exits `4` when a budget stops it.
+- Headless `servo run` exits `4` when a budget stops it or cannot be checked.
 - Project config can tighten a budget, never loosen yours.
 
 ## Next

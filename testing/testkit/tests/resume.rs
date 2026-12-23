@@ -58,12 +58,13 @@ fn shell(cwd: &Path) -> Shell {
 }
 
 fn prompt(cwd: &Path) -> Prompt {
-    render(
+    futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 fn listing_call(cwd: &Path) -> String {
@@ -147,32 +148,32 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     let messages = resumed.messages();
     assert_eq!(messages.len(), 3, "{messages:?}");
     assert_eq!(messages[0], Message::user("say hello"));
-    assert!(matches!(&messages[1], Message::Assistant { tool_calls, .. } if tool_calls.len() == 1));
-    let Message::Tool {
-        tool_call_id,
-        content,
-    } = &messages[2]
-    else {
+    assert_eq!(messages[1].tool_calls().len(), 1);
+    let Message::Tool { tool_call_id, .. } = &messages[2] else {
         panic!(
             "the unanswered call is closed with a result: {:?}",
             messages[2]
         );
     };
     assert_eq!(tool_call_id, &CallId::from("call_1"));
+    let content = messages[2].text();
     assert!(content.starts_with("interrupted by user"), "{content}");
     assert!(content.contains("outcome is unknown"), "{content}");
 
     // The repair went into the log, numbered after it, and the resume is recorded.
     let written = second.committed();
     assert_eq!(
-        written[0].seq,
+        written[0].seq(),
         Some(log.len() as u64 + 1),
         "numbering continues after the log"
     );
     assert!(matches!(
         written[0].payload,
         EventPayload::ToolFinished {
-            interrupted: true,
+            outcome: servo_agent_sdk::protocol::ExecOutcome {
+                interrupted: true,
+                ..
+            },
             ..
         }
     ));
@@ -210,7 +211,7 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     let calls: Vec<_> = sent
         .iter()
         .filter_map(|message| match message {
-            Message::Assistant { tool_calls, .. } => Some(tool_calls.iter()),
+            Message::Assistant { .. } => Some(message.tool_calls().into_iter()),
             _ => None,
         })
         .flatten()
@@ -477,12 +478,16 @@ async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
     );
     let started = servo_agent_core::start(
         session,
-        Arc::new(FakeSession::new()),
+        Arc::new(FakeSession::new(servo_agent_core::fold)),
         Children::new(),
         fanout,
     );
 
-    let first = started.session.send("hello").await.expect("it starts");
+    let first = started
+        .session
+        .send(servo_agent_sdk::Input::new("hello"))
+        .await
+        .expect("it starts");
     let delivery = started
         .session
         .steer("use the v2 api")
@@ -646,7 +651,7 @@ async fn a_fork_resumes_on_the_transcript_up_to_its_turn() {
     // The fork's log numbers on from what it kept, and mints no id it already
     // holds, so a context edit naming a message still names one message.
     let log = store.committed(&forked.id).expect("the fork's log");
-    let seqs: Vec<u64> = log.iter().filter_map(|event| event.seq).collect();
+    let seqs: Vec<u64> = log.iter().filter_map(|event| event.seq()).collect();
     assert_eq!(seqs, (1..=log.len() as u64).collect::<Vec<_>>());
     let mut ids: Vec<String> = log
         .iter()

@@ -21,4 +21,4 @@ expect:
     - exit: 2
       stderr_contains:
         - "the tui frontend is off"
-        - "remove tui.disabled"
+        - "turn it on with servo plugin enable tui"

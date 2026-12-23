@@ -52,25 +52,25 @@ expect:
     - exit: 0
       stdout_contains:
         - "rerouted"
-        - '"type":"warning","code":"served_model"'
+        - '"type":"session.warning","code":"served_model"'
         - "some-other-model"
       stdout_absent:
         - '"code":"prompt_cache"'
     - exit: 0
       stdout_contains: ["dated build"]
       stdout_absent:
-        - '"type":"warning"'
+        - '"type":"session.warning"'
     - exit: 0
       stdout_contains:
         - "backend changed"
-        - '"type":"warning","code":"prompt_cache"'
+        - '"type":"session.warning","code":"prompt_cache"'
       stdout_absent:
         - '"code":"served_model"'
     - exit: 0
       stdout_contains: ["backend steady"]
       stdout_absent:
-        - '"type":"warning"'
+        - '"type":"session.warning"'
     - exit: 0
       stdout_contains: ["no cache to lose"]
       stdout_absent:
-        - '"type":"warning"'
+        - '"type":"session.warning"'

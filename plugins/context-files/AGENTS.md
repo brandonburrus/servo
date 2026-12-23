@@ -43,11 +43,13 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   given workspace: no clocks, no hash-order iteration (rules are sorted by path).
   The `attached` set is session state, rebuilt on every `model_request` from the
   messages actually sent, after the context policy (`Resync`), so resume and
-  dropped outputs both work without persisting anything. Attachments are
-  recognised only by the manifest line that ends a `<context_files>` block, and
-  bodies have the block's tags escaped so they cannot forge one: change the block
-  format in `hooks.rs` and `attached_in` together. `Attach` caps one command's
-  attachments at four per-file limits and names the rest.
+  dropped outputs both work without state of their own. What a result showed is
+  read only from the `attached` annotation `Attach` puts on it, under this
+  plugin's id (which the host sets), never from the output's text: a command can
+  print anything. The `data` shape (`{"paths": [..]}`) is read back from stored
+  logs, so change it compatibly. Bodies still have the block's tags escaped so
+  the model reads a whole file as one. `Attach` caps one command's attachments at
+  four per-file limits and names the rest.
 - Nothing from outside the workspace is read: root files, nested files, rule
   directories and rule files are checked with `files::contained` (canonical path
   inside the canonical root) before they are read, because a repository can hold
@@ -55,11 +57,13 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   `RULE_READ_LIMIT`, and the rule cache is keyed by the registered `Config`, so a
   reload invalidates it.
 - Path detection (`paths.rs`) is a guess from the command string: its own small
-  lexer (quotes, operators, heredocs), `cd` and subshell tracking, directory
-  flags, and glob expansion. Keep failures benign: a wrong guess may miss or add
-  an attachment, never alter the command. A path that does not exist counts only
-  when its parent does, which is what keeps commit messages and search phrases
-  out.
+  lexer (comments, quotes, operators, heredocs), `cd`/`pushd`/`popd`, compound
+  command keywords and subshell tracking, directory flags, and glob expansion.
+  An unresolvable `cd` marks the directory unknown instead of reusing a stale
+  one. `GLOB_WALK_LIMIT` (2,000 entries) is one budget for every glob in a
+  command. Keep failures benign: a wrong guess may miss or add an attachment,
+  never alter the command. A path that does not exist counts only when its parent
+  does, which is what keeps commit messages and search phrases out.
 - Scans are bounded (`SCAN_LIMIT` 20,000 entries for nested files, `WALK_LIMIT`
   5,000 per rule directory). Past a bound the answer degrades to "none".
 - Context files load regardless of project trust; trust gates config, not

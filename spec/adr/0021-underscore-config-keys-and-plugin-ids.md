@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0021: Config keys and plugin ids use underscores"
 description: Plugin ids become underscore-joined words because a plugin id is a top-level config key, and every other config key is underscore-separated.
 tags: [spec, adr, config]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0021: Config keys and plugin ids use underscores
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)

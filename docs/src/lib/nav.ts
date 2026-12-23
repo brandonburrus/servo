@@ -1,5 +1,6 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
+import { archivesEnabled } from './build-mode';
 import {
   appendPluginSdkApiLink,
   archivedReleases,
@@ -20,12 +21,14 @@ import {
   sectionHref,
   sectionLandingHref,
   sectionOfKey,
+  versionOptions as allVersionOptions,
   type AnyDocGroup,
   type IconTone,
   type Manifest,
   type NavEntry,
   type NavGroup,
   type Section,
+  type VersionOption,
 } from './versioning';
 
 export type DocEntry = CollectionEntry<'latest'> | CollectionEntry<'versioned'>;
@@ -35,6 +38,7 @@ export async function latestEntries(): Promise<CollectionEntry<'latest'>[]> {
 }
 
 export async function versionEntries(version: string): Promise<CollectionEntry<'versioned'>[]> {
+  if (!archivesEnabled) return [];
   if (!archivedReleases(manifest).some((release) => release.version === version)) return [];
   const entries = await getCollection('versioned');
   return entries.filter((entry) => parseVersionedEntryId(entry.id).version === version);
@@ -102,7 +106,7 @@ export async function slugsByVersion(): Promise<Map<string, Set<string>>> {
   const map = new Map<string, Set<string>>();
   const latest = await getCollection('latest');
   map.set(manifest.current, new Set(latest.map((entry) => docKeyOf(entry))));
-  if (archivedReleases(manifest).length > 0) {
+  if (archivesEnabled && archivedReleases(manifest).length > 0) {
     const versioned = await getCollection('versioned');
     for (const entry of versioned) {
       const { version, slug } = parseVersionedEntryId(entry.id);
@@ -115,7 +119,20 @@ export async function slugsByVersion(): Promise<Map<string, Set<string>>> {
   return map;
 }
 
-export { versionOptions, type VersionOption } from './versioning';
+export type { VersionOption };
+
+/** The version switcher's options, offering archives only in a build that renders them. */
+export function versionOptions(
+  manifest: Manifest,
+  activeVersion: string,
+  docKey: string,
+  slugs: Map<string, Set<string>>,
+): VersionOption[] {
+  const releases = manifest.releases.filter(
+    (release) => release.version === manifest.current || archivesEnabled,
+  );
+  return allVersionOptions({ ...manifest, releases }, activeVersion, docKey, slugs);
+}
 
 export type AreaKey = Section | typeof CHANGELOG_AREA.key;
 
@@ -164,6 +181,7 @@ export function baseFor(_manifest: Manifest, version: string): string {
 }
 
 export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]): void {
+  if (!archivesEnabled) return;
   const { releases, current } = manifest;
   const archived = new Set(releases.filter((release) => release.archived).map((release) => release.version));
   const published = new Set([...archived].filter((version) => version !== current));

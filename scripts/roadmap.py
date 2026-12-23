@@ -24,9 +24,7 @@ from pathlib import Path
 
 ITEM = re.compile(r"^\s*- \[([ x])\] \*\*([MFS])(\d+)\b")
 FEATURE = re.compile(r"^- \[([ x])\] \*\*(F\d+) — (.+?)\*\*(.*)$")
-MILESTONE = re.compile(
-    r"^- \[([ x])\] \*\*(M\d+) — (.+?)\.\*\*.*?\*\*Requires:\*\* (.*)$"
-)
+MILESTONE = re.compile(r"^- \[([ x])\] \*\*(M\d+) — (.+?)\.\*\*.*?\*\*Requires:\*\* (.*)$")
 EPIC = re.compile(r"^# (E\d+) — (.+): (?:open|delivered)$", re.MULTILINE)
 AFTER = re.compile(r"after (`[FS]\d+`(?:, `[FS]\d+`)*)")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -89,11 +87,7 @@ def problems(spec_dir: Path) -> list[str]:
             where = f"{path.relative_to(spec_dir)}:{number}"
             for target in LINK.findall(line):
                 target = target.split("#", 1)[0]
-                if (
-                    target
-                    and "://" not in target
-                    and not (path.parent / target).exists()
-                ):
+                if target and "://" not in target and not (path.parent / target).exists():
                     errors.append(f"{where}: broken link {target}")
             item = ITEM.match(line)
             if not item:
@@ -101,9 +95,7 @@ def problems(spec_dir: Path) -> list[str]:
             box, kind, digits = item.groups()
             item_id = kind + digits
             if item_id in seen:
-                errors.append(
-                    f"{where}: {item_id} is already defined at {seen[item_id]}"
-                )
+                errors.append(f"{where}: {item_id} is already defined at {seen[item_id]}")
             seen.setdefault(item_id, where)
             state = path.parent.name
             if state == "delivered" and box != "x":
@@ -111,13 +103,9 @@ def problems(spec_dir: Path) -> list[str]:
             if kind == "F" and state == "open" and box == "x":
                 errors.append(f"{where}: {item_id} is complete; move it to delivered/")
             if kind == "F" and not FEATURE.match(line):
-                errors.append(
-                    f"{where}: {item_id} is not written as '- [ ] **F1 — Name**'"
-                )
+                errors.append(f"{where}: {item_id} is not written as '- [ ] **F1 — Name**'")
             if kind == "M" and not MILESTONE.match(line):
-                errors.append(
-                    f"{where}: {item_id} has no '**Requires:**' list on its line"
-                )
+                errors.append(f"{where}: {item_id} has no '**Requires:**' list on its line")
     return errors
 
 
@@ -134,13 +122,9 @@ def milestone_table(spec_dir: Path, features: list[Feature]) -> str:
         if not (match := MILESTONE.match(line)):
             continue
         box, item_id, name, requires = match.groups()
-        waiting = [
-            f"`{f}`" for f in re.findall(r"`(F\d+)`", requires) if f in unfinished
-        ]
+        waiting = [f"`{f}`" for f in re.findall(r"`(F\d+)`", requires) if f in unfinished]
         status = "delivered" if box == "x" else "open"
-        rows.append(
-            f"| {item_id} | {name} | {status} | {', '.join(waiting) or 'none'} |"
-        )
+        rows.append(f"| {item_id} | {name} | {status} | {', '.join(waiting) or 'none'} |")
     return table("| ID | Milestone | Status | Required features still open |", rows)
 
 
@@ -163,9 +147,7 @@ def epic_table(spec_dir: Path, features: list[Feature]) -> str:
     for path in epic_files(spec_dir):
         match = EPIC.search(path.read_text(encoding="utf-8"))
         if not match:
-            raise SystemExit(
-                f"roadmap: {path} has no '# E1 — Name: {path.parent.name}' heading"
-            )
+            raise SystemExit(f"roadmap: {path} has no '# E1 — Name: {path.parent.name}' heading")
         names[match[1]] = match[2]
         relative = path.relative_to(spec_dir)
         count = sum(feature.path == relative for feature in features)

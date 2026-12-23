@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0023: Config commands write the user file only, and -c is a per-invocation layer"
 description: servo config and /config read and write only the user config file through a comment-preserving CST edit, report when a running servo applies each change, and -c adds a layer between the environment and the dedicated flags.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0023: Config commands write the user file only, and -c is a per-invocation layer
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md)

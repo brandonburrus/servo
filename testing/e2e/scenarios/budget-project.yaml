@@ -7,8 +7,10 @@
 #   2. The grant.
 #   3. The trusted project lowers the limit to two, which holds: a model that
 #      keeps calling tools is stopped at the second request and the run exits 4.
-#   4. The project raises it to nine, which is refused as a config error (exit 2)
-#      naming the file and what to do, before any request goes out.
+#   4. The project raises it to nine. Editing a project file invalidates its
+#      grant, so it is granted again; the raised limit is then refused as a
+#      config error (exit 2) naming the file and what to do, before any request
+#      goes out.
 #
 # The limits come from files here, not `-c`, because a `-c` override is the
 # person's own command line and is not narrowed.
@@ -35,9 +37,10 @@ actions:
       .servo.json: '{"budgeting": {"limits": {"requests": 2}}}'
   - run: ["trust", "grant"]
   - run: ["run", "--json", "keep looking around"]
-  - run: ["run", "--json", "keep looking around"]
+  - run: ["trust", "grant"]
     write:
       .servo.json: '{"budgeting": {"limits": {"requests": 9}}}'
+  - run: ["run", "--json", "keep looking around"]
 expect:
   requests: 2
   processes:
@@ -49,9 +52,10 @@ expect:
     - exit: 0
     - exit: 4
       stdout_contains:
-        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests","kind":"limit",'
       stderr_contains:
         - "Error: budget reached: 2 of 2 requests"
+    - exit: 0
     - exit: 2
       stderr_contains:
         - ".servo.json sets budgeting.limits.requests to 9, which raises the limit of 5 already in effect"

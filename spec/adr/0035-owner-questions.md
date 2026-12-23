@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0035: Owner questions are a separate, owner-only plane; the answer is command output, never approval"
 description: "Ship F29 as a core-owned ask-user command over separate question events, IDs, outcomes, and a typed owner registry, pausing only the bash deadline while an owner-capable surface asks a free-form or single/multi-select question with an optional title; headless and child sessions never see it."
 tags: [spec, adr, protocol, sessions, frontends]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126", at: "2026-12-19T00:00:00Z" }
 ---
 
 # ADR-0035: Owner questions are a separate, owner-only plane; the answer is command output, never approval
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Relates to**: [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
@@ -84,7 +84,7 @@ same shared `OwnerRequests` registry; unknown, stale, already-resolved, and
 wrong-surface requests are refused. The registry shares plumbing with approvals
 but keeps separate maps, IDs, and outcomes. The visible command catalog is
 filtered by the explicit owner-surface capability: TUI sessions have an owner;
-headless (`servo run` and the headless frontend) and child sessions do not, so
+headless (`servo run`) and child sessions do not, so
 `ask-user` is absent from their prompt index, shims, dispatcher, and child
 grants, and no question host exists there. A direct call without an owner emits
 no event and refuses.

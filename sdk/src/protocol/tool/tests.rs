@@ -1,0 +1,143 @@
+use super::*;
+
+/// The spec's JSON is the contract the model sees, so drift here is a wire
+/// change, not a refactor.
+#[test]
+fn bash_schema_matches_the_spec() {
+    let expected = json!({
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "description": bash_tool_description(),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Bash command to run."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": DESCRIPTION_PARAM
+                    },
+                    "dir": {
+                        "type": "string",
+                        "description": DIR_PARAM
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Seconds before the command is killed. Default 120."
+                    }
+                },
+                "required": ["command", "description"]
+            }
+        }
+    });
+    assert_eq!(serde_json::to_value(bash_tool_schema()).unwrap(), expected);
+}
+
+#[test]
+fn dir_is_optional_and_timeout_is_in_seconds() {
+    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    let parameters = &schema["function"]["parameters"];
+    assert_eq!(parameters["properties"]["dir"]["type"], "string");
+    assert_eq!(parameters["properties"]["timeout"]["type"], "integer");
+    assert!(
+        parameters["properties"]["timeout_s"].is_null(),
+        "the argument is `timeout`; the unit lives in its description"
+    );
+    assert!(
+        !parameters["required"]
+            .as_array()
+            .expect("required is an array")
+            .iter()
+            .any(|name| name == "dir"),
+        "dir is optional"
+    );
+}
+
+const CWD: &str = "/work/repo";
+const HOME: &str = "/home/u";
+
+fn resolved(dir: Option<&str>) -> PathBuf {
+    resolve_dir(Path::new(CWD), dir, Some(Path::new(HOME)))
+}
+
+#[test]
+fn a_dir_that_starts_with_a_slash_is_absolute() {
+    assert_eq!(resolved(None), PathBuf::from(CWD));
+    assert_eq!(resolved(Some("/tmp/x")), PathBuf::from("/tmp/x"));
+}
+
+#[test]
+fn a_relative_dir_is_appended_to_the_cwd() {
+    assert_eq!(
+        resolved(Some("crates/core")),
+        PathBuf::from("/work/repo/crates/core")
+    );
+    assert_eq!(
+        resolved(Some("../other")),
+        PathBuf::from("/work/repo/../other")
+    );
+    assert_eq!(resolved(Some("")), PathBuf::from(CWD));
+}
+
+#[test]
+fn a_leading_tilde_expands_to_the_home_directory() {
+    assert_eq!(resolved(Some("~")), PathBuf::from(HOME));
+    assert_eq!(resolved(Some("~/src")), PathBuf::from("/home/u/src"));
+}
+
+/// `~user` is left alone: resolving it means reading another user's home out
+/// of the password database, and a shell would not necessarily agree.
+#[test]
+fn another_users_tilde_is_not_expanded() {
+    assert_eq!(
+        resolved(Some("~root/src")),
+        PathBuf::from("/work/repo/~root/src")
+    );
+}
+
+/// Without a home directory there is nothing to expand to, so the path stays
+/// literal and later fails the existence check instead of guessing.
+#[test]
+fn a_tilde_without_a_home_stays_literal() {
+    let cwd = Path::new(CWD);
+    assert_eq!(
+        resolve_dir(cwd, Some("~"), None),
+        PathBuf::from("/work/repo/~")
+    );
+    assert_eq!(
+        resolve_dir(cwd, Some("~/src"), None),
+        PathBuf::from("/work/repo/~/src")
+    );
+}
+
+/// The label is what a person reads instead of the command, so it may not be
+/// optional.
+#[test]
+fn description_is_required() {
+    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    let required = schema["function"]["parameters"]["required"]
+        .as_array()
+        .expect("required is an array")
+        .clone();
+    assert!(
+        required.iter().any(|name| name == "description"),
+        "{required:?}"
+    );
+}
+
+#[test]
+fn offers_exactly_one_tool() {
+    let tools = ToolDefinition::bash();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].function.name, BASH_TOOL_NAME);
+}
+
+/// `session` is the one deliberate deviation from the spec's schema.
+#[test]
+fn omits_the_session_parameter() {
+    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    assert!(schema["function"]["parameters"]["properties"]["session"].is_null());
+}

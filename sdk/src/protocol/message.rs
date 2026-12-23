@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::protocol::{BlobRef, CallId, ToolDefinition};
+use crate::protocol::{BlobRef, CallId, OutputAnnotation, ToolDefinition};
 
 /// A piece of user content.
 ///
@@ -17,6 +17,7 @@ use crate::protocol::{BlobRef, CallId, ToolDefinition};
 /// Non-exhaustive so a provider plugin's wildcard arm is where it reports a
 /// part its dialect cannot send, and a later kind of part does not break it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ContentPart {
@@ -48,13 +49,117 @@ pub enum ContentPart {
     },
 }
 
+/// Provider-owned metadata attached to one message block.
+///
+/// The harness never interprets it: a provider stores whatever its dialect
+/// needs to carry a block back on a later request, such as a thinking
+/// signature or an encrypted reasoning item, and returns it unchanged. It is
+/// part of the log because a resumed session must be able to replay the same
+/// bytes the live one sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct ProviderOpaque(Value);
+
+impl ProviderOpaque {
+    #[must_use]
+    pub fn new(value: Value) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub fn value(&self) -> &Value {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+}
+
 /// A tool call the assistant made, with its arguments unparsed on purpose: a
 /// parse failure is reported back to the model instead of failing the turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ToolCall {
     pub call_id: CallId,
     pub name: String,
     pub arguments_raw: String,
+    /// Provider metadata attached to this call, returned untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque: Option<ProviderOpaque>,
+}
+
+impl ToolCall {
+    #[must_use]
+    pub fn new(call_id: CallId, name: String, arguments_raw: String) -> Self {
+        Self {
+            call_id,
+            name,
+            arguments_raw,
+            opaque: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_opaque(mut self, opaque: Option<ProviderOpaque>) -> Self {
+        self.opaque = opaque;
+        self
+    }
+}
+
+/// One ordered piece of an assistant message.
+///
+/// The order is the provider's: a reasoning block may follow or precede text,
+/// and a tool call sits where the provider emitted it. Each block carries the
+/// provider metadata its dialect needs to return it on a later request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AssistantBlock {
+    Text {
+        text: String,
+    },
+    Reasoning {
+        text: String,
+        /// Provider metadata for this thought, such as a signature or an
+        /// encrypted reasoning item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
+    },
+    ToolCall(ToolCall),
+}
+
+impl AssistantBlock {
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn reasoning(text: impl Into<String>, opaque: Option<ProviderOpaque>) -> Self {
+        Self::Reasoning {
+            text: text.into(),
+            opaque,
+        }
+    }
+
+    #[must_use]
+    pub fn tool_call(call: ToolCall) -> Self {
+        Self::ToolCall(call)
+    }
+
+    #[must_use]
+    pub fn opaque(&self) -> Option<&ProviderOpaque> {
+        match self {
+            Self::Reasoning { opaque, .. } => opaque.as_ref(),
+            Self::ToolCall(call) => call.opaque.as_ref(),
+            Self::Text { .. } => None,
+        }
+    }
 }
 
 /// A message in the canonical transcript.
@@ -63,8 +168,15 @@ pub struct ToolCall {
 /// [`ModelRequest`] and never part of the message list. A developer message is
 /// instruction text the harness added on its own, such as a background job's
 /// wake-up: it is conversation the model reads, but not words a person typed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+///
+/// An assistant message is an ordered list of [`AssistantBlock`]s because the
+/// provider decides what order its blocks came in and what metadata it needs
+/// back. A tool result is a list of [`ContentPart`]s plus an error flag so a
+/// dialect can carry images or a failure a string cannot express.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "role", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Message {
     User {
         content: Vec<ContentPart>,
@@ -77,30 +189,16 @@ pub enum Message {
         content: String,
     },
     Assistant {
-        content: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tool_calls: Vec<ToolCall>,
-        /// What the model thought before it said this, when the provider streams
-        /// its reasoning.
-        ///
-        /// It is part of the message rather than of the event log alone because a
-        /// tools request has to carry it back: an endpoint that reasons before it
-        /// calls a tool expects the reasoning of every earlier turn in the
-        /// request and rejects the call without it, and a tool result is the
-        /// continuation of one turn's reasoning rather than the start of another.
-        /// The encoder decides whether its own endpoint wants it, so a provider
-        /// that never reasons is never sent a field it did not produce.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reasoning: Option<String>,
+        blocks: Vec<AssistantBlock>,
         /// The structured form of the reasoning, verbatim from the endpoint.
         ///
         /// Some endpoints sign or index each fragment of a thought and refuse a
         /// later request whose echo of it was reflowed into plain text, so the
         /// entries are kept exactly as received instead of being derived from
-        /// `reasoning`.
+        /// the reasoning blocks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_details: Option<Vec<Value>>,
-        /// The field `reasoning` arrived in, when not `reasoning_content`.
+        /// The field the reasoning text arrived in, when not `reasoning_content`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_field: Option<ReasoningField>,
         /// Which assistant spoke. Read through [`Message::name`].
@@ -109,8 +207,133 @@ pub enum Message {
     },
     Tool {
         tool_call_id: CallId,
-        content: String,
+        content: Vec<ContentPart>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_error: bool,
+        /// What hooks recorded about the result. No provider encodes it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<OutputAnnotation>,
     },
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        let role = value
+            .get("role")
+            .and_then(Value::as_str)
+            .ok_or_else(|| serde::de::Error::missing_field("role"))?
+            .to_owned();
+        let mut object = value.as_object().cloned().unwrap_or_default();
+        // A null or mistyped optional field reads as absent, as the other
+        // legacy fields below do.
+        fn optional<T: serde::de::DeserializeOwned>(
+            object: &mut Map<String, Value>,
+            key: &str,
+        ) -> Option<T> {
+            object
+                .remove(key)
+                .and_then(|value| serde_json::from_value::<Option<T>>(value).ok())
+                .flatten()
+        }
+        match role.as_str() {
+            "user" => {
+                let content = object
+                    .remove("content")
+                    .ok_or_else(|| serde::de::Error::missing_field("content"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                let name = optional(&mut object, "name");
+                Ok(Self::User { content, name })
+            }
+            "developer" => {
+                let content = object
+                    .remove("content")
+                    .ok_or_else(|| serde::de::Error::missing_field("content"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                Ok(Self::Developer { content })
+            }
+            "assistant" => {
+                let reasoning_details = optional(&mut object, "reasoning_details");
+                let reasoning_field = optional(&mut object, "reasoning_field");
+                let name = optional(&mut object, "name");
+                if let Some(blocks) = object.remove("blocks") {
+                    let blocks =
+                        serde_json::from_value(blocks).map_err(serde::de::Error::custom)?;
+                    return Ok(Self::Assistant {
+                        blocks,
+                        reasoning_details,
+                        reasoning_field,
+                        name,
+                    });
+                }
+                // Schema v2 and earlier wrote the Chat Completions shape:
+                // `content`, `tool_calls`, and an optional `reasoning` string.
+                let text = object
+                    .remove("content")
+                    .and_then(|value| serde_json::from_value::<String>(value).ok())
+                    .unwrap_or_default();
+                let reasoning = object
+                    .remove("reasoning")
+                    .and_then(|value| serde_json::from_value::<Option<String>>(value).ok())
+                    .flatten()
+                    .filter(|text| !text.is_empty());
+                let calls = object
+                    .remove("tool_calls")
+                    .and_then(|value| serde_json::from_value::<Vec<ToolCall>>(value).ok())
+                    .unwrap_or_default();
+                let mut blocks = Vec::new();
+                if let Some(reasoning) = reasoning {
+                    blocks.push(AssistantBlock::reasoning(reasoning, None));
+                }
+                if !text.is_empty() {
+                    blocks.push(AssistantBlock::text(text));
+                }
+                blocks.extend(calls.into_iter().map(AssistantBlock::ToolCall));
+                Ok(Self::Assistant {
+                    blocks,
+                    reasoning_details,
+                    reasoning_field,
+                    name,
+                })
+            }
+            "tool" => {
+                let tool_call_id: CallId = object
+                    .remove("tool_call_id")
+                    .ok_or_else(|| serde::de::Error::missing_field("tool_call_id"))
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)
+                    })?;
+                let content = match object.remove("content") {
+                    None => Vec::new(),
+                    Some(Value::String(text)) => vec![ContentPart::Text { text }],
+                    Some(value) => {
+                        serde_json::from_value(value).map_err(serde::de::Error::custom)?
+                    }
+                };
+                let is_error = object
+                    .remove("is_error")
+                    .and_then(|value| serde_json::from_value::<bool>(value).ok())
+                    .unwrap_or(false);
+                let annotations = optional(&mut object, "annotations").unwrap_or_default();
+                Ok(Self::Tool {
+                    tool_call_id,
+                    content,
+                    is_error,
+                    annotations,
+                })
+            }
+            other => Err(serde::de::Error::custom(format!(
+                "unknown message role `{other}`"
+            ))),
+        }
+    }
 }
 
 impl Message {
@@ -132,23 +355,75 @@ impl Message {
     #[must_use]
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::Assistant {
-            content: text.into(),
-            tool_calls: Vec::new(),
-            reasoning: None,
+            blocks: vec![AssistantBlock::text(text)],
             reasoning_details: None,
-            name: None,
             reasoning_field: None,
+            name: None,
         }
+    }
+
+    #[must_use]
+    pub fn assistant_blocks(blocks: Vec<AssistantBlock>) -> Self {
+        Self::Assistant {
+            blocks,
+            reasoning_details: None,
+            reasoning_field: None,
+            name: None,
+        }
+    }
+
+    #[must_use]
+    pub fn tool(tool_call_id: CallId, content: Vec<ContentPart>, is_error: bool) -> Self {
+        Self::Tool {
+            tool_call_id,
+            content,
+            is_error,
+            annotations: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn tool_text(tool_call_id: CallId, text: impl Into<String>) -> Self {
+        Self::tool(
+            tool_call_id,
+            vec![ContentPart::Text { text: text.into() }],
+            false,
+        )
+    }
+
+    /// The ordered blocks of an assistant message, or an empty slice for any
+    /// other role.
+    #[must_use]
+    pub fn blocks(&self) -> &[AssistantBlock] {
+        match self {
+            Self::Assistant { blocks, .. } => blocks,
+            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => &[],
+        }
+    }
+
+    /// The tool calls an assistant message made, in block order.
+    #[must_use]
+    pub fn tool_calls(&self) -> Vec<ToolCall> {
+        self.blocks()
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What the model thought before this message, when its provider streams
     /// reasoning.
     #[must_use]
-    pub fn reasoning(&self) -> Option<&str> {
-        match self {
-            Self::Assistant { reasoning, .. } => reasoning.as_deref(),
-            Self::User { .. } | Self::Developer { .. } | Self::Tool { .. } => None,
+    pub fn reasoning(&self) -> Option<String> {
+        let mut text = String::new();
+        for block in self.blocks() {
+            if let AssistantBlock::Reasoning { text: part, .. } = block {
+                text.push_str(part);
+            }
         }
+        (!text.is_empty()).then_some(text)
     }
 
     /// The structured reasoning this message carries, entry by entry as the
@@ -180,11 +455,11 @@ impl Message {
     }
 
     /// The text of a message. Attachments contribute nothing, since there is no
-    /// faithful text rendering of them.
+    /// faithful text rendering of them, and reasoning is not answer text.
     #[must_use]
     pub fn text(&self) -> String {
         match self {
-            Self::User { content, .. } => content
+            Self::User { content, .. } | Self::Tool { content, .. } => content
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
@@ -193,9 +468,14 @@ impl Message {
                     | ContentPart::Audio { .. } => None,
                 })
                 .collect(),
-            Self::Assistant { content, .. } => content.clone(),
             Self::Developer { content } => content.clone(),
-            Self::Tool { content, .. } => content.clone(),
+            Self::Assistant { blocks, .. } => blocks
+                .iter()
+                .filter_map(|block| match block {
+                    AssistantBlock::Text { text } => Some(text.as_str()),
+                    AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+                })
+                .collect(),
         }
     }
 }
@@ -206,26 +486,52 @@ impl Message {
 /// into the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say
 /// how much of it did, and are part of it rather than added to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct Usage {
     pub input_tokens: u64,
+    /// All output tokens the provider reports, including any of them spent
+    /// reasoning or writing tool arguments.
     pub output_tokens: u64,
+    /// Output tokens spent reasoning, when the provider reports the split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
     /// Input tokens the provider read from its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
     /// Input tokens the provider wrote into its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
-    /// Output tokens the model spent reasoning, when the provider says.
-    ///
-    /// Part of `output_tokens`, never added to it: a reader that sums the two
-    /// counts the thought twice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<u64>,
+}
+
+impl Usage {
+    #[must_use]
+    pub fn new(
+        input_tokens: u64,
+        output_tokens: u64,
+        cached_tokens: Option<u64>,
+        cache_write_tokens: Option<u64>,
+    ) -> Self {
+        Self {
+            input_tokens,
+            output_tokens,
+            reasoning_tokens: None,
+            cached_tokens,
+            cache_write_tokens,
+        }
+    }
+
+    #[must_use]
+    pub fn with_reasoning_tokens(mut self, reasoning_tokens: Option<u64>) -> Self {
+        self.reasoning_tokens = reasoning_tokens;
+        self
+    }
 }
 
 /// Why the model stopped. Providers report reasons servo does not enumerate, so
 /// this is an open string rather than an enum that would reject them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct FinishReason(String);
 
@@ -272,6 +578,11 @@ impl FinishReason {
 /// never requires a harness change. The value is a single token so it can be
 /// written in config, on the command line, and on the wire without quoting.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(with = "String")
+)]
 pub struct ReasoningEffort(String);
 
 impl ReasoningEffort {
@@ -279,18 +590,20 @@ impl ReasoningEffort {
     ///
     /// # Errors
     ///
-    /// Returns a message naming the problem when `value` is not a single
-    /// non-empty token without control characters.
-    pub fn parse(value: impl Into<String>) -> Result<Self, String> {
+    /// Returns an invalid-argument error naming the problem when `value` is
+    /// not a single non-empty token without control characters.
+    pub fn parse(value: impl Into<String>) -> crate::Result<Self> {
         let value = value.into();
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            return Err("a reasoning effort cannot be empty".to_owned());
+            return Err(crate::Error::Invalid(
+                "a reasoning effort cannot be empty".to_owned(),
+            ));
         }
         if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(format!(
+            return Err(crate::Error::Invalid(format!(
                 "reasoning effort `{trimmed}` must be a single token without spaces"
-            ));
+            )));
         }
         Ok(Self(trimmed.to_owned()))
     }
@@ -308,7 +621,7 @@ impl std::fmt::Display for ReasoningEffort {
 }
 
 impl std::str::FromStr for ReasoningEffort {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value)
@@ -373,7 +686,9 @@ impl fmt::Debug for Media {
 
 /// The role an endpoint gives the instructions at the head of a request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SystemRole {
     /// The role every OpenAI-compatible endpoint accepts.
     #[default]
@@ -384,7 +699,9 @@ pub enum SystemRole {
 
 /// The shape in which a request echoes a model's earlier reasoning back to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ReasoningEcho {
     /// Neither config nor the catalog names a shape, so only what arrived as
     /// `reasoning_content` goes back, under that name, which is what the encoder
@@ -408,7 +725,9 @@ pub enum ReasoningEcho {
 /// was not `reasoning_content`. A log written before the field existed holds only
 /// `reasoning_content` text, so absent means exactly that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ReasoningField {
     Reasoning,
 }
@@ -419,7 +738,9 @@ pub enum ReasoningField {
 /// The default is the encoder's original behavior, so a request that sets none of
 /// these encodes to the same bytes as before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
+#[non_exhaustive]
 pub struct Dialect {
     pub system_role: SystemRole,
     pub reasoning_echo: ReasoningEcho,
@@ -429,6 +750,24 @@ pub struct Dialect {
 }
 
 impl Dialect {
+    #[must_use]
+    pub fn with_system_role(mut self, system_role: SystemRole) -> Self {
+        self.system_role = system_role;
+        self
+    }
+
+    #[must_use]
+    pub fn with_reasoning_echo(mut self, reasoning_echo: ReasoningEcho) -> Self {
+        self.reasoning_echo = reasoning_echo;
+        self
+    }
+
+    #[must_use]
+    pub fn with_strict_tools(mut self, strict_tools: bool) -> Self {
+        self.strict_tools = strict_tools;
+        self
+    }
+
     /// Whether every choice is the original one, which is when a record leaves
     /// the dialect out.
     #[must_use]
@@ -442,6 +781,8 @@ impl Dialect {
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
 /// open-ended field, so it stays a sorted map to keep encoding deterministic.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ModelRequest {
     pub system_prompt: String,
     pub messages: Vec<Message>,
@@ -470,24 +811,122 @@ pub struct ModelRequest {
     pub media: Media,
 }
 
+impl ModelRequest {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        system_prompt: String,
+        messages: Vec<Message>,
+        tools: Vec<ToolDefinition>,
+        params: Map<String, Value>,
+        reasoning_effort: Option<ReasoningEffort>,
+        cache_markers: bool,
+        media: Media,
+    ) -> Self {
+        Self {
+            system_prompt,
+            messages,
+            tools,
+            params,
+            reasoning_effort,
+            cache_markers,
+            dialect: Dialect::default(),
+            media,
+        }
+    }
+}
+
 /// A reply the model gave, in servo's own shape: what `model.response` records,
 /// minus the ids and the blob.
 ///
 /// It is what a [`HookPoint::ModelResponse`](crate::protocol::HookPoint::ModelResponse) hook
 /// is shown, and it is read-only there: the transcript holds what the model said.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ModelReply {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tool_calls: Vec<ToolCall>,
+    /// The ordered blocks the model produced, with any provider metadata.
+    pub blocks: Vec<AssistantBlock>,
     pub finish_reason: FinishReason,
     pub usage: Usage,
+}
+
+impl ModelReply {
+    /// Build a reply with one text block followed by one block per tool call.
+    /// A non-streaming or Chat Completions-shaped reply needs no more.
+    #[must_use]
+    pub fn new(
+        text: String,
+        tool_calls: Vec<ToolCall>,
+        finish_reason: FinishReason,
+        usage: Usage,
+    ) -> Self {
+        let mut blocks = Vec::new();
+        if !text.is_empty() {
+            blocks.push(AssistantBlock::text(text));
+        }
+        blocks.extend(tool_calls.into_iter().map(AssistantBlock::ToolCall));
+        Self {
+            blocks,
+            finish_reason,
+            usage,
+        }
+    }
+
+    #[must_use]
+    pub fn from_blocks(
+        blocks: Vec<AssistantBlock>,
+        finish_reason: FinishReason,
+        usage: Usage,
+    ) -> Self {
+        Self {
+            blocks,
+            finish_reason,
+            usage,
+        }
+    }
+
+    /// The reply's answer text, with reasoning and tool calls omitted.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::Text { text } => Some(text.as_str()),
+                AssistantBlock::Reasoning { .. } | AssistantBlock::ToolCall(_) => None,
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn tool_calls(&self) -> Vec<ToolCall> {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn reasoning(&self) -> Option<String> {
+        let mut text = String::new();
+        for block in &self.blocks {
+            if let AssistantBlock::Reasoning { text: part, .. } = block {
+                text.push_str(part);
+            }
+        }
+        (!text.is_empty()).then_some(text)
+    }
 }
 
 /// What the endpoint says served a reply, which can differ from what was asked
 /// for: a gateway may route a request to another model, and a dated snapshot
 /// answers to an alias.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ServedBy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -497,11 +936,49 @@ pub struct ServedBy {
     pub service_tier: Option<String>,
 }
 
+impl ServedBy {
+    #[must_use]
+    pub fn new(
+        model: Option<String>,
+        system_fingerprint: Option<String>,
+        service_tier: Option<String>,
+    ) -> Self {
+        Self {
+            model,
+            system_fingerprint,
+            service_tier,
+        }
+    }
+}
+
 /// Bytes ready to put on the wire. The provider owns the URL, headers, and
 /// auth, so nothing about transport appears here.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WireRequest {
     pub body: Vec<u8>,
+    stream: Option<bool>,
+}
+
+impl WireRequest {
+    #[must_use]
+    pub fn new(body: Vec<u8>) -> Self {
+        Self { body, stream: None }
+    }
+
+    /// Record whether the encoder asked the endpoint to stream, so a provider
+    /// does not have to parse the body it just produced to find out.
+    #[must_use]
+    pub fn with_stream(mut self, stream: bool) -> Self {
+        self.stream = Some(stream);
+        self
+    }
+
+    /// Whether the encoder declared this request as streaming, when it knows.
+    #[must_use]
+    pub fn declared_stream(&self) -> Option<bool> {
+        self.stream
+    }
 }
 
 impl std::fmt::Debug for WireRequest {
@@ -516,13 +993,19 @@ impl std::fmt::Debug for WireRequest {
 /// `Text`, one `ToolCall` per call, then `Finish`, with a `Reasoning` ahead of
 /// the text when the provider reasoned first.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ModelDelta {
     /// What the model is thinking before it answers. It is its own kind rather
     /// than text so a surface can tell a thought from an answer without reading
     /// it, and so a turn's answer is what the transcript's text is.
     Reasoning {
         text: String,
+        /// Provider metadata for this thought, such as a signature or an
+        /// encrypted reasoning item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
         /// The structured entries this fragment carried, verbatim, for an
         /// endpoint that streams them beside the text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -544,6 +1027,9 @@ pub enum ModelDelta {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arguments: Option<String>,
+        /// Provider metadata for this call, such as a thought signature.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opaque: Option<ProviderOpaque>,
     },
     Finish {
         finish_reason: FinishReason,
@@ -552,688 +1038,4 @@ pub enum ModelDelta {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn assistant_tool_calls_round_trip() {
-        let message = Message::Assistant {
-            content: "checking".to_owned(),
-            tool_calls: vec![ToolCall {
-                call_id: CallId::from("call_1"),
-                name: "bash".to_owned(),
-                arguments_raw: r#"{"command":"ls"}"#.to_owned(),
-            }],
-            reasoning: None,
-            name: None,
-            reasoning_details: None,
-            reasoning_field: None,
-        };
-        let json = serde_json::to_value(&message).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "role": "assistant",
-                "content": "checking",
-                "tool_calls": [{
-                    "call_id": "call_1",
-                    "name": "bash",
-                    "arguments_raw": "{\"command\":\"ls\"}"
-                }]
-            })
-        );
-        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
-    }
-
-    /// A text-only assistant message must not grow an empty `tool_calls` key,
-    /// because that changes the encoded bytes.
-    #[test]
-    fn assistant_without_tool_calls_omits_the_key() {
-        let json = serde_json::to_value(Message::assistant("done")).unwrap();
-        assert!(json.get("tool_calls").is_none());
-    }
-
-    #[test]
-    fn user_message_wraps_text_in_content_parts() {
-        let json = serde_json::to_value(Message::user("hi")).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "role": "user",
-                "content": [{"type": "text", "text": "hi"}]
-            })
-        );
-    }
-
-    #[test]
-    fn developer_message_round_trips_as_its_own_role() {
-        let message = Message::developer("a job settled");
-        let json = serde_json::to_value(&message).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "role": "developer",
-                "content": "a job settled"
-            })
-        );
-        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
-    }
-
-    /// Params are the only open-ended field in a request, so their order must
-    /// come from the map itself rather than insertion order.
-    #[test]
-    fn request_params_serialize_sorted() {
-        let mut params = Map::new();
-        params.insert("temperature".to_owned(), Value::from(0.2));
-        params.insert("effort".to_owned(), Value::from("high"));
-        let request = ModelRequest {
-            system_prompt: "sys".to_owned(),
-            messages: vec![Message::user("hi")],
-            tools: Vec::new(),
-            params,
-            reasoning_effort: None,
-            cache_markers: false,
-            media: Media::default(),
-            dialect: Default::default(),
-        };
-        let body = serde_json::to_string(&request).unwrap();
-        let effort = body.find("effort").unwrap();
-        let temperature = body.find("temperature").unwrap();
-        assert!(effort < temperature, "{body}");
-    }
-
-    #[test]
-    fn finish_reason_is_an_open_string() {
-        assert!(FinishReason::new(FinishReason::LENGTH).is_length());
-        assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_length());
-        assert_eq!(
-            serde_json::to_value(FinishReason::new("content_filter")).unwrap(),
-            serde_json::json!("content_filter")
-        );
-    }
-
-    #[test]
-    fn deltas_round_trip() {
-        let delta = ModelDelta::ToolCall {
-            index: 0,
-            id: Some(CallId::from("call_1")),
-            name: Some("bash".to_owned()),
-            arguments: None,
-        };
-        let json = serde_json::to_value(&delta).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "tool_call",
-                "index": 0,
-                "id": "call_1",
-                "name": "bash"
-            })
-        );
-        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
-    }
-
-    #[test]
-    fn reasoning_delta_is_its_own_kind() {
-        let delta = ModelDelta::Reasoning {
-            text: "weighing it".to_owned(),
-            details: None,
-            field: None,
-        };
-        let json = serde_json::to_value(&delta).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "type": "reasoning", "text": "weighing it" })
-        );
-        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
-    }
-
-    #[test]
-    fn reasoning_effort_trims_and_rejects_bad_tokens() {
-        let effort = ReasoningEffort::parse("  high\t").unwrap();
-        assert_eq!(effort.as_str(), "high");
-        assert_eq!(effort.to_string(), "high");
-        assert_eq!("low".parse::<ReasoningEffort>().unwrap().as_str(), "low");
-        assert!(ReasoningEffort::parse("").is_err());
-        assert!(ReasoningEffort::parse("   ").is_err());
-        assert!(ReasoningEffort::parse("very high").is_err());
-        assert!(ReasoningEffort::parse("high\n").unwrap().as_str() == "high");
-        assert!(ReasoningEffort::parse("hi\u{0007}gh").is_err());
-        let json = serde_json::to_value(&effort).unwrap();
-        assert_eq!(json, serde_json::json!("high"));
-        assert_eq!(
-            serde_json::from_value::<ReasoningEffort>(json).unwrap(),
-            effort
-        );
-        assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
-    }
-
-    /// A reply from before the field existed reads back with no write count, and
-    /// one that reports none serializes without the key, so every stored reply and
-    /// its blob hash are exactly what they were.
-    #[test]
-    fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
-        let silent = Usage {
-            input_tokens: 7,
-            output_tokens: 2,
-            ..Usage::default()
-        };
-        let json = serde_json::to_value(silent).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"input_tokens": 7, "output_tokens": 2})
-        );
-        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), silent);
-
-        let zeroed = Usage {
-            cached_tokens: Some(0),
-            cache_write_tokens: Some(0),
-            ..silent
-        };
-        let json = serde_json::to_value(zeroed).unwrap();
-        assert_eq!(json["cached_tokens"], 0);
-        assert_eq!(json["cache_write_tokens"], 0);
-        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
-    }
-
-    /// A request that asks for no markers serializes exactly as it did before the
-    /// field existed, and a record from before it reads as asking for none.
-    #[test]
-    fn cache_markers_are_absent_when_off_and_default_to_off() {
-        let mut request = ModelRequest {
-            system_prompt: "sys".to_owned(),
-            messages: vec![Message::user("hi")],
-            tools: Vec::new(),
-            params: Map::new(),
-            reasoning_effort: None,
-            cache_markers: false,
-            media: Media::default(),
-            dialect: Default::default(),
-        };
-        let json = serde_json::to_value(&request).unwrap();
-        assert!(json.get("cache_markers").is_none(), "{json}");
-        assert!(
-            !serde_json::from_value::<ModelRequest>(json)
-                .unwrap()
-                .cache_markers
-        );
-
-        request.cache_markers = true;
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["cache_markers"], true);
-        assert_eq!(
-            serde_json::from_value::<ModelRequest>(json).unwrap(),
-            request
-        );
-    }
-
-    #[test]
-    fn request_effort_is_optional_and_round_trips() {
-        let mut request = ModelRequest {
-            system_prompt: "sys".to_owned(),
-            messages: vec![Message::user("hi")],
-            tools: Vec::new(),
-            params: Map::new(),
-            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
-            cache_markers: false,
-            media: Media::default(),
-            dialect: Default::default(),
-        };
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["reasoning_effort"], "high");
-        assert_eq!(
-            serde_json::from_value::<ModelRequest>(json).unwrap(),
-            request
-        );
-        request.reasoning_effort = None;
-        let json = serde_json::to_value(&request).unwrap();
-        assert!(json.get("reasoning_effort").is_none());
-    }
-
-    /// A thought is recorded on the message it preceded, and a message without
-    /// one keeps the bytes it had.
-    #[test]
-    fn assistant_reasoning_round_trips_and_is_omitted_when_absent() {
-        let thought = Message::Assistant {
-            content: "done".to_owned(),
-            tool_calls: Vec::new(),
-            reasoning: Some("weighing it".to_owned()),
-            name: None,
-            reasoning_details: None,
-            reasoning_field: None,
-        };
-        let json = serde_json::to_value(&thought).unwrap();
-        assert_eq!(json["reasoning"], "weighing it");
-        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), thought);
-
-        let plain = serde_json::to_value(Message::assistant("done")).unwrap();
-        assert!(plain.get("reasoning").is_none());
-        assert_eq!(Message::assistant("done").reasoning(), None);
-        assert_eq!(thought.reasoning(), Some("weighing it"));
-    }
-
-    fn image(name: Option<&str>) -> ContentPart {
-        ContentPart::Image {
-            media_type: "image/png".to_owned(),
-            blob: BlobRef::new("sha256:abc"),
-            name: name.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn an_image_part_round_trips_with_its_name() {
-        let part = image(Some("shot.png"));
-        let json = serde_json::to_value(&part).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "image",
-                "media_type": "image/png",
-                "blob": "sha256:abc",
-                "name": "shot.png"
-            })
-        );
-        assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
-    }
-
-    /// A log written before attachments shipped holds the image form with no
-    /// name, and it must keep reading and keep its bytes when written again.
-    #[test]
-    fn an_image_part_without_a_name_reads_and_writes_the_original_shape() {
-        let legacy = serde_json::json!({
-            "type": "image",
-            "media_type": "image/png",
-            "blob": "sha256:abc"
-        });
-        let part = serde_json::from_value::<ContentPart>(legacy.clone()).unwrap();
-        assert_eq!(part, image(None));
-        assert_eq!(serde_json::to_value(&part).unwrap(), legacy);
-    }
-
-    #[test]
-    fn a_document_part_round_trips_and_needs_its_name() {
-        let part = ContentPart::Document {
-            media_type: "application/pdf".to_owned(),
-            blob: BlobRef::new("sha256:def"),
-            name: "spec.pdf".to_owned(),
-        };
-        let json = serde_json::to_value(&part).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "document",
-                "media_type": "application/pdf",
-                "blob": "sha256:def",
-                "name": "spec.pdf"
-            })
-        );
-        assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
-
-        let nameless = serde_json::json!({
-            "type": "document",
-            "media_type": "application/pdf",
-            "blob": "sha256:def"
-        });
-        assert!(serde_json::from_value::<ContentPart>(nameless).is_err());
-    }
-
-    #[test]
-    fn message_text_skips_attachments() {
-        let message = Message::User {
-            content: vec![
-                image(None),
-                ContentPart::Document {
-                    media_type: "application/pdf".to_owned(),
-                    blob: BlobRef::new("sha256:def"),
-                    name: "spec.pdf".to_owned(),
-                },
-                ContentPart::Text {
-                    text: "look".to_owned(),
-                },
-            ],
-            name: None,
-        };
-        assert_eq!(message.text(), "look");
-    }
-
-    /// The bytes ride beside the messages and never into the record a hook, the
-    /// log, or a stored request sees.
-    #[test]
-    fn request_media_is_never_serialized() {
-        let mut media = Media::default();
-        media.insert(BlobRef::new("sha256:abc"), vec![1u8, 2, 3]);
-        let request = ModelRequest {
-            system_prompt: "sys".to_owned(),
-            messages: vec![Message::user("hi")],
-            tools: Vec::new(),
-            params: Map::new(),
-            reasoning_effort: None,
-            cache_markers: false,
-            media,
-            dialect: Default::default(),
-        };
-        let json = serde_json::to_value(&request).unwrap();
-        assert!(json.get("media").is_none(), "{json}");
-        let back = serde_json::from_value::<ModelRequest>(json).unwrap();
-        assert!(back.media.is_empty());
-    }
-
-    #[test]
-    fn media_hands_back_what_it_holds_and_nothing_else() {
-        let mut media = Media::default();
-        assert!(media.is_empty());
-        media.insert(BlobRef::new("sha256:abc"), vec![9u8, 8]);
-        assert_eq!(media.len(), 1);
-        assert_eq!(media.get(&BlobRef::new("sha256:abc")), Some(&[9u8, 8][..]));
-        assert_eq!(media.get(&BlobRef::new("sha256:other")), None);
-    }
-
-    #[test]
-    fn media_debug_prints_sizes_not_bytes() {
-        let mut media = Media::default();
-        media.insert(BlobRef::new("sha256:abc"), vec![0xAAu8; 5]);
-        let printed = format!("{media:?}");
-        assert!(printed.contains("sha256:abc"), "{printed}");
-        assert!(printed.contains('5'), "{printed}");
-        assert!(!printed.contains("170"), "{printed}");
-        assert!(
-            !printed.contains("0xAA") && !printed.contains("AA"),
-            "{printed}"
-        );
-    }
-
-    #[test]
-    fn usage_reasoning_tokens_are_omitted_unless_reported_and_a_zero_survives() {
-        let silent = Usage {
-            input_tokens: 7,
-            output_tokens: 20,
-            ..Usage::default()
-        };
-        let json = serde_json::to_value(silent).unwrap();
-        assert!(json.get("reasoning_tokens").is_none(), "{json}");
-        assert_eq!(
-            serde_json::from_value::<Usage>(json)
-                .unwrap()
-                .reasoning_tokens,
-            None
-        );
-
-        let reported = Usage {
-            reasoning_tokens: Some(12),
-            ..silent
-        };
-        let json = serde_json::to_value(reported).unwrap();
-        assert_eq!(json["reasoning_tokens"], 12);
-        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), reported);
-
-        let zeroed = Usage {
-            reasoning_tokens: Some(0),
-            ..silent
-        };
-        let json = serde_json::to_value(zeroed).unwrap();
-        assert_eq!(json["reasoning_tokens"], 0);
-        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
-    }
-
-    #[test]
-    fn a_refusal_is_a_finish_reason_of_its_own() {
-        assert!(FinishReason::new(FinishReason::REFUSAL).is_refusal());
-        assert_eq!(FinishReason::REFUSAL, "refusal");
-        assert!(!FinishReason::new(FinishReason::STOP).is_refusal());
-        assert!(!FinishReason::new(FinishReason::LENGTH).is_refusal());
-        assert!(!FinishReason::new("Refusal").is_refusal());
-    }
-
-    #[test]
-    fn a_user_name_round_trips_and_is_omitted_when_absent() {
-        let named = Message::User {
-            content: vec![ContentPart::Text {
-                text: "hi".to_owned(),
-            }],
-            name: Some("ada".to_owned()),
-        };
-        let json = serde_json::to_value(&named).unwrap();
-        assert_eq!(json["name"], "ada");
-        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), named);
-        assert_eq!(named.name(), Some("ada"));
-
-        let plain = serde_json::to_value(Message::user("hi")).unwrap();
-        assert!(plain.get("name").is_none(), "{plain}");
-        assert_eq!(Message::user("hi").name(), None);
-    }
-
-    #[test]
-    fn a_blank_name_reads_as_absent_and_a_tool_message_has_none() {
-        let blank = Message::User {
-            content: Vec::new(),
-            name: Some("  \t".to_owned()),
-        };
-        assert_eq!(blank.name(), None);
-        let blank = Message::Assistant {
-            content: String::new(),
-            tool_calls: Vec::new(),
-            reasoning: None,
-            reasoning_details: None,
-            name: Some(String::new()),
-            reasoning_field: None,
-        };
-        assert_eq!(blank.name(), None);
-        let tool = Message::Tool {
-            tool_call_id: CallId::from("call_1"),
-            content: "ok".to_owned(),
-        };
-        assert_eq!(tool.name(), None);
-    }
-
-    #[test]
-    fn assistant_name_and_reasoning_details_round_trip_and_are_omitted_when_absent() {
-        let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0})];
-        let message = Message::Assistant {
-            content: "done".to_owned(),
-            tool_calls: Vec::new(),
-            reasoning: Some("a".to_owned()),
-            reasoning_details: Some(details.clone()),
-            name: Some("helper".to_owned()),
-            reasoning_field: None,
-        };
-        let json = serde_json::to_value(&message).unwrap();
-        assert_eq!(json["name"], "helper");
-        assert_eq!(json["reasoning_details"], serde_json::json!(details));
-        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
-        assert_eq!(message.reasoning_details(), Some(&details[..]));
-
-        let plain = serde_json::to_value(Message::assistant("done")).unwrap();
-        assert!(plain.get("name").is_none(), "{plain}");
-        assert!(plain.get("reasoning_details").is_none(), "{plain}");
-        assert_eq!(Message::assistant("done").reasoning_details(), None);
-        assert_eq!(Message::user("hi").reasoning_details(), None);
-    }
-
-    #[test]
-    fn an_audio_part_round_trips_needs_its_name_and_adds_no_text() {
-        let part = ContentPart::Audio {
-            media_type: "audio/wav".to_owned(),
-            blob: BlobRef::new("sha256:aud"),
-            name: "memo.wav".to_owned(),
-        };
-        let json = serde_json::to_value(&part).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "audio",
-                "media_type": "audio/wav",
-                "blob": "sha256:aud",
-                "name": "memo.wav"
-            })
-        );
-        assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
-
-        let nameless = serde_json::json!({
-            "type": "audio",
-            "media_type": "audio/wav",
-            "blob": "sha256:aud"
-        });
-        assert!(serde_json::from_value::<ContentPart>(nameless).is_err());
-
-        let message = Message::User {
-            content: vec![part],
-            name: None,
-        };
-        assert_eq!(message.text(), "");
-    }
-
-    #[test]
-    fn served_by_omits_what_the_endpoint_did_not_say() {
-        let served = ServedBy {
-            model: Some("gpt-5-2025-08-07".to_owned()),
-            system_fingerprint: None,
-            service_tier: Some("default".to_owned()),
-        };
-        let json = serde_json::to_value(&served).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"model": "gpt-5-2025-08-07", "service_tier": "default"})
-        );
-        assert_eq!(serde_json::from_value::<ServedBy>(json).unwrap(), served);
-        assert_eq!(
-            serde_json::to_value(ServedBy::default()).unwrap(),
-            serde_json::json!({})
-        );
-    }
-
-    #[test]
-    fn a_served_delta_is_its_own_kind() {
-        let delta = ModelDelta::Served(ServedBy {
-            model: Some("m".to_owned()),
-            system_fingerprint: Some("fp_1".to_owned()),
-            service_tier: None,
-        });
-        let json = serde_json::to_value(&delta).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({"type": "served", "model": "m", "system_fingerprint": "fp_1"})
-        );
-        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
-    }
-
-    #[test]
-    fn a_reasoning_delta_keeps_its_details_only_when_it_has_them() {
-        let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a"})];
-        let delta = ModelDelta::Reasoning {
-            text: "a".to_owned(),
-            details: Some(details.clone()),
-            field: None,
-        };
-        let json = serde_json::to_value(&delta).unwrap();
-        assert_eq!(json["details"], serde_json::json!(details));
-        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
-
-        let legacy = serde_json::json!({"type": "reasoning", "text": "a"});
-        assert_eq!(
-            serde_json::from_value::<ModelDelta>(legacy).unwrap(),
-            ModelDelta::Reasoning {
-                text: "a".to_owned(),
-                details: None,
-                field: None,
-            }
-        );
-    }
-
-    #[test]
-    fn the_default_dialect_is_what_the_encoder_always_sent() {
-        let dialect = Dialect::default();
-        assert!(dialect.is_default());
-        assert_eq!(dialect.system_role, SystemRole::System);
-        assert_eq!(dialect.reasoning_echo, ReasoningEcho::Undeclared);
-        assert!(!dialect.strict_tools);
-        assert!(
-            !Dialect {
-                system_role: SystemRole::Developer,
-                ..Dialect::default()
-            }
-            .is_default()
-        );
-        for reasoning_echo in [ReasoningEcho::None, ReasoningEcho::ReasoningContent] {
-            assert!(
-                !Dialect {
-                    reasoning_echo,
-                    ..Dialect::default()
-                }
-                .is_default(),
-                "{reasoning_echo:?}"
-            );
-        }
-        assert!(
-            !Dialect {
-                strict_tools: true,
-                ..Dialect::default()
-            }
-            .is_default()
-        );
-    }
-
-    #[test]
-    fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
-        let dialect = Dialect {
-            system_role: SystemRole::Developer,
-            reasoning_echo: ReasoningEcho::ReasoningDetails,
-            strict_tools: true,
-        };
-        let json = serde_json::to_value(dialect).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "system_role": "developer",
-                "reasoning_echo": "reasoning_details",
-                "strict_tools": true
-            })
-        );
-        assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), dialect);
-        for (echo, name) in [
-            (ReasoningEcho::Undeclared, "undeclared"),
-            (ReasoningEcho::ReasoningContent, "reasoning_content"),
-            (ReasoningEcho::Reasoning, "reasoning"),
-            (ReasoningEcho::ReasoningDetails, "reasoning_details"),
-            (ReasoningEcho::None, "none"),
-        ] {
-            assert_eq!(serde_json::to_value(echo).unwrap(), serde_json::json!(name));
-        }
-        assert_eq!(
-            serde_json::from_value::<Dialect>(serde_json::json!({"system_role": "developer"}))
-                .unwrap()
-                .reasoning_echo,
-            ReasoningEcho::Undeclared
-        );
-        assert!(serde_json::from_value::<SystemRole>(serde_json::json!("assistant")).is_err());
-    }
-
-    #[test]
-    fn a_request_skips_a_default_dialect_and_keeps_any_other() {
-        let mut request = ModelRequest {
-            system_prompt: "sys".to_owned(),
-            messages: vec![Message::user("hi")],
-            tools: Vec::new(),
-            params: Map::new(),
-            reasoning_effort: None,
-            cache_markers: false,
-            dialect: Dialect::default(),
-            media: Media::default(),
-        };
-        let json = serde_json::to_value(&request).unwrap();
-        assert!(json.get("dialect").is_none(), "{json}");
-        assert!(
-            serde_json::from_value::<ModelRequest>(json)
-                .unwrap()
-                .dialect
-                .is_default()
-        );
-
-        request.dialect.system_role = SystemRole::Developer;
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["dialect"]["system_role"], "developer");
-        assert_eq!(
-            serde_json::from_value::<ModelRequest>(json).unwrap(),
-            request
-        );
-    }
-}
+mod tests;

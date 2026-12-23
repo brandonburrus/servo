@@ -1,0 +1,540 @@
+use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyEvent};
+
+use super::*;
+use crate::history::History;
+use crate::keymap::Key;
+use servo_agent_sdk::{SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
+
+struct Status(Option<&'static str>);
+
+impl StatusContribution for Status {
+    fn id(&self) -> &'static str {
+        "test"
+    }
+
+    fn status(&self) -> Option<String> {
+        self.0.map(str::to_owned)
+    }
+}
+
+#[test]
+fn the_first_status_with_a_label_wins_and_reads_as_one_clean_line() {
+    let statuses: Vec<Arc<dyn StatusContribution>> = vec![
+        Arc::new(Status(None)),
+        Arc::new(Status(Some(" \n  Waiting for OS Keychain...\nmore\n"))),
+        Arc::new(Status(Some("Later"))),
+    ];
+    assert_eq!(
+        first_status(&statuses).as_deref(),
+        Some("Waiting for OS Keychain...")
+    );
+    assert_eq!(first_status(&[]), None);
+    assert_eq!(first_status(&[Arc::new(Status(Some(" \n\t ")))]), None);
+    assert_eq!(
+        first_status(&[Arc::new(Status(Some("Wait\u{7}ing")))]).as_deref(),
+        Some("Waiting")
+    );
+}
+
+#[test]
+fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
+    let submitted = Submitted::default();
+    submitted.push("first".to_owned());
+    submitted.push("second".to_owned());
+    assert_eq!(submitted.take(), ["first", "second"]);
+    assert!(
+        submitted.take().is_empty(),
+        "taken turns are not sent twice"
+    );
+}
+
+#[test]
+fn nothing_submitted_is_nothing_to_send() {
+    assert!(Submitted::default().take().is_empty());
+}
+
+/// A keystroke is what the person at the keyboard did, and the terminal reports
+/// a great deal they did not: a resize, a focus change, a mouse move and the key
+/// going back up all arrive on the same stream.
+#[test]
+fn only_what_was_typed_is_a_keystroke() {
+    let press = |kind| {
+        let mut key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+        key.kind = kind;
+        Input::Key(key)
+    };
+    assert!(typed(&press(KeyEventKind::Press)));
+    assert!(typed(&press(KeyEventKind::Repeat)));
+    assert!(!typed(&press(KeyEventKind::Release)));
+    assert!(typed(&Input::Paste("a".to_owned())));
+    assert!(!typed(&Input::Resize(80, 24)));
+    assert!(!typed(&Input::FocusGained));
+}
+
+/// An answer is submitted on a plain Enter: the shift-enter that inserts a
+/// newline in a turn's prompt is a newline in an answer too, so a command
+/// asking for several lines is not handed half of one.
+#[test]
+fn only_a_plain_enter_submits_an_answer() {
+    let keymap = Keymap::default();
+    let submits = |key: KeyEvent| submits(keymap.focus(&key), &key);
+    assert!(submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(
+        submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+        "the alternate submit sends an answer too"
+    );
+    for modifiers in [
+        KeyModifiers::SHIFT,
+        KeyModifiers::ALT,
+        KeyModifiers::SHIFT | KeyModifiers::ALT,
+    ] {
+        assert!(
+            !submits(KeyEvent::new(KeyCode::Enter, modifiers)),
+            "{modifiers:?} does not submit the answer"
+        );
+    }
+    assert!(!submits(KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::NONE
+    )));
+}
+
+/// The Alt+Enter exception is for Enter: a person who moved the alternate
+/// submit to `Alt+S` sends an answer with it, and the alt-enter they gave up
+/// is nothing.
+#[test]
+fn an_alternate_submit_moved_to_an_alt_key_submits_the_answer() {
+    let mut keys = Keymap::default_keys();
+    keys[KeyAction::SubmitAlternate as usize] = vec![Key::parse("alt+s").expect("a key")];
+    let keymap = Keymap::from_keys(keys);
+    let press = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT);
+    assert!(submits(keymap.focus(&press), &press));
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+    assert!(
+        !submits(keymap.focus(&enter), &enter),
+        "the alt-enter given up answers nothing"
+    );
+}
+
+/// The queue stamp of an event handed over `ago` from now.
+fn queued(ago: Duration) -> u64 {
+    u64::try_from(
+        (SystemTime::now() - ago)
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_micros(),
+    )
+    .unwrap()
+}
+
+/// The delta clock starts when the session handed the event over, not when
+/// the loop got to it: an event that queued behind a command or a slow turn
+/// is timed with the wait in it, which is what the spec's target measures.
+#[test]
+fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
+    let mut frames = Frames::new();
+    frames.delta(Some(queued(Duration::from_millis(40))));
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the delta it drew");
+    assert!(
+        waited >= Duration::from_millis(40),
+        "the wait in the queue is in it: {waited:?}"
+    );
+
+    // Nothing said when it was handed over — a replayed event — so the
+    // frame has no wait of its own to report and starts from itself.
+    frames.delta(None);
+    let replayed = frames.frame(Duration::from_micros(5)).delta;
+    assert!(
+        replayed.is_some_and(|at| at < Duration::from_millis(40)),
+        "a replay is timed from the fold: {replayed:?}"
+    );
+}
+
+/// A burst of deltas before the next frame is timed by the first one it draws,
+/// not the last: keeping the newest would let a fast stream report a latency
+/// no delta actually saw.
+#[test]
+fn a_frame_times_the_oldest_delta_it_draws() {
+    let mut frames = Frames::new();
+    frames.delta(Some(queued(Duration::from_millis(40))));
+    frames.delta(Some(queued(Duration::from_millis(2))));
+    // A replayed event with no moment of its own cannot make the wait smaller.
+    frames.delta(None);
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the delta it drew");
+    assert!(
+        waited >= Duration::from_millis(40),
+        "the oldest undrawn delta sets the wait: {waited:?}"
+    );
+    assert!(
+        waited < Duration::from_millis(200),
+        "and not a later one or a fresh clock: {waited:?}"
+    );
+
+    // The next frame starts its own wait from the delta after the last frame.
+    frames.delta(None);
+    let next = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the next frame times its own delta");
+    assert!(
+        next < Duration::from_millis(40),
+        "the earlier wait was already reported: {next:?}"
+    );
+}
+
+/// The stamp is wall-clock time, which can step backwards between the queue
+/// and the frame: a wait that comes out negative is no wait at all.
+#[test]
+fn a_delta_stamped_ahead_of_the_clock_waited_no_time() {
+    let mut frames = Frames::new();
+    frames.delta(Some(queued(Duration::ZERO) + 60_000_000));
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the delta it drew");
+    assert!(
+        waited < Duration::from_millis(40),
+        "timed from the fold: {waited:?}"
+    );
+}
+
+/// A batch of replayed items is timed from the moment it was folded.
+#[test]
+fn a_folded_batch_is_timed_from_the_fold() {
+    let mut frames = Frames::new();
+    frames.folded(Instant::now() - Duration::from_millis(40));
+    frames.delta(None);
+    let waited = frames
+        .frame(Duration::from_micros(5))
+        .delta
+        .expect("the frame times the batch it drew");
+    assert!(
+        waited >= Duration::from_millis(40),
+        "the fold, not the later event: {waited:?}"
+    );
+}
+
+/// The completion list walks the same canonical order as `/help`: sessions,
+/// models, daily drivers, security, then configuration and updates.
+#[test]
+fn completion_offers_the_commands_in_the_canonical_order() {
+    let names: Vec<String> = candidates(&crate::commands::builtins())
+        .into_iter()
+        .map(|candidate| candidate.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "new",
+            "resume",
+            "fork",
+            "rename",
+            "copy",
+            "model",
+            "effort",
+            "plugin",
+            "permissions",
+            "sandbox",
+            "system-prompt",
+            "inspect",
+            "theme",
+            "keybinds",
+            "config",
+            "changelog",
+            "reload",
+            "help",
+            "quit",
+        ]
+    );
+}
+
+struct Kinded {
+    name: &'static str,
+}
+
+#[async_trait]
+impl SlashCommand for Kinded {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn summary(&self) -> &str {
+        "a command"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct Long;
+
+#[async_trait]
+impl SlashCommand for Long {
+    fn name(&self) -> &str {
+        "long"
+    }
+
+    fn summary(&self) -> &str {
+        "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The list a line opens keeps a command's description to one readable row,
+/// cut at a word, while `/help` gets the whole description to fit the terminal.
+#[test]
+fn the_command_list_cuts_a_long_description_at_a_word() {
+    let commands = vec![Arc::new(SlashCommandEntry::ordinary(Arc::new(Long)))];
+    let rows = candidates(&commands);
+    assert_eq!(
+        rows[0].summary,
+        "This skill should be used when analyzing, aggregating, summarizing, or plotting…"
+    );
+}
+
+/// A command of a kind reaches the list with that kind, so completion can
+/// tell a skill from an ordinary command without parsing its summary.
+#[test]
+fn candidates_keep_the_kind_of_a_skill() {
+    let commands = vec![
+        Arc::new(SlashCommandEntry::ordinary(Arc::new(Kinded {
+            name: "help",
+        }))),
+        Arc::new(SlashCommandEntry::new(
+            Arc::new(Kinded { name: "review" }),
+            SlashCommandOptions::default().with_kind("Skill"),
+        )),
+    ];
+    let rows = candidates(&commands);
+    assert_eq!(rows[0].kind, Kind::Command);
+    assert_eq!(rows[1].kind, Kind::Skill);
+    assert_eq!(rows[1].summary, "[Skill] a command");
+}
+
+/// A session switched to is a fresh `App`, so the completion list is the
+/// surface's and not the first app's: a replacement that never came through
+/// here offers nothing when a line is typed, which is the field that stopped
+/// working after a `/new` or a `/resume` and stayed that way.
+#[test]
+fn a_replaced_app_is_given_the_completion_list() {
+    let commands = crate::commands::builtins();
+    let mut bare = App::new("a/model".to_owned(), History::at(None));
+    bare.input.replace("/he");
+    assert!(
+        bare.list().is_none_or(|menu| menu.rows.is_empty()),
+        "a bare app has nothing to offer"
+    );
+
+    let ready = adopted(bare, &commands, CommandLevel::Command);
+    let menu = ready.list().expect("the app the surface adopts completes");
+    let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["help"], "`/he` opens the one command it spells");
+}
+
+/// The level is the surface's too. An app the surface adopts shows what the
+/// surface was started with rather than the default a fresh `App` carries,
+/// which is what a `/new` used to reset a configured `tui.bash_verbosity` to.
+#[test]
+fn a_replaced_app_is_given_the_command_level() {
+    let commands = crate::commands::builtins();
+    let bare = App::new("a/model".to_owned(), History::at(None));
+    assert_eq!(
+        bare.commands,
+        CommandLevel::default(),
+        "a bare app carries the default"
+    );
+    let ready = adopted(bare, &commands, CommandLevel::Output);
+    assert_eq!(ready.commands, CommandLevel::Output);
+}
+
+/// The box's size is the terminal's, not a constant: a short terminal gets a
+/// short box rather than one drawn off the screen.    /// The box's size is the terminal's, not a constant: a short terminal gets a
+/// short box rather than one drawn off the screen.
+#[test]
+fn a_short_terminal_gets_a_short_box() {
+    assert!(picker::room(12) < picker::room(40));
+    assert!(picker::room(3) >= 1, "one row is always worth showing");
+}
+
+/// A reply that never lands, which the surface would wait on forever if it
+/// awaited it.
+fn never() -> BoxFuture<'static, Result<String>> {
+    Box::pin(std::future::pending())
+}
+
+/// Flags that the future holding it was dropped, which is what stops the work
+/// behind a reply.
+struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A reply that never lands and says when it is dropped.
+fn watched(dropped: &Arc<std::sync::atomic::AtomicBool>) -> BoxFuture<'static, Result<String>> {
+    let held = Dropped(Arc::clone(dropped));
+    Box::pin(async move {
+        let _held = held;
+        std::future::pending().await
+    })
+}
+
+fn was(dropped: &Arc<std::sync::atomic::AtomicBool>) -> bool {
+    dropped.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A manager that opens nothing: a box is the surface's own, and asks no one.
+struct NoSessions;
+
+#[async_trait]
+impl Sessions for NoSessions {
+    async fn create(&self, _opts: servo_agent_sdk::CreateOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager opens nothing".into()))
+    }
+
+    async fn resume(&self, _opts: servo_agent_sdk::ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+        Err(Error::Other("this manager resumes nothing".into()))
+    }
+
+    async fn list(&self, _filter: servo_agent_sdk::ListFilter) -> Result<servo_agent_sdk::Listing> {
+        Ok(servo_agent_sdk::Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn close(
+        &self,
+        _session: Arc<dyn SessionHandle>,
+        _reason: servo_agent_sdk::EndReason,
+    ) -> Result<()> {
+        Ok(())
+    }
+    async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
+        Err(Error::Invalid("this manager cannot fork".to_owned()))
+    }
+}
+
+impl SessionSurfaces for NoSessions {}
+
+fn surface() -> Shared {
+    let app = App::new("a/model".to_owned(), History::at(None));
+    Shared::detached(app, Arc::new(NoSessions))
+}
+
+/// Float a box, failing the test rather than hanging it if the surface waits
+/// for a reply that is never coming.
+async fn float(shared: &Shared, title: &str, reply: BoxFuture<'static, Result<String>>) {
+    tokio::time::timeout(Duration::from_secs(2), shared.aside(title, reply))
+        .await
+        .expect("the surface did not wait for the reply")
+        .expect("floated");
+}
+
+/// The command that floated the box returns at once: the surface owns the reply
+/// from here, and the loop it was called from has a stream to keep reading.
+#[tokio::test]
+async fn an_aside_returns_without_waiting_for_the_reply() {
+    use futures::FutureExt;
+
+    let shared = surface();
+    let returned = shared.aside("btw", never()).now_or_never();
+
+    assert!(matches!(returned, Some(Ok(()))), "it did not wait");
+    let app = shared.app();
+    let open = app.aside.as_ref().expect("the box is up");
+    assert_eq!(open.title, "btw");
+    assert_eq!(open.state, crate::aside::State::Pending);
+    assert!(app.blocks.is_empty(), "nothing is said in the transcript");
+    drop(app);
+    assert!(
+        shared.take_aside().is_some(),
+        "the reply is parked for the loop"
+    );
+}
+
+/// What is parked is handed over once: the loop that took it owns it.
+#[tokio::test]
+async fn the_parked_reply_is_handed_over_once() {
+    let shared = surface();
+    assert!(shared.take_aside().is_none(), "nothing was floated");
+    float(&shared, "btw", never()).await;
+    assert!(shared.take_aside().is_some());
+    assert!(shared.take_aside().is_none(), "it is the loop's now");
+}
+
+/// One aside at a time: floating another puts its reply where the first was and
+/// drops the first, which is how the work behind it is stopped.
+#[tokio::test]
+async fn a_second_aside_drops_the_reply_of_the_first() {
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let second = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shared = surface();
+
+    float(&shared, "one", watched(&first)).await;
+    assert!(!was(&first), "parked, not dropped");
+    float(&shared, "two", watched(&second)).await;
+
+    assert!(was(&first), "the replaced reply is dropped");
+    assert!(!was(&second));
+    assert_eq!(
+        shared
+            .app()
+            .aside
+            .as_ref()
+            .map(|open| open.title.clone())
+            .as_deref(),
+        Some("two")
+    );
+    drop(shared.take_aside());
+    assert!(was(&second), "and so is one nobody took");
+}
+
+/// A reply that panics is the box's failure, not an unwind through the loop that
+/// closes the session.
+#[tokio::test]
+async fn a_reply_that_panics_is_a_failure_rather_than_an_unwind() {
+    let shared = surface();
+    float(&shared, "btw", Box::pin(async { panic!("it fell over") })).await;
+
+    let landed = shared.take_aside().expect("parked").await;
+
+    let error = landed.expect_err("a panic is a failure");
+    assert!(error.to_string().contains("it fell over"), "{error}");
+}
+
+/// A different session is a different surface: the box and what it waits on do
+/// not follow the person into it.
+#[tokio::test]
+async fn a_switched_to_session_has_no_box() {
+    let shared = surface();
+    float(&shared, "btw", never()).await;
+
+    shared.replace(App::new("b/model".to_owned(), History::at(None)));
+
+    assert!(shared.app().aside.is_none());
+}

@@ -40,7 +40,7 @@ without; `off` means user settings disabled it. Prompt adornments render in the
 |---|---|
 | `id`, `version`, `description` | From the plugin manifest. |
 | `enabled` | False when the plugin's top-level settings block sets `disabled: true`. Required plugins cannot be disabled. |
-| `required` | True for `core` and `headless`. |
+| `required` | True for `core`. |
 | `commands` | Model-facing command names, in registration order. Empty when the plugin is disabled. |
 | `hooks` | One entry per registered hook: `point` (wire name) and `priority`. |
 | `prompts` | One entry per prompt contribution: `id` and `order`. |
@@ -61,7 +61,9 @@ frontend and so takes a new session to turn on.
 
 `enable` removes `<name>.disabled` from your user config; `disable` sets it to
 `true`. The write is a surgical JSONC edit: comments, formatting, trailing
-commas, and unrelated settings are preserved. A symlinked config stays a link:
+commas, and unrelated settings are preserved. An object that gains a key is laid
+out one property per line, and a comment on a removed key's line moves to a line
+of its own. A symlinked config stays a link:
 its target is what gets written. It writes atomically through a temporary file
 and rename, creates missing directories and files with private modes, and
 preserves an existing file's mode.
@@ -78,7 +80,7 @@ Refusals happen before the file is touched:
 
 - A name this build does not have is refused instead of creating a dead config
   entry.
-- A required plugin (`core`, `headless`) cannot be disabled.
+- A required plugin (`core`) cannot be disabled.
 - Disabling the active frontend plugin, or a plugin providing the session's
   selected provider `api` or executor id (`sandbox.mode`) is refused, naming
   what the session depends on. A plugin that supplies the context policy in use

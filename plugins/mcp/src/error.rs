@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::escape::{escape, flatten};
+
 /// A failure the plugin reports, as a problem and the hint that fixes it.
 ///
 /// Surfaces print these in the standard `error:`/`hint:` shape, and a command
@@ -22,6 +24,8 @@ pub enum Kind {
     Connect,
     /// The server wants a login that has not happened.
     NeedsLogin,
+    /// The project defines the server, but its exact definition is not approved.
+    NeedsApproval,
     /// A secret the entry names is not stored.
     MissingSecret,
     /// A request failed after the server was reached.
@@ -32,10 +36,12 @@ pub enum Kind {
 
 impl McpError {
     pub(crate) fn new(kind: Kind, problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        let problem = problem.into();
+        let hint = hint.into();
         Self {
             kind,
-            problem: problem.into(),
-            hint: hint.into(),
+            problem: escape(&problem).into_owned(),
+            hint: escape(&hint).into_owned(),
         }
     }
 
@@ -44,7 +50,7 @@ impl McpError {
     }
 
     pub(crate) fn usage(problem: impl Into<String>, hint: impl Into<String>) -> Self {
-        Self::new(Kind::Usage, problem, hint)
+        Self::new(Kind::Usage, flatten(&problem.into()), flatten(&hint.into()))
     }
 
     pub(crate) fn connect(server: &str, detail: impl fmt::Display) -> Self {
@@ -60,6 +66,16 @@ impl McpError {
             Kind::NeedsLogin,
             format!("mcp server `{server}` needs authorization"),
             format!("run `servo mcp login {server}` in a terminal, or `/mcp login {server}`"),
+        )
+    }
+
+    pub(crate) fn needs_approval(server: &str) -> Self {
+        Self::new(
+            Kind::NeedsApproval,
+            format!(
+                "mcp server `{server}` is defined by the project but its current definition is not approved"
+            ),
+            format!("run `servo mcp approve {server}` in a terminal, then start a new session"),
         )
     }
 
@@ -123,46 +139,4 @@ impl From<McpError> for servo_agent_sdk::Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_login_error_names_the_server_and_both_ways_to_log_in() {
-        let error = McpError::needs_login("linear");
-        assert_eq!(error.kind(), Kind::NeedsLogin);
-        assert_eq!(error.problem(), "mcp server `linear` needs authorization");
-        assert!(error.hint().contains("servo mcp login linear"));
-        assert!(error.hint().contains("/mcp login linear"));
-    }
-
-    #[test]
-    fn a_missing_secret_error_names_the_secret_and_the_command_that_stores_it() {
-        let error = McpError::missing_secret("github", "github-pat");
-        assert_eq!(error.kind(), Kind::MissingSecret);
-        assert!(error.problem().contains("`github-pat`"));
-        assert!(error.hint().contains("servo secret set github-pat"));
-    }
-
-    #[test]
-    fn a_build_without_a_secret_store_says_so_and_names_the_plugin() {
-        let error = McpError::no_secret_store("github", "github-pat");
-        assert_eq!(error.kind(), Kind::MissingSecret);
-        assert!(error.problem().contains("no secret store"));
-        assert!(error.hint().contains("`secrets` plugin"));
-    }
-
-    #[test]
-    fn the_display_form_is_the_problem_alone() {
-        let error = McpError::connect("github", "no such file");
-        assert_eq!(
-            error.to_string(),
-            "mcp server `github` could not be reached: no such file"
-        );
-    }
-
-    #[test]
-    fn converting_to_an_sdk_error_keeps_the_problem() {
-        let error: servo_agent_sdk::Error = McpError::config("bad", "fix it").into();
-        assert!(error.to_string().contains("bad"));
-    }
-}
+mod tests;

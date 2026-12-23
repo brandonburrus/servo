@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0029: Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log"
+title: "ADR-0029: Publish the budgeting plugin and let it rebuild its totals from the session log"
 description: Publish servo-agent-plugin-budgeting because the CLI links it, and settle how a plugin learns prices, the model in use, and what a resumed session already spent.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 ---
 
-# ADR-0029: Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log
+# ADR-0029: Publish the budgeting plugin, and let it rebuild its totals from the session log
 
-**Status**: Proposed, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)
+**Status**: Accepted, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md), [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md), and [ADR-0051](0051-stop-kind-and-plugin-cli-verbs.md), which amends the exit-code rule: `servo run` maps the stop kind, not the `budgeting` plugin id
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
@@ -41,15 +41,16 @@ registry package cannot resolve unless the plugin is on crates.io, as with
 
 ## Decision
 
-Publish `servo-agent-plugin-budgeting` as the thirteenth crate, and give plugins the
+Publish `servo-agent-plugin-budgeting`, and give plugins the
 prices and the model additively.
 
 - **Published set:** `servo-agent-plugin-budgeting` sets `publish = true`, keeps the
   `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
-  depends only on `servo-agent-sdk` among workspace crates. It publishes after
-  `servo-agent-plugin-worktree` and before `servo-agent`; `scripts/publish-crates.sh`
-  and the release skill carry the thirteen-crate list. The release procedure in
-  [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged.
+  depends only on `servo-agent-sdk` among workspace crates.
+  [ADR-0042](0042-published-set-from-manifests.md) derives the published set
+  and order from the manifests, placing it before `servo-agent`. The release
+  procedure in [ADR-0014](0014-local-releases-with-the-release-skill.md) is
+  otherwise unchanged.
 - **Prices:** `HostContext::pricing()` returns the `PriceTable` the host built from
   the config and, since [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md),
   the cached models.dev catalog, empty when neither states a price. The plugin takes
@@ -79,17 +80,21 @@ prices and the model additively.
   `TurnOutcome` in the SDK, which becomes `#[non_exhaustive]` so the next field is not
   another break). The exit code keys on the plugin id and not on the reason's text,
   which is prose and free to change; any other plugin's stop keeps exiting `0`.
-- **A project only tightens:** core narrows a trusted project's `budgeting` block
-  against what is already in effect, as it narrows `sandbox`: a project may add a
-  limit or lower one and may turn `predictive_stopping` on, and raising a limit,
-  removing one (a `null`, or any value that is not a number no greater than the one
-  in effect, over a limit the user set as a number), replacing the whole `limits`
-  object, or turning `predictive_stopping` off is a config error naming the file
-  and key. A repository must not lift a cap its owner wrote, and the merge lets a
-  `null` replace a number while the plugin reads a `null` as no limit, so a limit
-  is only kept by a number that is no greater. `-c` is the person's own command line and is not
-  narrowed. Core does this because it is where project layers are merged; the
-  plugin sees only the result.
+- **A project only tightens:** core enforces the narrow rules the `budgeting`
+  manifest declares against what is already in effect, as amended by
+  [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md): the
+  manifest declares `limits.turns`, `limits.requests`, `limits.tokens`, and
+  `limits.cost` as `Limit` rules and `predictive_stopping` as a `DefaultOn`
+  rule, and core applies them per project layer before registration. A project
+  may add a limit or lower one and may turn `predictive_stopping` on, and raising
+  a limit, removing one (a `null`, or any value that is not a number no greater
+  than the one in effect, over a limit the user set as a number), replacing the
+  whole `limits` object, or turning `predictive_stopping` off is a config error
+  naming the file and key. A repository must not lift a cap its owner wrote, and
+  the merge lets a `null` replace a number while the plugin reads a `null` as no
+  limit, so a limit is only kept by a number that is no greater. `-c` is the
+  person's own command line and is not narrowed. Core does this because it is
+  where project layers are merged; the plugin sees only the result.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
   than letting a spend cap lapse because its input was unreadable. A missing log is
   a session that has not started, and counts as nothing. The plugin reads the log by
@@ -112,8 +117,8 @@ prices and the model additively.
   reports no usage (an endpoint that ignores `stream_options.include_usage`)
   contributes zero to `tokens` and `cost`, so those caps never trip for it; the
   plugin warns once per model when a reply reports zero tokens under such a limit,
-  and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers no hook, so an install that never
-  asked for a cap is unbounded, as before. `predictive_stopping` (default on; a
+  and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers only the reply recorder and no gate, so an install that never
+  asked for a cap is unbounded and never stops on usage, as before. `predictive_stopping` (default on; a
   `null` is the default, as it is for a limit, so the plugin accepts what core
   lets a trusted project set) refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.
@@ -161,7 +166,7 @@ prices and the model additively.
 
 - **Easier:** An owner can cap a session, and a resumed session cannot reset its
   cap by restarting.
-- **Harder:** There are thirteen crates to publish and hold in step on each bump. The
+- **Harder:** Every published crate is held in step on each bump. The
   first hook of a session does a blocking file read that never yields, so no hook
   timeout can interrupt it and it holds the (current-thread) runtime for as long as
   one read and parse of the log takes: about half a second for a 150 MB log of
@@ -196,8 +201,7 @@ where there is one.
 5. The TUI exits 0 after a budget stop, on purpose, because the person watched the
    stop note and an interactive session is not a script that needs the code.
 6. A hook fault turns the plugin off for the rest of the session (said on stderr by
-   `servo run` and as a note in the TUI, but not by the headless frontend, whose
-   fold of the log does not keep `plugin.error`), and `predictive_stopping` can only
+   `servo run` and as a note in the TUI), and `predictive_stopping` can only
    see a request's input, never its reply, so one reply can overshoot a cap.
 7. A fork's copied prefix is not counted against the fork, so forking a session at
    its cap starts a fresh budget: the cap is per session, not per lineage.

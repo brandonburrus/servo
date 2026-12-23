@@ -7,15 +7,18 @@
 //! first time it does. Nothing here reads outside the workspace root.
 
 mod files;
+#[cfg(feature = "fuzz")]
+pub mod fuzz_api;
 mod hooks;
 mod paths;
 mod prompt;
 mod rules;
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::files::Limits;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use servo_agent_sdk::{Error, Manifest, Plugin, PluginConfig, Registry, Result};
@@ -46,6 +49,7 @@ pub fn plugin() -> Arc<dyn Plugin> {
 #[derive(Clone, Copy, Debug)]
 struct ContextFiles;
 
+#[async_trait::async_trait]
 impl Plugin for ContextFiles {
     fn manifest(&self) -> Manifest {
         Manifest::new(
@@ -55,16 +59,28 @@ impl Plugin for ContextFiles {
         )
     }
 
-    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        for key in ["rule_files", "instruction_files"] {
+            if let Some(value) = config.settings().get(key)
+                && !value.is_object()
+            {
+                return Err(Error::Invalid(format!(
+                    "context_files.{key} is {value}, which is not an object of settings"
+                )));
+            }
+        }
+        let host = config.host();
         let config = Arc::new(Config::resolve(config.parse::<Settings>()?)?);
         registry.prompt(Arc::new(prompt::RootFiles(Arc::clone(&config))));
         if config.has_rules() {
             registry.prompt(Arc::new(prompt::Rules(Arc::clone(&config))));
         }
         if config.read_nested || config.has_rules() {
-            registry.hook(Arc::new(hooks::Resync));
-            registry.hook(Arc::new(hooks::Track));
-            registry.hook(Arc::new(hooks::Attach(config)));
+            registry.hook_model_request(Arc::new(hooks::Resync));
+            registry.hook_tool_before(Arc::new(hooks::Track {
+                home: host.home().map(Path::to_path_buf),
+            }));
+            registry.hook_tool_after(Arc::new(hooks::Attach(config)));
         }
         Ok(())
     }
@@ -125,6 +141,8 @@ pub(crate) struct Config {
     pub(crate) limits: Limits,
     pub(crate) rule_directories: Vec<String>,
     pub(crate) instruction_directories: Vec<String>,
+    /// Rules already read for a workspace root under this registered configuration.
+    pub(crate) rules_cache: Mutex<HashMap<PathBuf, Arc<crate::prompt::LoadedRules>>>,
 }
 
 impl Config {
@@ -164,6 +182,7 @@ impl Config {
             instruction_directories: settings
                 .instruction_files
                 .resolve("instruction_files", DEFAULT_INSTRUCTION_DIRECTORY)?,
+            rules_cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -201,136 +220,4 @@ fn check_relative(key: &str, value: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    fn config(value: Value) -> PluginConfig {
-        match value {
-            Value::Object(map) => PluginConfig::new(map),
-            _ => PluginConfig::default(),
-        }
-    }
-
-    fn registered(value: Value) -> Result<servo_agent_sdk::Contributions> {
-        let mut registry = Registry::new(PLUGIN_ID);
-        ContextFiles.register(&mut registry, &config(value))?;
-        Ok(registry.into_contributions())
-    }
-
-    #[test]
-    fn the_id_is_a_valid_underscore_id() {
-        assert!(Manifest::is_valid_id(PLUGIN_ID));
-        assert_eq!(ContextFiles.manifest().id, PLUGIN_ID);
-    }
-
-    #[test]
-    fn defaults_load_the_five_files_and_both_rule_directories() {
-        let resolved = Config::resolve(Settings::default()).unwrap();
-        assert_eq!(resolved.files, DEFAULT_FILES);
-        assert_eq!(
-            resolved.nested_names,
-            ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md"]
-        );
-        assert!(resolved.read_nested);
-        assert_eq!(resolved.limits, Limits::new(1500, 300));
-        assert_eq!(resolved.limits.bytes, 6000);
-        assert_eq!(resolved.rule_directories, [".cursor/rules"]);
-        assert_eq!(resolved.instruction_directories, [".github/instructions"]);
-    }
-
-    #[test]
-    fn a_default_registration_contributes_two_prompt_blocks_and_two_hooks() {
-        let contributions = registered(json!({})).unwrap();
-        let ids: Vec<&str> = contributions
-            .prompts()
-            .iter()
-            .map(|prompt| prompt.contribution().id())
-            .collect();
-        assert_eq!(ids, ["files", "rules"]);
-        assert_eq!(contributions.hooks().len(), 3);
-    }
-
-    #[test]
-    fn turning_everything_off_leaves_only_the_root_block() {
-        let contributions = registered(json!({
-            "read_nested": false,
-            "rule_files": { "enabled": false },
-            "instruction_files": { "enabled": false },
-        }))
-        .unwrap();
-        assert_eq!(contributions.prompts().len(), 1);
-        assert!(contributions.hooks().is_empty());
-    }
-
-    #[test]
-    fn a_listed_value_replaces_the_default_and_a_partial_block_keeps_the_rest() {
-        let resolved = Config::resolve(
-            serde_json::from_value(json!({
-                "files": ["NOTES.md", "docs/RULES.md"],
-                "rule_files": { "directories": ["rules"] },
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(resolved.files, ["NOTES.md", "docs/RULES.md"]);
-        assert_eq!(resolved.nested_names, ["NOTES.md"]);
-        assert_eq!(resolved.rule_directories, ["rules"]);
-        assert_eq!(resolved.instruction_directories, [".github/instructions"]);
-    }
-
-    #[test]
-    fn an_unknown_key_is_refused_at_every_level() {
-        for bad in [
-            json!({ "nested": true }),
-            json!({ "rule_files": { "dirs": [] } }),
-            json!({ "instruction_files": { "enable": true } }),
-        ] {
-            let error = registered(bad).unwrap_err().to_string();
-            assert!(error.contains("plugin settings"), "{error}");
-        }
-    }
-
-    #[test]
-    fn the_read_limits_are_configurable_and_must_be_positive() {
-        let resolved = Config::resolve(
-            serde_json::from_value(json!({
-                "max_context_read_tokens": 100,
-                "max_context_read_lines": 10,
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            resolved.limits,
-            Limits {
-                bytes: 400,
-                lines: 10
-            }
-        );
-        for bad in [
-            json!({ "max_context_read_tokens": 0 }),
-            json!({ "max_context_read_lines": 0 }),
-        ] {
-            let error = registered(bad).unwrap_err().to_string();
-            assert!(error.contains("must be at least 1"), "{error}");
-        }
-        let error = registered(json!({ "max_context_read_tokens": -5 }))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("plugin settings"), "{error}");
-    }
-
-    #[test]
-    fn paths_that_leave_the_workspace_are_refused() {
-        for bad in [
-            json!({ "files": ["../outside.md"] }),
-            json!({ "files": ["/etc/passwd"] }),
-            json!({ "files": [""] }),
-            json!({ "rule_files": { "directories": ["a/../../b"] } }),
-        ] {
-            let error = registered(bad).unwrap_err().to_string();
-            assert!(error.contains("inside the workspace"), "{error}");
-        }
-    }
-}
+mod tests;

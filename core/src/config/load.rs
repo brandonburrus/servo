@@ -1,0 +1,371 @@
+//! Reading the layers, merging them in order, and resolving the result.
+
+use super::*;
+
+/// Whether the `-c` layer is what set `key`.
+pub(super) fn from_override(origins: &Origins, key: &[&str]) -> bool {
+    let key: Vec<String> = key.iter().map(|segment| (*segment).to_owned()).collect();
+    origins
+        .get(&key)
+        .is_some_and(|origin| origin.as_path() == Path::new(OVERRIDE_SOURCE))
+}
+
+/// Every key path the `-c` layer set.
+pub(super) fn overridden_keys(origins: &Origins) -> BTreeSet<Vec<String>> {
+    origins
+        .iter()
+        .filter(|(_, origin)| origin.as_path() == Path::new(OVERRIDE_SOURCE))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// `SERVO_MODEL`, unless a `-c model.default` outranks it.
+pub(super) fn env_model<'a>(
+    env: &'a BTreeMap<String, String>,
+    origins: &Origins,
+) -> Option<&'a String> {
+    env.get("SERVO_MODEL")
+        .filter(|_| !from_override(origins, &["model", "default"]))
+}
+
+/// The `-c` overrides as one layer, checked as user config is.
+pub(super) fn override_layer(overrides: &[Override]) -> Result<(Value, Origins), ConfigError> {
+    let source = Path::new(OVERRIDE_SOURCE);
+    let mut layer = Value::Object(Map::new());
+    for item in overrides {
+        insert_at(&mut layer, &item.key, item.value.clone());
+    }
+    schema::check_layer(&layer, source, false)?;
+    let mut origins = Origins::new();
+    files::collect_origins(&layer, &mut Vec::new(), source, &mut origins);
+    Ok((layer, origins))
+}
+
+/// Put `value` at `key` inside the object `target`, replacing whatever stands in
+/// the way: a later `-c a=1` after `-c a.b=2` means `a` is `1`.
+pub(super) fn insert_at(target: &mut Value, key: &[String], value: Value) {
+    let Some((last, parents)) = key.split_last() else {
+        return;
+    };
+    let mut at = target;
+    for segment in parents {
+        let Value::Object(map) = at else {
+            return;
+        };
+        let entry = map
+            .entry(segment.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        at = entry;
+    }
+    if let Value::Object(map) = at {
+        map.insert(last.clone(), value);
+    }
+}
+
+/// Load and validate the configuration for `sources`, with the `-m` value if given.
+pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
+    load_with(sources, model_flag.map(|model| (model, "--model")))
+}
+
+/// [`load`], with the model's own label chosen by the caller.
+///
+/// A child session that names no model of its own uses its parent's, and an error
+/// about it has to say where that came from rather than point at a `-m` the child
+/// never got.
+pub fn load_with(
+    sources: &Sources,
+    model_flag: Option<(&str, &str)>,
+) -> Result<Config, ConfigError> {
+    load_with_report(sources, model_flag).map(|(config, _)| config)
+}
+
+/// [`load_with`], also returning any trust-gated project config skipped under
+/// [`ProjectConfigPolicy::SkipUntrusted`].
+pub fn load_with_report(
+    sources: &Sources,
+    model_flag: Option<(&str, &str)>,
+) -> Result<(Config, Vec<ProjectTrustGate>), ConfigError> {
+    let loaded = LoadedConfig::read(sources)?;
+    let config = loaded.config(model_flag)?;
+    Ok((config, loaded.skipped().to_vec()))
+}
+
+/// Resolve a role value from config, attaching the file that supplied it.
+///
+/// An environment-only provider stands in only for the selected default; a
+/// different role provider must be defined in config or supplied by an env key
+/// variable that exists.
+pub(super) fn resolve_file_role(
+    role: &str,
+    value: &str,
+    origins: &Origins,
+    providers: &BTreeMap<String, ProviderConfig>,
+    env_provides: bool,
+    default_provider: Option<&str>,
+) -> Result<ResolvedModel, ConfigError> {
+    let path = vec!["model".to_owned(), role.to_owned()];
+    let origin = origins.get(&path).cloned();
+    let label = match &origin {
+        Some(file) if role == "default" => file.display().to_string(),
+        Some(file) => format!("{} (model.{role})", file.display()),
+        None => format!("model.{role}"),
+    };
+    let resolve = |env_provides: bool| match role {
+        "default" => model::resolve(value, providers, env_provides, &label),
+        _ => model::resolve_role(value, providers, env_provides, &label),
+    };
+    let resolved = resolve(env_provides).map_err(|error| match &origin {
+        Some(file) => ConfigError::file(file, error.problem(), error.hint()),
+        None => error,
+    })?;
+    let env_accepts = match default_provider {
+        None => env_provides,
+        Some(default) => env_provides && resolved.provider == default,
+    };
+    if !providers.contains_key(&resolved.provider) && !env_accepts {
+        let error = resolve(false).expect_err("undefined provider");
+        return Err(match &origin {
+            Some(file) => ConfigError::file(file, error.problem(), error.hint()),
+            None => error,
+        });
+    }
+    Ok(resolved)
+}
+
+/// Attach the role that selected a provider and the file that set the role to an
+/// endpoint or credential error.
+///
+/// A credential error keeps its `$VAR` source, because that variable is what the
+/// reader has to set, and names the role and file in the problem instead.
+pub(super) fn role_error(error: ConfigError, role: &str, origin: Option<&Path>) -> ConfigError {
+    let role_key = format!("model.{role}");
+    match (error.source(), origin) {
+        (Some(source), Some(file)) => ConfigError::global(
+            format!("{} ({role_key} in {})", error.problem(), file.display()),
+            error.hint(),
+        )
+        .with_source(source),
+        (Some(source), None) => {
+            ConfigError::global(format!("{} ({role_key})", error.problem()), error.hint())
+                .with_source(source)
+        }
+        (None, Some(file)) => ConfigError::file(
+            file,
+            format!("{role_key}: {}", error.problem()),
+            error.hint(),
+        ),
+        (None, None) => {
+            ConfigError::global(format!("{role_key}: {}", error.problem()), error.hint())
+        }
+    }
+}
+
+/// Read and validate every setting needed to describe the sandbox, without a model.
+pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.sandbox_setup())
+}
+
+/// Read and validate every non-model setting without resolving a model.
+///
+/// `servo session inspect --system-prompt` has to answer on a machine that has not been
+/// pointed at an endpoint yet: the prompt is the same whichever model serves it,
+/// and asking for its size should not cost an API key. Every other domain is still
+/// validated, so a config that would fail a session fails inspection too.
+pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
+    load_prompt_config_report(sources).map(|(setup, _)| setup)
+}
+
+/// Whether `cwd` sits inside a repository, identified by a `.git` entry at it
+/// or an ancestor.
+pub fn in_repository(cwd: &Path) -> bool {
+    files::repository_root(cwd).is_some()
+}
+
+/// Every project `.servo.json` that applies to `cwd`, from the repository root
+/// down to the working directory.
+pub fn project_config_files(cwd: &Path) -> Vec<PathBuf> {
+    files::project_files(cwd)
+}
+
+/// [`load_prompt_config`], also returning any skipped trust-gated project config.
+pub fn load_prompt_config_report(
+    sources: &Sources,
+) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
+    let loaded = LoadedConfig::read(sources)?;
+    Ok((loaded.prompt_setup(), loaded.skipped().to_vec()))
+}
+
+/// Every price and cache rate the providers state, at the provider and at the
+/// model, over the models.dev cache's prices for a model nothing states one for.
+pub(super) fn price_table(
+    providers: &BTreeMap<String, ProviderConfig>,
+    catalog: PriceCatalog,
+) -> PriceTable {
+    let mut table = PriceTable::new().with_catalog(catalog);
+    for (name, provider) in providers {
+        if let Some(pricing) = &provider.pricing {
+            table = table.with_provider(name, pricing.clone());
+        }
+        if !provider.cache_rates.is_empty() {
+            table = table.with_provider_cache(name, provider.cache_rates);
+        }
+        for (id, profile) in &provider.models {
+            if let Some(pricing) = &profile.pricing {
+                table = table.with_model(name, id, pricing.clone());
+            }
+            if !profile.cache_rates.is_empty() {
+                table = table.with_model_cache(name, id, profile.cache_rates);
+            }
+        }
+    }
+    table
+}
+
+/// Where the models.dev cache sits under the servo home `env` names.
+pub(super) fn catalog_cache(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    files::servo_home(env).map(|home| ModelCatalog::cache_path(&home))
+}
+
+/// The models.dev cache at `path`; none, or one that cannot be read, is an empty
+/// catalog.
+pub(super) fn read_catalog(path: Option<&Path>) -> ModelCatalog {
+    path.map(ModelCatalog::load).unwrap_or_default()
+}
+
+/// Read the TUI settings after validating the rest of the config, without
+/// resolving a model or endpoint.
+pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.tui())
+}
+
+#[derive(Clone)]
+pub(super) struct Layers {
+    pub(super) value: Value,
+    pub(super) origins: Origins,
+    /// Each file that was merged, in merge order, for the plugins that need what
+    /// one file said apart from the others.
+    pub(super) sources: Vec<files::LayerSource>,
+    pub(super) skipped: Vec<ProjectTrustGate>,
+}
+
+pub(super) fn trust_error(error: TrustError) -> ConfigError {
+    ConfigError::global(error.problem(), error.hint())
+}
+
+pub(super) fn collect_leaf_keys(value: &Value, prefix: &str, keys: &mut Vec<String>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (name, child) in map {
+                let path = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}.{name}")
+                };
+                collect_leaf_keys(child, &path, keys);
+            }
+        }
+        _ if !prefix.is_empty() => keys.push(prefix.to_owned()),
+        _ => {}
+    }
+}
+
+/// Read every layer, oldest first, merging values and tracking their sources.
+///
+/// Project plugin/built-in keys are gated by the trust store. Security-owned
+/// keys and external plugin fields have already been refused by the schema, so
+/// this layer only decides whether the remaining gated keys may load.
+pub(super) fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
+    let mut merged = Value::Object(Map::new());
+    let mut origins = Origins::new();
+
+    let mut merged_from = Vec::new();
+    if let Some(path) = &sources.user_config
+        && let Some((layer, layer_origins)) = files::read_layer(path, false)?
+    {
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::User,
+            path: path.clone(),
+            value: layer.clone(),
+        });
+        files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+    }
+
+    let mut project_layers = Vec::new();
+    let mut gated_keys: Vec<String> = Vec::new();
+    for path in files::project_files(&sources.cwd) {
+        if let Some(layer) = files::read_project_layer(&path)? {
+            for path in &layer.gated {
+                let display = path.join(".");
+                if !gated_keys.contains(&display) {
+                    gated_keys.push(display);
+                }
+            }
+            project_layers.push(layer);
+        }
+    }
+
+    let mut skipped = Vec::new();
+    let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
+    if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
+        let root = ProjectRoot::resolve(&sources.cwd).map_err(trust_error)?;
+        let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+        let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+        if trust.is_trusted() {
+            for layer in &project_layers {
+                schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;
+            }
+        } else if ignore_all {
+            let mut keys = Vec::new();
+            for layer in &project_layers {
+                collect_leaf_keys(&layer.value, "", &mut keys);
+            }
+            keys.sort();
+            keys.dedup();
+            project_layers.clear();
+            skipped.push(ProjectTrustGate::new(root, keys));
+        } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
+            for layer in &mut project_layers {
+                files::strip_gated(layer);
+            }
+            skipped.push(ProjectTrustGate::new(root, gated_keys));
+        } else {
+            return Err(ConfigError::trust_required(ProjectTrustGate::new(
+                root, gated_keys,
+            )));
+        }
+    }
+
+    for mut layer in project_layers {
+        narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::Project,
+            path: layer.path.clone(),
+            value: layer.value.clone(),
+        });
+        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
+    }
+
+    // `-c` is the person's own command line, above every file: it is not
+    // narrowed as a project is, and it may set user-only keys.
+    if !sources.overrides.is_empty() {
+        let (layer, layer_origins) = override_layer(&sources.overrides)?;
+        // Nearest of all, so a plugin that applies its own precedence between files
+        // sees what the command line said as the last word.
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::User,
+            path: PathBuf::from(OVERRIDE_SOURCE),
+            value: layer.clone(),
+        });
+        files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+    }
+    Ok(Layers {
+        value: merged,
+        origins,
+        sources: merged_from,
+        skipped,
+    })
+}

@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::Usage;
+
 /// The points a session offers a plugin a hook at.
 ///
 /// The order is the order a session reaches them in: session boundaries first
@@ -14,9 +16,10 @@ use serde::{Deserialize, Serialize};
 /// the operation happens. `SessionStart` and `SessionEnd` happen once per
 /// session; every other point happens when its operation does, which can be once
 /// per session, once per turn, or once per call.
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum HookPoint {
     /// Before the session's first turn.
     SessionStart,
@@ -98,69 +101,60 @@ impl std::fmt::Display for HookPoint {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The provider and model a session is asking, as the config names them.
+///
+/// The pair is what a price table is keyed by, so a plugin that prices a request
+/// looks the table up with exactly these two strings.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ModelRef {
+    /// The provider id, as `providers.<id>` in the config.
+    pub provider: String,
+    /// The model id the provider is asked for.
+    pub model: String,
+}
 
-    /// The wire names are part of the log, so they are pinned rather than spelled
-    /// where they are used.
-    #[test]
-    fn the_point_names_are_pinned() {
-        let names: Vec<&str> = [
-            HookPoint::SessionStart,
-            HookPoint::SessionEnd,
-            HookPoint::TurnStart,
-            HookPoint::UserMessage,
-            HookPoint::ModelRequest,
-            HookPoint::ModelResponse,
-            HookPoint::ToolBefore,
-            HookPoint::ToolAfter,
-            HookPoint::Headless,
-            HookPoint::InstructionsLoaded,
-            HookPoint::TurnEnd,
-            HookPoint::Interrupt,
-            HookPoint::PreCompaction,
-            HookPoint::PostCompaction,
-            HookPoint::PermissionRequest,
-            HookPoint::WorktreeCreate,
-            HookPoint::WorktreeRemove,
-            HookPoint::PreModelSwitch,
-            HookPoint::PostModelSwitch,
-            HookPoint::McpElicitation,
-            HookPoint::McpElicitationResult,
-        ]
-        .iter()
-        .map(|point| point.as_str())
-        .collect();
-        assert_eq!(
-            names,
-            [
-                "session_start",
-                "session_end",
-                "turn_start",
-                "user_message",
-                "model_request",
-                "model_response",
-                "tool_before",
-                "tool_after",
-                "headless",
-                "instructions_loaded",
-                "turn_end",
-                "interrupt",
-                "pre_compaction",
-                "post_compaction",
-                "permission_request",
-                "worktree_create",
-                "worktree_remove",
-                "pre_model_switch",
-                "post_model_switch",
-                "mcp_elicitation",
-                "mcp_elicitation_result",
-            ]
-        );
-        assert_eq!(
-            serde_json::to_value(HookPoint::ToolBefore).unwrap(),
-            serde_json::json!("tool_before")
-        );
+impl ModelRef {
+    /// `model` of `provider`.
+    #[must_use]
+    pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+        }
     }
 }
+
+/// What a hook can read about the session it runs in.
+///
+/// One snapshot, published by the host, so a hook never reads a model from one
+/// turn beside a context window from another.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SessionView {
+    /// The provider and model the session asks now.
+    pub model: Option<ModelRef>,
+    /// The provider API in use, such as `anthropic-messages` or `openai-chat`.
+    pub api: Option<String>,
+    /// The context window of the current model, in tokens, when known.
+    pub context_window: Option<u64>,
+    /// The usage the most recent reply reported, when it reported any.
+    pub last_usage: Option<Usage>,
+    /// How many child sessions deep this session is; the root is zero.
+    pub depth: u8,
+}
+
+impl SessionView {
+    with_fields!(
+        with_model => model: Option<ModelRef>,
+        with_api => api: Option<String>,
+        with_context_window => context_window: Option<u64>,
+        with_last_usage => last_usage: Option<Usage>,
+        with_depth => depth: u8,
+    );
+}
+
+#[cfg(test)]
+mod tests;

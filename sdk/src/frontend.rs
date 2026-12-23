@@ -7,19 +7,25 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 
 use crate::Result;
-use crate::manager::{ResumeTarget, SessionManager};
-use crate::palette::{Role, Theme};
+use crate::manager::{
+    ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
+    Sessions, WorktreeAdmin,
+};
+use crate::protocol::PickItem;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
+use crate::theme::{Role, Theme};
 
 /// What a frontend is asked to start on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FrontendStart {
     /// The session to bring back rather than start, when the command line named one.
     pub resume: Option<ResumeTarget>,
@@ -27,15 +33,21 @@ pub struct FrontendStart {
     pub model: Option<String>,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
-    /// How much of a command a surface shows without being asked.
-    pub commands: CommandLevel,
-    /// How much of a session's working a surface folds into a summary.
-    pub transcript: TranscriptVerbosity,
-    /// What a line sent while a turn runs does by default.
-    pub submit_while_running: SubmitWhileRunning,
+    /// How the surface presents the workspace's session.
+    pub presentation: Presentation,
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+}
+
+impl FrontendStart {
+    with_fields!(
+        with_resume => resume: Option<ResumeTarget>,
+        with_model => model: Option<String>,
+        with_task => task: Option<String>,
+        with_presentation => presentation: Presentation,
+        with_theme => theme: Theme,
+    );
 }
 
 /// What a line sent while a turn is running does: join that turn, or wait for the
@@ -45,6 +57,7 @@ pub struct FrontendStart {
 /// types over a running turn is usually correcting it, and the words are worth
 /// more to the model before the turn is over than after.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SubmitWhileRunning {
     /// Deliver it to the running turn ([`SessionHandle::steer`]).
     #[default]
@@ -94,6 +107,7 @@ impl fmt::Display for SubmitWhileRunning {
 /// thinking and running commands into one summary row, leaving the newest
 /// action on screen until the next one arrives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TranscriptVerbosity {
     /// Every block is drawn on its own, as it always has been.
     Full,
@@ -135,6 +149,7 @@ impl fmt::Display for TranscriptVerbosity {
 /// one setting for every surface, so the terminal and the streamed log agree about
 /// how much of the transcript is the record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CommandLevel {
     /// What the agent said it was doing, and nothing under it.
     Description,
@@ -181,6 +196,7 @@ impl fmt::Display for CommandLevel {
 /// right-edge group is aligned against its edge. A frontend may shed right-edge
 /// adornments on a narrow terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PromptAdornmentSlot {
     /// Above the prompt, against the left edge, after any activity readout.
     AboveLeft,
@@ -224,6 +240,7 @@ impl fmt::Display for PromptAdornmentSlot {
 /// Text is a single line of printable characters. A surface may flatten control
 /// characters to spaces so an adornment cannot draw outside the row it was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PromptAdornmentSpan {
     /// What the span says.
     pub text: String,
@@ -249,6 +266,7 @@ impl PromptAdornmentSpan {
 /// same environment renders the same spans, and nothing changes just because a
 /// surface drew a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PromptAdornmentEnv<'a> {
     /// The workspace the session runs in.
     pub cwd: &'a str,
@@ -264,6 +282,30 @@ pub struct PromptAdornmentEnv<'a> {
     pub background_jobs: usize,
     /// The surface's animation tick, advancing while a surface redraws.
     pub tick: u64,
+}
+
+impl<'a> PromptAdornmentEnv<'a> {
+    /// An idle frame with no effort level and no background jobs.
+    #[must_use]
+    pub fn new(cwd: &'a str, model: &'a str) -> Self {
+        Self {
+            cwd,
+            model,
+            effort: None,
+            busy: false,
+            turn_ms: None,
+            background_jobs: 0,
+            tick: 0,
+        }
+    }
+
+    with_fields!(
+        with_effort => effort: Option<&'a str>,
+        with_busy => busy: bool,
+        with_turn_ms => turn_ms: Option<u64>,
+        with_background_jobs => background_jobs: usize,
+        with_tick => tick: u64,
+    );
 }
 
 /// One item a plugin draws around the prompt input, such as a background-job
@@ -295,6 +337,115 @@ pub trait PromptAdornment: Send + Sync {
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>>;
 }
 
+/// The session lifecycle and optional capabilities a host hands a frontend.
+#[derive(Clone)]
+pub struct FrontendHost {
+    sessions: Arc<dyn Sessions>,
+    control: Option<Arc<dyn SessionControl>>,
+    surfaces: Option<Arc<dyn SessionSurfaces>>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    plugins: Option<Arc<dyn PluginAdmin>>,
+    worktrees: Option<Arc<dyn WorktreeAdmin>>,
+}
+
+impl fmt::Debug for FrontendHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrontendHost")
+            .field("control", &self.control.is_some())
+            .field("surfaces", &self.surfaces.is_some())
+            .field("config", &self.config.is_some())
+            .field("plugins", &self.plugins.is_some())
+            .field("worktrees", &self.worktrees.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FrontendHost {
+    /// A host with session lifecycle and no optional capabilities.
+    #[must_use]
+    pub fn new(sessions: Arc<dyn Sessions>) -> Self {
+        Self {
+            sessions,
+            control: None,
+            surfaces: None,
+            config: None,
+            plugins: None,
+            worktrees: None,
+        }
+    }
+
+    /// Add the lifecycle hooks a startup question and worktree placement need.
+    #[must_use]
+    pub fn with_control(mut self, control: Arc<dyn SessionControl>) -> Self {
+        self.control = Some(control);
+        self
+    }
+
+    /// Add the surface data a frontend reads back about a workspace or session.
+    #[must_use]
+    pub fn with_surfaces(mut self, surfaces: Arc<dyn SessionSurfaces>) -> Self {
+        self.surfaces = Some(surfaces);
+        self
+    }
+
+    /// Add config and theme administration.
+    #[must_use]
+    pub fn with_config(mut self, config: Arc<dyn ConfigAdmin>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// Add plugin administration.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginAdmin>) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
+    /// Add worktree administration.
+    #[must_use]
+    pub fn with_worktrees(mut self, worktrees: Arc<dyn WorktreeAdmin>) -> Self {
+        self.worktrees = Some(worktrees);
+        self
+    }
+
+    /// The session lifecycle.
+    #[must_use]
+    pub fn sessions(&self) -> Arc<dyn Sessions> {
+        Arc::clone(&self.sessions)
+    }
+
+    /// The optional lifecycle hooks, when this host has them.
+    #[must_use]
+    pub fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        self.control.clone()
+    }
+
+    /// The optional surface data, when this host has it.
+    #[must_use]
+    pub fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        self.surfaces.clone()
+    }
+
+    /// Config and theme administration, when this host has it.
+    #[must_use]
+    pub fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        self.config.clone()
+    }
+
+    /// Plugin administration, when this host has it.
+    #[must_use]
+    pub fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        self.plugins.clone()
+    }
+
+    /// Worktree administration, when this host has it.
+    #[must_use]
+    pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        self.worktrees.clone()
+    }
+}
+
 /// A surface that shows a session and takes input for it.
 #[async_trait]
 pub trait Frontend: Send + Sync + 'static {
@@ -308,7 +459,7 @@ pub trait Frontend: Send + Sync + 'static {
     /// declared, so uniqueness and `/help` read the same list whichever surface is
     /// showing it. A surface that never runs `/name` lines can ignore this, which
     /// is why it has a body here.
-    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn install(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         let _ = commands;
     }
 
@@ -335,45 +486,7 @@ pub trait Frontend: Send + Sync + 'static {
     /// A frontend owns the process for the length of this call: it sets up its
     /// terminal, drives the session, and puts everything back before returning,
     /// including on a panic.
-    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
-}
-
-/// One row of a picker a slash command asks the frontend to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PickItem {
-    /// What the row says: one line, already formatted by the command.
-    pub label: String,
-    /// The second line, when there is something more to say than the label.
-    pub detail: Option<String>,
-    /// A column the row is known by, drawn at the right edge and dimmed: the id
-    /// of what the label names. It gives up width before the label does.
-    pub trailing: Option<String>,
-}
-
-impl PickItem {
-    /// A row with nothing on its second line.
-    #[must_use]
-    pub fn new(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            detail: None,
-            trailing: None,
-        }
-    }
-
-    /// The same row with a second line.
-    #[must_use]
-    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
-        self
-    }
-
-    /// The same row with a dimmed column at its right edge.
-    #[must_use]
-    pub fn with_trailing(mut self, trailing: impl Into<String>) -> Self {
-        self.trailing = Some(trailing.into());
-        self
-    }
+    async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
 /// Something to read or look through that a slash command asks the frontend to
@@ -563,33 +676,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     ///
     /// An alias is held to the spelling shape too, which reaches one character
     /// shorter than a command name does: `/q` is a spelling, `q` is not a program.
-    fn aliases(&self) -> &[&str] {
-        &[]
-    }
-
-    /// Whether this command gives way when another plugin's command already
-    /// holds one of its spellings.
-    ///
-    /// A command is normally claimed by name, and two plugins claiming one name
-    /// stop the build from starting. A command whose names come from the
-    /// workspace rather than the build, such as one per skill file in a
-    /// repository, cannot be known to be free: a file called `help` must not be
-    /// able to stop every session. Such a command returns `true`, and the host
-    /// drops it with a warning instead of refusing. Two commands that both yield
-    /// to nothing but each other are still a conflict.
-    fn yields(&self) -> bool {
-        false
-    }
-
-    /// What kind of command this is, for a list that sets one kind apart: `Skill`.
-    ///
-    /// A singular noun, capitalised. A surface may mark the command with it where
-    /// commands are completed, and list the commands of one kind in a table of
-    /// their own, headed by the kind in the plural. `None`, the default, is an
-    /// ordinary command, and every command a build ships is that unless it says
-    /// otherwise.
-    fn kind(&self) -> Option<&str> {
-        None
+    fn aliases(&self) -> Vec<&str> {
+        Vec::new()
     }
 
     /// One line for `/help`.
@@ -652,6 +740,128 @@ pub trait SlashCommand: Send + Sync + 'static {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()>;
+}
+
+/// How a slash command is registered: whether its names are fixed, and what a
+/// listing calls it.
+///
+/// These are properties of the registration rather than of the command itself:
+/// a command's code answers what it does, while the plugin that installs it
+/// knows whether its names come from the build and how a surface should group
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlashCommandOptions {
+    yields: bool,
+    kind: Option<String>,
+}
+
+impl SlashCommandOptions {
+    /// The options for an ordinary command: it owns its names and has no kind
+    /// of its own.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Let another plugin's command keep a spelling this one shares.
+    ///
+    /// A command whose names come from the workspace rather than the build,
+    /// such as one per skill file in a repository, cannot be known to be free:
+    /// a file called `help` must not be able to stop every session or take
+    /// `/help` away. The host drops such a command with a warning when another
+    /// non-yielding command already holds one of its spellings. Two commands
+    /// that both yield to nothing but each other are still a conflict.
+    #[must_use]
+    pub fn yielding(mut self) -> Self {
+        self.yields = true;
+        self
+    }
+
+    /// A singular noun, capitalised: what kind of command this is, for a list
+    /// that sets one kind apart, such as `Skill`.
+    #[must_use]
+    pub fn with_kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+
+    /// Whether this command gives way to another plugin's command.
+    #[must_use]
+    pub fn yields(&self) -> bool {
+        self.yields
+    }
+
+    /// What kind of command this is, when it is not an ordinary one.
+    #[must_use]
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+}
+
+/// A [`SlashCommand`] and the metadata its registration attached to it.
+///
+/// Frontends route and list these rather than bare commands, so a command's
+/// behaviour stays in the plugin and the host's registration policy stays in
+/// the entry.
+#[derive(Clone)]
+pub struct SlashCommandEntry {
+    command: Arc<dyn SlashCommand>,
+    options: SlashCommandOptions,
+}
+
+impl SlashCommandEntry {
+    /// Wrap `command` with `options`.
+    #[must_use]
+    pub fn new(command: Arc<dyn SlashCommand>, options: SlashCommandOptions) -> Self {
+        Self { command, options }
+    }
+
+    /// Wrap `command` as an ordinary command.
+    #[must_use]
+    pub fn ordinary(command: Arc<dyn SlashCommand>) -> Self {
+        Self::new(command, SlashCommandOptions::default())
+    }
+
+    /// The command itself.
+    #[must_use]
+    pub fn command(&self) -> Arc<dyn SlashCommand> {
+        Arc::clone(&self.command)
+    }
+
+    /// What the registration said about the command.
+    #[must_use]
+    pub fn options(&self) -> &SlashCommandOptions {
+        &self.options
+    }
+
+    /// Whether this command gives way to another plugin's command.
+    #[must_use]
+    pub fn yields(&self) -> bool {
+        self.options.yields
+    }
+
+    /// What kind of command this is, when it is not an ordinary one.
+    #[must_use]
+    pub fn kind(&self) -> Option<&str> {
+        self.options.kind.as_deref()
+    }
+}
+
+impl Deref for SlashCommandEntry {
+    type Target = dyn SlashCommand;
+
+    fn deref(&self) -> &Self::Target {
+        self.command.as_ref()
+    }
+}
+
+impl fmt::Debug for SlashCommandEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SlashCommandEntry")
+            .field("name", &self.name())
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a slash command can do to the surface it runs in.
@@ -770,8 +980,33 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
-    /// The manager, for opening, listing, and closing sessions.
-    fn manager(&self) -> Arc<dyn SessionManager>;
+    /// The session lifecycle, for opening, listing, and closing sessions.
+    fn sessions(&self) -> Arc<dyn Sessions>;
+
+    /// The optional lifecycle hooks, when the surface is backed by a host that has them.
+    fn control(&self) -> Option<Arc<dyn SessionControl>> {
+        None
+    }
+
+    /// The optional surface data, when the surface is backed by a host that has it.
+    fn surfaces(&self) -> Option<Arc<dyn SessionSurfaces>> {
+        None
+    }
+
+    /// Config and theme administration, when the surface is backed by a host that has it.
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        None
+    }
+
+    /// Plugin administration, when the surface is backed by a host that has it.
+    fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
+        None
+    }
+
+    /// Worktree administration, when the surface is backed by a host that has it.
+    fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        None
+    }
 
     /// Show a different session from now on.
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()>;
@@ -786,7 +1021,7 @@ pub trait FrontendServices: Send + Sync {
     fn slash_docs(&self) -> Vec<CommandDoc>;
 
     /// Replace the surface's routable slash-command list after a reload.
-    fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+    fn replace_slash_commands(&self, commands: Vec<Arc<SlashCommandEntry>>) {
         let _ = commands;
     }
 
@@ -858,7 +1093,7 @@ impl CommandDoc {
         self
     }
 
-    /// What kind of command it is, as [`SlashCommand::kind`] gives it.
+    /// What kind of command it is, as [`SlashCommandEntry::kind`] gives it.
     #[must_use]
     pub fn with_kind(mut self, kind: Option<String>) -> Self {
         self.kind = kind;
@@ -903,304 +1138,4 @@ impl fmt::Debug for dyn FrontendServices {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_line_sent_while_a_turn_runs_steers_unless_told_otherwise() {
-        assert_eq!(SubmitWhileRunning::default(), SubmitWhileRunning::Steer);
-    }
-
-    #[test]
-    fn every_submit_mode_is_named_by_its_config_value() {
-        for mode in SubmitWhileRunning::ALL {
-            assert_eq!(SubmitWhileRunning::parse(mode.as_str()), Some(mode));
-            assert_eq!(mode.to_string(), mode.as_str());
-        }
-    }
-
-    #[test]
-    fn a_name_that_is_not_a_submit_mode_parses_to_nothing() {
-        for name in ["", "Steer", "queued", "interrupt"] {
-            assert_eq!(SubmitWhileRunning::parse(name), None, "{name:?}");
-        }
-    }
-
-    #[test]
-    fn the_alternate_submit_does_the_other_thing_and_twice_is_the_same() {
-        assert_eq!(
-            SubmitWhileRunning::Steer.inverse(),
-            SubmitWhileRunning::Queue
-        );
-        assert_eq!(
-            SubmitWhileRunning::Queue.inverse(),
-            SubmitWhileRunning::Steer
-        );
-        for mode in SubmitWhileRunning::ALL {
-            assert_eq!(mode.inverse().inverse(), mode);
-        }
-    }
-
-    struct Plain;
-
-    #[async_trait]
-    impl SlashCommand for Plain {
-        fn name(&self) -> &str {
-            "plain"
-        }
-
-        fn summary(&self) -> &str {
-            "does nothing"
-        }
-
-        async fn run(
-            &self,
-            _args: &str,
-            _services: &dyn FrontendServices,
-            _session: Arc<dyn SessionHandle>,
-        ) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    /// A doc is built from its name and summary, and each `with_*` sets its own field
-    /// and leaves the rest.
-    #[test]
-    fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
-        let bare = CommandDoc::new("review", "Reviews");
-        assert_eq!(bare.spelled(), "/review");
-        assert_eq!(
-            (bare.kind.as_deref(), bare.aliases.is_empty()),
-            (None, true)
-        );
-        let sub = CommandDoc::new("list", "Lists the reviews");
-        let doc = CommandDoc::new("review", "Reviews")
-            .with_usage("[pr]")
-            .with_kind(Some("Skill".to_owned()))
-            .with_details("In full.")
-            .with_aliases(vec!["rv".to_owned()])
-            .with_subcommands(vec![sub.clone()]);
-        assert_eq!(doc.spelled(), "/review [pr]");
-        assert_eq!(doc.kind.as_deref(), Some("Skill"));
-        assert_eq!(
-            (doc.details.as_str(), doc.aliases.as_slice()),
-            ("In full.", ["rv".to_owned()].as_slice())
-        );
-        assert_eq!(doc.summary, "Reviews");
-        assert_eq!(doc.subcommands, [sub]);
-        assert!(bare.subcommands.is_empty());
-    }
-
-    /// A command is an ordinary one unless it names a kind.
-    #[test]
-    fn a_slash_command_has_no_kind_unless_it_names_one() {
-        assert_eq!(Plain.kind(), None);
-    }
-
-    /// A command runs to the end unless it says a person may cancel it.
-    #[test]
-    fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {
-        assert!(!Plain.cancellable());
-    }
-
-    /// A command's line is part of what is on screen unless it says otherwise.
-    #[test]
-    fn a_slash_command_is_echoed_unless_it_says_otherwise() {
-        assert!(Plain.echoed());
-    }
-
-    /// A surface that implements only what the trait requires, and remembers what
-    /// it was asked to print.
-    #[derive(Default)]
-    struct Bare {
-        printed: std::sync::Mutex<Vec<String>>,
-    }
-
-    #[async_trait]
-    impl FrontendServices for Bare {
-        fn print(&self, markdown: &str) {
-            self.printed.lock().unwrap().push(markdown.to_owned());
-        }
-
-        async fn ask(&self, _: &str) -> Result<String> {
-            Ok(String::new())
-        }
-
-        async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
-            Ok(None)
-        }
-
-        fn manager(&self) -> Arc<dyn SessionManager> {
-            unreachable!("the test never asks for the manager")
-        }
-
-        async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
-            Ok(())
-        }
-
-        fn slash_docs(&self) -> Vec<CommandDoc> {
-            Vec::new()
-        }
-
-        fn quit(&self) {}
-    }
-
-    /// A surface with no style for a warning still says it is one.
-    #[test]
-    fn a_surface_with_no_warning_style_prints_it_with_a_label() {
-        let surface = Bare::default();
-        surface.warn("the config is odd");
-        assert_eq!(
-            *surface.printed.lock().unwrap(),
-            ["Warning: the config is odd"]
-        );
-    }
-
-    /// A surface with no colours to change refuses a theme rather than saying it
-    /// applied one, and a surface with no list to move through still lets the
-    /// choice be made, without ever calling the preview.
-    #[tokio::test]
-    async fn a_surface_with_no_colours_refuses_a_theme_and_never_previews() {
-        let surface = Bare::default();
-        assert_eq!(
-            surface.theme(),
-            Theme::default(),
-            "it has no theme of its own"
-        );
-        let error = surface.set_theme(Theme::dark()).unwrap_err();
-        assert!(
-            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot change its theme")),
-            "{error}"
-        );
-        let previewed = std::sync::atomic::AtomicUsize::new(0);
-        let chosen = surface
-            .pick_previewing("Theme", vec![PickItem::new("dark")], 0, &|_| {
-                previewed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            })
-            .await
-            .unwrap();
-        assert_eq!(chosen, None, "the plain pick answered");
-        assert_eq!(previewed.load(std::sync::atomic::Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn a_frontend_starts_on_the_dark_theme_unless_told_otherwise() {
-        assert_eq!(FrontendStart::default().theme.name(), "dark");
-    }
-
-    /// A surface with nowhere to float an answer waits for it and prints it under
-    /// its title.
-    #[tokio::test]
-    async fn a_surface_with_no_box_prints_the_aside_under_its_title() {
-        let surface = Bare::default();
-        surface
-            .aside(
-                "btw",
-                Box::pin(async { Ok("because it is lazy".to_owned()) }),
-            )
-            .await
-            .expect("the answer arrives");
-        assert_eq!(
-            *surface.printed.lock().unwrap(),
-            ["**btw**\n\nbecause it is lazy"]
-        );
-    }
-
-    /// A reply that fails is the command's failure, and nothing is printed for it.
-    #[tokio::test]
-    async fn an_aside_that_fails_prints_nothing_and_reports_the_failure() {
-        let surface = Bare::default();
-        let error = surface
-            .aside(
-                "btw",
-                Box::pin(async { Err(crate::Error::Other("no route".to_owned())) }),
-            )
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("no route"), "{error}");
-        assert!(surface.printed.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_surface_that_cannot_start_a_turn_refuses_to_submit() {
-        let error = Bare::default().submit("hello".to_owned()).unwrap_err();
-        assert!(
-            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
-            "{error}"
-        );
-    }
-
-    /// A surface with nowhere to show a page says so, so a command can print what it
-    /// has instead of showing nothing.
-    #[tokio::test]
-    async fn a_surface_with_no_pages_refuses_to_show_one() {
-        let error = Bare::default()
-            .page(Page::text("Title", "body"))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot show a page")),
-            "{error}"
-        );
-    }
-
-    /// A text page holds the text as given, and a table keeps its headings and its
-    /// rows in the order they were handed over.
-    #[test]
-    fn a_page_is_built_from_its_title_and_what_it_holds() {
-        let text = Page::text("System prompt", "line one\nline two");
-        assert_eq!(text.title, "System prompt");
-        assert_eq!(
-            text.content,
-            PageContent::Text("line one\nline two".to_owned())
-        );
-
-        let table = Page::table(
-            "Messages",
-            ["Id", "Role"],
-            vec![PageRow::new(["msg_1", "user"]), PageRow::new(["msg_2"])],
-        );
-        let PageContent::Table { columns, rows } = table.content else {
-            panic!("a table page holds a table");
-        };
-        assert_eq!(columns, ["Id", "Role"]);
-        assert_eq!(rows[0].cells, ["msg_1", "user"]);
-        assert_eq!(
-            rows[1].cells,
-            ["msg_2"],
-            "a short row is kept as it was given"
-        );
-    }
-
-    /// A row has nothing to open until it is given something.
-    #[test]
-    fn a_page_row_opens_only_when_it_has_a_detail() {
-        let bare = PageRow::new(["a"]);
-        assert_eq!(bare.detail, None);
-        let rich = PageRow::new(["a"]).with_detail("the whole record");
-        assert_eq!(
-            rich.detail.as_ref().map(|detail| detail.text()),
-            Some(Cow::Borrowed("the whole record"))
-        );
-        assert_eq!(rich.cells, bare.cells, "a detail leaves the cells alone");
-    }
-
-    /// A lazy detail runs when it is read, and cloning a row shares its provider
-    /// rather than building the detail again.
-    #[test]
-    fn a_lazy_detail_is_built_only_when_read() {
-        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let count = Arc::clone(&reads);
-        let row = PageRow::new(["a"]).with_detail_lazy(move || {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            "built on open".to_owned()
-        });
-        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let cloned = row.clone();
-        assert_eq!(cloned, row, "a clone shares the same provider");
-        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let detail = row.detail.as_ref().expect("a detail");
-        assert_eq!(detail.text(), "built on open");
-        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-}
+mod tests;

@@ -8,6 +8,9 @@ Servo reads JSONC from a user file and project `.servo.json` files. This page
 lists every key the build accepts. Unknown keys are errors rather than ignored
 settings.
 
+Where a table has an **Applies** column, it says when a change reaches a running
+`servo`: after `/reload`, in the next session, or after a restart.
+
 ## Layers and precedence
 
 Later layers override earlier ones, key by key:
@@ -15,7 +18,7 @@ Later layers override earlier ones, key by key:
 | Order | Source | Applies to |
 |---|---|---|
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
-| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, and plugin and built-in blocks apply only when the canonical project root is trusted. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
 | 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
@@ -54,7 +57,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `providers` | Partly; see below | object keyed by provider name | none built in |
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
-| `bash` | `env_strip` is user-only | object | see below |
+| `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
@@ -66,11 +69,11 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `experimental` | Yes | object | reserved |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | Yes | object | `approval.headless: "never"` |
-| `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
+| `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
+`secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
 and `hooks`.
 
@@ -150,9 +153,9 @@ and `decision` roles stay where they are.
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
 | `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
 
-Encoder-owned headers that config may not replace: `authorization`,
-`content-type`, `accept`, `host`, `content-length`, `connection`, and
-`transfer-encoding`.
+Headers config may not set: `host`, `content-length`, `connection`, and
+`transfer-encoding` for any `api`, and also `authorization`, `content-type`,
+and `accept` for `chat_completions`, which sets them itself.
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
@@ -412,9 +415,13 @@ own, and on a model under `models.<id>`, where it wins over the provider's.
   naming the file and key, and a `pricing` key anywhere else, such as
   `bash.pricing`, is refused with the two places it can live.
 - A model with no price anywhere, not stated and not in the catalog (or the
-  catalog has not been cached yet), has no known price. `limits.cost` does not
-  count it and warns once, and [`servo usage`](/reference/commands/usage/) shows
-  `-`.
+  catalog has not been cached yet), has no known price. With `limits.cost` set
+  it stops the turn at its start or before a request
+  (`budget cannot be checked`), because the cap cannot be enforced without a
+  price; an explicit price, including `0`, is known. Without a cost limit it
+  still runs under the other limits, and
+  [`servo usage`](/reference/commands/usage/) shows `-` for a request on such a
+  model.
 - A refused block names the key and tells you how to write it:
 
 ```text
@@ -467,18 +474,30 @@ beside `caching.mode` on a provider and under a model:
 
 ## `budgets`
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `system_prompt_warn_limit` | integer > 0 | `4000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. |
+{/* config:budgets */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `system_prompt_warn_limit` | No | integer | `4000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
+
+{/* /config */}
 
 ## `sandbox`
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `mode` | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. |
-| `network.mode` | `"off"` \| `"allowlist"` \| `"open"` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. |
-| `network.allow` | array of rules | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. |
-| `network.deny` | array of rules | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. |
+{/* config:sandbox */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `disabled` | Yes | boolean | `false` | Turns off the `sandbox` plugin. Host-owned key stripped before the plugin reads its settings. | after `/reload` |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+| `mode` | No, narrows only | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
+| `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
+| `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
+| `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
+
+{/* /config */}
 
 ```jsonc
 {
@@ -495,6 +514,29 @@ beside `caching.mode` on a provider and under a model:
 
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`, and plugins register executor factories by id.
+
+The default `read_deny` list is `~/.aws`, `~/.azure`, `~/.boto`,
+`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/doctl`,
+`~/.config/gcloud`, `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`,
+`~/.config/op`, `~/.config/pip/pip.conf`, `~/.docker/config.json`,
+`~/.git-credentials`, `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
+`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`,
+`~/.sh_history`, and `~/.local/share/fish/fish_history`.
+
+The default `env_allow` list is `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`,
+`OLDPWD`, `SHLVL`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`,
+`CLICOLOR_FORCE`, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`,
+`GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN`, `NVM_DIR`, `NODE_PATH`,
+`PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER`, `VIRTUAL_ENV`,
+`PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV`, `JAVA_HOME`,
+`GRADLE_USER_HOME`, `MAVEN_HOME`, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`,
+`LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`,
+`XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`. In every sandbox mode
+a command receives only inherited names matching this list, then `bash.env_strip`
+removes named variables, and then Servo sets its own `SESSION`, `SERVO_*`,
+`TMPDIR` (the session's private `tmp/`), pager, and terminal values. Provider
+credentials named by `api_key_env` are always stripped.
 
 ### Network policy
 
@@ -514,12 +556,17 @@ is a different `Executor`, and plugins register executor factories by id.
 
   Host, reason, and command id are redacted before recording; the audit file is
   written to a real `0700` directory and `0600` file opened without following
-  symlinks. A failed append emits a `warning` event with code `sandbox.audit`
-  carrying a redacted message.
+  symlinks. A failed append emits a `session.warning` event with code `sandbox.audit`
+  carrying a redacted message. Each command's credential is revoked when the
+  command exits or fails to spawn.
 
-  `CONNECT` is refused with `403` whenever the policy has any non-IP-literal
-  deny rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal
-  deny rules are checked against every resolved address before connecting.
+  Resolved loopback, link-local, private, shared, unspecified, multicast, and
+  broadcast addresses are denied unless a rule names that IP literal (or
+  `localhost` for loopback). `CONNECT` requires an allow rule with an explicit
+  port and is refused with `403` whenever the policy has any non-IP-literal deny
+  rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal deny
+  rules are checked against every resolved address before connecting. Tunnels
+  close after 30 minutes.
 
   Plain HTTP requests validate and rewrite `Host` to the checked destination,
   strip hop-by-hop and client proxy headers, forward `Content-Length` or chunked
@@ -539,9 +586,14 @@ executor, cannot weaken a confined mode to `none` or swap it for another, cannot
 raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a destination
 outside the user's allowlist, and cannot remove a user deny rule.
 
-Project denials are appended; appending one while the user mode is `open` is a
-configuration error because open mode cannot enforce deny rules. A widening
-attempt is a configuration error naming the file and key.
+Project network deny entries and `sandbox.read_deny` entries are appended to the
+user's list; a project cannot remove a read deny or replace the base list. A
+project `sandbox.env_allow` may list only names or prefixes covered by the user
+allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
+list replaces the base with that narrower subset. Appending a network deny while
+the user mode is `open` is a configuration error because open mode cannot
+enforce deny rules. A widening attempt is a configuration error naming the file
+and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
 session to see the resolved policy, writable and protected paths (including the
@@ -554,30 +606,55 @@ with the workspace and no hosted boundary outside containment.
 
 `permissions` is user-only; project layers reject every key under it.
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `approval.headless` | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with the narrow grant when one exists and never unsandboxed. `servo run --approve` overrides it for one run. |
+{/* config:permissions */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
+| `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
+| `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
+
+{/* /config */}
 
 ```jsonc title="~/.servo/config.json"
 {
-  "permissions": { "approval": { "headless": "never" } }
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/projects/todo-api"],
+      "hosts": ["api.github.com:443"]
+    }
+  }
 }
 ```
 
-`permissions.rules` is not accepted, and neither is any other key under
-`permissions`.
+With these bounds, `permissions.approval.headless: "always"` and
+`servo run --approve always` automatically answer only narrow grants for those
+folders and hosts; any other refusal is denied. Widening the configured bounds is
+a user decision. `permissions.rules` is not accepted, and neither is any other
+key under `permissions`.
 
 ## `bash`
 
 Limits for the single `bash` tool.
 
-| Key | User-only | Type | Default | Meaning |
-|---|---|---|---|---|
-| `default_timeout_s` | No | integer | `120` | Timeout when the model does not name one. |
-| `max_timeout_s` | No | integer | `3600` | Ceiling every requested timeout is clamped to. |
-| `inline_output_bytes` | No | integer | `16384` | Bytes of command output returned inline. |
-| `inline_output_lines` | No | integer | `400` | Lines of command output returned inline. |
-| `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. |
+{/* config:bash */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `default_timeout_s` | No, narrows only | integer | `120` | Timeout when the model does not name one. | after `/reload` |
+| `max_timeout_s` | No, narrows only | integer | `3600` | Ceiling every requested timeout is clamped to. | after `/reload` |
+| `inline_output_bytes` | No, narrows only | integer | `16384` | Bytes of command output returned inline. | after `/reload` |
+| `inline_output_lines` | No, narrows only | integer | `400` | Lines of command output returned inline. | after `/reload` |
+| `max_output_bytes` | No, narrows only | integer | `67108864` | Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive. | after `/reload` |
+| `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. | after `/reload` |
+
+{/* /config */}
+
+A project file may set the five numeric limits only to keep or lower the effective
+value: it cannot raise what user config, the defaults, or an earlier project file
+set, and a raised limit is an error naming the file and key. A non-numeric value
+fails shape validation and `-c` is not narrowed.
 
 Provider credential variables named by `api_key_env` are always stripped from
 command environments, independently of `env_strip`. One that a `/reload` no
@@ -590,13 +667,17 @@ plugin fails that use with an error naming the secret and the plugin.
 
 The `tui` block is shared by the terminal surface and the `servo run` stream.
 
-| Key | User-only | Type | Default | Meaning |
-|---|---|---|---|---|
-| `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. |
-| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
-| `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. |
-| `disabled` | Yes (requires TUI plugin linked) | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. |
-| `hook_timeout_s` | Yes (requires TUI plugin linked) | integer | `5` | Seconds a hook may run before it is disabled for the session. |
+{/* config:tui */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
+| `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
+| `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+
+{/* /config */}
 
 `bash_verbosity`, `transcript_verbosity`, and `submit_while_running` are `tui`
 config read by core, accepted even in a build without the TUI plugin linked.
@@ -636,11 +717,15 @@ looks like on a terminal with 16 colours are on the
 
 An absent `telemetry.otlp` disables tracing and exports nothing.
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `otlp.endpoint` | string, required when `otlp` is present | Required | Absolute `http://` or `https://` collector URL. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. |
-| `otlp.protocol` | `grpc` \| `http` | Inferred from endpoint | When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. |
-| `otlp.include_content` | boolean | `false` | Allow interaction content in span attributes. Credentials are never exported, even when true. |
+{/* config:telemetry */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `otlp.endpoint` | Yes | string | required | Absolute `http://` or `https://` collector URL, required when `otlp` is present. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. | restart |
+| `otlp.protocol` | Yes | `grpc` \| `http` | inferred from the endpoint | When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. | restart |
+| `otlp.include_content` | Yes | boolean | `false` | Allow interaction content in span attributes. Credentials are never exported, even when true. | next session |
+
+{/* /config */}
 
 Config is reloaded per session create or resume, so opt-in and `include_content`
 follow that session's config while the process's exporter is shared.
@@ -649,16 +734,24 @@ follow that session's config while the process's exporter is shared.
 
 Local diagnostic log at `<servo_home>/logs/servo.log`.
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `level` | `error` \| `warn` \| `info` \| `debug` \| `trace` \| `off` | `"info"` | Minimum level written locally. `SERVO_LOG_LEVEL` overrides it. |
-| `include_content` | boolean | `false` | Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`. |
+{/* config:logging */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `level` | Yes | `error` \| `warn` \| `info` \| `debug` \| `trace` \| `off` | `"info"` | Minimum level written locally. `SERVO_LOG_LEVEL` overrides it. | next session |
+| `include_content` | Yes | boolean | `false` | Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`. | next session |
+
+{/* /config */}
 
 ## `session`
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `auto_title` | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. |
+{/* config:session */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
+
+{/* /config */}
 
 The title request runs beside the first turn and never holds it up. A summarizer
 that is unreachable, slow, answers with nothing, or refuses or has its answer
@@ -672,13 +765,23 @@ reached at that provider's own endpoint and key.
 
 `trust` is user-only; project layers reject every key under it.
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `deny_behavior` | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a visible notice naming its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. |
+{/* config:trust */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a visible notice naming its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
+
+{/* /config */}
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
-(version 1, canonical project roots), managed with
-[`servo trust`](/reference/commands/trust/).
+(version 2, canonical project roots paired with a content digest of the project's
+`.servo.json` and `SKILL.md` files, plus an optional sorted `approvals` list of
+`{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
+with [`servo trust`](/reference/commands/trust/) and
+[`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
+grant; an approval is valid only while its root is trusted for current content, and a
+changed entry definition invalidates its approval. A version 1 store grants nothing
+until projects are granted again.
 
 ## Plugin and built-in blocks
 
@@ -698,7 +801,7 @@ before the plugin parses its own settings.
 }
 ```
 
-The `core` and `headless` plugins are required and cannot be disabled. Setting
+The `core` plugin is required and cannot be disabled. Setting
 `secrets.disabled: true` removes keychain storage and lookup, `servo secret`
 operations, and redaction; providers that need a keychain key then fail at
 startup naming the plugin. A plugin id not compiled into the build is refused
@@ -715,9 +818,9 @@ validate the resulting plugin set before writing.
 through the same path. Plugin registration, reload, enable/disable, and
 context-policy selection add no new config keys; there is no `context.policy`
 key. A plugin with no settings rejects keys it does not declare
-(`config.expect_no_settings()`); `core`, `headless`, and `secrets` accept no
-plugin-owned settings. `context_files` declares its own settings (below) and
-rejects any other key.
+(`config.expect_no_settings()`); `core` and `secrets` accept no plugin-owned
+settings. `context_files` declares its own settings (below) and rejects any
+other key.
 
 `skills` takes two lists, `global_dirs` and `project_dirs`, described under
 [Skills](/reference/built-in-plugins/skills/#configuration). `budgeting`
@@ -725,6 +828,11 @@ declares `limits` and `predictive_stopping` (below). `sandbox` is a shared
 block: the host owns `mode` and `network`, the plugin reads `disabled` and
 `hook_timeout_s`, and the plugin declares no settings of its own. The same split
 applies to `tui`, where the host owns rendering keys.
+
+A plugin may also declare narrow-only settings in its manifest: project layers
+may add a declared cap where you left none, lower a cap you set, or leave a
+default-on safeguard on, and a layer that raises a cap, erases one, or turns a
+safeguard off is refused naming the file and key. `-c` overrides are exempt.
 
 `mcp` owns one setting, `servers`, and `hooks` owns one, `handlers`, both
 described below.
@@ -748,7 +856,7 @@ No other command writes a project file.
 
 | Key | User-only | Type | Default | Meaning |
 |---|---|---|---|---|
-| `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. |
+| `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. Secret references cannot start `mcp/`. Project entries start only after `servo mcp approve <name>` approves their exact effective definition. |
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -777,8 +885,10 @@ the plugin reads each file's `mcp` block on its own.
 When a name is defined in more than one file, the definition in the file nearest
 the working directory wins whole, a project file beats the user file, and the
 definitions that lose are reported as `shadowed`. Project entries need the
-project to be trusted. Each file's block is validated on its own, and an error
-names the file and key path, such as `mcp.servers.github.command`.
+project to be trusted, and each server must also be approved for its exact
+effective definition before it starts (`servo mcp approve <name>`); unapproved
+entries are not loaded or started. Each file's block is validated on its own,
+and an error names the file and key path, such as `mcp.servers.github.command`.
 
 ## `context_files`
 
@@ -933,7 +1043,7 @@ sizes a warning about the system prompt.
 | `limits.turns` | integer | none | Stop after this many turns that sent a request. At least 1. |
 | `limits.requests` | integer | none | Stop after this many model requests. At least 1. |
 | `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
-| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. |
+| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. Requires a known price for the session model; without one the turn stops before a request. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
 
 ```jsonc
@@ -979,7 +1089,7 @@ What Servo behaves as if you had set, with every key at its default and nothing
 else in `~/.servo/config.json`. `model.default` has no default; everything else
 below is what an empty file gives you. Every plugin and built-in defaults to
 `disabled: false` (enabled); the ones with no settings of their own (`core`,
-`headless`, `secrets`, `context`, and the `sandbox` and `tui` plugin halves) are
+`secrets`, `context`, and the `sandbox` and `tui` plugin halves) are
 left out below except where shown for the host-owned keys they still accept.
 
 ```jsonc title="~/.servo/config.json"
@@ -1010,6 +1120,7 @@ left out below except where shown for the host-owned keys they still accept.
     "max_timeout_s": 3600,
     "inline_output_bytes": 16384,
     "inline_output_lines": 400,
+    "max_output_bytes": 67108864,
     "env_strip": []
   },
 

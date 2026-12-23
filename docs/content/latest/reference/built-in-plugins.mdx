@@ -4,11 +4,11 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links sixteen:
-`core`, `headless`, `secrets`, `context`, `compaction`, `worktree`,
-`checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`,
-`mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface,
-and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links fifteen:
+`core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
+`btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
+`hooks`. A build can leave out the terminal interface, and another surface can
+link its own frontend in its place.
 
 ## Load order
 
@@ -16,31 +16,29 @@ Plugins register in this fixed order, so contributions that do not set an
 explicit priority arrive predictably:
 
 1. `core`
-2. `headless`
-3. `secrets`
-4. `context`
-5. `compaction`
-6. `worktree`
-7. `checkpoints`
-8. `jobs`
-9. `btw`
-10. `tui` (when the `tui` feature is enabled; default builds enable it)
-11. `sandbox` (linked in every build; its `macos` executor is available only on
+2. `secrets`
+3. `context`
+4. `compaction`
+5. `worktree`
+6. `checkpoints`
+7. `jobs`
+8. `btw`
+9. `tui` (when the `tui` feature is enabled; default builds enable it)
+10. `sandbox` (linked in every build; its `macos` executor is available only on
     macOS)
-12. `context_files` (linked in every build)
-13. `skills`
-14. `mcp` (linked in every build)
-15. `budgeting`
-16. `hooks`
+11. `context_files` (linked in every build)
+12. `skills`
+13. `mcp` (linked in every build)
+14. `budgeting`
+15. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
 
 ## Required and optional plugins
 
-`core` and `headless` are required. Setting `core.disabled` or
-`headless.disabled` is an error, because a build without the agent loop or a
-surface cannot start a session.
+`core` is required. Setting `core.disabled` is an error, because a build without
+the agent loop cannot start a session.
 
 `secrets` is optional as a setting: setting `secrets.disabled` to `true` removes
 keychain storage and lookup, `servo secret` operations, and redaction. A
@@ -73,8 +71,8 @@ else changes.
 `tui` is optional. A build compiled without the `tui` feature still starts and
 still runs `servo run`; it has no interactive terminal surface. When `tui` is
 linked, setting `tui.disabled` to `true` turns off the terminal frontend and its
-slash commands. `servo run` continues to work because `headless` is a separate
-plugin.
+slash commands. `servo run` continues to work because it is a command of the
+binary, not part of the terminal interface.
 
 `sandbox` is optional too, and is linked on every platform. Its `macos` executor
 is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode`
@@ -96,7 +94,8 @@ keeps working, because it edits configuration rather than a session.
 
 `budgeting` is optional: setting `budgeting.disabled` to `true` removes the
 limits and `servo usage`, which reports the plugin off. With no limit set it
-registers nothing, so it costs a session nothing until you configure a cap.
+registers no gate, only a reply recorder, so it never stops a session until you
+configure a cap.
 
 `hooks` is optional: setting `hooks.disabled` to `true` removes the
 user-configured handlers from `hooks.handlers`, and no `hook.completed` events
@@ -106,9 +105,8 @@ are emitted. Rust plugin hooks remain active.
 
 Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox`
 are shared blocks: the host owns their domain settings, and the plugin reads
-only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`,
-`secrets`, `context`, `compaction`, and `worktree` reject unknown keys.
-`checkpoints` takes
+only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `secrets`,
+`context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes
 [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings)
 and rejects any other key. `jobs` takes
 [`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any
@@ -116,8 +114,8 @@ other key.
 
 `context_files` takes its own
 [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes
-`global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`
-, `budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes
+`global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`,
+`budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes
 `handlers`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
@@ -131,7 +129,6 @@ other key.
 | Plugin | Role |
 |---|---|
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
-| [Headless](/reference/built-in-plugins/headless/) | The non-interactive frontend a build has when it links no terminal frontend |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |

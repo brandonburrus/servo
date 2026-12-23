@@ -20,4 +20,4 @@ expect:
       stdout_contains:
         - "the answer still arrives"
       stderr_contains:
-        - "trace export failed and is disabled for this process; the session continues"
+        - "trace export failed; spans are dropped until a retry succeeds, and the session continues"

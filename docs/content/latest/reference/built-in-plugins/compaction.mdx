@@ -44,6 +44,12 @@ The cache sentence is left out for a model whose
 - The tokens freed are an estimate (four bytes a token). The next reply's
   `input_tokens` is the real figure.
 - With nothing older to replace, it says `nothing to compact` and asks no model.
+- The summarizer is given no more than half its own context window (and never
+  less than 8 KiB), when Servo knows that window (its model's
+  `context_window`). If the older messages are
+  larger, the oldest that fit are summarized, the output says how many stay, and
+  running `/compact` again takes the next ones. One message too large on its own
+  has its middle left out.
 If the summarizer fails, answers with nothing, refuses, has its answer ended
 by the endpoint's content filter, is interrupted, or is cut off, nothing is
 changed and the command says so, so no turn is discarded to make room.
@@ -60,22 +66,27 @@ changed and the command says so, so no turn is discarded to make room.
 |---|---|---|
 | `auto` | `false` | Compact before a turn when the context is near the window. |
 | `auto_threshold_percent` | `80` | A whole number from 1 to 100: how full the window may get, as a percentage, before compacting. Read only when `auto` is true. |
-| `hook_timeout_s` | `120` | Host-owned. How long the compaction hooks may run before the plugin is switched off for the session. |
+| `hook_timeout_s` | `120` | Host-owned. How long the automatic compaction hook may run before it is switched off for the session. |
 
 At the start of a turn the plugin compares the input tokens the last reply
 reported with that percentage of the model's context window, and compacts when
 the last reply reached it. It needs both numbers:
 
 - With no reply yet, it has no reading and skips the turn without a word. This
-  covers the first turn of a session and the first turn after a resume.
+  covers the first turn of a session. A resumed session reads its last reply's
+  count from the log, so it can compact on its first turn, unless a context edit
+  or a model change followed that reply.
 - With an unknown window, it warns once that it cannot tell when to compact and
   skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
   [models.dev catalog](/reference/configuration/config-json/#context-window)
   lists.
 
-A compaction is reported as a warning in the session. If the summarizer fails or
-the hook runs out of time, the turn still runs on the context it had. Automatic
-compaction does not run inside a child session.
+A compaction is reported as a warning in the session. If the summarizer fails,
+answers with nothing, or does not finish within 90 seconds, the turn still runs on
+the context it had. The failed attempt is remembered: automatic compaction skips
+1, 2, 4, 8, then at most 15 turn starts before retrying, and retries immediately
+when the model, window, or context edits change. Automatic compaction does not
+run inside a child session.
 
 ## Settings
 

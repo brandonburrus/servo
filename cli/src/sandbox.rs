@@ -3,29 +3,48 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_core::{SandboxSetup, Sources, load_sandbox_config};
-use servo_agent_sdk::SandboxPosture;
+use servo_agent_core::{ConfigOverride, SandboxSetup, Sources, load_sandbox_config};
+use servo_agent_sdk::{PriceTable, SandboxPosture};
 
 use crate::args::Fail;
+use crate::out::Out;
 use crate::plugins;
+use crate::verbs::Verb;
 
 const SCHEMA_VERSION: u32 = 1;
 
-pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
-    let sources = Sources::from_process().map_err(|error| {
-        Fail::new(
-            format!("the config could not be read: {error}"),
-            "check the user and project config files",
-        )
-    })?;
+pub(crate) fn status(
+    json_output: bool,
+    verb: &Verb,
+    overrides: &[ConfigOverride],
+) -> Result<u8, Fail> {
+    let sources = crate::app::sources_for(verb.needs, overrides)?;
+    let report = report_for(verb, &sources)?;
+    let mut out = Out::stdout();
+    if json_output {
+        let value = report.json();
+        out.line(serde_json::to_string_pretty(&value).map_err(|error| {
+            Fail::new(
+                format!("the sandbox report could not be serialized: {error}"),
+                "this is a bug in servo",
+            )
+        })?)?;
+    } else {
+        out.text(report.human())?;
+    }
+    Ok(0)
+}
+
+fn report_for(verb: &Verb, sources: &Sources) -> Result<Report, Fail> {
     // The source stays in the line: a problem in a file, `$SERVO_*`, or `-c`
     // has to say which, or the reader cannot find what to fix.
-    let setup: SandboxSetup = load_sandbox_config(&sources).map_err(crate::app::fail_from)?;
-    let set = servo_agent_core::PluginSet::load(
-        &plugins::builtins(),
+    let setup: SandboxSetup = load_sandbox_config(sources).map_err(crate::app::fail_from)?;
+    // No prices: a posture report costs nothing, and this read resolves no model.
+    let set = plugins::register(
         &setup.plugins,
-        plugins::REQUIRED,
-        "servo",
+        &PriceTable::default(),
+        sources,
+        verb.needs.plugin_set()?,
     )
     .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
     let servo_home = sources
@@ -57,23 +76,7 @@ pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
         user_config,
         cwd: sources.cwd.clone(),
     };
-    let report = describe(&mode, &setup, &set, &paths);
-    drop(set);
-    if json_output {
-        let value = report.json();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).map_err(|error| {
-                Fail::new(
-                    format!("the sandbox report could not be serialized: {error}"),
-                    "this is a bug in servo",
-                )
-            })?
-        );
-    } else {
-        print!("{}", report.human());
-    }
-    Ok(0)
+    Ok(describe(&mode, &setup, &set, &paths))
 }
 
 struct StatusPaths {
@@ -101,8 +104,8 @@ fn describe(
         .contributions()
         .executors()
         .iter()
-        .filter(|registered| registered.executor.availability().is_ok())
-        .map(|registered| registered.executor.id().to_owned())
+        .filter(|registered| registered.item().availability().is_ok())
+        .map(|registered| registered.item().id().to_owned())
         .collect();
     let Some(registered) = set.executor(mode) else {
         return Report {
@@ -113,17 +116,17 @@ fn describe(
             network: setup.sandbox.network.clone(),
         };
     };
-    if let Err(reason) = registered.executor.availability() {
+    if let Err(reason) = registered.item().availability() {
         return Report {
             configured_mode: mode.to_owned(),
-            unavailable_reason: Some(reason),
+            unavailable_reason: Some(reason.to_string()),
             posture: None,
             available_executors,
             network: setup.sandbox.network.clone(),
         };
     }
     let context = status_context(setup, paths);
-    let (posture, reason) = match registered.executor.posture(&context) {
+    let (posture, reason) = match registered.item().posture(&context) {
         Ok(posture) => (Some(posture), None),
         Err(error) => (
             None,
@@ -148,20 +151,20 @@ fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk:
     let audit_path = paths
         .servo_home
         .as_ref()
-        .map(|home| home.join("logs/network-denials.jsonl"));
-    servo_agent_sdk::ExecutorContext {
-        workspace: paths.cwd.clone(),
-        session_dir: None,
-        session_id: None,
-        home: paths.user_home.clone(),
-        servo_home: paths.servo_home.clone(),
-        user_config: paths.user_config.clone(),
-        temp_dir: std::env::temp_dir(),
-        policy: setup.sandbox.network.clone(),
-        audit_path,
-        audit: None,
-        redactor: None,
-    }
+        .map(|home| servo_agent_sdk::network_denials_path(home));
+    servo_agent_sdk::ExecutorContext::new(
+        paths.cwd.clone(),
+        paths.user_home.clone(),
+        paths.servo_home.clone(),
+        paths.user_config.clone(),
+        std::env::temp_dir(),
+    )
+    .with_read_deny(servo_agent_sdk::resolve_read_deny(
+        paths.user_home.as_deref(),
+        &setup.sandbox.read_deny,
+    ))
+    .with_policy(setup.sandbox.network.clone())
+    .with_audit_path(audit_path)
 }
 
 impl Report {
@@ -271,300 +274,4 @@ impl Report {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn setup(entry: &str) -> (tempfile::TempDir, Sources) {
-        let dir = tempfile::tempdir().expect("a temporary directory");
-        let config = dir.path().join("config.json");
-        fs::write(&config, entry).expect("config written");
-        let user_home = dir.path().join("user");
-        fs::create_dir_all(user_home.join(".ssh")).expect("user home");
-        let sources = Sources::new(dir.path().join("work"))
-            .with_user_config(&config)
-            .with_env("HOME", &user_home.to_string_lossy())
-            .with_env("SERVO_HOME", &dir.path().join("home").to_string_lossy());
-        fs::create_dir_all(&sources.cwd).expect("workspace");
-        (dir, sources)
-    }
-
-    fn report(sources: &Sources) -> Report {
-        let setup = load_sandbox_config(sources).expect("sandbox config loads");
-        let set = servo_agent_core::PluginSet::load(
-            &plugins::builtins(),
-            &setup.plugins,
-            plugins::REQUIRED,
-            "servo",
-        )
-        .expect("plugins load");
-        let servo_home = sources
-            .servo_home()
-            .map(|home| crate::sessions::absolute_home(&home))
-            .transpose()
-            .expect("servo home resolves");
-        let user_home = crate::app::user_home(&sources.env);
-        let user_config = sources
-            .user_config
-            .as_ref()
-            .map(|path| crate::sessions::absolute_home(path))
-            .transpose()
-            .expect("user config resolves");
-        let paths = StatusPaths {
-            servo_home,
-            user_home,
-            user_config,
-            cwd: sources.cwd.clone(),
-        };
-        describe(&setup.sandbox.mode, &setup, &set, &paths)
-    }
-
-    #[test]
-    fn status_context_separates_the_user_home_from_the_servo_home() {
-        let (_dir, sources) = setup(r#"{"sandbox": {"mode": "none"}}"#);
-        let sandbox_setup = load_sandbox_config(&sources).expect("sandbox config loads");
-        let servo_home = sources
-            .servo_home()
-            .map(|home| crate::sessions::absolute_home(&home))
-            .transpose()
-            .expect("servo home resolves")
-            .expect("servo home");
-        let user_home = crate::app::user_home(&sources.env).expect("user home");
-        assert_ne!(user_home, servo_home);
-        let user_config = Some(
-            crate::sessions::absolute_home(&sources.user_config.clone().expect("user config"))
-                .expect("absolute user config"),
-        );
-
-        let paths = StatusPaths {
-            servo_home: Some(servo_home.clone()),
-            user_home: Some(user_home.clone()),
-            user_config: user_config.clone(),
-            cwd: sources.cwd.clone(),
-        };
-        let context = status_context(&sandbox_setup, &paths);
-
-        assert_eq!(context.home, Some(user_home));
-        assert_eq!(context.servo_home, Some(servo_home.clone()));
-        assert_eq!(context.user_config, user_config);
-        assert_eq!(
-            context.audit_path,
-            Some(servo_home.join("logs/network-denials.jsonl"))
-        );
-        assert_eq!(context.session_dir, None);
-        assert!(context.audit.is_none());
-        assert!(context.redactor.is_none());
-    }
-
-    #[test]
-    fn status_reports_the_network_the_none_executor_enforces() {
-        let (_dir, sources) = setup(
-            r#"{
-                "sandbox": {
-                    "mode": "none",
-                    "network": {
-                        "mode": "allowlist",
-                        "allow": ["example.com:443", "*.trusted.test"],
-                        "deny": ["blocked.test"]
-                    }
-                }
-            }"#,
-        );
-        let report = report(&sources);
-        let value = report.json();
-        assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["configured_mode"], "none");
-        assert_eq!(value["executor"], "none");
-        assert_eq!(value["available"], true);
-        assert_eq!(value["sandboxed"], false);
-        assert_eq!(value["network"]["mode"], "open");
-        assert_eq!(value["network"]["allow"], serde_json::json!([]));
-        assert_eq!(value["network"]["deny"], serde_json::json!([]));
-        assert_eq!(value["network"]["effective_allow"], serde_json::json!([]));
-        assert_eq!(value["hosted_boundary_outside_containment"], false);
-        assert_eq!(value["escalation_grants"], 0);
-        assert!(value["egress_broker"].is_null());
-        assert_eq!(value["unavailable_reason"], Value::Null);
-        assert!(
-            value["available_executors"]
-                .as_array()
-                .expect("a list")
-                .iter()
-                .any(|id| id == "none")
-        );
-        let human = report.human();
-        assert!(human.contains("executor: none"), "{human}");
-        assert!(human.contains("available: yes"), "{human}");
-        assert!(human.contains("network: open"), "{human}");
-        assert!(!human.contains("  allow:"), "{human}");
-        assert!(!human.contains("  deny:"), "{human}");
-        assert!(human.contains("containment: none"), "{human}");
-    }
-
-    #[test]
-    fn status_falls_back_to_the_configured_network_when_the_executor_is_unavailable() {
-        let (_dir, sources) = setup(
-            r#"{
-                "sandbox": {
-                    "mode": "docker",
-                    "network": {
-                        "mode": "allowlist",
-                        "allow": ["example.com:443", "blocked.test", "*.allowed.test"],
-                        "deny": ["blocked.test", "*.allowed.test"]
-                    }
-                }
-            }"#,
-        );
-        let report = report(&sources);
-        let value = report.json();
-        assert_eq!(value["network"]["mode"], "allowlist");
-        assert_eq!(
-            value["network"]["allow"],
-            serde_json::json!(["example.com:443", "blocked.test", "*.allowed.test"])
-        );
-        assert_eq!(
-            value["network"]["effective_allow"],
-            serde_json::json!(["example.com:443"])
-        );
-        let human = report.human();
-        assert!(human.contains("allow: example.com:443\n"), "{human}");
-        assert!(
-            human.contains("deny:  blocked.test, *.allowed.test"),
-            "{human}"
-        );
-    }
-
-    #[test]
-    fn status_reports_an_unregistered_mode_as_unavailable() {
-        let (_dir, sources) =
-            setup(r#"{"sandbox": {"mode": "docker", "network": {"mode": "off"}}}"#);
-        let report = report(&sources);
-        let value = report.json();
-        assert_eq!(value["configured_mode"], "docker");
-        assert_eq!(value["available"], false);
-        assert_eq!(value["executor"], Value::Null);
-        assert_eq!(value["sandboxed"], Value::Null);
-        assert!(
-            value["unavailable_reason"]
-                .as_str()
-                .expect("a reason")
-                .contains("no executor for `docker`"),
-            "{value}"
-        );
-        assert!(
-            report.human().contains("available: no"),
-            "{}",
-            report.human()
-        );
-    }
-
-    #[test]
-    fn a_default_config_reports_the_platform_default_executor() {
-        let (_dir, sources) = setup("{}");
-        let report = report(&sources);
-        assert_eq!(
-            report.configured_mode,
-            servo_agent_core::default_sandbox_mode()
-        );
-        let posture = report
-            .posture
-            .as_ref()
-            .expect("the default executor is available");
-        assert_eq!(posture.executor, servo_agent_core::default_sandbox_mode());
-        assert_eq!(posture.sandboxed, cfg!(target_os = "macos"));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_status_reports_seatbelt_and_a_status_only_broker_for_an_allowlist() {
-        let (_dir, sources) = setup(
-            r#"{"sandbox": {"mode": "macos", "network": {"mode": "allowlist", "allow": ["example.com"]}}}"#,
-        );
-        let report = report(&sources);
-        let posture = report.posture.as_ref().expect("macos executor exists");
-        assert_eq!(posture.executor, "macos");
-        assert!(posture.sandboxed);
-        assert!(posture.available);
-        let workspace = std::fs::canonicalize(&sources.cwd).expect("canonical workspace");
-        assert!(
-            posture.writable_paths.contains(&workspace),
-            "the workspace is writable: {:?}",
-            posture.writable_paths
-        );
-        let user_home = crate::app::user_home(&sources.env).expect("user home");
-        let ssh = std::fs::canonicalize(user_home.join(".ssh")).expect("canonical .ssh");
-        assert!(
-            posture.protected_paths.contains(&ssh),
-            "protected paths should include the user's ~/.ssh: {:?}",
-            posture.protected_paths
-        );
-        assert_eq!(
-            posture.egress_broker.as_deref(),
-            Some("per-session loopback"),
-            "status reports the broker a session would start without starting it"
-        );
-        let value = report.json();
-        assert_eq!(value["executor"], "macos");
-        assert_eq!(value["sandboxed"], true);
-        assert_eq!(value["network"]["mode"], "allowlist");
-        assert_eq!(
-            value["network"]["effective_allow"],
-            serde_json::json!(["example.com"])
-        );
-        assert_eq!(value["egress_broker"], "per-session loopback");
-        assert_eq!(
-            value["available_executors"],
-            serde_json::json!(["none", "macos"])
-        );
-        let human = report.human();
-        assert!(human.contains("executor: macos"), "{human}");
-        assert!(human.contains("containment: sandboxed"), "{human}");
-        assert!(
-            human.contains("egress broker: per-session loopback"),
-            "{human}"
-        );
-        assert!(
-            !human.contains("127.0.0.1:"),
-            "status starts no broker: {human}"
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_with_network_off_starts_no_broker() {
-        let (_dir, sources) =
-            setup(r#"{"sandbox": {"mode": "macos", "network": {"mode": "off"}}}"#);
-        let report = report(&sources);
-        assert!(
-            report
-                .posture
-                .as_ref()
-                .expect("posture")
-                .egress_broker
-                .is_none()
-        );
-        assert!(report.json()["egress_broker"].is_null());
-        assert!(
-            !report.human().contains("egress broker:"),
-            "{}",
-            report.human()
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_with_open_network_starts_no_broker() {
-        let (_dir, sources) =
-            setup(r#"{"sandbox": {"mode": "macos", "network": {"mode": "open"}}}"#);
-        let report = report(&sources);
-        assert!(
-            report
-                .posture
-                .as_ref()
-                .expect("posture")
-                .egress_broker
-                .is_none()
-        );
-        assert!(report.json()["egress_broker"].is_null());
-    }
-}
+mod tests;

@@ -1,0 +1,27 @@
+# Test containment for nextest. Kept deliberately small: unit tests never retry,
+# only the real-binary end-to-end suite does, and its PTY tests share a capped
+# group so they do not all spawn terminals at once.
+nextest-version = "0.9.152"
+
+[profile.default]
+# A unit or integration test that hangs is terminated instead of holding the
+# whole run until the job's cap. The e2e tests normally finish well inside one
+# period; a slow test is named in the output and terminated after the second.
+slow-timeout = { period = "60s", terminate-after = 2, grace-period = "10s" }
+leak-timeout = "500ms"
+retries = 0
+
+[test-groups.pty]
+max-threads = 4
+
+# The real-binary suite drives processes, PTYs, and cleanup windows, so a test
+# can lose a scheduling race on a loaded runner. It gets two retries and
+# nextest reports every recovered failure as FLAKY; unit tests stay at the
+# default of no retries.
+[[profile.default.overrides]]
+filter = 'package(servo-agent-e2e)'
+retries = 2
+
+[[profile.default.overrides]]
+filter = 'binary_id(servo-agent-e2e::tui)'
+test-group = 'pty'

@@ -3,14 +3,11 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::process::Stdio;
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply, ToolCall};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// A headless run never advertises or hosts `ask-user`. A model call that tries it
 /// fails as an unknown command, no question reaches a log, and the turn finishes.

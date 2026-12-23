@@ -20,6 +20,7 @@ mod child;
 mod clock;
 mod config;
 mod dispatch;
+mod durable;
 mod env;
 mod events;
 mod exec;
@@ -31,6 +32,7 @@ mod hooks;
 mod id;
 mod inspect;
 mod logging;
+mod observation;
 mod plugins;
 mod prompt;
 mod provider;
@@ -44,15 +46,17 @@ mod session;
 mod shell;
 mod steer;
 mod store;
+mod supervisor;
 mod telemetry;
 mod title;
 mod titler;
 mod trust;
 
+#[cfg(feature = "fuzz")]
+pub mod fuzz_api;
+
 pub use actor::{Closer, Started, start};
-pub use attachment::{
-    Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
-};
+pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
@@ -62,15 +66,15 @@ pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config,
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
-    ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
-    LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, ProjectConfigPolicy, ProjectTrustGate,
-    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
-    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
-    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
-    TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LoadedConfig,
+    LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
+    MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles,
+    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
+    ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile,
+    RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection,
+    SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
     edit_plugin_setting, in_repository, list_themes, load, load_prompt_config,
     load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,
     load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
@@ -80,8 +84,7 @@ pub use config::{
     changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, replace_user_config_if,
-    set_process_overrides as set_config_overrides, set_user_key_if as set_user_config_key_if,
-    unset_user_key_if as unset_user_config_key_if,
+    set_user_key_if as set_user_config_key_if, unset_user_key_if as unset_user_config_key_if,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -112,6 +115,7 @@ pub use recover::{
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
     BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,
@@ -129,4 +133,7 @@ pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
 pub use title::NameRefusal;
-pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};
+pub use trust::{
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION,
+    TrustError, TrustStore,
+};

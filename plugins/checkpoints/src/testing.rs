@@ -7,11 +7,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
-    FrontendServices, Hook, HookEvent, HookPoint, ModelInfo, PickItem, Result, SessionCtx,
-    SessionHandle, SessionId, SessionInfo, SessionManager, SessionSnapshot, SessionState,
-    Sha256Hex, Spawned, TurnId, TurnOutcome,
+    FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
+    SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionInfo,
+    SessionOps, SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer,
+    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId,
+    TurnOutcome, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput,
 };
 
 use crate::git::testing::repository;
@@ -32,7 +36,7 @@ pub(crate) struct Handle {
 }
 
 #[async_trait]
-impl SessionHandle for Handle {
+impl SessionRef for Handle {
     fn id(&self) -> SessionId {
         SessionId::from("sess_1")
     }
@@ -52,16 +56,22 @@ impl SessionHandle for Handle {
     fn hooks_active(&self, plugin: &str) -> bool {
         self.hooks_off.lock().unwrap().as_deref() != Some(plugin)
     }
+}
 
+#[async_trait]
+impl SessionOps for Handle {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Handle {
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Invalid("not here".to_owned()))
     }
 
-    async fn send(&self, _input: &str) -> Result<TurnId> {
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
 
@@ -129,8 +139,8 @@ impl FrontendServices for Surface {
         Ok(*self.choose.lock().unwrap())
     }
 
-    fn manager(&self) -> Arc<dyn SessionManager> {
-        unreachable!("/undo never asks for the manager")
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        unreachable!("/undo never asks for the sessions")
     }
 
     async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
@@ -179,7 +189,7 @@ pub(crate) struct Project {
     pub(crate) handle: Arc<Handle>,
     pub(crate) warnings: Arc<Mutex<Vec<String>>>,
     state: SessionState,
-    hooks: Vec<Arc<dyn Hook>>,
+    hooks: Vec<RegisteredHook>,
     calls: Mutex<u32>,
 }
 
@@ -266,19 +276,25 @@ impl Project {
     /// whatever it did before it stopped, but no hook after it.
     pub(crate) async fn interrupted_call(&self, description: &str, change: impl FnOnce(&Project)) {
         let ctx = self.ctx();
-        let mut call = BashCall {
-            args: BashArgs {
-                command: "x".to_owned(),
-                description: description.to_owned(),
-                dir: None,
-                timeout: None,
-            },
-            call_id: CallId::from("interrupted"),
-        };
+        let mut call = BashCall::new(
+            BashArgs::new("x".to_owned(), description.to_owned(), None, None),
+            CallId::from("interrupted"),
+        );
         for hook in self.at(HookPoint::ToolBefore) {
-            hook.call(&mut HookEvent::ToolBefore { call: &mut call }, &ctx)
-                .await
-                .expect("hook");
+            let Some(hook) = hook.tool_before_hook() else {
+                continue;
+            };
+            let answer =
+                ToolBeforeHook::call(hook.as_ref(), ToolBeforeInput::new(call.clone()), &ctx)
+                    .await
+                    .expect("hook");
+            if let ToolBeforeAnswer::Continue { patch: Some(patch) }
+            | ToolBeforeAnswer::Deny {
+                patch: Some(patch), ..
+            } = answer
+            {
+                call.args = patch.args;
+            }
         }
         change(self);
     }
@@ -295,14 +311,14 @@ impl Project {
     }
 
     /// Every hook of `point`, in the order the loop would call them.
-    fn at(&self, point: HookPoint) -> Vec<Arc<dyn Hook>> {
+    fn at(&self, point: HookPoint) -> Vec<RegisteredHook> {
         let mut found: Vec<_> = self
             .hooks
             .iter()
             .filter(|hook| hook.point() == point)
             .cloned()
             .collect();
-        found.sort_by_key(|hook| hook.priority());
+        found.sort_by_key(servo_agent_sdk::RegisteredHook::phase);
         found
     }
 
@@ -312,11 +328,12 @@ impl Project {
         let ctx = self.ctx();
         let id = TurnId::from("turn_1");
         for hook in self.at(HookPoint::TurnStart) {
-            hook.call(
-                &mut HookEvent::TurnStart {
-                    turn: &id,
-                    messages: &[],
-                },
+            let Some(hook) = hook.turn_start_hook() else {
+                continue;
+            };
+            let _ = TurnStartHook::call(
+                hook.as_ref(),
+                TurnStartInput::new(id.clone(), Vec::new()),
                 &ctx,
             )
             .await
@@ -330,9 +347,20 @@ impl Project {
         let ctx = self.ctx();
         let mut input = text.to_owned();
         for hook in self.at(HookPoint::UserMessage) {
-            hook.call(&mut HookEvent::UserMessage { input: &mut input }, &ctx)
-                .await
-                .expect("hook");
+            let Some(hook) = hook.user_message_hook() else {
+                continue;
+            };
+            let answer =
+                UserMessageHook::call(hook.as_ref(), UserMessageInput::new(input.clone()), &ctx)
+                    .await
+                    .expect("hook");
+            if let UserMessageAnswer::Continue { patch: Some(patch) }
+            | UserMessageAnswer::Stop {
+                patch: Some(patch), ..
+            } = answer
+            {
+                input = patch.input;
+            }
         }
         input
     }
@@ -351,44 +379,52 @@ impl Project {
             *calls += 1;
             format!("call_{calls}")
         };
-        let mut call = BashCall {
-            args: BashArgs {
-                command: command.to_owned(),
-                description: description.to_owned(),
-                dir: None,
-                timeout: None,
-            },
-            call_id: CallId::from(id.as_str()),
-        };
+        let mut call = BashCall::new(
+            BashArgs::new(command.to_owned(), description.to_owned(), None, None),
+            CallId::from(id.as_str()),
+        );
         for hook in self.at(HookPoint::ToolBefore) {
-            hook.call(&mut HookEvent::ToolBefore { call: &mut call }, &ctx)
-                .await
-                .expect("hook");
+            let Some(hook) = hook.tool_before_hook() else {
+                continue;
+            };
+            let answer =
+                ToolBeforeHook::call(hook.as_ref(), ToolBeforeInput::new(call.clone()), &ctx)
+                    .await
+                    .expect("hook");
+            if let ToolBeforeAnswer::Continue { patch: Some(patch) }
+            | ToolBeforeAnswer::Deny {
+                patch: Some(patch), ..
+            } = answer
+            {
+                call.args = patch.args;
+            }
         }
         change(self);
-        let mut output = BashOutput {
-            call_id: CallId::from(id.as_str()),
-            exit_code: Some(0),
-            signal: None,
-            timed_out: false,
-            interrupted: false,
-            duration_ms: 1,
-            text: String::new(),
-            truncated: false,
-            output_path: None,
-            output_bytes: 0,
-            output_lines: 0,
-            binary: false,
-        };
+        let mut output = BashOutput::new(
+            CallId::from(id.as_str()),
+            Some(0),
+            None,
+            false,
+            false,
+            1,
+            String::new(),
+            false,
+            None,
+            0,
+            0,
+            false,
+        );
         for hook in self.at(HookPoint::ToolAfter) {
-            hook.call(
-                &mut HookEvent::ToolAfter {
-                    output: &mut output,
-                },
-                &ctx,
-            )
-            .await
-            .expect("hook");
+            let Some(hook) = hook.tool_after_hook() else {
+                continue;
+            };
+            let answer =
+                ToolAfterHook::call(hook.as_ref(), ToolAfterInput::new(output.clone()), &ctx)
+                    .await
+                    .expect("hook");
+            if let ToolAfterAnswer::Continue { patch: Some(patch) } = answer {
+                output.set_text(patch.text);
+            }
         }
         id
     }
@@ -396,27 +432,29 @@ impl Project {
     /// End the session.
     pub(crate) async fn end(&self) {
         let ctx = self.ctx();
-        let info = SessionInfo {
-            session_id: SessionId::from("sess_1"),
-            cwd: self.root.display().to_string(),
-            model: "test".to_owned(),
-            provider: "test".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "none".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            system_prompt_sha256: Sha256Hex::new("0"),
-            reasoning_effort: None,
-        };
+        let info = SessionInfo::new(
+            SessionId::from("sess_1"),
+            self.root.display().to_string(),
+            "test".to_owned(),
+            "test".to_owned(),
+            "chat_completions".to_owned(),
+            "none".to_owned(),
+            "0.0.0".to_owned(),
+            Sha256Hex::new("0"),
+            None,
+        );
         for hook in self.at(HookPoint::SessionEnd) {
-            hook.call(
-                &mut HookEvent::SessionEnd {
-                    session: &info,
-                    reason: EndReason::Completed,
-                },
+            let Some(hook) = hook.session_end_hook() else {
+                continue;
+            };
+            let answer = SessionEndHook::call(
+                hook.as_ref(),
+                SessionEndInput::new(info.clone(), EndReason::Completed),
                 &ctx,
             )
             .await
             .expect("hook");
+            let _ = answer;
         }
     }
 

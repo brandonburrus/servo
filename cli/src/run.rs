@@ -1,33 +1,36 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
+//!
+//! The session is opened, placed and closed by the session manager, the one path
+//! every surface opens through. What is a command line's alone is here: its
+//! flags, its stream, its lines, and its exit code.
 
+use std::future::Future;
 use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use servo_agent_core::TuiConfig;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, wake_prompt};
-use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX};
+use servo_agent_core::{ConfigOverride, TuiConfig};
+use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
 use servo_agent_sdk::Reaped;
-use servo_agent_sdk::StoppedBy;
-use servo_agent_sdk::{BackgroundProcesses, CommandLevel};
-use servo_agent_sdk::{EndReason, Error};
-use servo_agent_sdk::{Message, TurnReason, WorktreeChoice};
+use servo_agent_sdk::signals::SignalWatcher;
+use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
+use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{EndReason, Error, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{StopKind, StoppedBy};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble::{self, Opening};
-
-use crate::logging::LoggingCell;
-use crate::sessions;
+use crate::assemble;
+use crate::manager::{Manager, Unopened};
+use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
-use crate::telemetry::TelemetryCell;
-
-use crate::version::VERSION as SERVO_VERSION;
-use crate::worktree::{Placement, Worktrees};
+use crate::verbs::Verb;
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -40,7 +43,12 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
 }
 
 /// Run one task and return the exit code it earned.
-pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
+pub(crate) async fn run(
+    args: RunArgs,
+    access: Access,
+    verb: &Verb,
+    overrides: Vec<ConfigOverride>,
+) -> Result<u8, Fail> {
     let RunArgs {
         task,
         json,
@@ -68,166 +76,87 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     // wait. A task that is empty or cannot be read fails the run, so reading it
     // after the command is settled is also what leaves that command settled when
     // the task itself ends the run.
-    let Opening {
-        store,
-        cwd,
-        locked,
-        left_behind,
-        rewrite,
-        unsettled,
-        recovery,
-        skipped,
-        descendants,
-    } = assemble::opening_without_blocking(resume, None)
+    let mut opening = assemble::opening_without_blocking(resume, None)
         .await
         .map_err(crate::assemble::OpenError::into_fail)?;
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
-    for line in &skipped {
-        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
-    }
     // What the reconciliation could not settle is a command that may still be
-    // writing to this workspace. It is said here rather than inside the pass so a
-    // frontend that draws its own screen can put it where it belongs.
-    for line in &recovery {
-        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+    // writing to this workspace.
+    for line in opening.skipped.drain(..).chain(opening.recovery.drain(..)) {
+        warn(&line);
     }
-    let resuming = locked.is_some();
+    let resuming = opening.locked.is_some();
     let task = read_task(task)?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
 
-    // The index is read and the log repaired here, on the same lock the
-    // reconciliation above held. This is where an unreadable log or a directory
-    // that cannot be identified fails the resume, and it now fails it after the
-    // command a killed servo left running has been settled. The index the log
-    // rebuilds is what decides the endpoint below: where the log recorded a model
-    // change that the index write dropped, a resume must not prepare the endpoint
-    // the log says was left behind.
-    let (stored, torn) = match locked {
-        Some(locked) => {
-            let (open, warning) =
-                assemble::scan(locked).map_err(crate::assemble::OpenError::into_fail)?;
-            (Some(open), warning)
-        }
-        None => (None, None),
-    };
-
-    // A torn final record is dropped rather than guessed at, but the run says so:
-    // a session that quietly lost its last command is worse than a noisy one.
-    if let Some(warning) = torn {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+    // What the session says waits in the relay until there is a writer, which
+    // its own config styles.
+    let relay = Arc::new(RelaySink::default());
+    let mut open = OpenOptions::headless()
+        .with_params(params)
+        .with_attachments(attachments.clone())
+        .with_forward(relay.clone());
+    if let Some(effort) = effort {
+        open = open.with_effort(effort);
     }
-
-    let spec = assemble::spec(model.as_deref(), stored.as_ref());
-    let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
-    let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
-    // A resumed session keeps its workspace. A fresh one is placed only now,
-    // after its task was read, so a run that ends on an empty task leaves no
-    // checkout behind. git runs on the blocking pool, off the runtime's thread.
-    let prepared = if resuming {
-        prepared
+    if let Some(policy) = approve {
+        open = open.with_approval(policy);
+    }
+    let manager =
+        Manager::with_startup(None, verb.needs.policy()?, None, None, overrides).placing_at_once();
+    let opened = if resuming {
+        // A resumed session keeps its workspace, and its model unless `-m` asks
+        // for another.
+        manager.resume_in(opening, model, open, Some(warn)).await
     } else {
-        let spec = spec.clone();
-        let (prepared, lines) = tokio::task::spawn_blocking(move || {
-            placed(prepared, &worktree, access, |path| {
-                assemble::prepare(spec.as_deref(), Some(path))
-            })
-        })
-        .await
-        .map_err(|error| {
-            Fail::new(
-                format!("the run's worktree could not be settled: {error}"),
-                "this is a servo bug; run it again with `--no-worktree`",
-            )
-        })??;
-        if !quiet {
-            for line in &lines {
-                eprintln!("{}", style::stderr(line));
-            }
+        let mut opts = CreateOpts::none().with_open(open);
+        opts.worktree = worktree_choice(worktree, access);
+        opts.model = model;
+        manager.create_in(Some(opening), opts).await
+    }
+    .map_err(Unopened::into_fail)?;
+    let session = opened.session;
+    let (hint, tui) = manager
+        .style(&session)
+        .expect("the manager just opened this session");
+    style::adopt(&tui.theme);
+
+    if !quiet {
+        for line in &opened.notes {
+            eprintln!("{}", style::stderr(line));
         }
-        prepared
-    };
-    let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
-    check_declared_parts(
-        &prepared.config.reasoning_profile(&prepared.config.model),
-        &prepared.config.model.provider,
-        &prepared.config.model.id,
-        &attachments,
-    )?;
-    for warning in prepared.plugins.warnings() {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
-
-    let open = match stored {
-        Some(open) => open,
-        None => store
-            .create(NewSession {
-                cwd: workspace.clone(),
-                model: prepared.config.model.id.clone(),
-                provider: prepared.config.model.provider.clone(),
-                api: prepared.config.endpoint.api.clone(),
-                servo_version: SERVO_VERSION.to_owned(),
-            })
-            .map_err(sessions::fail)?,
-    };
-    // Every session reaches this point with its log already read: a resume scanned
-    // it above, and `create` hands one back as if it had been.
-    let open = Arc::new(open);
-
-    let commands = command_level(commands, &prepared.config.tui);
-
-    let sink = Arc::new(StreamSink::new(
-        if json {
-            Mode::Jsonl
-        } else {
-            Mode::Human { quiet, commands }
-        },
-        !no_stream,
-        prepared.hint_context(),
-        &prepared.config.tui.theme,
-    ));
-    let built = assemble::build(assemble::Request {
-        store,
-        open,
-        prepared,
-        workspace,
-        resuming,
-        left_behind,
-        rewrite,
-        unsettled,
-        descendants,
-        params,
-        effort,
-        asks: false,
-        owner_questions: false,
-        approve,
-        forward: sink.clone(),
-        telemetry: TelemetryCell::new(),
-        logging: LoggingCell::new(),
-        policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-    })
-    .await?;
-    for warning in &built.warnings {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+    for warning in &opened.warnings {
+        warn(warning);
     }
-    for warning in &built.shadowed {
+    for warning in &opened.shadowed {
         eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
     }
-    let mut session = built.session;
-    let started_children = built.children;
-    let refresh = built.refresh;
+    let mode = if json {
+        Mode::Jsonl
+    } else {
+        Mode::Human {
+            quiet,
+            commands: command_level(commands, &tui),
+        }
+    };
+    let sink = Arc::new(StreamSink::new(mode, !no_stream, hint, &tui.theme));
+    relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // developer turn too. The listener is installed before the first turn so a job
-    // that settles while it runs is already heard. The guard clears it on every
-    // exit from this function, including a panic while a turn or teardown runs.
+    // developer turn too. The run takes the listener over from the session, so a
+    // wake is heard only between the turns the run is printing, and none after a
+    // turn that ends the run. It is installed before the first turn so a job that
+    // settles while it runs is already heard. The guard clears it on every exit
+    // from this function, including a panic.
     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
-    let background = session.background();
+    let background = manager.background(&session);
     let _wake_listener = background
         .as_ref()
         .map(|background| WakeListenerGuard(Arc::clone(background)));
@@ -237,132 +166,173 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         })));
     }
 
-    // The session is over either way, so `session.end` hooks run on both paths: a
-    // plugin that wrote a file at `session.start` cleans it up here, and only the
-    // reason tells it why. `run` drives one task to completion: its first turn may
-    // arm jobs, and settled jobs may wake it for developer turns before it ends.
-    let mut next_input = Some(task);
-    let mut next_attachments = Some(attachments);
-    let mut outcome = (0, EndReason::Completed, false);
-    loop {
-        let (input, turn_attachments, wake) = match next_input.take() {
-            Some(input) => (input, next_attachments.take().unwrap_or_default(), None),
-            None => match next_wake(
-                &mut wake_rx,
-                background.as_ref().is_some_and(|b| b.has_pending_wake()),
-                &cancel,
-            )
-            .await
-            {
-                Wake::Event(event) => {
-                    let trigger = event.trigger();
-                    (wake_prompt(&event), Vec::new(), Some(trigger))
-                }
-                Wake::Cancelled => {
-                    outcome = (3, EndReason::Interrupted, false);
-                    break;
-                }
-                Wake::Closed => break,
-            },
-        };
-        // Where this turn starts, so its answer is the one printed: a turn a hook
-        // stopped before the input was committed adds nothing, and the newest
-        // assistant message is then the previous turn's.
-        let before = session.messages().len();
-        let result = match wake {
-            Some(trigger) => session.send_developer(&input, Some(trigger), &cancel).await,
-            None => session.send_with(&input, turn_attachments, &cancel).await,
-        };
-        match result {
-            Ok(turn) => {
-                if !json {
-                    print_answer(&session, before, &sink);
-                }
-                for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
-                    eprintln!("{line}");
-                }
-                let reason = end_reason(turn.reason);
-                outcome = (
-                    exit_code(turn.reason, turn.stopped_by.as_ref()),
-                    reason,
-                    false,
-                );
-                // Only a turn that finished of its own accord leaves the session
-                // waiting for another wake. A stop, an interrupt and a failure all
-                // leave the loop with the outcome that turn earned.
-                if turn.reason != TurnReason::Completed || cancel.is_cancelled() {
-                    break;
-                }
-            }
-            Err(error) => {
-                if sink.streamed() {
-                    sink.break_line();
-                }
-                let failure = session.log_failure();
-                for line in failure_lines(sink.told(), failure.as_ref(), &error) {
-                    eprintln!("{line}");
-                }
-                // `failure_lines` names the log whenever it has a failure to name.
-                outcome = (1, EndReason::Error, failure.is_some());
-                break;
-            }
-        }
-    }
+    let conversation = Conversation {
+        manager: &manager,
+        session: &session,
+        sink: &sink,
+        cancel: &cancel,
+        json,
+    };
+    let finished = conversation
+        .hold(
+            Input::new(task).with_attachments(attachments),
+            &mut wake_rx,
+            || background.as_ref().is_some_and(|b| b.has_pending_wake()),
+        )
+        .await;
     if let Some(background) = &background {
         background.set_wake_listener(None);
     }
-    let (code, reason, named) = outcome;
-    // Children first: a child is the parent's to clean up, and a driver that the
-    // process exited before was a `session.end` hook that never ran. A child whose
-    // own teardown could not be recorded is the run's record being short too.
-    let child_failure = started_children.shutdown().await;
-    // Ending the session stops the commands it hosts before it lets go of the
-    // writer, so a command still running gets to record its `finished`; one that
-    // would not stop is this run's record being short too.
-    let stopping = session.end(reason).await.err().or(child_failure);
+    // The session is over either way, so `session.end` hooks run on both paths: a
+    // plugin that wrote a file at `session.start` cleans it up here, and only the
+    // reason tells it why. Closing shuts the children down first and then stops
+    // the commands the session hosts before it lets go of the writer; one that
+    // would not stop is this run's record being short too. `end` writes as well,
+    // so a sink that took everything until now can still fail here, and the exit
+    // code is the last place a run can say its record is short.
+    let (stopping, log_failure) = manager.end(&session, finished.reason).await;
     // After the answer and the teardown, so the fetch never holds up a turn.
-    assemble::settle_refresh(refresh).await;
-    // `end` writes too — a hook that fails while tearing down appends
-    // `plugin.error` — so a sink that took everything until now can fail here,
-    // after the lines above were already decided. The exit code is the last
-    // place a run can still say its record is short.
-    let parent_failure = session.log_failure();
-    // Only the parent's own failure can have been named above: a child's teardown
-    // runs after the branch that reports the turn.
+    manager.settle_refreshes().await;
     Ok(report_teardown_failure(
-        parent_failure.as_ref(),
+        log_failure.as_ref(),
         stopping.as_ref(),
-        named && parent_failure.is_some(),
-        code,
+        finished.named && log_failure.is_some(),
+        finished.code,
     ))
 }
 
-/// The session a fresh run works in, and what to tell the person about where.
-///
-/// The source directory's config decides, from the flag or `worktree.auto`;
-/// when a worktree is made, `prepare_in` prepares the session again there, so its
-/// project config is the worktree's. A worktree whose own config `prepare_in`
-/// then refuses (an untrusted project, a model this run cannot resolve there) is
-/// discarded rather than left on disk for the next run to find and leave a
-/// second one beside: nothing about the worktree survives a step after it
-/// failing, since `git worktree add` is the one step this can cleanly retry.
-fn placed(
-    prepared: app::Prepared,
-    choice: &WorktreeChoice,
-    access: Access,
-    prepare_in: impl FnOnce(&str) -> Result<app::Prepared, Fail>,
-) -> Result<(app::Prepared, Vec<String>), Fail> {
-    let worktrees = Worktrees::of(&prepared)?;
-    match worktrees.for_run(choice, access, &prepared.cwd)? {
-        Placement::Kept(note) => Ok((prepared, note.into_iter().collect())),
-        Placement::Made(made) => {
-            let workspace = made.workspace()?.to_owned();
-            match prepare_in(&workspace) {
-                Ok(next) => Ok((next, made.lines())),
-                Err(error) => {
-                    worktrees.discard(&prepared.cwd, &made.created);
-                    Err(error)
-                }
+/// A line the run has to say about itself, apart from what the session says.
+fn warn(line: &str) {
+    eprintln!("{}", style::stderr(format_args!("warning: {line}")));
+}
+
+/// Where a fresh run asks to work, given its flags and who started it: a checkout
+/// is host-side work the sandbox refuses, so a run a bash tool started ignores
+/// `worktree.auto`, as it is refused the flag.
+fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
+    match choice {
+        WorktreeChoice::Auto if access == Access::AgentBash => WorktreeChoice::Off,
+        choice => choice,
+    }
+}
+
+/// What a run's turns came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Finished {
+    code: u8,
+    reason: EndReason,
+    /// The log's failure was already said.
+    named: bool,
+}
+
+/// The session a run holds its turns with, and what it says them through.
+struct Conversation<'a> {
+    manager: &'a Manager,
+    session: &'a Arc<dyn SessionHandle>,
+    sink: &'a StreamSink,
+    cancel: &'a CancellationToken,
+    json: bool,
+}
+
+/// How often an interrupt is asked again while a turn has not ended.
+const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
+
+impl Conversation<'_> {
+    /// Hold the task's turn, then a developer turn for each settled job `wakes`
+    /// brings, until a turn does not finish of its own accord or no job is
+    /// `waiting` to wake the run.
+    async fn hold(
+        &self,
+        task: Input,
+        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        waiting: impl Fn() -> bool,
+    ) -> Finished {
+        let mut next = Some(task);
+        let mut finished = Finished {
+            code: 0,
+            reason: EndReason::Completed,
+            named: false,
+        };
+        loop {
+            let sent = match next.take() {
+                Some(input) => self.interrupting(self.session.send(input)).await.map(drop),
+                None => match next_wake(wakes, waiting(), self.cancel).await {
+                    Wake::Event(event) => {
+                        self.manager.wake(self.session, &event);
+                        Ok(())
+                    }
+                    Wake::Cancelled => {
+                        return Finished {
+                            code: 3,
+                            reason: EndReason::Interrupted,
+                            named: false,
+                        };
+                    }
+                    Wake::Closed => return finished,
+                },
+            };
+            let waited = self.interrupting(self.session.wait_idle()).await;
+            let turn = match (sent, waited) {
+                (Ok(()), Ok(turn)) if turn.reason != TurnReason::Error => turn,
+                (sent, waited) => return self.failed(sent.and(waited.map(drop)).err()),
+            };
+            if !self.json {
+                print_answer(&turn.text, self.sink);
+            }
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+                eprintln!("{line}");
+            }
+            finished = Finished {
+                code: exit_code(turn.reason, turn.stopped_by.as_ref()),
+                reason: end_reason(turn.reason),
+                named: false,
+            };
+            // Only a turn that finished of its own accord leaves the session
+            // waiting for another wake. A stop and an interrupt end the run with
+            // the outcome that turn earned.
+            if turn.reason != TurnReason::Completed || self.cancel.is_cancelled() {
+                return finished;
+            }
+        }
+    }
+
+    /// Say why a turn failed, and end the run on it. `refused` is what the send
+    /// or the wait answered; a turn that ran says why in the session's record.
+    fn failed(&self, refused: Option<Error>) -> Finished {
+        if self.sink.streamed() {
+            self.sink.break_line();
+        }
+        let error = refused
+            .map(|error| error.to_string())
+            .or_else(|| self.sink.failure())
+            .unwrap_or_else(|| "the turn failed".to_owned());
+        let failure = self.manager.log_failure(self.session);
+        for line in failure_lines(self.sink.told(), failure.as_ref(), &error) {
+            eprintln!("{line}");
+        }
+        // `failure_lines` names the log whenever it has a failure to name.
+        Finished {
+            code: 1,
+            reason: EndReason::Error,
+            named: failure.is_some(),
+        }
+    }
+
+    /// Await `work` on the session, passing it the interrupt if one comes. The
+    /// interrupt is asked again while `work` goes on: one that lands before the
+    /// turn has started finds nothing to stop.
+    async fn interrupting<T>(&self, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        // `work` is polled first, so a send is queued ahead of the interrupt.
+        tokio::select! {
+            biased;
+            done = &mut work => return done,
+            () = self.cancel.cancelled() => {}
+        }
+        loop {
+            let _ = self.session.interrupt().await;
+            if let Ok(done) = tokio::time::timeout(INTERRUPT_AGAIN, &mut work).await {
+                return done;
             }
         }
     }
@@ -605,6 +575,7 @@ fn pid(reaped: &Reaped) -> Option<u32> {
     match reaped {
         Reaped::Stopped { pid } | Reaped::Unverified { pid, .. } => Some(*pid),
         Reaped::Gone => None,
+        _ => None,
     }
 }
 
@@ -613,7 +584,11 @@ fn pid(reaped: &Reaped) -> Option<u32> {
 /// A log failure outranks the model's, and is said even when the frontend already
 /// rendered the model error: a reply that was not recorded is the thing the
 /// person can still act on, and silence about it makes the session look saved.
-fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> Vec<String> {
+fn failure_lines(
+    told: bool,
+    log_failure: Option<&SinkError>,
+    error: &impl std::fmt::Display,
+) -> Vec<String> {
     if let Some(failure) = log_failure {
         return log_failure_lines(failure);
     }
@@ -690,14 +665,14 @@ fn refused(error: AttachmentError) -> Fail {
 ///
 /// The session checks again when it takes the message, but by then it is made;
 /// asking here is what lets the run end with nothing stored for it.
-fn check_declared_parts(
+pub(crate) fn check_declared_parts(
     profile: &ReasoningProfile,
     provider: &str,
     model: &str,
     attachments: &[Attachment],
 ) -> Result<(), Fail> {
     for attachment in attachments {
-        let part = attachment.kind().map_err(refused)?.part();
+        let part = servo_agent_core::attachment_part(attachment.kind().map_err(refused)?);
         if !profile.accepts(part) {
             return Err(Fail::new(
                 profile.part_refusal_problem(provider, model, part),
@@ -746,52 +721,16 @@ fn read_task(task: Task) -> Result<String, Fail> {
 /// text is on the stream, and the only thing the turn's end still owes it is the
 /// end of its line. `--no-stream` is the run that never drew any of it, and that
 /// one gets the whole answer here, once.
-fn print_answer(session: &Session, before: usize, sink: &StreamSink) {
+fn print_answer(answer: &str, sink: &StreamSink) {
     if sink.streamed() {
         sink.break_line();
         return;
     }
-    if let Some(answer) =
-        answer_since(&session.messages(), before).filter(|answer| !answer.is_empty())
-    {
+    if !answer.is_empty() {
         // Through the writer, not around it: progress still queued is drawn by
         // the thread that owns the stream, and the answer belongs after it.
-        sink.answer(answer);
+        sink.answer(answer.to_owned());
     }
-}
-
-/// The answer the turn that started at `before` produced, if it produced one.
-///
-/// `turn_answer` reads a turn out of a transcript by looking for its user
-/// message, which a hook that stops a turn at `TurnStart` never commits: the
-/// scan then covers the previous turn and prints its answer as this one's. The
-/// transcript's own position is the only account of what this turn added.
-fn answer_since(messages: &[Message], before: usize) -> Option<String> {
-    turn_answer(messages.get(before..).unwrap_or_default())
-}
-
-/// The newest assistant text in the turn the transcript ends in.
-///
-/// The scan starts after the last user or developer message, not at the start
-/// of the transcript: a resume restores the answers of every earlier turn, so
-/// searching the whole thing would print the previous turn's answer when this
-/// turn's request was cancelled before it replied. A developer wake opens a turn
-/// of its own too. A turn can have several assistant messages — one per tool
-/// round — and the newest is the one the model settled on. A turn with no user
-/// or developer message at all is scanned whole, which is only what `start`
-/// produces before the task is sent.
-fn turn_answer(messages: &[Message]) -> Option<String> {
-    let turn = messages
-        .iter()
-        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))
-        .map_or(0, |last_asked| last_asked + 1);
-    messages[turn..]
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            Message::Assistant { content, .. } => Some(content.clone()),
-            _ => None,
-        })
 }
 
 /// How a log the sink would not take is put to the person running it.
@@ -830,7 +769,7 @@ fn report_teardown_failure(
         eprintln!("{}", style::error(error));
     }
     // A failure outranks only a clean exit. `max` leaves the more specific codes
-    // alone: an interrupt (3) or a budget stop (4) still says why the run ended,
+    // alone: an interrupt (3) or a limit stop (4) still says why the run ended,
     // and the failure above is already on stderr for whoever reads it.
     if log_failure.is_some_and(|_| !named) || stopping.is_some() {
         return code.max(1);
@@ -840,50 +779,49 @@ fn report_teardown_failure(
 
 /// The exit code a turn that ended `reason` earns.
 ///
-/// `servo run` and the headless frontend both answer through this, so a script
-/// reads the same code from whichever surface a build has. A stop by the
-/// budgeting plugin is its own outcome, `4`: it is the one stop a person fixes by
-/// editing a limit and resuming, so a script has to tell it from a clean finish.
-/// Any other plugin's stop ended the turn on purpose and exits `0`.
-pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
-    if budget_stop(reason, stopped_by).is_some() {
-        return 4;
-    }
+/// What a stop was for decides, never which plugin made it. A limit is its own
+/// outcome, `4`: it is the one stop a person fixes by raising a limit and
+/// resuming, so a script has to tell it from a clean finish. A hook fault is a
+/// failure, `1`. Any other stop ended the turn on purpose and exits `0`.
+fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
-        TurnReason::Completed | TurnReason::Stopped => 0,
+        TurnReason::Completed => 0,
+        TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
+            Some(kind) if kind.as_str() == StopKind::LIMIT => 4,
+            Some(kind) if kind.as_str() == StopKind::HOOK_FAULT => 1,
+            _ => 0,
+        },
         TurnReason::Interrupted => 3,
         TurnReason::Error => 1,
+        _ => 1,
     }
 }
 
-/// What to say when the budget ended the turn: the plugin's own reason, and how to
-/// go on.
+/// What to say when a limit or a fault ended the turn: the reason it was given,
+/// and how to go on.
 ///
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
-/// drop a failed run's. The reason already says it is about the budget, so it is
-/// the line itself rather than something prefixed to it.
-pub(crate) fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
-    let Some(stop) = budget_stop(reason, stopped_by) else {
+/// drop a failed run's. A plugin words its own reason and hint, so they are the
+/// lines themselves rather than something prefixed to them.
+fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+    let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
-    // A limit that was reached is raised; a budget that could not be read at all
-    // has no limit to raise, so the way on is the log, or taking the limits off.
-    let hint = if stop.reason.starts_with(UNCHECKABLE_PREFIX) {
-        "check that the session log is readable, or remove the limits under \
-         `budgeting.limits`, then resume the session with `servo run -r`"
-    } else {
-        "raise or remove the limit under `budgeting.limits` in your config, then resume \
-         the session with `servo run -r`"
+    let hint = match stop.kind.as_ref().map(StopKind::as_str) {
+        Some(StopKind::LIMIT) => stop.hint.clone(),
+        // The host made this stop, so there is no plugin's advice to pass on.
+        Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
+            Some(format!(
+                "check what the `{}` plugin reported, then resume the session with \
+                 `servo run -r`",
+                stop.plugin
+            ))
+        }),
+        _ => return Vec::new(),
     };
-    vec![style::error(&stop.reason), style::hint(hint)]
-}
-
-/// The stop the budgeting plugin made, when that is what ended the turn.
-///
-/// Keyed on the plugin's id and not on its prose, which is free to change. The id
-/// only counts on a stopped turn: no other ending has a plugin behind it.
-fn budget_stop(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Option<&StoppedBy> {
-    stopped_by.filter(|stop| reason == TurnReason::Stopped && stop.plugin == PLUGIN_ID)
+    std::iter::once(style::error(&stop.reason))
+        .chain(hint.map(style::hint))
+        .collect()
 }
 
 /// Clears the background wake listener when the headless run leaves, whether it
@@ -929,1205 +867,50 @@ fn end_reason(reason: TurnReason) -> EndReason {
         TurnReason::Interrupted => EndReason::Interrupted,
         TurnReason::Error => EndReason::Error,
         TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
+        _ => EndReason::Error,
     }
 }
 
-/// Turn the first Ctrl-C into a cancel and the second into a hard exit.
+/// What a termination signal means to a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtrlC {
+    /// Ask the turn to stop, so it can finish as interrupted and be closed that
+    /// way rather than left open mid-turn.
+    Interrupt,
+    /// The ask was not enough: leave without waiting for the turn to unwind.
+    Exit,
+}
+
+/// The first signal is an ask, the second is a decision.
+fn on_ctrl_c(seen: &mut bool) -> CtrlC {
+    if *seen {
+        CtrlC::Exit
+    } else {
+        *seen = true;
+        CtrlC::Interrupt
+    }
+}
+
+/// Turn the first termination signal into a cancel and the second into a hard
+/// exit.
 ///
-/// The loop unwinds on the token, which is what gives the tool's process group
-/// its chance to be signalled; a person pressing Ctrl-C twice does not want to
-/// wait for that.
+/// The turn unwinds on the token, which is what gives the tool's process group
+/// its chance to be signalled; a person pressing Ctrl-C twice, or a supervisor
+/// asking twice, does not want to wait for that.
 fn watch_interrupt(cancel: CancellationToken) {
+    let Some(mut signals) = SignalWatcher::install() else {
+        return;
+    };
     tokio::spawn(async move {
         let mut seen = false;
-        #[cfg(unix)]
-        let mut signals = {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::interrupt()) {
-                Ok(signals) => signals,
-                Err(_) => return,
+        while signals.recv().await.is_some() {
+            match on_ctrl_c(&mut seen) {
+                CtrlC::Interrupt => cancel.cancel(),
+                CtrlC::Exit => std::process::exit(3),
             }
-        };
-        loop {
-            #[cfg(unix)]
-            let arrived = signals.recv().await.is_some();
-            #[cfg(not(unix))]
-            let arrived = tokio::signal::ctrl_c().await.is_ok();
-            if !arrived {
-                return;
-            }
-            if seen {
-                std::process::exit(3);
-            }
-            seen = true;
-            cancel.cancel();
         }
     });
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::io;
-
-    use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
-    use servo_agent_plugin_budgeting::PLUGIN_ID;
-    use servo_agent_sdk::{CommandLevel, Error, Reaped, StoppedBy};
-
-    use crate::args::Task;
-    use crate::assemble::store_prompt;
-
-    use super::{
-        Pending, StoreError, Wake, answer_since, check_declared_parts, command_level,
-        encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake,
-        pending_outcomes, placed, read_attachment, read_attachments, read_task, reconcile,
-        report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
-        turn_answer,
-    };
-    use servo_agent_sdk::{CallId, Message, TurnReason};
-
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
-    const WAV: &[u8] = b"RIFF\x04\0\0\0WAVEfmt ";
-
-    /// A file in a directory of its own, named as a person would name it.
-    fn file_in(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let path = dir.path().join(name);
-        fs::write(&path, bytes).expect("the file is written");
-        path
-    }
-
-    #[test]
-    fn a_file_is_read_whole_and_named_by_its_file_name() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = file_in(&dir, "shot.png", PNG);
-
-        let attachment = read_attachment(&path).expect("an image is taken");
-
-        assert_eq!(attachment.name(), "shot.png");
-        assert_eq!(attachment.bytes(), PNG);
-    }
-
-    #[test]
-    fn files_are_taken_in_the_order_given_and_a_repeat_is_not_dropped() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let image = file_in(&dir, "shot.png", PNG);
-        let pdf = file_in(&dir, "spec.pdf", PDF);
-
-        let attachments =
-            read_attachments(&[pdf.clone(), image.clone(), pdf]).expect("all are taken");
-
-        let names: Vec<&str> = attachments.iter().map(|a| a.name()).collect();
-        assert_eq!(names, ["spec.pdf", "shot.png", "spec.pdf"]);
-        assert!(read_attachments(&[]).expect("none is fine").is_empty());
-    }
-
-    #[test]
-    fn a_path_that_cannot_be_sent_is_refused_naming_it_and_what_to_do() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let missing = dir.path().join("nope.png");
-        let empty = file_in(&dir, "blank.png", b"");
-        let words = file_in(&dir, "notes.txt", b"just words");
-
-        for (path, said) in [
-            (missing.clone(), "could not be read"),
-            (dir.path().to_path_buf(), "is not a file"),
-            (empty, "is empty"),
-            (
-                words,
-                "is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file",
-            ),
-        ] {
-            let fail = read_attachment(&path).expect_err("refused");
-            assert!(fail.to_string().contains(said), "{path:?}: {fail}");
-        }
-        // The first bad file ends the run, so the ones after it are not read.
-        let fail = read_attachments(&[missing, file_in(&dir, "shot.png", PNG)])
-            .expect_err("the first is missing");
-        assert!(fail.to_string().contains("nope.png"), "{fail}");
-    }
-
-    /// A path naming a huge file is refused from its size alone, so this sparse
-    /// file costs nothing to make and nothing to turn away.
-    #[test]
-    fn a_file_over_the_limit_is_refused_before_it_is_read() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("huge.png");
-        let file = fs::File::create(&path).expect("the file is made");
-        file.set_len(servo_agent_core::MAX_ATTACHMENT_BYTES as u64 + 1)
-            .expect("the file is extended");
-
-        let fail = read_attachment(&path).expect_err("one byte over");
-
-        assert!(fail.to_string().contains("32 MiB limit"), "{fail}");
-    }
-
-    #[test]
-    fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let wav = read_attachment(&file_in(&dir, "memo.wav", WAV)).expect("taken");
-        let image = read_attachment(&file_in(&dir, "shot.png", PNG)).expect("taken");
-        let narrowed = servo_agent_core::ReasoningProfile {
-            parts: Some(
-                [
-                    servo_agent_core::Part::Text,
-                    servo_agent_core::Part::Image,
-                    servo_agent_core::Part::Pdf,
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            parts_from_catalog: true,
-            ..Default::default()
-        };
-
-        check_declared_parts(&narrowed, "openai", "gpt-5", &[image]).expect("an image is kept");
-        let fail = check_declared_parts(&narrowed, "openai", "gpt-5", &[wav])
-            .expect_err("the catalog lists no audio");
-
-        let said = fail.message();
-        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
-        assert!(said.contains("without audio input"), "{said}");
-        assert!(said.contains("models.dev catalog"), "{said}");
-        assert!(said.contains("capabilities.parts"), "{said}");
-        assert!(said.contains("overrides the catalog"), "{said}");
-    }
-
-    #[test]
-    fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_key() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let image = read_attachment(&file_in(&dir, "shot.png", PNG)).expect("taken");
-        let pdf = read_attachment(&file_in(&dir, "spec.pdf", PDF)).expect("taken");
-        let text_and_images = servo_agent_core::ReasoningProfile {
-            parts: Some(
-                [servo_agent_core::Part::Text, servo_agent_core::Part::Image]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..Default::default()
-        };
-
-        check_declared_parts(
-            &text_and_images,
-            "openai",
-            "gpt-5",
-            std::slice::from_ref(&image),
-        )
-        .expect("an image is declared");
-        let fail = check_declared_parts(&text_and_images, "openai", "gpt-5", &[image, pdf.clone()])
-            .expect_err("a pdf is not");
-        let said = fail.message();
-        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
-        assert!(said.contains("not to accept pdf input"), "{said}");
-        assert!(said.contains("capabilities.parts"), "{said}");
-
-        // Nothing declared takes everything, and nothing attached asks nothing.
-        check_declared_parts(
-            &servo_agent_core::ReasoningProfile::default(),
-            "p",
-            "m",
-            &[pdf],
-        )
-        .expect("undeclared takes every kind");
-        check_declared_parts(&text_and_images, "p", "m", &[]).expect("no file, no question");
-    }
-
-    /// A run with no `--bash-verbosity` shows what `tui.bash_verbosity` asked for, and a run
-    /// that was given the flag shows that instead. The flag's default is not an
-    /// answer of its own, so it cannot stand in for a setting nobody overrode.
-    #[test]
-    fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
-        let configured = TuiConfig {
-            bash_verbosity: CommandLevel::Output,
-            ..TuiConfig::default()
-        };
-        assert_eq!(
-            command_level(None, &configured),
-            CommandLevel::Output,
-            "the setting was read and then thrown away"
-        );
-        assert_eq!(
-            command_level(Some(CommandLevel::Description), &configured),
-            CommandLevel::Description
-        );
-    }
-
-    /// The sink already showed the model error; the storage failure still has to
-    /// be named, because it is the one that changes what the log holds.
-    #[test]
-    fn a_latched_log_failure_is_reported_distinctly_from_a_model_error() {
-        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        let error = Error::Other("the model failed".to_owned());
-
-        let lines = failure_lines(true, Some(&failure), &error);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].contains("the session log could not be written"),
-            "{lines:?}"
-        );
-        assert!(lines[0].contains("no space left on device"), "{lines:?}");
-        assert!(!lines[0].contains("the model failed"), "{lines:?}");
-
-        // Without a log failure, a model error the sink already rendered is not
-        // repeated, and one it did not render still is.
-        assert!(failure_lines(true, None, &error).is_empty());
-        let lines = failure_lines(false, None, &error);
-        assert!(lines[0].contains("the model failed"), "{lines:?}");
-    }
-
-    #[test]
-    fn a_whole_log_says_nothing() {
-        assert_eq!(torn_log_warning(0), None);
-    }
-
-    /// Resuming restores earlier turns, so a request cancelled before it replied
-    /// leaves the previous answer in the transcript. Printing it would report the
-    /// old turn as this task's output.
-    #[test]
-    fn a_turn_with_no_reply_prints_nothing_of_the_previous_one() {
-        let transcript = [
-            Message::user("the earlier question"),
-            Message::assistant("the earlier answer"),
-            Message::user("the question that was cancelled"),
-        ];
-        assert_eq!(turn_answer(&transcript), None);
-    }
-
-    /// A turn can reply between tool rounds; the last assistant message is the one
-    /// the model settled on.
-    #[test]
-    fn the_newest_answer_of_the_current_turn_is_the_one_printed() {
-        let transcript = [
-            Message::user("the earlier question"),
-            Message::assistant("the earlier answer"),
-            Message::user("the current question"),
-            Message::assistant("a reply before a tool"),
-            Message::assistant("the final reply"),
-        ];
-        assert_eq!(
-            turn_answer(&transcript).as_deref(),
-            Some("the final reply"),
-            "the newest answer within the turn, not the previous turn's"
-        );
-    }
-
-    /// A turn a hook stopped before the input was committed added nothing, and the
-    /// transcript's newest answer is still the previous turn's.
-    #[test]
-    fn a_turn_that_added_no_messages_prints_nothing() {
-        let transcript = [
-            Message::user("the earlier question"),
-            Message::assistant("the earlier answer"),
-        ];
-        assert_eq!(answer_since(&transcript, transcript.len()), None);
-    }
-
-    /// The answer is read from what this turn added, not from the whole
-    /// transcript.
-    #[test]
-    fn only_the_answer_this_turn_added_is_printed() {
-        let transcript = [
-            Message::user("the earlier question"),
-            Message::assistant("the earlier answer"),
-            Message::user("the current question"),
-            Message::assistant("the current answer"),
-        ];
-        assert_eq!(
-            answer_since(&transcript, 2).as_deref(),
-            Some("the current answer")
-        );
-    }
-
-    /// `session.end` can be the first write the sink refuses, which makes the exit
-    /// code the only place the run can still report it.
-    #[test]
-    fn a_log_failure_only_teardown_hit_still_fails_the_run() {
-        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(report_teardown_failure(Some(&failure), None, false, 0), 1);
-        // A run that was interrupted for another reason keeps its own code: the
-        // record being short does not turn a signal into an error.
-        assert_eq!(report_teardown_failure(Some(&failure), None, false, 3), 3);
-    }
-
-    /// A command still running when the session ends is the log missing a
-    /// `command.finished`, which is a short record whichever way the run ended.
-    #[test]
-    fn a_command_that_would_not_stop_fails_the_run() {
-        let stopping = Error::Other("2 commands would not stop".to_owned());
-        assert_eq!(report_teardown_failure(None, Some(&stopping), false, 0), 1);
-        assert_eq!(
-            report_teardown_failure(None, Some(&stopping), false, 3),
-            3,
-            "an interrupted run keeps its own code"
-        );
-        // Named either way: the write and the command are separate costs.
-        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(
-            report_teardown_failure(Some(&failure), Some(&stopping), true, 0),
-            1
-        );
-    }
-
-    #[test]
-    fn a_log_failure_the_run_already_named_is_not_reported_twice() {
-        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(report_teardown_failure(Some(&failure), None, true, 1), 1);
-        assert_eq!(report_teardown_failure(None, None, false, 0), 0);
-    }
-
-    #[test]
-    fn a_torn_tail_is_reported_with_what_it_cost() {
-        let warning = torn_log_warning(17).expect("a warning");
-        assert!(warning.starts_with("17 bytes"), "{warning}");
-        assert!(warning.contains("dropped"), "{warning}");
-    }
-
-    /// A session whose blob directory a regular file occupies, so no prompt can
-    /// be stored in it.
-    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_agent_core::OpenSession) {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let open = store
-            .create(NewSession {
-                cwd: dir.path().to_string_lossy().into_owned(),
-                model: "gpt-5".to_owned(),
-                provider: "openai".to_owned(),
-                api: "chat_completions".to_owned(),
-                servo_version: "0.1.0".to_owned(),
-            })
-            .expect("a session");
-        let blobs = open.dir().join(BLOBS_DIR);
-        if blobs.is_dir() {
-            fs::remove_dir_all(&blobs).expect("remove the blob directory");
-        }
-        fs::write(&blobs, b"not a directory").expect("block the blob path");
-        (dir, open)
-    }
-
-    #[test]
-    fn a_prompt_that_cannot_be_stored_fails_the_run() {
-        let (_dir, open) = open_with_a_blocked_blob_dir();
-        let error =
-            store_prompt(&open, "the system prompt").expect_err("the blob cannot be written");
-        assert!(
-            error
-                .to_string()
-                .contains("system prompt could not be stored"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_stored_prompt_reads_back() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let open = store
-            .create(NewSession {
-                cwd: dir.path().to_string_lossy().into_owned(),
-                model: "gpt-5".to_owned(),
-                provider: "openai".to_owned(),
-                api: "chat_completions".to_owned(),
-                servo_version: "0.1.0".to_owned(),
-            })
-            .expect("a session");
-        store_prompt(&open, "the system prompt").expect("stored");
-        let stored = fs::read_dir(open.dir().join(BLOBS_DIR))
-            .expect("the blob directory")
-            .next()
-            .expect("one blob")
-            .expect("a blob entry");
-        assert_eq!(
-            fs::read(stored.path()).expect("the blob"),
-            b"the system prompt"
-        );
-    }
-
-    fn new_session(cwd: &str) -> NewSession {
-        NewSession {
-            cwd: cwd.to_owned(),
-            model: "gpt-5".to_owned(),
-            provider: "openai".to_owned(),
-            api: "chat_completions".to_owned(),
-            servo_version: "0.1.0".to_owned(),
-        }
-    }
-
-    /// A created session that has logged one event, which is also what writes the
-    /// index a resume reads before its log.
-    fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::path::PathBuf) {
-        let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
-        let id = open.meta().id.clone();
-        let session_dir = open.dir().to_path_buf();
-        let events = open.sink(std::sync::Arc::new(servo_agent_core::DiscardEvents));
-        events
-            .write(servo_agent_sdk::Event::committed(
-                1,
-                "2026-12-09T10:00:00.000Z",
-                servo_agent_sdk::EventPayload::UserMessage {
-                    msg_id: servo_agent_sdk::MsgId::from("msg_1"),
-                    content: vec![servo_agent_sdk::ContentPart::Text {
-                        text: "hello".to_owned(),
-                    }],
-                    steered: false,
-                },
-            ))
-            .expect("publish the index");
-        drop(events);
-        drop(open);
-        (id, session_dir)
-    }
-
-    /// The record the executor settled is gone from `run/`, so the file is the
-    /// only account of it until `Session::resume` commits the outcome. A resume
-    /// that never got that far leaves the next one to apply it.
-    #[test]
-    fn an_outcome_this_process_could_not_commit_comes_back_to_the_next_resume() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, _session_dir) = indexed_session(&store);
-        let reaped = vec![
-            (
-                Reaped::Stopped { pid: 4242 },
-                Some("5000-0.guard".to_owned()),
-            ),
-            (Reaped::Gone, None),
-        ];
-        store
-            .open_locked(&id)
-            .expect("the lock")
-            .remember_reaped(&reaped)
-            .expect("remember");
-
-        // The next resume takes the lock the way `sessions::resume` does, finds
-        // nothing of its own to reap, and still has the lost outcome to apply.
-        let next = store.open_locked(&id).expect("the lock");
-        assert_eq!(
-            next.pending_reaped().expect("the outcomes"),
-            reaped,
-            "a `Gone` verdict carries no event, so losing it would cost the note"
-        );
-    }
-
-    /// An outcome file a crash tore can hold the only account of a group that is
-    /// still running. It is reported and left where it is, rather than read as
-    /// nothing and then replaced with what this resume happened to find, so the
-    /// outcomes it might hold are not lost to a second crash either.
-    #[test]
-    fn an_outcome_file_that_cannot_be_read_is_kept_rather_than_replaced() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, _session_dir) = indexed_session(&store);
-        let open = store.open_locked(&id).expect("the lock");
-
-        let reaped = vec![(
-            Reaped::Stopped { pid: 4242 },
-            Some("5000-0.guard".to_owned()),
-        )];
-        open.remember_reaped(&reaped).expect("remember");
-        let mut recovery = Vec::new();
-        assert_eq!(
-            pending_outcomes(open.pending_reaped(), &mut recovery),
-            (reaped, true)
-        );
-        assert!(
-            recovery.is_empty(),
-            "a file that was read has nothing to report"
-        );
-
-        let corrupt = StoreError::Corrupt {
-            path: open.dir().join("reaped"),
-            reason: "a torn array".to_owned(),
-        };
-        // The message is the frontend's to print, not this pass's: a resume that
-        // found a group it cannot read has to be able to say so on the screen it
-        // owns, and a line already on stderr is one it cannot place.
-        let unreadable = corrupt.to_string();
-        let mut recovery = Vec::new();
-        assert_eq!(
-            pending_outcomes(Err(corrupt), &mut recovery),
-            (Vec::new(), false)
-        );
-        assert_eq!(
-            recovery,
-            vec![format!(
-                "what an earlier resume found running could not be read: {unreadable}"
-            )]
-        );
-    }
-
-    /// An `Unverified` record is kept by the executor and reported again on every
-    /// resume, so one record is one outcome and this resume's reason is the one
-    /// that counts.
-    #[test]
-    fn a_verdict_that_is_both_pending_and_fresh_is_counted_once() {
-        let mut merged: Vec<Pending> = vec![
-            (
-                Reaped::Unverified {
-                    pid: 7,
-                    reason: "still running".to_owned(),
-                },
-                None,
-            ),
-            (Reaped::Gone, None),
-        ];
-        merge_verdict(
-            &mut merged,
-            None,
-            &Reaped::Unverified {
-                pid: 7,
-                reason: "ps could not be read".to_owned(),
-            },
-        );
-        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 8 });
-        assert_eq!(
-            merged,
-            [
-                (Reaped::Gone, None),
-                (
-                    Reaped::Unverified {
-                        pid: 7,
-                        reason: "ps could not be read".to_owned(),
-                    },
-                    None,
-                ),
-                (Reaped::Stopped { pid: 8 }, None),
-            ]
-        );
-    }
-
-    /// Two records are two outcomes: only the same number is the same record,
-    /// whatever the verdicts on it are.
-    #[test]
-    fn a_different_record_is_kept_apart() {
-        let mut merged: Vec<Pending> = vec![(
-            Reaped::Unverified {
-                pid: 7,
-                reason: "still running".to_owned(),
-            },
-            None,
-        )];
-        merge_verdict(
-            &mut merged,
-            None,
-            &Reaped::Unverified {
-                pid: 9,
-                reason: "still running".to_owned(),
-            },
-        );
-        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 8 });
-        assert_eq!(merged.len(), 3, "{merged:?}");
-    }
-
-    /// A resume can save `Unverified` for a group and die before committing it,
-    /// and a later resume can stop that same group. Both name one record, so the
-    /// fresh verdict replaces the pending one: recovery reads one outcome, and it
-    /// is the one this resume actually reached.
-    #[test]
-    fn a_settled_verdict_replaces_a_pending_one_for_the_same_group() {
-        let mut merged: Vec<Pending> = vec![(
-            Reaped::Unverified {
-                pid: 42,
-                reason: "the group started 3600s away from the record".to_owned(),
-            },
-            None,
-        )];
-        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 42 });
-        assert_eq!(merged, [(Reaped::Stopped { pid: 42 }, None)]);
-    }
-
-    /// The reviewer's case: a pending `Unverified` names a process, and the fresh
-    /// verdict that settles its record is `Gone`, which names none. Comparing pids
-    /// alone kept the stale "may still be running" and discarded the fact that
-    /// settled it; the record's name is what makes the two one record.
-    #[test]
-    fn a_fresh_verdict_replaces_a_pending_one_for_the_record_it_settled() {
-        let mut merged: Vec<Pending> = vec![(
-            Reaped::Unverified {
-                pid: 7,
-                reason: "still running".to_owned(),
-            },
-            Some("4242-0.guard".to_owned()),
-        )];
-
-        // A verdict on another record is another fact, even though it is also
-        // `Gone` and this run has already settled its one record.
-        merge_verdict(&mut merged, Some("4242-1.guard"), &Reaped::Gone);
-        assert_eq!(merged.len(), 2, "{merged:?}");
-
-        merge_verdict(&mut merged, Some("4242-0.guard"), &Reaped::Gone);
-        assert_eq!(
-            merged,
-            [
-                (Reaped::Gone, Some("4242-1.guard".to_owned())),
-                (Reaped::Gone, Some("4242-0.guard".to_owned())),
-            ],
-            "the pending uncertainty is gone, not kept beside the verdict that settled it"
-        );
-    }
-
-    /// A session whose log cannot be read still hands back the directory a
-    /// resume reconciles before it reports the corruption.
-    #[test]
-    fn a_log_that_cannot_be_read_is_reported_after_reconciliation() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, session_dir) = indexed_session(&store);
-        fs::write(
-            session_dir.join(servo_agent_core::EVENTS_FILE),
-            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
-        )
-        .expect("corrupt the log");
-
-        let locked = store.open_locked(&id).expect("the lock and the index");
-        assert_eq!(locked.dir(), session_dir.as_path());
-        // `run/` is reachable, which is all reconciliation needs.
-        assert!(locked.run_dir().starts_with(&session_dir));
-        assert!(locked.scan().is_err(), "the log is still unreadable");
-    }
-
-    /// An index that is missing as well as a corrupt log is the case the lock
-    /// alone exists for: reading either would fail the resume before `run/` was
-    /// settled, and the group a killed servo left running would go on writing to
-    /// the workspace the resume is about to use.
-    #[test]
-    fn a_session_whose_index_and_log_are_both_unreadable_is_still_locked() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, session_dir) = indexed_session(&store);
-        fs::write(
-            session_dir.join(servo_agent_core::EVENTS_FILE),
-            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
-        )
-        .expect("corrupt the log");
-        fs::remove_file(session_dir.join(servo_agent_core::META_FILE)).expect("drop the index");
-
-        let locked = store.lock_only(&id).expect("the lock alone");
-        assert_eq!(locked.dir(), session_dir.as_path());
-        assert_eq!(
-            locked.run_dir(),
-            session_dir.join(servo_agent_core::RUN_DIR)
-        );
-        // The reconciliation pass runs here, and only then does the read it
-        // could not have done first report what is wrong.
-        assert!(
-            locked.into_session().is_err(),
-            "the log is still unreadable, and the resume still says so"
-        );
-    }
-
-    /// The budgeting plugin's stop, as it reads on a turn: the plugin id and a
-    /// reason, which is what the plugin writes to the log.
-    fn stopped_by(plugin: &str, reason: &str) -> StoppedBy {
-        StoppedBy {
-            plugin: plugin.to_owned(),
-            reason: reason.to_owned(),
-        }
-    }
-
-    /// A turn that finished did what was asked, and a plugin that stopped one on
-    /// purpose is not a failure either: it ended the turn and said why, and the
-    /// reason is on the turn in the log. Only the budget is a different outcome,
-    /// because a script that wants to resume after raising a limit needs to tell
-    /// it apart.
-    #[test]
-    fn a_turn_that_finished_or_was_stopped_by_another_plugin_exits_clean() {
-        assert_eq!(exit_code(TurnReason::Completed, None), 0);
-        assert_eq!(
-            exit_code(
-                TurnReason::Stopped,
-                Some(&stopped_by("curfew", "quiet hours"))
-            ),
-            0
-        );
-    }
-
-    /// A signal and a model error are different outcomes, and a script wrapping
-    /// `servo run` tells them apart by the code rather than by its stderr.
-    #[test]
-    fn an_interrupted_turn_exits_three_and_a_failed_one_exits_one() {
-        assert_eq!(exit_code(TurnReason::Interrupted, None), 3);
-        assert_eq!(exit_code(TurnReason::Error, None), 1);
-    }
-
-    /// A budget that ran out is reserved exit 4, so a script can tell "raise the
-    /// limit and resume" from a failure and from a clean finish.
-    #[test]
-    fn a_turn_the_budget_stopped_exits_four() {
-        let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-        assert_eq!(exit_code(TurnReason::Stopped, Some(&reached)), 4);
-    }
-
-    /// A budget that could not be read at all stops the turn the same way, and it
-    /// is the same outcome to a script: nothing ran, and a person has to act.
-    #[test]
-    fn a_turn_the_budget_could_not_check_exits_four_too() {
-        let unreadable = stopped_by(
-            PLUGIN_ID,
-            "budget cannot be checked: could not read events.jsonl: denied",
-        );
-        assert_eq!(exit_code(TurnReason::Stopped, Some(&unreadable)), 4);
-    }
-
-    /// The plugin's name on a turn that ended another way is no stop: only a turn
-    /// that ended `Stopped` is the plugin's doing.
-    #[test]
-    fn the_budgeting_name_only_means_something_on_a_stopped_turn() {
-        let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-        assert_eq!(exit_code(TurnReason::Error, Some(&budget)), 1);
-        assert_eq!(exit_code(TurnReason::Interrupted, Some(&budget)), 3);
-        assert_eq!(exit_code(TurnReason::Completed, Some(&budget)), 0);
-        assert_eq!(
-            exit_code(TurnReason::Stopped, None),
-            0,
-            "a stop that names no plugin is nobody's budget"
-        );
-    }
-
-    /// A budget stop says what was reached and how to go on, in the block a failed
-    /// run ends with.
-    #[test]
-    fn a_budget_stop_says_what_was_reached_and_how_to_resume() {
-        let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-        assert_eq!(
-            stop_lines(TurnReason::Stopped, Some(&reached)),
-            [
-                "Error: budget reached: 2 of 2 requests",
-                "Hint: raise or remove the limit under budgeting.limits in your config, then \
-                 resume the session with servo run -r",
-            ]
-        );
-    }
-
-    /// The plugin's reason already says it is about the budget, so the line is the
-    /// reason and not a second prefix on top of it.
-    #[test]
-    fn a_budget_that_could_not_be_checked_is_not_prefixed_twice() {
-        let unreadable = stopped_by(
-            PLUGIN_ID,
-            "budget cannot be checked: could not read events.jsonl: denied",
-        );
-        let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
-        assert_eq!(
-            lines[0],
-            "Error: budget cannot be checked: could not read events.jsonl: denied"
-        );
-        assert_eq!(lines.len(), 2, "{lines:?}");
-    }
-
-    /// Raising a limit does nothing for a budget that could not be read at all, so
-    /// the hint says what does: the log, or taking the limits off.
-    #[test]
-    fn a_budget_that_could_not_be_checked_says_to_check_the_log_not_to_raise_a_limit() {
-        let unreadable = stopped_by(
-            PLUGIN_ID,
-            "budget cannot be checked: could not read events.jsonl: denied",
-        );
-        let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
-        assert_eq!(
-            lines[1],
-            "Hint: check that the session log is readable, or remove the limits under \
-             budgeting.limits, then resume the session with servo run -r"
-        );
-        assert!(!lines[1].contains("raise"), "{}", lines[1]);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-    }
-
-    /// The hint follows what the plugin said and nothing else: a limit that was
-    /// reached, whatever it was, is raised.
-    #[test]
-    fn every_budget_that_was_reached_keeps_the_raise_the_limit_hint() {
-        for reason in [
-            "budget reached: 2 of 2 turns",
-            "budget reached: $2.04 of $2.00",
-            "budget reached: the next request would bring tokens to about 2,018,000 of 2,000,000",
-        ] {
-            let lines = stop_lines(TurnReason::Stopped, Some(&stopped_by(PLUGIN_ID, reason)));
-            assert!(
-                lines[1].starts_with("Hint: raise or remove the limit"),
-                "{lines:?}"
-            );
-        }
-    }
-
-    /// Another plugin's stop, a finish, and a failure add nothing here: each has
-    /// its own account of itself, and a line about a budget would be a false one.
-    #[test]
-    fn nothing_but_a_budget_stop_adds_a_line() {
-        let other = stopped_by("curfew", "quiet hours");
-        assert!(stop_lines(TurnReason::Stopped, Some(&other)).is_empty());
-        assert!(stop_lines(TurnReason::Stopped, None).is_empty());
-        assert!(stop_lines(TurnReason::Completed, None).is_empty());
-        let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
-        assert!(stop_lines(TurnReason::Error, Some(&budget)).is_empty());
-    }
-
-    /// A log that could not be closed over a budget stop is still a budget stop:
-    /// the failure only outranks a run that would have exited 0.
-    #[test]
-    fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
-        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(report_teardown_failure(Some(&failure), None, false, 4), 4);
-        let stopping = Error::Other("2 commands would not stop".to_owned());
-        assert_eq!(report_teardown_failure(None, Some(&stopping), false, 4), 4);
-    }
-
-    /// `run` with nothing to do names both ways to give it a task, rather than
-    /// sending the model an empty prompt and failing somewhere less clear.
-    #[test]
-    fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
-        let failure = read_task(Task::Missing).expect_err("nothing to run");
-        assert!(
-            failure.message().contains("`run` needs a task"),
-            "{failure}"
-        );
-        assert!(
-            failure.message().contains("`-`"),
-            "the stdin form is the one a script needs: {failure}"
-        );
-    }
-
-    /// Whitespace is not a task: the turn it would start is one the model has
-    /// nothing to do with.
-    #[test]
-    fn a_task_that_is_only_space_is_refused() {
-        let failure = read_task(Task::Text("  \n\t".to_owned())).expect_err("no task");
-        assert!(failure.message().contains("the task is empty"), "{failure}");
-    }
-
-    /// The task reaches the model as it was written, leading space included: the
-    /// text is the person's, and trimming it would be an edit they did not ask for.
-    #[test]
-    fn a_task_that_was_given_is_passed_through_untouched() {
-        assert_eq!(
-            read_task(Task::Text("  say hello".to_owned())).expect("a task"),
-            "  say hello"
-        );
-    }
-
-    /// Only `Gone` names no process, so two of those are one fact; a number on one
-    /// side and none on the other is never a match.
-    #[test]
-    fn two_verdicts_that_name_no_process_are_one_fact() {
-        assert!(same_pid(&Reaped::Gone, &Reaped::Gone));
-        assert!(!same_pid(&Reaped::Gone, &Reaped::Stopped { pid: 1 }));
-        assert!(!same_pid(&Reaped::Stopped { pid: 1 }, &Reaped::Gone));
-    }
-
-    /// A tool result left after the reply is not the model's answer: only an
-    /// assistant message is, whatever else the turn put in the transcript.
-    #[test]
-    fn a_tool_result_left_after_the_reply_is_not_the_answer() {
-        let transcript = [
-            Message::user("the question"),
-            Message::assistant("the answer"),
-            Message::Tool {
-                tool_call_id: CallId::from("call_1"),
-                content: "the output".to_owned(),
-            },
-        ];
-        assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));
-    }
-
-    #[test]
-    fn a_developer_wake_closes_the_answer_window_like_a_user_message() {
-        let transcript = [
-            Message::user("the question"),
-            Message::assistant("the answer"),
-            Message::developer("a background job settled"),
-        ];
-        assert_eq!(turn_answer(&transcript), None);
-    }
-
-    /// A record another executor wrote shares the process executor's format, so
-    /// it is reaped here too; this group is already gone, so it settles as `Gone`.
-    /// The verdict is stored before the session is read, because the file it came
-    /// from is gone by now.
-    #[test]
-    fn a_record_from_another_executor_is_settled_and_remembered() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, session_dir) = indexed_session(&store);
-        let locked = store.lock_only(&id).expect("the lock");
-        let run = locked.run_dir();
-        fs::create_dir_all(&run).expect("the run directory");
-        fs::write(
-            run.join("5000-0.guard"),
-            b"another-executor\t999999999\t1000\n",
-        )
-        .expect("a record");
-
-        let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
-        assert_eq!(
-            left_behind,
-            vec![Reaped::Gone],
-            "a group another executor recorded and that is already gone settles as Gone"
-        );
-        assert!(
-            rewrite,
-            "the outcome file could be read, so it can be written"
-        );
-        assert!(recovery.is_empty(), "{recovery:?}");
-        assert!(!unsettled, "{recovery:?}");
-        assert!(
-            !run.join("5000-0.guard").exists(),
-            "a record the executor settled is deleted"
-        );
-        assert_eq!(
-            locked.pending_reaped().expect("the outcomes"),
-            vec![(Reaped::Gone, Some("5000-0.guard".to_owned()))],
-            "a process dying before the commit still leaves the verdict for the next resume"
-        );
-        assert_eq!(locked.dir(), session_dir.as_path());
-    }
-
-    /// A background job's guard is settled by the same resume, including for a
-    /// descendant session, so a job a killed servo started does not outlive it.
-    #[test]
-    fn a_background_guard_is_settled_and_remembered() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, session_dir) = indexed_session(&store);
-        let locked = store.lock_only(&id).expect("the lock");
-        let guards = session_dir.join("jobs").join("run");
-        fs::create_dir_all(&guards).expect("the jobs directory");
-        for name in ["1.guard", "2.guard"] {
-            fs::write(guards.join(name), b"another-executor\t999999999\t1000\n").expect("a record");
-        }
-
-        let id = id.clone();
-        let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
-        assert!(
-            left_behind.is_empty(),
-            "a background verdict is not the foreground command's: {left_behind:?}"
-        );
-        assert!(rewrite);
-        assert!(!unsettled, "{recovery:?}");
-        assert!(recovery.is_empty(), "{recovery:?}");
-        assert!(!guards.join("1.guard").exists());
-        assert!(!guards.join("2.guard").exists());
-        assert_eq!(
-            locked.pending_reaped().expect("the outcomes"),
-            vec![
-                (Reaped::Gone, Some("background/job:0".to_owned())),
-                (Reaped::Gone, Some("background/job:1".to_owned())),
-            ],
-            "two gone background guards remain two outcomes in the sidecar"
-        );
-        let (_, reconciliation) = servo_agent_core::Session::take_background_handoff(&id)
-            .expect("the live session takes the reconciled service and report");
-        assert_eq!(reconciliation.reaped, vec![Reaped::Gone, Reaped::Gone]);
-    }
-
-    /// A record that does not parse names no group that can be signalled or shown
-    /// to be gone, so it is dropped — and the resume says so instead of leaving a
-    /// command that may still be running unmentioned.
-    #[test]
-    fn a_record_that_does_not_parse_is_dropped_and_named() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, _session_dir) = indexed_session(&store);
-        let locked = store.lock_only(&id).expect("the lock");
-        let run = locked.run_dir();
-        fs::create_dir_all(&run).expect("the run directory");
-        fs::write(run.join("5000-0.guard"), b"not a record\n").expect("a record");
-
-        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
-        assert!(left_behind.is_empty(), "{left_behind:?}");
-        assert!(
-            unsettled,
-            "a record that could not be settled leaves a command possibly running"
-        );
-        assert_eq!(recovery.len(), 1, "{recovery:?}");
-        assert!(recovery[0].contains("could not be parsed"), "{recovery:?}");
-        assert!(!run.join("5000-0.guard").exists(), "the record is dropped");
-    }
-
-    /// A store that cannot take one verdict cannot take the rest either, so the
-    /// pass stops where it is: the records it never reached stay on disk for the
-    /// next resume instead of being settled into nothing, and the person is told a
-    /// command may still be running.
-    #[test]
-    fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (id, session_dir) = indexed_session(&store);
-        let locked = store.lock_only(&id).expect("the lock");
-        let run = locked.run_dir();
-        fs::create_dir_all(&run).expect("the run directory");
-        for ordinal in 0..2 {
-            fs::write(
-                run.join(format!("5000-{ordinal}.guard")),
-                b"another-executor\t4242\t1000\n",
-            )
-            .expect("a record");
-        }
-        fs::set_permissions(
-            &session_dir,
-            std::os::unix::fs::PermissionsExt::from_mode(0o500),
-        )
-        .expect("a session directory that takes no new file");
-
-        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
-        fs::set_permissions(
-            &session_dir,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .expect("restore the directory");
-
-        assert_eq!(
-            left_behind.len(),
-            1,
-            "the pass stops after the verdict it could not store"
-        );
-        assert!(unsettled, "{recovery:?}");
-        assert_eq!(recovery.len(), 1, "{recovery:?}");
-        assert!(recovery[0].contains("could not be stored"), "{recovery:?}");
-        assert_eq!(
-            fs::read_dir(&run).expect("the run directory").count(),
-            1,
-            "the record the pass never reached is left for the next resume"
-        );
-    }
-
-    /// A source prepared from a test config, working in `repo`.
-    fn source_in(config: &std::path::Path, repo: &std::path::Path) -> crate::app::Prepared {
-        let mut prepared = crate::assemble::tests::prepared(config);
-        prepared.cwd = repo.to_path_buf();
-        prepared
-    }
-
-    /// `--worktree=NAME` makes the worktree from the directory the run started in
-    /// and prepares the session there, so the run's workspace is the worktree.
-    #[test]
-    fn a_run_that_asks_for_a_worktree_is_prepared_in_it() {
-        let temp = tempfile::tempdir().expect("temp");
-        let base = fs::canonicalize(temp.path()).expect("canonical");
-        let repo = base.join("proj");
-        crate::worktree::testing::repository(&repo, false);
-        let config = base.join("config");
-        fs::create_dir_all(&config).expect("config dir");
-
-        let (prepared, lines) = placed(
-            source_in(&config, &repo),
-            &servo_agent_sdk::WorktreeChoice::New(Some("fix".to_owned())),
-            crate::args::Access::Human,
-            |path| Ok(source_in(&config, std::path::Path::new(path))),
-        )
-        .expect("placed");
-        let worktree = config.join("home/worktrees/proj/fix");
-        assert_eq!(prepared.cwd, worktree);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("servo/fix"), "{lines:?}");
-    }
-
-    /// `--no-worktree` is the run as it always was: the session prepared where it
-    /// started, nothing made, nothing said.
-    #[test]
-    fn a_run_that_stays_put_keeps_its_session_and_says_nothing() {
-        let temp = tempfile::tempdir().expect("temp");
-        let base = fs::canonicalize(temp.path()).expect("canonical");
-        let repo = base.join("proj");
-        crate::worktree::testing::repository(&repo, false);
-
-        let (prepared, lines) = placed(
-            source_in(&base, &repo),
-            &servo_agent_sdk::WorktreeChoice::Off,
-            crate::args::Access::Human,
-            |_| panic!("nothing is prepared again"),
-        )
-        .expect("placed");
-        assert_eq!(prepared.cwd, repo);
-        assert!(lines.is_empty(), "{lines:?}");
-    }
-
-    /// A worktree that cannot be made fails the run as a usage error, before a
-    /// session is prepared anywhere.
-    #[test]
-    fn a_run_whose_worktree_is_refused_fails_before_preparing() {
-        let temp = tempfile::tempdir().expect("temp");
-        let plain = fs::canonicalize(temp.path()).expect("canonical");
-
-        let failure = placed(
-            source_in(&plain, &plain),
-            &servo_agent_sdk::WorktreeChoice::New(None),
-            crate::args::Access::Human,
-            |_| panic!("nothing is prepared again"),
-        )
-        .expect_err("not a checkout");
-        assert!(
-            failure.to_string().contains("is not in a git checkout"),
-            "{failure}"
-        );
-    }
-    #[tokio::test]
-    async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
-        let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        cancel.cancel();
-        assert!(matches!(
-            next_wake(&mut rx, true, &cancel).await,
-            Wake::Cancelled
-        ));
-    }
-
-    #[test]
-    fn a_stopped_or_failed_turn_does_not_keep_waiting_for_wakes() {
-        assert_eq!(
-            end_reason(TurnReason::Completed),
-            servo_agent_sdk::EndReason::Completed
-        );
-        assert_eq!(
-            end_reason(TurnReason::Stopped),
-            servo_agent_sdk::EndReason::Completed
-        );
-        assert_eq!(
-            end_reason(TurnReason::Interrupted),
-            servo_agent_sdk::EndReason::Interrupted
-        );
-        assert_eq!(
-            end_reason(TurnReason::Error),
-            servo_agent_sdk::EndReason::Error
-        );
-    }
-
-    #[test]
-    fn background_sidecar_verdicts_round_trip_as_background() {
-        let foreground = vec![(Reaped::Stopped { pid: 1 }, Some("5000-0.guard".to_owned()))];
-        let background = vec![(
-            Reaped::Unverified {
-                pid: 2,
-                reason: "unreadable".to_owned(),
-            },
-            None,
-        )];
-        let encoded = encode_pending(&foreground, &background);
-        assert_eq!(
-            encoded[1].1.as_deref(),
-            Some("background/job:0"),
-            "background entries carry a private marker"
-        );
-        assert_eq!(split_pending(encoded), (foreground, background));
-    }
-
-    #[test]
-    fn a_background_failure_does_not_mark_the_foreground_unsettled() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let store = SessionStore::new(dir.path());
-        let (_id, session_dir) = indexed_session(&store);
-        let locked = store.lock_only(&_id).expect("the lock");
-        let guards = session_dir.join("jobs").join("run");
-        fs::create_dir_all(&guards).expect("the jobs directory");
-        fs::write(guards.join("1.guard"), b"not a record\n").expect("a record");
-
-        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
-        assert!(left_behind.is_empty(), "{left_behind:?}");
-        assert!(
-            !unsettled,
-            "a background failure cannot claim the foreground command is unknown: {recovery:?}"
-        );
-        assert!(
-            recovery.iter().any(|line| line.contains("background")),
-            "{recovery:?}"
-        );
-    }
-}
+mod tests;

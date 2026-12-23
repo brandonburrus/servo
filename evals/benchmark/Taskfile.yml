@@ -1,7 +1,7 @@
 version: "3"
 
 vars:
-  SERVO_BIN: '{{.SERVO_BIN | default "../../target/x86_64-unknown-linux-musl/release/servo"}}'
+  SERVO_BIN: '{{.SERVO_BIN | default "../../target/x86_64-unknown-linux-musl/dist/servo"}}'
   MODEL: '{{.MODEL | default "openai/gpt-6.2-sol"}}'
   OUT: '{{.OUT | default "results/latest.json"}}'
 
@@ -9,26 +9,36 @@ tasks:
   sync:
     desc: Create or refresh the uv environment
     cmds:
-      - uv sync
+      - uv sync --locked
 
   lint:
     desc: Lint and format-check the eval harness
     cmds:
-      - uv run ruff check .
-      - uv run ruff format --check .
+      - uv run --locked ruff check .
+      - uv run --locked ruff format --check .
 
   fmt:
     desc: Apply formatting and safe lint fixes
     cmds:
-      - uv run ruff format .
-      - uv run ruff check --fix .
+      - uv run --locked ruff format .
+      - uv run --locked ruff check --fix .
 
   test:
     desc: Unit tests for the eval harness itself
     cmds:
-      - uv run pytest
+      - uv run --locked pytest
 
   bench:
     desc: Run the fixed task subset against a servo binary
     cmds:
-      - uv run python -m servo_bench run --tasks tasks.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+      - uv run --locked python -m servo_bench run --tasks tasks.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+
+  smoke:
+    desc: Run the three-task smoke subset against a servo binary
+    cmds:
+      - uv run --locked python -m servo_bench run --tasks tasks-smoke.txt --servo-bin {{.SERVO_BIN}} --model {{.MODEL}} --out {{.OUT}}
+
+  compare:
+    desc: Compare a candidate report against a baseline (BASE=... CANDIDATE=...)
+    cmds:
+      - uv run --locked python -m servo_bench compare --base {{.BASE}} --candidate {{.CANDIDATE}}

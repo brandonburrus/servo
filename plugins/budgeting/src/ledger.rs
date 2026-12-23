@@ -7,12 +7,13 @@
 //! a report over stored sessions can reuse it unchanged.
 
 use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::protocol::{Event, EventPayload, ReqId, TurnId, Usage};
+use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
+
+use crate::usage::Day;
 
 /// The requests one session sent, in the order it sent them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,6 +46,11 @@ pub(crate) enum LedgerError {
         line: usize,
         reason: String,
     },
+    /// The log's `session.created` names a schema this build does not read.
+    NewerLog {
+        schema_version: u32,
+        written_by: Option<String>,
+    },
 }
 
 impl std::fmt::Display for LedgerError {
@@ -53,6 +59,20 @@ impl std::fmt::Display for LedgerError {
             Self::Io(error) => error.fmt(f),
             Self::Link => f.write_str("the log is a symbolic link, which is not followed"),
             Self::Line { line, reason } => write!(f, "line {line}: {reason}"),
+            Self::NewerLog {
+                schema_version,
+                written_by,
+            } => {
+                let writer = match written_by.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => format!("a newer Servo ({name})"),
+                    None => "a newer Servo".to_owned(),
+                };
+                write!(
+                    f,
+                    "log was written by {writer} with event schema version {schema_version}; \
+                     this build reads up to schema version {EVENT_SCHEMA_VERSION}"
+                )
+            }
         }
     }
 }
@@ -71,93 +91,199 @@ impl LedgerError {
 /// directory named for the session id under `<servo_home>/sessions`.
 pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
     servo_home
-        .join("sessions")
+        .join(servo_agent_sdk::SESSIONS_DIR)
         .join(session_id)
-        .join("events.jsonl")
+        .join(servo_agent_sdk::EVENTS_FILE)
 }
 
 /// Read the log at `path`.
 ///
-/// This reads the whole file and parses every line before the caller gets a
-/// record, synchronously and without yielding, so a caller on an async runtime
-/// holds its thread for the duration (see `hooks::seed` for what that costs and
-/// how to lift it).
-///
-/// The log is opened without following a link, as the store opens it: a link in
-/// its place would otherwise count another session's records as this one's.
+/// This reads and parses the whole file synchronously; callers on an async
+/// runtime run it through `spawn_blocking` (see `hooks::seed`). The SDK log
+/// reader owns the store's committed-line framing, no-follow open, and schema
+/// gate, so this reader cannot drift from the host's layout.
 ///
 /// # Errors
 ///
-/// The file cannot be read, is a link, or has a committed line that is not a record.
+/// The file cannot be read, is a link, names an unsupported schema, or has a
+/// committed line that is not a record.
 pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-    }
-    let mut file = options.open(path).map_err(|error| {
-        // A link opened with `O_NOFOLLOW` fails with the errno for a loop, which
-        // says nothing about what is wrong, and a dangling one must not read as a
-        // log that does not exist yet.
-        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            LedgerError::Link
-        } else {
-            LedgerError::Io(error)
+    let mut parser = Parser::new();
+    match servo_agent_sdk::visit_committed(path, |line, bytes| parser.accept(line, bytes)) {
+        Ok(()) => parser.finish(),
+        Err(servo_agent_sdk::LogReadError::Io(error)) => Err(LedgerError::Io(error)),
+        Err(servo_agent_sdk::LogReadError::Link(_)) => Err(LedgerError::Link),
+        Err(servo_agent_sdk::LogReadError::NewerLog {
+            schema_version,
+            written_by,
+        }) => Err(LedgerError::NewerLog {
+            schema_version,
+            written_by,
+        }),
+        Err(servo_agent_sdk::LogReadError::UnsupportedSchema { schema_version }) => {
+            Err(LedgerError::Line {
+                line: 1,
+                reason: format!("unsupported event schema version {schema_version}"),
+            })
         }
-    })?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(LedgerError::Io)?;
-    parse(&bytes)
+        Err(servo_agent_sdk::LogReadError::Corrupt { line, reason }) => {
+            Err(LedgerError::Line { line, reason })
+        }
+        Err(servo_agent_sdk::LogReadError::Visitor(error)) => Err(error),
+        // A failure the SDK names later still leaves the spend uncounted, so it
+        // is reported in the reader's own words rather than read past.
+        Err(other) => Err(LedgerError::Io(io::Error::other(other.to_string()))),
+    }
 }
 
 /// The records of one log, as bytes: the tail of a log a crash cut short need not
 /// be valid UTF-8, so it is not read as text.
 ///
-/// The store's rule for what is committed: a record is one only once its newline is
-/// written. What follows the last newline is a write a crash cut short, or one still
-/// in flight, and is ignored whether or not it happens to parse. A complete line
-/// that does not parse is corruption wherever it sits, the last line included, since
-/// no crash writes a newline after half a record.
-fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
-    let mut ledger = Ledger::default();
-    // Where each attempt's reply will find its round: a retry has an id of its own.
-    let mut rounds: HashMap<ReqId, usize> = HashMap::new();
-    // A fork starts with a copy of its source's records, `seq` kept, and says where
-    // the copy ends. Nothing at or before that point was sent by this session.
-    let mut copied_through = 0;
-    for (index, line) in log.split_inclusive(|byte| *byte == b'\n').enumerate() {
-        let Some(line) = line.strip_suffix(b"\n") else {
-            // No newline: the write was cut off, or has not finished.
+/// Used by tests and by `read` through the SDK visitor; both follow the same
+/// committed-line rule, so a complete line that does not parse is corruption
+/// wherever it sits.
+#[cfg(test)]
+fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
+    let mut parser = Parser::new();
+    let mut line = Vec::new();
+    let mut index = 0usize;
+    loop {
+        line.clear();
+        if reader
+            .read_until(b'\n', &mut line)
+            .map_err(LedgerError::Io)?
+            == 0
+        {
             break;
-        };
+        }
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        line.pop();
+        index += 1;
+        match servo_agent_sdk::protocol::log_schema(&line) {
+            Ok(Some(schema)) if schema.version > EVENT_SCHEMA_VERSION => {
+                return Err(LedgerError::NewerLog {
+                    schema_version: schema.version,
+                    written_by: schema.written_by,
+                });
+            }
+            Ok(Some(schema))
+                if schema.version < servo_agent_sdk::protocol::MIN_EVENT_SCHEMA_VERSION =>
+            {
+                return Err(LedgerError::Line {
+                    line: index,
+                    reason: format!("unsupported event schema version {}", schema.version),
+                });
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Err(LedgerError::Line {
+                    line: index,
+                    reason: error.to_string(),
+                });
+            }
+        }
+        parser.accept(index, &line)?;
+    }
+    parser.finish()
+}
+
+struct Parser {
+    ledger: Ledger,
+    rounds: HashMap<ReqId, usize>,
+    missing_ts: Vec<bool>,
+    undated: Vec<(usize, usize)>,
+    last_day: Option<String>,
+    copied_through: u64,
+}
+
+impl Parser {
+    fn new() -> Self {
+        Self {
+            ledger: Ledger::default(),
+            rounds: HashMap::new(),
+            missing_ts: Vec::new(),
+            undated: Vec::new(),
+            last_day: None,
+            copied_through: 0,
+        }
+    }
+
+    fn accept(&mut self, line_no: usize, line: &[u8]) -> Result<(), LedgerError> {
+        /// The envelope every line has, parsed for types this reader ignores and for a
+        /// used record with no time. Everything else is ignored without allocating it,
+        /// so a tool result's payload is not retained just to be dropped.
+        #[derive(serde::Deserialize)]
+        struct Header {
+            #[serde(rename = "type")]
+            kind: Option<String>,
+            ts: Option<Value>,
+        }
         let bad = |reason: String| LedgerError::Line {
-            line: index + 1,
+            line: line_no,
             reason,
         };
-        let value: Value = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
-        // The log's `type` tag has no catch-all variant, so a record of a type this
-        // reader does not use is never handed to the typed parser: a newer log
-        // written by a newer Servo still reads. It has already been parsed into a
-        // `Value` above, though, which is most of this function's cost on a long
-        // log; looking at the line's `type` before that parse is the upgrade path.
-        let used = matches!(
-            value.get("type").and_then(Value::as_str),
+        let scanned = fast_kind(line);
+        let mut fallback_kind = None;
+        if !matches!(
+            scanned,
             Some("session.created" | "model.request" | "model.response")
-        );
-        if !used {
-            continue;
+        ) {
+            let header: Header =
+                serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+            if matches!(
+                header.kind.as_deref(),
+                Some("session.created" | "model.request" | "model.response")
+            ) {
+                // The byte scan can miss an escaped spelling of a used type.
+                fallback_kind = header.kind;
+            } else {
+                // A resumed run writes new timestamps after records that lost theirs.
+                // Those later records cannot supply the day for an undated request from
+                // before the resume, so fail closed at the boundary instead of borrowing
+                // a later one.
+                if header.kind.as_deref() == Some("session.resumed")
+                    && let Some(&(_, line)) = self.undated.first()
+                {
+                    return Err(LedgerError::Line {
+                        line,
+                        reason: "the request has no UTC timestamp".to_owned(),
+                    });
+                }
+                let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
+                if let Some(day) = header_day {
+                    self.last_day = Some(day.clone());
+                    for (index, _) in self.undated.drain(..) {
+                        self.ledger.requests[index].day = day.clone();
+                    }
+                }
+                return Ok(());
+            }
         }
-        let event: Event = serde_json::from_value(value).map_err(|error| bad(error.to_string()))?;
-        if let Some(seq) = event.seq
-            && seq <= copied_through
+        let _ = scanned.or(fallback_kind.as_deref());
+        // One parse reads both the envelope and the payload of a record this reader
+        // uses.
+        let event: Event = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+        if let Some(seq) = event.seq()
+            && seq <= self.copied_through
         {
-            continue;
+            return Ok(());
         }
+        // Owned because the match below takes the payload out of the event.
+        let ts = match event.ts() {
+            Some(ts) => Some(ts.to_owned()),
+            // `Event::ts` reads `"ts": ""` as no time, but only a line with no
+            // `ts` at all is undated: a time that was written must name a day.
+            None => serde_json::from_slice::<Header>(line)
+                .map_err(|error| bad(error.to_string()))?
+                .ts
+                .map(|_| String::new()),
+        };
+        let header_day = ts.as_deref().and_then(day_of);
         match event.payload {
             EventPayload::SessionCreated { forked_from, .. } => {
-                copied_through = forked_from.map_or(0, |from| from.seq);
+                self.copied_through = forked_from.map_or(0, |from| from.seq);
             }
             EventPayload::ModelRequest {
                 turn_id,
@@ -171,48 +297,177 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
                 // is told apart from a new round by its attempt number, and its reply
                 // arrives under the id of the attempt that worked.
                 let retry = attempt > 1
-                    && ledger
+                    && self
+                        .ledger
                         .requests
                         .last()
                         .is_some_and(|last| last.turn_id == turn_id);
                 if retry {
-                    rounds.insert(req_id, ledger.requests.len() - 1);
-                    continue;
+                    self.rounds.insert(req_id, self.ledger.requests.len() - 1);
+                } else {
+                    let day = match ts.as_deref() {
+                        Some(ts) => day_of(ts)
+                            .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?,
+                        None => self.last_day.clone().unwrap_or_default(),
+                    };
+                    let round = self.ledger.requests.len();
+                    if ts.is_none() {
+                        self.missing_ts.push(true);
+                        if day.is_empty() {
+                            self.undated.push((round, line_no));
+                        }
+                    } else {
+                        self.missing_ts.push(false);
+                    }
+                    self.rounds.insert(req_id.clone(), round);
+                    self.ledger.requests.push(RequestRecord {
+                        turn_id,
+                        req_id,
+                        provider,
+                        model,
+                        day,
+                        usage: None,
+                    });
                 }
-                let day = event
-                    .ts
-                    .as_deref()
-                    .and_then(day_of)
-                    .ok_or_else(|| bad("the request has no UTC timestamp".to_owned()))?;
-                rounds.insert(req_id.clone(), ledger.requests.len());
-                ledger.requests.push(RequestRecord {
-                    turn_id,
-                    req_id,
-                    provider,
-                    model,
-                    day,
-                    usage: None,
-                });
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
-                if let Some(round) = rounds.get(&req_id) {
-                    ledger.requests[*round].usage = Some(usage);
+                if let Some(round) = self.rounds.get(&req_id).copied() {
+                    self.ledger.requests[round].usage = Some(usage);
+                    if self.missing_ts.get(round).copied().unwrap_or(false)
+                        && let Some(day) = header_day.clone()
+                    {
+                        // The reply is the nearest event to a request whose own
+                        // record lacks a timestamp, so its day is the best
+                        // estimate for a report.
+                        self.ledger.requests[round].day = day;
+                        self.undated.retain(|(index, _)| *index != round);
+                    }
                 }
             }
             _ => {}
         }
+        if let Some(day) = header_day {
+            self.last_day = Some(day.clone());
+            for (index, _) in self.undated.drain(..) {
+                self.ledger.requests[index].day = day.clone();
+            }
+        }
+        Ok(())
     }
-    Ok(ledger)
+
+    fn finish(self) -> Result<Ledger, LedgerError> {
+        if let Some((_, line)) = self.undated.into_iter().next() {
+            return Err(LedgerError::Line {
+                line,
+                reason: "the request has no UTC timestamp".to_owned(),
+            });
+        }
+        Ok(self.ledger)
+    }
 }
 
-/// The `YYYY-MM-DD` a timestamp opens with, when it opens with one.
+/// The top-level `"type"` string of a JSON object line, when it is one the reader
+/// recognizes. Looking at the bytes first avoids deserializing a large ignored
+/// payload just to learn its type.
+fn fast_kind(line: &[u8]) -> Option<&str> {
+    fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        i
+    }
+    fn string_end(bytes: &[u8], start: usize) -> Option<usize> {
+        if bytes.get(start) != Some(&b'"') {
+            return None;
+        }
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                b'"' => return Some(i),
+                _ => i += 1,
+            }
+        }
+        None
+    }
+    fn skip_value(bytes: &[u8], i: usize) -> Option<usize> {
+        let i = skip_ws(bytes, i);
+        match bytes.get(i)? {
+            b'"' => string_end(bytes, i).map(|end| end + 1),
+            b'{' | b'[' => {
+                let mut depth = 0usize;
+                let mut i = i;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'"' => i = string_end(bytes, i)? + 1,
+                        b'{' | b'[' => {
+                            depth += 1;
+                            i += 1;
+                        }
+                        b'}' | b']' => {
+                            depth -= 1;
+                            i += 1;
+                            if depth == 0 {
+                                return Some(i);
+                            }
+                        }
+                        _ => i += 1,
+                    }
+                }
+                None
+            }
+            _ => {
+                let mut i = i;
+                while i < bytes.len() && !matches!(bytes[i], b',' | b'}' | b']') {
+                    i += 1;
+                }
+                Some(i)
+            }
+        }
+    }
+    let mut i = skip_ws(line, 0);
+    if line.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut found = None;
+    loop {
+        i = skip_ws(line, i);
+        match line.get(i)? {
+            b'}' => return found,
+            b',' => {
+                i += 1;
+                continue;
+            }
+            b'"' => {
+                let key_end = string_end(line, i)?;
+                let key = &line[i + 1..key_end];
+                i = skip_ws(line, key_end + 1);
+                if line.get(i) != Some(&b':') {
+                    return None;
+                }
+                i = skip_ws(line, i + 1);
+                if key == b"type" && line.get(i) == Some(&b'"') {
+                    let end = string_end(line, i)?;
+                    found = std::str::from_utf8(&line[i + 1..end]).ok();
+                    i = end + 1;
+                } else {
+                    i = skip_value(line, i)?;
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
+    parse_reader(std::io::BufReader::new(log))
+}
+
+/// The `YYYY-MM-DD` a timestamp opens with, when it opens with a real day.
 fn day_of(ts: &str) -> Option<String> {
-    let day = ts.get(..10)?;
-    let shaped = day.bytes().enumerate().all(|(index, byte)| match index {
-        4 | 7 => byte == b'-',
-        _ => byte.is_ascii_digit(),
-    });
-    shaped.then(|| day.to_owned())
+    Day::parse(ts.get(..10)?).map(|day| day.as_str().to_owned())
 }
 
 /// Logs written the way the store writes them, for this module's tests and the
@@ -276,7 +531,7 @@ pub(crate) mod fixtures {
                 json!({"type": "model.response", "req_id": req_id, "msg_id": "msg_9",
                 "text": "ok", "tool_calls": [], "finish_reason": "stop",
                 "usage": usage,
-                "latency_ms": 1, "raw_blob": "sha256:abc", "interrupted": false}),
+                "latency_ms": 1, "reply_blob": "sha256:abc", "interrupted": false}),
             )
         }
 
@@ -337,500 +592,4 @@ pub(crate) mod fixtures {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::fixtures::{Log, created_record, fork_through, request_record};
-    use super::*;
-
-    fn usage(input_tokens: u64, output_tokens: u64) -> Option<Usage> {
-        Some(Usage {
-            input_tokens,
-            output_tokens,
-            cached_tokens: None,
-            cache_write_tokens: None,
-            reasoning_tokens: None,
-        })
-    }
-
-    #[test]
-    fn a_request_and_its_reply_make_one_record_with_the_usage_the_reply_reported() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 120, 30)
-            .finished("turn_1")
-            .parsed()
-            .unwrap();
-
-        assert_eq!(
-            ledger.requests,
-            [RequestRecord {
-                turn_id: TurnId::from("turn_1"),
-                req_id: ReqId::from("req_1"),
-                provider: "openai".to_owned(),
-                model: "gpt-5".to_owned(),
-                day: "2026-12-18".to_owned(),
-                usage: usage(120, 30),
-            }]
-        );
-    }
-
-    #[test]
-    fn rounds_are_kept_in_the_order_they_were_sent_across_turns_and_days() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 10, 1)
-            .push(request_record("turn_1", "req_2", 1, "openai", "gpt-5-mini"))
-            .reply("req_2", 20, 2)
-            .finished("turn_1")
-            .turn("turn_2")
-            .push({
-                let mut record = request_record("turn_2", "req_3", 1, "local", "qwen");
-                record["ts"] = json!("2026-12-19T00:00:01.250Z");
-                record
-            })
-            .reply("req_3", 30, 3)
-            .parsed()
-            .unwrap();
-
-        let seen: Vec<_> = ledger
-            .requests
-            .iter()
-            .map(|r| {
-                (
-                    r.turn_id.as_str(),
-                    r.req_id.as_str(),
-                    r.model.as_str(),
-                    r.day.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                ("turn_1", "req_1", "gpt-5", "2026-12-18"),
-                ("turn_1", "req_2", "gpt-5-mini", "2026-12-18"),
-                ("turn_2", "req_3", "qwen", "2026-12-19"),
-            ]
-        );
-        assert_eq!(ledger.requests[2].provider, "local");
-    }
-
-    #[test]
-    fn a_request_that_never_got_a_reply_has_no_usage() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .push(
-                json!({"type": "model.error", "req_id": "req_1", "error_kind": "timeout",
-                "message": "slow"}),
-            )
-            .parsed()
-            .unwrap();
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(ledger.requests[0].usage, None);
-    }
-
-    /// Core mints a new `req_id` for each attempt, so counting distinct ids would
-    /// count a retry as a second request, and the reply arrives under the id of the
-    /// attempt that worked.
-    #[test]
-    fn a_retried_round_is_one_request_and_its_reply_finds_it_under_the_last_attempt() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .push(
-                json!({"type": "model.retry", "req_id": "req_1", "attempt": 1,
-                "error_kind": "http_status", "status": 503, "retry_in_ms": 500}),
-            )
-            .request("turn_1", "req_2", 2)
-            .reply("req_2", 70, 7)
-            .parsed()
-            .unwrap();
-
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(
-            ledger.requests[0].req_id,
-            ReqId::from("req_1"),
-            "the round's first id"
-        );
-        assert_eq!(ledger.requests[0].usage, usage(70, 7));
-    }
-
-    #[test]
-    fn a_first_attempt_after_a_retried_round_is_a_new_request() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .request("turn_1", "req_2", 2)
-            .reply("req_2", 1, 1)
-            .request("turn_1", "req_3", 1)
-            .reply("req_3", 2, 2)
-            .parsed()
-            .unwrap();
-        assert_eq!(ledger.requests.len(), 2);
-        assert_eq!(ledger.requests[1].usage, usage(2, 2));
-    }
-
-    #[test]
-    fn a_log_with_no_requests_is_an_empty_ledger() {
-        for log in [
-            Log::default(),
-            Log::default().created().turn("turn_1").finished("turn_1"),
-        ] {
-            assert_eq!(log.parsed().unwrap(), Ledger::default());
-        }
-    }
-
-    #[test]
-    fn record_types_this_reader_has_no_use_for_are_ignored_so_a_newer_log_still_reads() {
-        let ledger = Log::default()
-            .created()
-            .push(json!({"type": "something.newer", "weird": [1, {"x": null}]}))
-            .push(json!({"type": "plugin.event", "plugin": "x", "kind": "k", "data": {}}))
-            .push(json!({"no_type": true}))
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .push(json!({"type": "model.delta", "req_id": "req_1", "text": "hi"}))
-            .reply("req_1", 5, 5)
-            .parsed()
-            .unwrap();
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(ledger.requests[0].usage, usage(5, 5));
-    }
-
-    #[test]
-    fn a_torn_last_line_is_ignored_and_what_precedes_it_counts() {
-        let log = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 5, 5);
-        let mut text = log.text();
-        text.push_str("{\"type\":\"model.request\",\"turn_id\":\"turn_1\",\"req_id\":\"re");
-
-        let ledger = parse(text.as_bytes()).unwrap();
-
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(ledger.requests[0].usage, usage(5, 5));
-    }
-
-    #[test]
-    fn a_tail_torn_inside_a_multibyte_character_is_still_only_a_torn_tail() {
-        let log = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1);
-        let mut bytes = log.text().into_bytes();
-        // The first byte of a two-byte character: not valid UTF-8 on its own.
-        bytes.extend_from_slice(b"{\"type\":\"user.message\",\"text\":\"caf\xC3");
-
-        assert_eq!(parse(&bytes).unwrap().requests.len(), 1);
-    }
-
-    #[test]
-    fn an_unparsable_line_in_the_middle_is_an_error_naming_its_line() {
-        let mut text = Log::default().created().turn("turn_1").text();
-        text.push_str("{not json}\n");
-        text.push_str(&Log::default().request("turn_1", "req_1", 1).text());
-
-        let error = parse(text.as_bytes()).unwrap_err();
-
-        assert!(
-            matches!(error, LedgerError::Line { line: 3, .. }),
-            "{error}"
-        );
-        assert!(error.to_string().starts_with("line 3: "), "{error}");
-        assert!(!error.is_missing());
-    }
-
-    #[test]
-    fn a_complete_line_of_a_known_type_that_lacks_a_field_is_an_error() {
-        let log = Log::default().created().turn("turn_1").push(json!({
-            "type": "model.request", "turn_id": "turn_1", "req_id": "req_1", "attempt": 1
-        }));
-        let error = log.parsed().unwrap_err();
-        assert!(
-            matches!(error, LedgerError::Line { line: 3, .. }),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_request_without_a_usable_timestamp_is_an_error() {
-        for ts in [json!("yesterday"), json!(""), json!("2026-12-1"), json!(5)] {
-            let mut record = request_record("turn_1", "req_1", 1, "openai", "gpt-5");
-            record["ts"] = ts.clone();
-            let error = Log::default().created().push(record).parsed().unwrap_err();
-            assert!(
-                matches!(error, LedgerError::Line { line: 2, .. }),
-                "{ts}: {error}"
-            );
-        }
-    }
-
-    /// The store's rule: a record is committed once its newline is written, and
-    /// nothing after the last newline is trustworthy, whether or not it parses.
-    #[test]
-    fn a_final_record_with_no_newline_is_not_committed_even_when_it_parses() {
-        let mut text = Log::default().created().turn("turn_1").text();
-        text.push_str(
-            Log::default()
-                .request("turn_1", "req_1", 1)
-                .text()
-                .trim_end_matches('\n'),
-        );
-
-        assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 0);
-
-        // The same record, once its newline is written, is a request.
-        text.push('\n');
-        assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 1);
-    }
-
-    #[test]
-    fn an_uncommitted_reply_leaves_its_request_with_no_usage() {
-        let log = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 8, 2);
-        let text = log.text();
-
-        let ledger = parse(text.trim_end_matches('\n').as_bytes()).unwrap();
-
-        assert_eq!(ledger.requests.len(), 1);
-        assert_eq!(ledger.requests[0].usage, None);
-    }
-
-    /// No crash writes a newline after half a record, so a complete line that does
-    /// not parse is corruption wherever it sits, the last line included: dropping
-    /// it would be dropping what the store itself refuses to open.
-    #[test]
-    fn a_complete_last_line_that_does_not_parse_is_an_error_like_any_other() {
-        let mut text = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .text();
-        text.push_str("{not json}\n");
-
-        let error = parse(text.as_bytes()).unwrap_err();
-
-        assert!(
-            matches!(error, LedgerError::Line { line: 4, .. }),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_blank_complete_line_is_not_a_record_so_it_is_an_error_too() {
-        let mut text = Log::default().created().turn("turn_1").text();
-        text.push('\n');
-        text.push_str(&Log::default().request("turn_1", "req_1", 1).text());
-
-        let error = parse(text.as_bytes()).unwrap_err();
-
-        assert!(
-            matches!(error, LedgerError::Line { line: 3, .. }),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_crlf_line_ending_is_still_a_committed_record() {
-        let log = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1);
-        let text = log.text().replace('\n', "\r\n");
-
-        assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 1);
-    }
-
-    /// The source's requests were not sent by the session that copied them, so they
-    /// are not its spend; what it sends after the cut is.
-    #[test]
-    fn a_forks_copied_prefix_is_not_its_own_spend() {
-        let source = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 900, 100)
-            .finished("turn_1")
-            .turn("turn_2")
-            .request("turn_2", "req_2", 1)
-            .reply("req_2", 5_000, 500)
-            .finished("turn_2");
-        // Cut at the end of turn 1: the first five records, the last of them seq 5.
-        let fork = fork_through(&source, 5)
-            .turn("turn_3")
-            .request("turn_3", "req_3", 1)
-            .reply("req_3", 40, 4)
-            .finished("turn_3");
-        assert_eq!(
-            fork.0[5]["seq"],
-            json!(6),
-            "the fork's own records continue the seq"
-        );
-
-        let ledger = fork.parsed().unwrap();
-
-        let ids: Vec<&str> = ledger.requests.iter().map(|r| r.req_id.as_str()).collect();
-        assert_eq!(ids, ["req_3"], "only what the fork sent after the cut");
-        assert_eq!(ledger.requests[0].usage, usage(40, 4));
-        // The source itself, read whole, counts both of its own requests.
-        assert_eq!(source.parsed().unwrap().requests.len(), 2);
-    }
-
-    /// A fork of a fork copies the first fork's own requests too, and none of them
-    /// are the second fork's.
-    #[test]
-    fn a_fork_of_a_fork_skips_everything_it_copied_including_the_first_forks_own_requests() {
-        let source = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 1, 1)
-            .finished("turn_1");
-        let first = fork_through(&source, 5)
-            .turn("turn_2")
-            .request("turn_2", "req_2", 1)
-            .reply("req_2", 2, 2)
-            .finished("turn_2");
-        let second = fork_through(&first, 9)
-            .turn("turn_3")
-            .request("turn_3", "req_3", 1);
-
-        let ids: Vec<String> = second
-            .parsed()
-            .unwrap()
-            .requests
-            .iter()
-            .map(|r| r.req_id.to_string())
-            .collect();
-
-        assert_eq!(ids, ["req_3"]);
-    }
-
-    #[test]
-    fn a_fork_cut_right_after_its_session_created_skips_only_that_record() {
-        let from = json!({"session_id": "sess_src", "turn": 1, "seq": 1});
-        let ledger = Log::default()
-            .push(created_record(Some(from)))
-            .turn("turn_9")
-            .request("turn_9", "req_9", 1)
-            .parsed()
-            .unwrap();
-        assert_eq!(ledger.requests.len(), 1);
-    }
-
-    #[test]
-    fn a_log_that_is_not_a_fork_skips_nothing() {
-        let ledger = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .parsed()
-            .unwrap();
-        assert_eq!(ledger.requests.len(), 1);
-    }
-
-    #[test]
-    fn a_sessions_log_is_events_jsonl_in_its_directory_under_the_servo_homes_sessions() {
-        assert_eq!(
-            log_path(Path::new("/home/u/.servo"), "01JABC"),
-            Path::new("/home/u/.servo/sessions/01JABC/events.jsonl")
-        );
-    }
-
-    #[test]
-    fn reading_a_file_that_is_not_there_reports_it_as_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = read(&dir.path().join("events.jsonl")).unwrap_err();
-        assert!(error.is_missing(), "{error}");
-    }
-
-    #[test]
-    fn reading_a_path_that_cannot_be_read_is_an_error_that_is_not_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = read(dir.path()).unwrap_err();
-        assert!(matches!(error, LedgerError::Io(_)), "{error}");
-        assert!(!error.is_missing(), "{error}");
-    }
-
-    #[test]
-    fn a_file_on_disk_is_read_like_the_bytes_it_holds() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.jsonl");
-        let log = Log::default()
-            .created()
-            .turn("turn_1")
-            .request("turn_1", "req_1", 1)
-            .reply("req_1", 8, 2);
-        std::fs::write(&path, log.text()).unwrap();
-
-        let ledger = read(&path).unwrap();
-
-        assert_eq!(ledger, log.parsed().unwrap());
-        assert_eq!(ledger.requests.len(), 1);
-    }
-
-    /// The store opens a log without following a link, so a link in its place is not
-    /// a log to read: a link to another session's log would otherwise count that
-    /// session twice.
-    #[cfg(unix)]
-    #[test]
-    fn a_log_that_is_a_symbolic_link_is_refused_and_is_not_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("other-session.jsonl");
-        std::fs::write(&real, Log::default().created().text()).unwrap();
-        let link = dir.path().join("events.jsonl");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-
-        let error = read(&link).unwrap_err();
-
-        assert!(error.to_string().contains("symbolic link"), "{error}");
-        assert!(!error.is_missing(), "{error}");
-    }
-
-    /// A link whose target is gone is still a link, not a session with no log yet.
-    #[cfg(unix)]
-    #[test]
-    fn a_dangling_symbolic_link_is_refused_too_and_not_taken_for_a_missing_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let link = dir.path().join("events.jsonl");
-        std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).unwrap();
-
-        let error = read(&link).unwrap_err();
-
-        assert!(error.to_string().contains("symbolic link"), "{error}");
-        assert!(!error.is_missing(), "{error}");
-    }
-
-    /// Only the log itself is held to this: the directories above it may be links, as
-    /// a servo home reached through one is.
-    #[cfg(unix)]
-    #[test]
-    fn a_log_reached_through_a_linked_directory_still_reads() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real");
-        std::fs::create_dir(&real).unwrap();
-        std::fs::write(
-            real.join("events.jsonl"),
-            Log::default().created().turn("turn_1").text(),
-        )
-        .unwrap();
-        let linked = dir.path().join("linked");
-        std::os::unix::fs::symlink(&real, &linked).unwrap();
-
-        assert!(read(&linked.join("events.jsonl")).is_ok());
-    }
-}
+mod tests;

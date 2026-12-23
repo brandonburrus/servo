@@ -4,15 +4,12 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
 
 /// A scratch home and a repository `proj` with one commit in it.
 struct Tree {
@@ -349,6 +346,27 @@ fn a_worktree_takes_the_trust_decision_of_its_source() {
         value["root"],
         tree.worktree("late").to_string_lossy().as_ref()
     );
+}
+
+/// Trust is copied only when the checked-out project content matches the
+/// source: an untracked config in the source is absent from the worktree, so
+/// the worktree does not inherit the grant.
+#[test]
+fn a_worktree_with_different_content_does_not_inherit_trust() {
+    let tree = Tree::new();
+    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    let mock = Mock::start(vec![answer("different")]);
+    let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=diff", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let status = tree.servo(
+        &tree.worktree("diff"),
+        &mock,
+        &["trust", "status", "--json"],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(value["trusted"], false, "{value}");
 }
 
 /// A worktree is discarded, branch included, when the step after it is made

@@ -35,10 +35,6 @@ continuing.
 
 * [Architecture Decision Records](adr/index.md) - The decisions behind the architecture, why each was made, and what was rejected.
 
-## Reviews
-
-* [Code review](CODE_REVIEW.md) - Ranked findings from a deep review of the code, architecture, build, and roadmap, dated 2026-12-19, with the spec drift it fixed and what is still open.
-
 ## Convention
 
 Feature work has a deliverable ID in the [roadmap](ROADMAP.md) before it reaches

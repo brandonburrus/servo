@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0011: JSONC config with model roles, top-level plugin entries, and project trust boundaries"
 description: Layered JSONC config, role-based model selection, dedicated keybind and theme files, top-level plugin entries, user-only security keys, and command-centric planned permissions.
 tags: [spec, adr, config]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # ADR-0011: JSONC config with model roles, top-level plugin entries, and project trust boundaries
 
-**Status**: Proposed
+**Status**: Accepted, amended by [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 **Date**: 2026-12-13
 **Deciders**: @brandonburrus
 **Amended by**: [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md) · [ADR-0061](0061-storage-is-trimmed-before-sessions.md)
@@ -80,7 +80,9 @@ root exception.
 
 Project config may not set any plugin/built-in block, `experimental`, endpoint
 credentials/URLs/headers, sandbox, telemetry, logging, `bash.env_strip`, or
-`tui.submit_while_running`. Plugin registration waits for the project trust
+`tui.submit_while_running`. A project's `providers.*.extra_body` is trust-gated:
+a trusted project may set it, and an untrusted project's value is refused or
+skipped. Plugin registration waits for the project trust
 contract (`F37`), which is not a config boolean. TUI rendering preferences
 (`tui.bash_verbosity`, `tui.transcript_verbosity`, future components), model roles,
 budgets, and bash limits remain project-settable. Secret values never live in

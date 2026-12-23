@@ -6,7 +6,7 @@ order: 29
 
 `budgeting` stops a session once it has used what you allowed it. It counts four
 things over the whole session, ends a turn or refuses a request when one of them
-reaches its limit. It does nothing until you set a limit.
+reaches its limit. It stops nothing until you set a limit.
 [Budgets](/docs/use/budgets/) explains the idea; this page lists every setting,
 hook, and message.
 
@@ -19,21 +19,25 @@ hook, and message.
 
 ## Hooks
 
-The plugin registers hooks only when at least one limit is set, so an install
-with no limits runs none. `servo plugin ls` shows what is registered, by wire
+The plugin always registers the `ModelResponse` reply recorder, so live usage
+and cache counts stay recorded. It registers the `TurnStart` and `ModelRequest`
+gates only when at least one limit is set, so an install with no limits stops
+nothing and never reads the session log. `servo plugin ls` shows what is
+registered, by wire
 name.
 
 | Point | Wire name | Priority | Does |
 |---|---|---|---|
-| `TurnStart` | `turn_start` | 0 | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first, and warns once for each unpriced model when `cost` is set. |
-| `ModelResponse` | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
+| `TurnStart` (limits only) | `turn_start` | 0 | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
+| `ModelRequest` (limits only) | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
+| `ModelResponse` (always) | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
-reason `stopped` and the plugin and reason in `stopped_by`:
+reason `stopped` and the plugin, the reason, and what the stop was for in
+`stopped_by`:
 
 ```json
-{"seq":9,"ts":"2026-12-18T10:03:41.120Z","type":"turn.finished","turn_id":"turn_1","reason":"stopped","stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}}
+{"seq":9,"ts":"2026-12-18T10:03:41.120Z","type":"turn.finished","turn_id":"turn_1","reason":"stopped","stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests","kind":"limit","hint":"raise or remove the limit under `budgeting.limits` in your config, then resume the session with `servo run -r`"}}
 ```
 
 The hook timeout is the host default, which `budgeting.hook_timeout_s` changes.
@@ -42,11 +46,19 @@ never yields, so no timeout can interrupt it, and it holds the runtime until the
 read is done: about half a second for a 150 MB log in a release build, once per
 session and again after each `/reload`.
 
-A hook that fails or times out is switched off for the rest of the session and
-recorded as `plugin.error`, after which nothing is capped. `servo run` prints
-`warning: plugin budgeting failed at <point> and is off for the rest of this session: <message>`
-on stderr, and the terminal interface warns in the transcript. The headless
-frontend does not print it, so a build with no terminal frontend says nothing.
+When registered, the budgeting hooks at `TurnStart` and `ModelRequest` are
+gating hooks and fail closed: if one fails or times out, the hook stays active,
+the session records `plugin.error`, and the turn stops with
+`the hook faulted: <message>` rather than running unbounded.
+
+`RecordReply` at `ModelResponse` is an observer and fails open: a fault there
+turns off only that hook for the rest of the session, so `tokens`/`cost` totals
+can stop being recorded while `turns` and `requests` remain enforced.
+
+`servo run` prints `warning: plugin budgeting failed at <point>: <message>` on
+stderr, and the terminal interface warns in the transcript. A fail-closed stop
+ends a headless run with exit `1`; the terminal interface shows the stop and
+stays open.
 
 ## Settings
 
@@ -131,6 +143,8 @@ cent.
 | `budget reached: the next request would bring tokens to about 2,018,000 of 2,000,000` | Predictive stopping, on tokens. From 10,000 up the estimate is rounded up to the thousand. |
 | `budget reached: the next request would bring cost to about $2.01 of $2.00` | Predictive stopping, on cost. |
 | `budget cannot be checked: could not read <path>: <error>` | The session log could not be read. |
+| `budget cannot be checked: <provider>/<model> has no known price for budgeting.limits.cost` | A `cost` limit is set and the session model has no known price. |
+| `budget cannot be checked: no session model is known for budgeting.limits.cost` | A `cost` limit is set and no model is known. |
 
 A limit counts as reached when the total is equal to it. Cost is added up in
 whole units of a trillionth of a dollar (tokens times micro-USD per million
@@ -142,6 +156,11 @@ A turn limit is judged where a turn starts and not mid-turn: the turn that uses
 the last allowed turn is let finish. A predictive stop needs the total plus the
 estimate to be over the limit, not equal to it, and a cost estimate needs a
 price for the model.
+
+A `cost` limit set on a model with no known price stops at `TurnStart` and
+before any request is sent; an explicit price, a zero one included, is known and
+allowed. Without a cost limit an unpriced model still runs under the other
+limits.
 
 The estimate behind the predictive reasons is a quarter of the bytes in the
 request's system prompt, messages, and tool list. After each reply it is scaled
@@ -174,26 +193,19 @@ how to set those rates.
 
 ## Warnings
 
-Each of these is one `warning` event with the code `budgeting`, once for each
-provider and model in a session.
-
-When `limits.cost` is set and the session's model has no known price, because
-config does not state one and the catalog does not list the model or is not
-cached:
-
-```text
-warning: budgeting.limits.cost is set but openai/gpt-4o has no known price, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
-```
-
-When a reply reports zero input and zero output tokens under a `tokens` or
-`cost` limit, which an endpoint that ignores the request to include usage does:
+One `warning` event with the code `budgeting` is emitted once for each provider
+and model in a session when a reply reports zero input and zero output tokens
+under a `tokens` or `cost` limit, which an endpoint that ignores the request to
+include usage does:
 
 ```text
 warning: openai/gpt-5 reported no token usage, so budgeting.limits.tokens and budgeting.limits.cost cannot count its replies; turns and requests are still enforced
 ```
 
 The warning needs the session's model to be known. A reply that reports any
-tokens at all is counted, and `servo usage` counts the ones that report none.
+tokens at all is counted, and `servo usage` counts the ones that report none. An
+unpriced model under a cost limit is not warned about; it stops the turn
+instead, as described under [Stop reasons](#stop-reasons).
 
 ## State and files
 
@@ -236,23 +248,26 @@ what the budget does not cover.
 
 ## Exit code
 
-`servo run`, and the headless frontend, exit `4` when a turn ended `stopped` and
-`stopped_by.plugin` is `budgeting`. The code is keyed on the plugin id, not on
-the reason's text, and another plugin's stop exits `0`. Both print the reason
-and a hint on stderr first.
+`servo run` exits `4` when a turn ended `stopped` and `stopped_by.kind` is
+`limit`. The budgeting plugin tags every stop it makes that way. The code is
+keyed on the kind, not on the plugin id or the reason's text, so another plugin's
+limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 
-The hint says to raise or remove the limit under `budgeting.limits` and resume
-with `servo run -r`; for `budget cannot be checked` it says to check that the
-session log is readable, or remove the limits, then resume. The terminal
-interface shows the stop and exits `0` when you quit. See
+For a reached limit the hint says to raise or remove it under `budgeting.limits`
+and resume with `servo run -r`; for an unreadable log it says to check that the
+session log is readable or remove the limits; for an unpriced model under a cost
+limit it says to price the model or remove `budgeting.limits.cost`, then resume.
+The terminal interface shows the stop and exits `0` when you quit. See
 [`servo run`](/reference/commands/run/).
 
 ## Plugin SDK pieces it uses
 
-- `Hook`, `HookEvent`, and `HookOutcome::Stop` for the three hook points.
+- `TurnStartHook`, `ModelRequestHook`, and `ModelResponseHook`, stopping with
+  `TurnStartAnswer::stop_for` and `ModelRequestAnswer::stop_for` under
+  `StopKind::LIMIT`.
 - `SessionCtx::with_state` for the totals, `SessionCtx::model()` for the
   provider and model the next request goes to, and `SessionCtx::warn` for the
-  unpriced warning.
+  no-usage warning.
 - `HostContext::pricing()` for the `PriceTable`, which holds the config's prices
   and the cached catalog's, and `HostContext::servo_home()` for where the logs
   are.

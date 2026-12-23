@@ -31,8 +31,8 @@ plugin can add:
   `mcp-<server>`.
 - **Slash commands** you type in the terminal, such as `/model`, `/undo`, or
   `/worktree`.
-- **A frontend**, the surface that starts and drives sessions, such as the
-  terminal interface or headless `servo run`.
+- **A frontend**, a surface that starts and drives sessions, such as the
+  terminal interface. Headless `servo run` is built in and needs none.
 - **Hooks** at fixed points in a session, turn, model request, or tool call. A
   plugin hook can observe or change work; a configured
   [user hook](/docs/customize/hooks/) can observe, block, or decide a permission
@@ -46,7 +46,7 @@ plugin can add:
 - **Live status**, a short label a frontend can show while drawing, such as
   waiting for the keychain.
 
-The default build links sixteen plugins, including two required ones.
+The default build links fifteen plugins, one of them required.
 [Plugins](/docs/customize/plugins/) lists them and what each adds.
 
 ## One registry, frozen before a session
@@ -61,8 +61,8 @@ provider `api`, context policy, or external command name. A collision stops
 startup and names both plugins.
 
 A disabled plugin still exists in the build. Settings decide which plugins load.
-`core` and `headless` are required; the rest are optional and can be turned off
-in user config or with `servo plugin disable`. A project cannot disable a
+`core` is required; the rest are optional and can be turned off in user config
+or with `servo plugin disable`. A project cannot disable a
 plugin, because which plugins load is a property of your setup rather than the
 repository you happen to open.
 

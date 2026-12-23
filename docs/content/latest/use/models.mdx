@@ -123,7 +123,8 @@ appear as warnings and are recorded in the session.
 - A reply that ends in a refusal is still shown as its text, with a `refusal`
   warning.
 - An ending Servo cannot name, such as a content filter, still completes the
-  turn with a `content_filter` or `finish_reason` warning.
+  turn with a `content_filter` or `finish_reason` warning. Commands in that
+  reply are not run, and Servo records them as interrupted.
 - A reply from a model other than the one you asked for raises `served_model`
   once per model. A dated build or an `@` or `:` tag counts as the same model;
   a suffix such as `-mini` does not.
@@ -148,6 +149,17 @@ A request refused for exceeding the model's context window is recorded as a
 context-length failure. Until the next reply, `context usage` says the endpoint
 refused the last request as too long and the context meter shows that message
 in place of a percentage.
+
+Servo does not wait forever on a silent endpoint. It allows 15 seconds to
+connect, 120 seconds for response headers, and 120 seconds between pieces of a
+streaming reply. A slow stream that keeps producing is never cut for its total
+length. A reply that is not streamed has 600 seconds.
+
+An error the endpoint sends inside a stream is treated like the matching HTTP
+error. A numeric `code` from 400 to 599 counts as that status, and an error that
+carries only a message is retried as a broken stream. One that names a type or
+code Servo does not recognize is not retried. A stream that ends
+without saying why it finished counts as broken, not as a completed reply.
 
 If the model still fails, the turn ends with an error. The session remains
 valid, and you can resume it or inspect what happened. Earlier turns and the

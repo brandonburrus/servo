@@ -13,24 +13,31 @@ license = "FSL-1.1-MIT"
 keywords = ["servo", "agent", "ai", "llm", "harness"]
 categories = ["artificial-intelligence", "asynchronous"]
 
+[features]
+# OTLP trace export and its transport dependencies. Off only in products that
+# have no use for a collector; the CLI keeps it on.
+default = ["otlp"]
+otlp = ["dep:opentelemetry-http", "dep:opentelemetry-otlp"]
+# Exposes small pure entry points for the out-of-workspace fuzz crate only.
+fuzz = []
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
 futures.workspace = true
 getrandom.workspace = true
-http.workspace = true
 jiff.workspace = true
 jsonc-parser.workspace = true
 nix = { workspace = true, features = ["signal", "process", "fs", "user"] }
 opentelemetry.workspace = true
-opentelemetry-http.workspace = true
-opentelemetry-otlp.workspace = true
+opentelemetry-http = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["host", "palette", "pricing", "process"] }
 subtle.workspace = true
 tokio = { workspace = true, features = [
     "process",
@@ -48,11 +55,21 @@ tokio-util = { workspace = true, features = ["rt"] }
 [dev-dependencies]
 criterion.workspace = true
 insta.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
 
 [[bench]]
-name = "loop"
+name = "resume"
+harness = false
+
+[[bench]]
+name = "sessions"
+harness = false
+
+[[bench]]
+name = "stream"
 harness = false

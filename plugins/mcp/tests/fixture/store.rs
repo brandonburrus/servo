@@ -80,10 +80,7 @@ impl SecretStore for MemoryStore {
             .lock()
             .expect("the store is not poisoned")
             .keys()
-            .map(|name| SecretEntry {
-                name: name.clone(),
-                updated_at: None,
-            })
+            .map(|name| SecretEntry::new(name.clone()))
             .collect())
     }
 }

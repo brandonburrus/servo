@@ -1,46 +1,74 @@
 #!/usr/bin/env bash
-# Publish the seventeen ADR-0013, ADR-0016, ADR-0020, ADR-0022, ADR-0024, ADR-0026,
-# ADR-0028, ADR-0029, ADR-0032, ADR-0034, ADR-0038 and ADR-0040 crates in dependency order.
+# Publish the crate set named by the workspace manifests, in dependency order.
+# scripts/publish-plan.py derives the list and order from `cargo metadata`; the
+# manifests are the source of truth (see ADR-0042).
 #
 # The release skill runs this from a clean, synced main checkout using local
 # cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns
 # are safe: a version already in the sparse index is skipped, and each new
-# version is waited on before the next dependent crate is published.
+# version is waited on before the next dependent crate is published. Every
+# published crate is packaged and verified before the first upload.
 
 set -euo pipefail
 
 ALLOW_DIRTY=0
-case "${1:-}" in
-  --allow-dirty) ALLOW_DIRTY=1 ;;
-  "") ;;
-  *) echo "usage: publish-crates.sh [--allow-dirty]" >&2; exit 2 ;;
-esac
-
-CRATES=(
-  servo-agent-sdk
-  servo-agent-core
-  servo-agent-tui
-  servo-agent-plugin-secrets
-  servo-agent-plugin-sandbox
-  servo-agent-plugin-context
-  servo-agent-plugin-compaction
-  servo-agent-plugin-context-files
-  servo-agent-plugin-skills
-  servo-agent-plugin-mcp
-  servo-agent-plugin-worktree
-  servo-agent-plugin-budgeting
-  servo-agent-plugin-btw
-  servo-agent-plugin-checkpoints
-  servo-agent-plugin-jobs
-  servo-agent-plugin-hooks
-  servo-agent
-)
+LIST_ONLY=0
+PREFLIGHT_ONLY=0
+for argument in "$@"; do
+  case "$argument" in
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    --list) LIST_ONLY=1 ;;
+    --preflight) PREFLIGHT_ONLY=1 ;;
+    *) echo "usage: publish-crates.sh [--allow-dirty] [--list] [--preflight]" >&2; exit 2 ;;
+  esac
+done
 
 INDEX_URL="${CRATES_IO_INDEX_URL:-https://index.crates.io}"
 INDEX_TIMEOUT="${CRATES_IO_INDEX_TIMEOUT:-180}"
 INDEX_POLL="${CRATES_IO_INDEX_POLL:-5}"
 
-METADATA="$(cargo metadata --no-deps --format-version 1)"
+METADATA="$(cargo metadata --locked --no-deps --format-version 1)"
+
+if ! PLAN="$(python3 scripts/publish-plan.py --list <<<"$METADATA")"; then
+  echo "error: could not derive the published crate set from the workspace manifests" >&2
+  exit 1
+fi
+if ! UNPUBLISHED_PLAN="$(python3 scripts/publish-plan.py --unpublished <<<"$METADATA")"; then
+  echo "error: could not derive the unpublished crate set from the workspace manifests" >&2
+  exit 1
+fi
+
+CRATES=()
+while IFS= read -r crate; do
+  if [ -n "$crate" ]; then
+    CRATES+=("$crate")
+  fi
+done <<<"$PLAN"
+if [ "${#CRATES[@]}" -eq 0 ]; then
+  echo "error: the workspace manifests name no crates to publish" >&2
+  exit 1
+fi
+
+if [ "$LIST_ONLY" -eq 1 ]; then
+  echo "$PLAN"
+  exit 0
+fi
+
+preflight=(cargo package --workspace --locked)
+if [ "$ALLOW_DIRTY" -eq 1 ]; then
+  preflight+=(--allow-dirty)
+fi
+while IFS= read -r unpublished_crate; do
+  if [ -n "$unpublished_crate" ]; then
+    preflight+=(--exclude "$unpublished_crate")
+  fi
+done <<<"$UNPUBLISHED_PLAN"
+
+echo "packaging and verifying the published crates before upload"
+"${preflight[@]}"
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  exit 0
+fi
 
 package_version() {
   python3 -c '

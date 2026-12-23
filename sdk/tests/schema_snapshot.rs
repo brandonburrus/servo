@@ -1,0 +1,43 @@
+#![cfg(feature = "schema")]
+//! The JSON Schema of every root wire type, held to a committed snapshot.
+//!
+//! A change to a wire shape lands here in the same commit that bumps
+//! `API_VERSION` or `EVENT_SCHEMA_VERSION`, so a reviewer sees the contract
+//! diff beside the version decision. Run with
+//! `UPDATE_SCHEMA_SNAPSHOTS=1 cargo test -p servo-agent-sdk --features schema
+//! --test schema_snapshot` to rewrite the files.
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use servo_agent_sdk::{ContentPart, Event, Logged, Message, ToolDefinition};
+
+fn check<T: JsonSchema>(name: &str) {
+    let schema = schemars::schema_for!(T);
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&schema).expect("a schema serializes")
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/snapshots/schema")
+        .join(format!("{name}.json"));
+    if std::env::var_os("UPDATE_SCHEMA_SNAPSHOTS").is_some() {
+        std::fs::write(&path, &rendered).expect("the snapshot is writable");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    assert_eq!(
+        rendered, committed,
+        "{name} schema differs from its snapshot; update the snapshot and bump the version"
+    );
+}
+
+#[test]
+fn wire_schema_matches_its_committed_snapshot() {
+    check::<Event>("event");
+    check::<Logged>("logged");
+    check::<Message>("message");
+    check::<ToolDefinition>("tool-definition");
+    check::<ContentPart>("content-part");
+}

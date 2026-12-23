@@ -11,6 +11,9 @@ same. It shows:
 - whether a refused command asks you or the headless policy;
 - the headless policy, `never` or `always`, which child sessions and headless
   runs follow;
+- the headless write roots and hosts from `permissions.approval.roots` and
+  `permissions.approval.hosts`; empty lists are shown as `none`, and headless
+  `always` covers no write or host outside them;
 - each rerun recorded as allowed in this session's log, including earlier runs
   of a resumed session, with who allowed it and what it could reach: the added
   write paths, network access, or hosts, or `no sandbox`.

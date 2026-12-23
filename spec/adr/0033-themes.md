@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0033: Themes are built in or extend a built-in, selected by a user-only key, and may paint the page"
 description: Ship F27 as five built-in themes, a user-only theme key with an environment layer, user theme files that extend a built-in, a live /theme command, and a page fill that amends the Two Fill Rule.
 tags: [spec, adr, config, tui, design]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
 # ADR-0033: Themes are built in or extend a built-in, selected by a user-only key, and may paint the page
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) (the dedicated-files section) and the Two Fill Rule in [DESIGN](../DESIGN.md)

@@ -15,8 +15,8 @@ use servo_agent_core::{
     RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
     render,
 };
-use servo_agent_sdk::{Delivery, EndReason, Error, SessionHandle};
-use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
+use servo_agent_sdk::{Delivery, EndReason, Error, Input, SessionHandle, SessionRef};
+use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
 use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -45,12 +45,13 @@ fn settings(cwd: &Path) -> SessionSettings {
 }
 
 fn prompt(cwd: &Path) -> Prompt {
-    render(
+    futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 /// A session started through the actor, with the sink it writes through.
@@ -79,6 +80,14 @@ impl Driven {
     }
 
     async fn stored(script: Vec<Script>, blobs: Option<Arc<dyn BlobStore>>) -> Self {
+        Self::stored_with(script, blobs, None).await
+    }
+
+    async fn stored_with(
+        script: Vec<Script>,
+        blobs: Option<Arc<dyn BlobStore>>,
+        policy: Option<Arc<dyn servo_agent_sdk::ContextPolicy>>,
+    ) -> Self {
         let dir = tempdir();
         let cwd = dir.clone();
         let sink = RecordingSink::new();
@@ -103,7 +112,11 @@ impl Driven {
                 "1970-01-01T00:00:00.000Z".to_owned()
             }),
         );
-        let hosted = Arc::new(FakeSession::new());
+        let session = match policy {
+            Some(policy) => session.with_context_policy(policy),
+            None => session,
+        };
+        let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted.clone(), Children::new(), fanout);
         assert_eq!(
             started.session.id(),
@@ -142,7 +155,7 @@ async fn a_turn_sent_through_the_handle_runs_and_reports_its_text() {
     let driven = Driven::open(["hello there"]).await;
     let turn = driven
         .session
-        .send("say hello")
+        .send(Input::new("say hello"))
         .await
         .expect("the turn starts");
     let outcome = driven.session.wait_idle().await.expect("the turn ends");
@@ -161,7 +174,7 @@ async fn the_snapshot_folds_what_the_session_committed() {
     let driven = Driven::open(["an answer"]).await;
     driven
         .session
-        .send("a question")
+        .send(Input::new("a question"))
         .await
         .expect("the turn starts");
     driven.session.wait_idle().await.expect("the turn ends");
@@ -186,7 +199,7 @@ async fn a_subscriber_that_arrives_late_is_replayed_what_it_missed() {
     let driven = Driven::open(["an answer"]).await;
     driven
         .session
-        .send("a question")
+        .send(Input::new("a question"))
         .await
         .expect("the turn starts");
     driven.session.wait_idle().await.expect("the turn ends");
@@ -217,11 +230,18 @@ async fn a_second_turn_queues_behind_the_one_that_is_running() {
         Script::Deltas(text_reply("second")),
     ])
     .await;
-    let first = driven.session.send("one").await.expect("the first starts");
-    let second = tokio::time::timeout(Duration::from_secs(5), driven.session.send("two"))
+    let first = driven
+        .session
+        .send(Input::new("one"))
         .await
-        .expect("the second call returns without waiting for the turn ahead of it")
-        .expect("the second starts");
+        .expect("the first starts");
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        driven.session.send(Input::new("two")),
+    )
+    .await
+    .expect("the second call returns without waiting for the turn ahead of it")
+    .expect("the second starts");
     assert_ne!(first, second, "each call gets a turn of its own");
     assert!(
         !driven
@@ -285,7 +305,7 @@ async fn a_turn_nobody_is_left_to_read_is_stopped_instead_of_run_to_the_end() {
     let ended = Arc::clone(&sink);
     let sender = Arc::clone(&session);
     sender
-        .send("for as long as you like")
+        .send(Input::new("for as long as you like"))
         .await
         .expect("the turn starts");
     drop(sender);
@@ -340,17 +360,31 @@ impl BlobStore for NoRoom {
     }
 }
 
-/// A turn can fail without a model failure to name it: here the reply came back
-/// and its raw bytes could not be stored. The reason goes into the log, so the
-/// frontend says what went wrong instead of only exiting with a code.
+struct OpaquePolicy;
+
+impl servo_agent_sdk::ContextPolicy for OpaquePolicy {
+    fn id(&self) -> &str {
+        "opaque"
+    }
+
+    fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+        snapshot.messages.clone()
+    }
+}
+
+/// A turn can fail without a model failure to name it: here the policy is not
+/// replayable, so the messages the model would see are stored in a blob first,
+/// and the store cannot take it. The reason goes into the log, so the frontend
+/// says what went wrong instead of only exiting with a code.
 #[tokio::test]
 async fn a_turn_that_failed_without_a_model_error_says_why() {
-    let driven = Driven::stored(
+    let driven = Driven::stored_with(
         vec![Script::Deltas(text_reply("an answer"))],
         Some(Arc::new(NoRoom)),
+        Some(Arc::new(OpaquePolicy)),
     )
     .await;
-    if driven.session.send("a question").await.is_ok() {
+    if driven.session.send(Input::new("a question")).await.is_ok() {
         let outcome = driven.session.wait_idle().await.expect("the turn ends");
         assert_eq!(outcome.reason, TurnReason::Error, "the turn failed");
     }
@@ -378,7 +412,7 @@ async fn a_closed_session_takes_no_more_turns() {
     let session = Arc::clone(&driven.session);
     driven.close().await;
     assert!(
-        session.send("too late").await.is_err(),
+        session.send(Input::new("too late")).await.is_err(),
         "the session is gone, and saying so is the handle's job"
     );
 }
@@ -388,7 +422,7 @@ async fn the_handle_reports_the_log_the_recorder_saw() {
     let driven = Driven::open(["an answer"]).await;
     driven
         .session
-        .send("a question")
+        .send(Input::new("a question"))
         .await
         .expect("the turn starts");
     driven.session.wait_idle().await.expect("the turn ends");
@@ -488,7 +522,7 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
     .await;
     let first = driven
         .session
-        .send("build it")
+        .send(Input::new("build it"))
         .await
         .expect("the turn starts");
 
@@ -564,7 +598,11 @@ async fn input_steered_while_the_last_reply_is_written_keeps_the_turn_going() {
         Script::Deltas(text_reply("second")),
     ])
     .await;
-    let first = driven.session.send("hello").await.expect("it starts");
+    let first = driven
+        .session
+        .send(Input::new("hello"))
+        .await
+        .expect("it starts");
 
     let delivery = driven
         .session
@@ -625,7 +663,11 @@ async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
         Script::Deltas(text_reply("handled")),
     ])
     .await;
-    let first = driven.session.send("start").await.expect("it starts");
+    let first = driven
+        .session
+        .send(Input::new("start"))
+        .await
+        .expect("it starts");
     wait_for(&driven.sink, started_a_command).await;
 
     let delivery = driven
@@ -652,6 +694,22 @@ async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
         [("start".to_owned(), false), ("redo it".to_owned(), false)],
         "committed when it ran as a turn, not before"
     );
+    let notices: Vec<_> = driven
+        .sink
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::Transient(TransientPayload::SteeringRequeued { from_turn, turn_id }) => {
+                Some((from_turn, turn_id))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [(first, outcome.turn_id.clone())],
+        "a watcher is told where the unread steering went before the next turn starts"
+    );
     driven.close().await;
 }
 
@@ -666,9 +724,17 @@ async fn requeued_steering_runs_ahead_of_turns_queued_after_it() {
         Script::Deltas(text_reply("queued answer")),
     ])
     .await;
-    driven.session.send("one").await.expect("it starts");
+    driven
+        .session
+        .send(Input::new("one"))
+        .await
+        .expect("it starts");
     wait_for(&driven.sink, started_a_command).await;
-    let queued = driven.session.send("two").await.expect("it queues");
+    let queued = driven
+        .session
+        .send(Input::new("two"))
+        .await
+        .expect("it queues");
     let delivery = driven
         .session
         .steer("steered")
@@ -697,7 +763,11 @@ async fn requeued_steering_runs_ahead_of_turns_queued_after_it() {
 #[tokio::test]
 async fn closing_with_steered_input_unread_drops_it_and_releases_waiters() {
     let driven = Driven::scripted(vec![Script::Deltas(call("sleep 60"))]).await;
-    driven.session.send("start").await.expect("it starts");
+    driven
+        .session
+        .send(Input::new("start"))
+        .await
+        .expect("it starts");
     wait_for(&driven.sink, started_a_command).await;
     driven
         .session

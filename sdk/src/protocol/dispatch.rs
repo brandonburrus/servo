@@ -47,6 +47,7 @@ fn version() -> String {
 /// The codes are reserved numbers from the JSON-RPC server range, so a shim never
 /// mistakes one of them for a transport failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refusal {
     /// The request was not the shape this protocol defines.
     Malformed,
@@ -99,6 +100,7 @@ impl fmt::Display for Refusal {
 
 /// One JSON-RPC request: the shim's `command.invoke`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Request<P> {
     /// Always [`VERSION`].
     #[serde(default = "version")]
@@ -114,6 +116,7 @@ pub struct Request<P> {
 /// One JSON-RPC notification: the server's `command.output`, which carries no id
 /// and gets no reply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Notification<P> {
     /// Always [`VERSION`].
     #[serde(default = "version")]
@@ -126,6 +129,7 @@ pub struct Notification<P> {
 
 /// The server's answer, carrying either `result` or `error`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Response<P> {
     /// Always [`VERSION`].
     #[serde(default = "version")]
@@ -143,6 +147,8 @@ pub struct Response<P> {
 /// The `command.invoke` parameters: everything the server needs to run the
 /// command without consulting the caller's environment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct InvokeParams {
     /// The session's dispatcher token.
     pub token: String,
@@ -180,13 +186,24 @@ impl InvokeParams {
 
 /// What a finished invocation reports back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct InvokeResult {
     /// The command's exit status.
     pub exit_code: i32,
 }
 
+impl InvokeResult {
+    #[must_use]
+    pub fn new(exit_code: i32) -> Self {
+        Self { exit_code }
+    }
+}
+
 /// One `command.output` chunk: a base64 slice of one stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct OutputParams {
     /// Which stream the chunk belongs to.
     pub stream: Stream,
@@ -194,9 +211,18 @@ pub struct OutputParams {
     pub data_b64: String,
 }
 
+impl OutputParams {
+    #[must_use]
+    pub fn new(stream: Stream, data_b64: String) -> Self {
+        Self { stream, data_b64 }
+    }
+}
+
 /// The two streams a command writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Stream {
     /// The command's stdout, forwarded to the shim's.
     Stdout,
@@ -206,6 +232,8 @@ pub enum Stream {
 
 /// The `error` half of a [`Response`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct RpcError {
     /// One of [`Refusal::code`].
     pub code: i32,
@@ -249,74 +277,4 @@ impl<P> Response<P> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The shim and the server are two processes, so every message here is read
-    /// back from the JSON it would travel as.
-    #[test]
-    fn a_request_survives_the_wire() {
-        let request = Request {
-            jsonrpc: version(),
-            id: 1,
-            method: METHOD_INVOKE.to_owned(),
-            params: InvokeParams {
-                token: "t".to_owned(),
-                name: "hello".to_owned(),
-                argv: vec!["world".to_owned()],
-                cwd: "/work".to_owned(),
-                env: BTreeMap::from([("SERVO_SESSION_ID".to_owned(), "s".to_owned())]),
-                stdin_b64: Some("aGk=".to_owned()),
-            },
-        };
-        let text = serde_json::to_string(&request).unwrap();
-        assert_eq!(
-            serde_json::from_str::<Request<InvokeParams>>(&text).unwrap(),
-            request
-        );
-        assert!(text.starts_with(r#"{"jsonrpc":"2.0","id":1,"method":"command.invoke""#));
-    }
-
-    /// An empty invocation omits what it does not carry, so the request a shim
-    /// sends for `hello` is three fields rather than eight.
-    #[test]
-    fn an_invocation_omits_what_it_does_not_carry() {
-        let text = serde_json::to_string(&InvokeParams::new("t", "hello")).unwrap();
-        assert_eq!(
-            text,
-            r#"{"token":"t","name":"hello","argv":[],"cwd":"","env":{}}"#
-        );
-    }
-
-    #[test]
-    fn a_refusal_carries_a_code_and_an_exit_status() {
-        assert_eq!(Refusal::Unauthorized.code(), -32001);
-        assert_eq!(Refusal::Unauthorized.exit_code(), 126);
-        assert_eq!(Refusal::UnknownCommand.exit_code(), 127);
-        assert_eq!(Refusal::Failed.exit_code(), 1);
-        assert_eq!(Refusal::Busy.exit_code(), 75);
-    }
-
-    /// A response reads back as the refusal it carries, including one this build
-    /// does not know: an unknown error is still an error.
-    #[test]
-    fn a_response_reports_its_refusal() {
-        let response: Response<InvokeResult> = Response {
-            jsonrpc: version(),
-            id: 1,
-            result: None,
-            error: Some(RpcError::new(Refusal::Busy, "a turn is running")),
-        };
-        let text = serde_json::to_string(&response).unwrap();
-        assert!(!text.contains("result"));
-        let read = serde_json::from_str::<Response<InvokeResult>>(&text).unwrap();
-        assert_eq!(read.refusal(), Some(Refusal::Busy));
-        assert_eq!(read.error.unwrap().to_string(), "a turn is running");
-
-        let unknown: Response<InvokeResult> = serde_json::from_str(
-            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32099,"message":"?"}}"#,
-        )
-        .unwrap();
-        assert_eq!(unknown.refusal(), Some(Refusal::Malformed));
-    }
-}
+mod tests;

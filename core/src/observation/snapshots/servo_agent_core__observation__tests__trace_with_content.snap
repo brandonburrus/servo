@@ -1,0 +1,176 @@
+---
+source: core/src/observation/tests.rs
+expression: spans
+---
+gen_ai.chat kind=Client parent=servo.turn status=Error { description: "model request failed" }
+  error.kind=rate_limit
+  gen_ai.request.attempt=1
+  gen_ai.request.model=model-a
+  gen_ai.system=provider-a
+  http.response.status_code=429
+  request.id=req-1
+  servo.api=chat
+  servo.body_len=12
+  servo.encoder_version=2
+  servo.outcome=retry
+  servo.provider=provider-a
+  servo.reasoning_effort=low
+  session.id=sess-1
+  turn.id=turn-1
+  event model.retry [error.kind=rate_limit, http.response.status_code=429, servo.outcome=retry]
+gen_ai.chat kind=Client parent=servo.turn status=Error { description: "model request failed" }
+  error.kind=server
+  gen_ai.request.attempt=1
+  gen_ai.request.model=model-a
+  gen_ai.response.finish_reasons=["error"]
+  gen_ai.system=provider-a
+  gen_ai.usage.cached_tokens=3
+  gen_ai.usage.input_tokens=7
+  gen_ai.usage.output_tokens=5
+  gen_ai.usage.reasoning_tokens=2
+  http.response.status_code=500
+  request.id=req-2
+  servo.api=chat
+  servo.body_len=12
+  servo.content.assistant=C_ASSISTANT
+  servo.content.error_message=C_MODEL_ERROR
+  servo.content.reasoning=C_REASONING
+  servo.content.tool_calls=[{"call_id":"call-1","name":"bash","arguments_raw":"{\"command\":\"C_CALL\"}"}]
+  servo.encoder_version=2
+  servo.interrupted=true
+  servo.latency_ms=40
+  servo.outcome=error
+  servo.provider=provider-a
+  servo.thought_ms=25
+  session.id=sess-1
+  turn.id=turn-1
+gen_ai.chat kind=Client parent=servo.turn status=Ok
+  gen_ai.request.attempt=1
+  gen_ai.request.model=model-a
+  gen_ai.response.finish_reasons=["tool_calls"]
+  gen_ai.system=provider-a
+  gen_ai.usage.cached_tokens=3
+  gen_ai.usage.input_tokens=7
+  gen_ai.usage.output_tokens=5
+  gen_ai.usage.reasoning_tokens=2
+  request.id=req-3
+  servo.api=chat
+  servo.body_len=12
+  servo.content.assistant=C_ASSISTANT
+  servo.content.reasoning=C_REASONING
+  servo.content.tool_calls=[{"call_id":"call-1","name":"bash","arguments_raw":"{\"command\":\"C_CALL\"}"}]
+  servo.encoder_version=2
+  servo.interrupted=false
+  servo.latency_ms=40
+  servo.provider=provider-a
+  servo.thought_ms=25
+  session.id=sess-1
+  turn.id=turn-1
+servo.hook kind=Internal parent=servo.tool.bash status=Ok
+  hook.outcome=continue
+  hook.point=tool_before
+  servo.content.hook_reason=C_HOOK_REASON
+  servo.plugin=guard
+  session.id=sess-1
+servo.hook kind=Internal parent=servo.tool.bash status=Error { description: "panic" }
+  hook.outcome=panic
+  hook.point=tool_before
+  servo.content.hook_reason=C_HOOK_FAILURE
+  servo.outcome=error
+  servo.plugin=guard
+  session.id=sess-1
+servo.hook kind=Internal parent=servo.tool.bash status=Ok
+  hook.outcome=deny
+  hook.point=tool_before
+  servo.plugin=guard
+  session.id=sess-1
+servo.command kind=Internal parent=servo.tool.bash status=Error { description: "command failed" }
+  command.exit_code=2
+  command.invocation.id=inv-1
+  command.invocation.id=inv-1
+  servo.command.name=plugin
+  servo.content.command.argv=["plugin","C_ARGV"]
+  servo.duration_ms=80
+  session.id=sess-1
+  tool.call.id=call-1
+  turn.id=turn-1
+servo.tool.bash kind=Internal parent=servo.turn status=Ok
+  servo.binary=false
+  servo.content.tool_command=C_COMMAND
+  servo.content.tool_description=C_DESC
+  servo.content.tool_output=C_OUTPUT
+  servo.duration_ms=120
+  servo.interrupted=false
+  servo.output_bytes=15
+  servo.output_lines=2
+  servo.shell=zsh
+  servo.shell_reset=false
+  servo.timed_out=false
+  servo.timeout_s=30
+  session.id=sess-1
+  tool.call.id=call-1
+  tool.call.id=call-1
+  tool.exit_code=0
+  tool.name=bash
+  turn.id=turn-1
+servo.tool.bash kind=Internal parent=servo.turn status=Error { description: "tool vetoed" }
+  servo.content.veto_reason=C_VETO
+  servo.outcome=vetoed
+  servo.plugin=guard
+  session.id=sess-1
+  tool.call.id=call-2
+  tool.name=bash
+  turn.id=turn-1
+servo.tool.bash kind=Internal parent=servo.turn status=Error { description: "tool failed" }
+  servo.binary=false
+  servo.content.tool_output=C_ORPHAN
+  servo.duration_ms=120
+  servo.interrupted=false
+  servo.output_bytes=15
+  servo.output_lines=2
+  servo.shell_reset=true
+  servo.timed_out=false
+  session.id=sess-1
+  tool.call.id=call-3
+  tool.call.id=call-3
+  tool.exit_code=1
+  tool.name=bash
+  turn.id=turn-1
+servo.turn kind=Internal parent=servo.session status=Ok
+  servo.content.stop_reason=C_STOP
+  servo.stopped_by_plugin=guard
+  session.id=sess-1
+  turn.id=turn-1
+  turn.id=turn-1
+  turn.index=1
+  turn.reason=stopped
+  event user.message [servo.content.user=C_USER]
+  event developer.message [servo.content.developer=C_DEVELOPER]
+  event user.message [servo.content.user=C_STEERED]
+  event warning [servo.content.message=C_WARNING]
+  event plugin.error [hook.point=tool_before, servo.content.error_message=C_PLUGIN_ERROR, servo.plugin=guard]
+servo.session kind=Internal parent=- status=Error { description: "session replaced" }
+  servo.api=chat
+  servo.executor=local
+  servo.provider=provider-a
+  servo.reasoning_effort=high
+  servo.schema_version=4
+  servo.version=1.2.3
+  session.depth=1
+  session.id=sess-1
+  session.parent_id=sess-0
+  session.trigger=created
+  event reasoning.changed [servo.reasoning_effort=medium]
+  event session.reloaded [servo.plugins=1, session.id=sess-1]
+  event reasoning.changed []
+servo.session kind=Internal parent=- status=Ok
+  servo.dropped_bytes=4
+  servo.model=model-b
+  servo.outcome=completed
+  servo.provider=provider-b
+  servo.reasoning_effort=low
+  servo.recovered_events=3
+  servo.version=1.2.4
+  session.end=completed
+  session.id=sess-1
+  session.trigger=resumed

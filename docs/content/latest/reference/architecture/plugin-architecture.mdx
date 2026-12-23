@@ -18,7 +18,7 @@ Loop, sessions, command runtime, prompt, built-in provider and executor.
 Wire types, plugin contract, and palette.
   </Block>
   <Block title="servo-agent" mono>
-The `servo` binary and composition root; carries the `tui` feature.
+The `servo` binary and composition root; default features are `tui` and `otlp`.
   </Block>
   <Block title="servo-agent-tui" mono>
 Terminal frontend and its slash commands.
@@ -73,15 +73,11 @@ End-to-end tests against the real binary.
   </Block>
 </Blocks>
 
-Only seventeen crates set `publish = true`: `servo-agent-sdk` (MIT),
-`servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`,
-`servo-agent-plugin-sandbox`, `servo-agent-plugin-context`,
-`servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`,
-`servo-agent-plugin-skills`, `servo-agent-plugin-mcp`,
-`servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`,
-`servo-agent-plugin-btw`, `servo-agent-plugin-checkpoints`,
-`servo-agent-plugin-jobs`, `servo-agent-plugin-hooks`, and `servo-agent`
-(FSL-1.1-MIT). The fixture plugin, testkit, and E2E crates stay
+The workspace manifests define which crates are published: each crate's
+`publish` flag sets the published set, and `scripts/publish-plan.py` derives the
+dependency-ordered release list from `cargo metadata`. Published crates use the
+`servo-agent` prefix, and `servo-agent-sdk` is the one MIT crate; everything
+else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
 `publish = false`.
 
 ## Directions of dependency
@@ -102,15 +98,15 @@ surface links only the frontend it needs.
   </Block>
   <Block title="CLI without the TUI" icon="terminal">
 `cargo check -p servo-agent --no-default-features` checks the CLI without the
-default `tui` feature. What it loses is the terminal surface; `servo run` and
-the session commands remain.
+default `tui` and `otlp` features. What it loses is the terminal surface and
+OTLP trace export; `servo run` and the session commands remain.
   </Block>
 </Blocks>
 
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`,
+load order: `core`, `secrets`, `context`, `compaction`, `worktree`,
 `checkpoints`, `jobs`, `btw`, `tui` when its feature is on, `sandbox`,
 `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
 happens in that order. An error registering one plugin stops startup naming that
@@ -139,7 +135,7 @@ point.
 A named block in the system prompt with an ordering weight.
   </Block>
   <Block title="Frontend" icon="layers">
-A way to start and drive a session, such as the TUI or headless run.
+A way to start and drive a session, such as the TUI.
   </Block>
   <Block title="Slash command" icon="message-square-code" wide>
 A command a person types at a frontend, such as `/model`. Slash command names
@@ -196,8 +192,8 @@ stored session names the build that produced it. After a successful `/reload`,
 `session.reloaded` records the new prompt blob, enabled plugins, provider API,
 and executor.
 
-The `core` and `headless` plugins are required; disabling one fails startup
-because the build could not start a session or run headlessly without it. The
+The `core` plugin is required; disabling it fails startup because the build
+could not start a session without it. The
 `tui` plugin is on by default and user config can turn it off with
 `tui.disabled`. The `sandbox` plugin supplies the default executor on macOS, and
 disabling it while `sandbox.mode` is `macos` fails startup.
@@ -220,8 +216,8 @@ transcript stay in core.
 A command in a plugin, reachable through the single `bash` tool.
   </Block>
   <Block title="Frontend" icon="layers">
-A plugin that registers a `Frontend` and runs sessions through `SessionManager`
-; it can live outside the core and be left out of a build.
+A plugin that registers a `Frontend` and runs sessions through `Sessions`;
+it can live outside the core and be left out of a build.
   </Block>
   <Block title="Provider or executor" icon="cog">
 Both are plugin contributions. A `ProviderFactory` registers one

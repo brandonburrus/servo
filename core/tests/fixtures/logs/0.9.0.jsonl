@@ -1,0 +1,7 @@
+{"seq":1,"ts":"2026-09-01T10:00:00.000Z","type":"session.created","schema_version":1,"session_id":"01J00000000000000000000000","depth":0,"cwd":"/work","model":"gpt-5","provider":"openai","api":"chat_completions","executor":"none","servo_version":"0.9.0","plugins":[],"system_prompt_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","system_prompt_blob":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"seq":2,"ts":"2026-09-01T10:00:01.000Z","type":"user.message","msg_id":"msg_2","content":[{"type":"text","text":"hello"}]}
+{"seq":3,"ts":"2026-09-01T10:00:02.000Z","type":"turn.started","turn_id":"turn_3"}
+{"seq":4,"ts":"2026-09-01T10:00:03.000Z","type":"tool.started","call_id":"call_4","description":"run a command","command":"pwd","timeout_s":120}
+{"seq":5,"ts":"2026-09-01T10:00:04.000Z","type":"tool.finished","call_id":"call_4","exit_code":0,"timed_out":false,"interrupted":false,"shell_reset":false,"duration_ms":3,"output_inline":"/work\n","output_bytes":6,"output_lines":1,"binary":false}
+{"seq":6,"ts":"2026-09-01T10:00:05.000Z","type":"turn.finished","turn_id":"turn_3","reason":"completed"}
+{"seq":7,"ts":"2026-09-01T10:00:06.000Z","type":"session.renamed","title":"Golden log"}

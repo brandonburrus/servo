@@ -4,32 +4,53 @@ description: "Hook points, priorities, outcomes, configured handlers, per-sessio
 order: 40
 ---
 
-A plugin observes or changes a session by implementing the `Hook` trait and
-registering it with `Registry::hook`. User-configured command and HTTP handlers
-use the same contract through the `hooks` plugin; see the
+A plugin observes or changes a session by implementing one typed hook trait per
+point and registering it with the matching `Registry` method. User-configured
+command and HTTP handlers run through the `hooks` plugin, which registers each
+one as a `ConfiguredHook`; see the
 [hooks plugin reference](/reference/built-in-plugins/hooks/).
 
 ## Hooks
 
 ```rust
 #[async_trait]
-pub trait Hook: Send + Sync + 'static {
+pub trait ToolBeforeHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase { HookPhase::Normal }
+    fn fault_policy(&self) -> FaultPolicy { FaultPolicy::FailClosed }
+    async fn call(&self, input: ToolBeforeInput, ctx: &SessionCtx)
+        -> Result<ToolBeforeAnswer>;
+}
+
+#[async_trait]
+pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
-    fn priority(&self) -> i32 { 0 }
-    fn timeout(&self) -> Option<Duration> { None }
-    fn configured_handler(&self) -> bool { false }
-    fn handler_id(&self) -> Option<String> { None }
-    async fn call_payload(&self, payload: &HookPayload, ctx: &SessionCtx)
-        -> Result<HookOutcome> { Ok(HookOutcome::Continue) }
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx)
+    fn handler_id(&self) -> String;
+    fn timeout(&self) -> Duration;
+    async fn call(&self, payload: HookPayload, ctx: &SessionCtx)
         -> Result<HookOutcome>;
 }
 ```
 
-A hook handles one `HookPoint` and is called in ascending priority, then by
-plugin id. Internal plugin hooks run before configured user handlers. A
-configured handler answers from a read-only `HookPayload` copy through
-`call_payload` and never changes the event.
+The other typed traits have the same three methods, each with its own input and
+answer.
+
+| Trait | `Registry` method | Answer |
+|---|---|---|
+| `SessionStartHook` | `hook_session_start` | `Continue` |
+| `SessionEndHook` | `hook_session_end` | `Continue` |
+| `TurnStartHook` | `hook_turn_start` | `Continue` or `Stop` |
+| `UserMessageHook` | `hook_user_message` | `Continue`, optionally with new input, or `Stop` |
+| `ModelRequestHook` | `hook_model_request` | `Continue`, optionally with a new request, or `Stop` |
+| `ModelResponseHook` | `hook_model_response` | `Continue` |
+| `ToolBeforeHook` | `hook_tool_before` | `Continue`, optionally with new arguments, or `Deny` |
+| `ToolAfterHook` | `hook_tool_after` | `Continue`, optionally with new output text and annotations |
+
+Each hook handles one `HookPoint`. Hooks at one point run by `HookPhase`
+(`Early` for redaction and input reshaping, `Normal`, `Late` for accounting and
+throttling, then `Last` for observers), then by plugin id, and in registration
+order within one plugin and phase. A `ConfiguredHook` is registered with
+`hook_configured`, runs in `Last`, and answers from a read-only `HookPayload`
+copy without changing anything.
 
 `HookPoint` is `#[non_exhaustive]` with 21 snake_case points. Eighteen are
 configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
@@ -44,7 +65,7 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
-| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
+| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text and annotate the result. |
 | `Headless` | `headless` | When the session has no owner to ask, including `servo run` and child sessions. |
 | `InstructionsLoaded` | `instructions_loaded` | Once per loaded instruction source. |
 | `TurnEnd` | `turn_end` | After a turn's terminal record commits. |
@@ -59,16 +80,13 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `McpElicitation` | `mcp_elicitation` | When an MCP server asks the session to elicit input. |
 | `McpElicitationResult` | `mcp_elicitation_result` | After an MCP elicitation resolves. |
 
-`HookEvent` is `#[non_exhaustive]`. Its first eight points have typed variants
-(`SessionStart`, `SessionEnd`, `TurnStart`, `UserMessage`, `ModelRequest`,
-`ModelResponse`, `ToolBefore`, `ToolAfter`). Every other point arrives as
-`Observed { payload }`, an owned serializable `HookPayload` whose
-`hook_event_name` names the point. `HookEvent::point()` reports which point it
-is.
+The first eight points have a typed trait. Every other point reaches only a
+`ConfiguredHook`, as an owned serializable `HookPayload` whose
+`hook_event_name` names the point.
 
-`HookOutcome` is `#[non_exhaustive]`: `Continue`, `Stop { reason }` (ends the
-turn with reason `stopped`, naming the plugin and reason in `turn.finished` 's
-`stopped_by`), `Deny { reason }` (refuses the tool call, permission request, or
+A `ConfiguredHook` answers with a `HookOutcome`, which is `#[non_exhaustive]`:
+`Continue`, `Stop { reason }` (ends the turn with reason `stopped`, naming the
+plugin and reason in the `stopped_by` of `turn.finished`), `Deny { reason }` (refuses the tool call, permission request, or
 elicitation), `Allow { reason }` (grants only the narrow offered capability once
 at a permission request), `Ask { reason }` (escalates to the owner at a
 permission or elicitation request), and `Block { reason }` (stops at an
@@ -78,9 +96,10 @@ A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()`, the handle a command in the same session gets
 when the host has one. From a hook, `spawn`, `context`, `context_text`, and
-`edit_context` work, while `ask` and the driving calls are refused.
+`edit_context` work. The handle is `Arc<dyn SessionOps>`, which has no `ask` or
+other driving call.
 
-It also gives `warn(text)`, which commits a `warning` event whose `code` is the
+It also gives `warn(text)`, which commits a `session.warning` event whose `code` is the
 plugin's id, along with `session_id()`, `cwd()`, and `context_window()`. The
 context window belongs to the model the session asks now, and is absent when
 `providers.<name>.models.<id>.context_window` is not set.
@@ -107,7 +126,7 @@ commands the model runs cannot change what a plugin keeps there, and a fork does
 not copy it. Keep a plugin's files under it and never at the top level of the
 session directory, which holds the log and the host's own files.
 `SessionHandle::dir` and `plugin_dir` name the same paths for a
-[command or slash command](/reference/plugin-sdk/frontends/#session-manager-and-handles)
+[command or slash command](/reference/plugin-sdk/frontends/#session-lifecycle-and-handles)
 . `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
@@ -122,11 +141,34 @@ When the host installed no redactor, it returns the text unchanged, so calling
 it is never a reason to refuse to work. The host sets the redactor with
 `SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
 
-An error, panic, or timeout in a hook disables all hooks owned by that plugin
-for the rest of the session, records `plugin.error`, and lets the turn continue
-as `Continue`. A panic or timeout in a configured handler disables only that
-handler until `/reload`, and an error from it fails open for that invocation;
-both record `hook.completed`.
+Every plugin hook receives a scratch copy of the event. Its changes are
+committed only when it returns a valid answer: `Continue`, `Stop` where the point
+allows it, or `Deny` at `ToolBefore`. An error, panic, timeout, invalid answer,
+or cancellation discards the copy.
+
+At `TurnStart` and `ModelRequest`, `stop_for(kind, reason, hint)` builds a `Stop`
+that also says what it was for and how to go on, both recorded in the
+`stopped_by` of `turn.finished`. `StopKind` is an open string: `servo run` exits
+`4` for `StopKind::LIMIT`, `1` for `StopKind::HOOK_FAULT`, which is also the kind
+of a stop made for a faulted fail-closed hook, and `0` for any other. A plain
+`stop(reason)` has no kind.
+
+A plugin hook's fault follows its `fault_policy()`: gating points (`TurnStart`,
+`UserMessage`, `ModelRequest`, `ToolBefore`) default to `FailClosed`, keeping the
+hook active and turning the fault into `Stop` or `Deny` with reason
+`the hook faulted: <message>`; observer and bookkeeping points default to
+`FailOpen`, turning off only that hook for the rest of the session. A hook on a
+gating point that only observes or records state can override `FailOpen`, while
+`RedactionHook` overrides every point to `FailClosed`; at a point with no stop or
+deny verdict a fail-closed hook still stays active, drops its change, and lets
+the action continue. The first fault per plugin emits `plugin.error{plugin,
+point, message}`; later faults from it do not repeat the event. Cancellation is
+not a fault: the copy is dropped, no event is emitted, and the hook returns
+`Continue` while the caller's cancellation check decides the turn's outcome.
+
+A configured handler fails open: an error from it is ignored for that
+invocation, and a panic or timeout turns off only that handler until `/reload`.
+Every invocation records `hook.completed`.
 
 The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's
 own `Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the
@@ -134,10 +176,11 @@ compaction plugin declares 120, the checkpoints plugin 30, and the hooks plugin
 600); the config key overrides it. A configured handler's `timeout_s` is capped
 by the hooks plugin timeout.
 
-A `/reload` keeps both: plugin state and disabled hooks belong to the session,
-not to the reloaded plugin set, and a plugin removed and added back finds the
-state it left. Configured handlers disabled by a panic or timeout can run again
-after `/reload`. In a session that has started, a plugin the reload adds gets
+A `/reload` keeps what the session built up: plugin state, hooks turned off by
+fail-open faults, and plugins that already reported a fault belong to the
+session, not to the reloaded plugin set, so a plugin removed and added back finds
+the state it left. Configured handlers disabled by a panic or timeout can run
+again after `/reload`. In a session that has started, a plugin the reload adds gets
 `session_start`, and one it removes gets `session_end` with reason `completed`,
 so each plugin sees a matching pair.
 
@@ -164,30 +207,23 @@ A `ToolBefore` hook that refuses a command containing `sudo`:
 ```rust
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx,
+    Result, SessionCtx, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
 };
 
 struct NoSudo;
 
 #[async_trait]
-impl Hook for NoSudo {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolBefore
-    }
-
-    async fn call(
-        &self,
-        event: &mut HookEvent<'_>,
-        _ctx: &SessionCtx,
-    ) -> Result<HookOutcome> {
-        if let HookEvent::ToolBefore { call } = event
-            && call.args.command.split_whitespace().any(|word| word == "sudo")
-        {
-            return Ok(HookOutcome::Deny {
-                reason: "sudo is not allowed in this session".to_owned(),
-            });
+impl ToolBeforeHook for NoSudo {
+    async fn call(&self, input: ToolBeforeInput, _ctx: &SessionCtx)
+        -> Result<ToolBeforeAnswer> {
+        if input.call.args.command.split_whitespace().any(|word| word == "sudo") {
+            return Ok(ToolBeforeAnswer::deny(
+                "sudo is not allowed in this session",
+            ));
         }
-        Ok(HookOutcome::Continue)
+        Ok(ToolBeforeAnswer::unchanged())
     }
 }
 ```
+
+Register it with `registry.hook_tool_before(Arc::new(NoSudo));`.

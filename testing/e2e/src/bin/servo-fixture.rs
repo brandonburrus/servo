@@ -26,12 +26,13 @@ fn main() -> std::process::ExitCode {
 /// how a scenario sees which sessions had the policy installed.
 struct CustomCore;
 
+#[async_trait::async_trait]
 impl Plugin for CustomCore {
     fn manifest(&self) -> Manifest {
         Manifest::new("core", "0.0.0", "a core with its own context policy")
     }
 
-    fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
         registry.executor(Arc::new(Local));
         registry.provider(Arc::new(ChatCompletionsFactory));
         registry.context_policy(Arc::new(Marking));
@@ -46,7 +47,7 @@ impl ExecutorFactory for Local {
         "none"
     }
 
-    fn availability(&self) -> std::result::Result<(), String> {
+    fn availability(&self) -> servo_agent_sdk::Result<()> {
         Ok(())
     }
 
@@ -60,6 +61,10 @@ struct Marking;
 impl ContextPolicy for Marking {
     fn id(&self) -> &str {
         "marking"
+    }
+
+    fn wraps(&self) -> Option<&str> {
+        Some(servo_agent_fixture_plugin::POLICY_ID)
     }
 
     fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message> {

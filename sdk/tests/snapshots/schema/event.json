@@ -1,0 +1,2549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event",
+  "description": "One line of `events.jsonl` and of the live broadcast.\n\n`seq` is present exactly when the event was committed to the log, so a\ntransient delta carries neither `seq` nor `ts`.",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "ts": {
+      "description": "RFC 3339 UTC with millisecond precision. The core stamps it, so this\ncrate stays clock-free.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "api": {
+          "description": "The encoder implementation serving `provider`.",
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "depth": {
+          "description": "How many spawns separate this session from one a person started.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 0,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "executor": {
+          "type": "string"
+        },
+        "forked_from": {
+          "description": "The session and turn this one was copied from, when it is a fork.\nAbsent for a session started from nothing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginRef"
+          }
+        },
+        "provider": {
+          "description": "The configured endpoint name, not the encoder.",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "description": "The effort the session started on, when its model supports effort\ncontrol. Absent means the model's default or no control at all.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "servo_version": {
+          "type": "string"
+        },
+        "session_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "system_prompt_blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "system_prompt_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.created"
+        }
+      },
+      "required": [
+        "type",
+        "schema_version",
+        "session_id",
+        "cwd",
+        "model",
+        "provider",
+        "api",
+        "executor",
+        "servo_version",
+        "plugins",
+        "system_prompt_sha256",
+        "system_prompt_blob"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "dropped_bytes": {
+          "description": "Bytes dropped from a torn tail, so a reader can say a line was lost.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model": {
+          "description": "Present only when this run's model differs from the one the log\nrecorded, which is what `-m` on a resume does.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning_effort": {
+          "description": "The effort this run resumed on, when it differs from what the log\nrecorded because `--effort` named one. Absent leaves the recorded\neffort in place.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovered_events": {
+          "description": "Committed events the log held when it was opened, including the ones\nrecovery synthesized.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "schema_version": {
+          "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 4,
+          "minimum": 0
+        },
+        "servo_version": {
+          "type": "string"
+        },
+        "system_prompt_blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "system_prompt_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.resumed"
+        }
+      },
+      "required": [
+        "type",
+        "recovered_events",
+        "dropped_bytes",
+        "servo_version",
+        "system_prompt_sha256",
+        "system_prompt_blob"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "api": {
+          "description": "The encoder implementation serving `provider`. A switch may cross\nencoders, and the transcript is servo's own, so it re-encodes.",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "description": "The configured endpoint name, not the encoder.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.changed"
+        }
+      },
+      "required": [
+        "type",
+        "provider",
+        "model",
+        "api"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "api": {
+          "description": "The encoder serving the session's provider from here on. A reload\nkeeps the provider and model names, and the config behind them may\nhave changed. Absent leaves the recorded one in place.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executor": {
+          "description": "The executor commands run under from here on, on the same terms.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugins": {
+          "description": "The enabled plugins after the reload.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginRef"
+          }
+        },
+        "reasoning_effort_cleared": {
+          "description": "The reload also withdrew the effort override, because the reloaded\nmodel does not declare it. Part of this record rather than a\n`reasoning.changed` after it, so a log never holds the reload\nwithout the withdrawal.",
+          "type": "boolean"
+        },
+        "system_prompt_blob": {
+          "description": "The new rendered prompt's blob.",
+          "$ref": "#/$defs/BlobRef"
+        },
+        "system_prompt_sha256": {
+          "description": "The new rendered prompt's sha256.",
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.reloaded"
+        }
+      },
+      "required": [
+        "type",
+        "system_prompt_sha256",
+        "system_prompt_blob",
+        "plugins"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "reasoning_effort": {
+          "description": "The effort the next request carries, or absent to return to the\nmodel's own default (or no effort control at all).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "reasoning.changed"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "generated": {
+          "description": "The name came from the summarizer model, not from a person.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "The name as it is shown: trimmed, with no control characters, and cut\nto the length a title is shown at.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.renamed"
+        }
+      },
+      "required": [
+        "type",
+        "title"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "steered": {
+          "description": "Delivered into a turn that was already running, rather than opening\none. Absent for the message that starts a turn, so a log written before\nsteering existed reads as it always did.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "user.message"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "steer.refused"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "trigger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WakeTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "developer.message"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "turn.started"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "body_len": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "body_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "cache_markers": {
+          "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
+          "type": "boolean"
+        },
+        "context_edits": {
+          "description": "How many context edits were in force when the view was built.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "context_policy": {
+          "description": "The context policy that shaped the request's message view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dialect": {
+          "description": "The wire dialect the encoder wrote the request in, kept so a replay\nbuilds the same bytes without asking config or the catalog again.\nAbsent means the default, which is how every earlier log reads.",
+          "$ref": "#/$defs/Dialect"
+        },
+        "encoder_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message_count": {
+          "description": "How many identified messages the transcript held when the request was\nbuilt.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "message_ids": {
+          "description": "The transcript message ids this request cites, as schema v1-v3\nrecorded them. Schema v4 records [`message_count`] and\n[`message_ids_hash`] instead; old logs remain readable.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MsgId"
+          }
+        },
+        "message_ids_hash": {
+          "description": "A rolling hash of the identified message ids in transcript order.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 14695981039346656037,
+          "minimum": 0
+        },
+        "messages_blob": {
+          "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlobRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "description": "The effort the request asked for, when one was in force.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "system_prompt_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "tools_blob": {
+          "description": "The tool list a hook left in the request, as the JSON array of the\n`ToolDefinition` list, when the hook changed it. Absent means the\nbuilt-in `bash` schema.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlobRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.request"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id",
+        "req_id",
+        "attempt",
+        "provider",
+        "api",
+        "encoder_version",
+        "model",
+        "params",
+        "system_prompt_sha256",
+        "body_sha256",
+        "body_len"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attempt": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "error_kind": {
+          "$ref": "#/$defs/ErrorKind"
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "retry_in_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "model.retry"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "attempt",
+        "error_kind",
+        "retry_in_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "description": "The reply's ordered blocks, with any provider metadata each carries.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssistantBlock"
+          }
+        },
+        "finish_reason": {
+          "$ref": "#/$defs/FinishReason"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "reasoning_details": {
+          "description": "The structured entries of this reply's reasoning, verbatim, for an\nendpoint that sends them. The next request echoes them back unchanged\nwhere its dialect asks for that, so they are recorded rather than\nrebuilt from the reasoning blocks.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "reasoning_field": {
+          "description": "The field the reasoning arrived in, when not `reasoning_content`, so a\nresumed session echoes it the way the live one did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reply_blob": {
+          "description": "The blob holding Servo's decoded reply shape, written by schema\nv1-v3. Schema v4 records only [`reply_sha256`]: the inline blocks,\nfinish reason, and usage already hold the reply, so storing it twice\nspent a file and an fsync per round. The alias keeps old `raw_blob`\nlogs readable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlobRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reply_sha256": {
+          "description": "The sha256 of the canonical parsed reply (`ParsedReply` JSON bytes),\nrecorded without storing those bytes a second time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "served": {
+          "description": "Who the endpoint says served this reply. Event-only: it is a fact\nabout the wire reply, not part of what the transcript replays.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thought_ms": {
+          "description": "How long the model spent reasoning, in milliseconds: the window\nbetween its first thought and the first thing it said after thinking.\n`None` when the reply carried no reasoning at all, or when it was read\nback from a log that predates the measurement.\n\nOne field records one window. A turn that thinks, answers and thinks\nagain spends more windows than this, and the ones after the first are\nonly ever seen live: a resumed surface draws the first, which is the\nanswer to how long this reply's reasoning took.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "model.response"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "msg_id",
+        "blocks",
+        "finish_reason",
+        "usage",
+        "latency_ms",
+        "interrupted"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "error_kind": {
+          "$ref": "#/$defs/ErrorKind"
+        },
+        "message": {
+          "type": "string"
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "model.error"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "error_kind",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "description": "The model's one-line, human-readable label for the command. It is what\na person reads instead of the command text.",
+          "type": "string"
+        },
+        "shell": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_s": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.started"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "description",
+        "command",
+        "timeout_s"
+      ]
+    },
+    {
+      "description": "How a command ended, shared by `tool.finished` and `shell.finished`.",
+      "type": "object",
+      "properties": {
+        "annotations": {
+          "description": "What hooks recorded about the result, after redaction.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutputAnnotation"
+          }
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "output_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_inline": {
+          "type": "string"
+        },
+        "output_lines": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell_reset": {
+          "type": "boolean"
+        },
+        "signal": {
+          "description": "POSIX signal number when the command was killed.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.finished"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "timed_out",
+        "interrupted",
+        "duration_ms",
+        "output_inline",
+        "output_bytes",
+        "output_lines",
+        "binary",
+        "shell_reset"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "plugin": {
+          "description": "The plugin that refused it, by id.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in the plugin's own words.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.vetoed"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "plugin",
+        "reason"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "shell_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "timeout_s": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "shell.started"
+        }
+      },
+      "required": [
+        "type",
+        "shell_id",
+        "command",
+        "timeout_s"
+      ]
+    },
+    {
+      "description": "How a command ended, shared by `tool.finished` and `shell.finished`.",
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "command": {
+          "description": "The command as it was recorded, after redaction.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "msg_id": {
+          "description": "The message this result folds to, so `context.edit` can drop or\nsummarize it.",
+          "$ref": "#/$defs/MsgId"
+        },
+        "output_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_inline": {
+          "type": "string"
+        },
+        "output_lines": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "signal": {
+          "description": "POSIX signal number when the command was killed.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "shell.finished"
+        }
+      },
+      "required": [
+        "type",
+        "shell_id",
+        "msg_id",
+        "command",
+        "timed_out",
+        "interrupted",
+        "duration_ms",
+        "output_inline",
+        "output_bytes",
+        "output_lines",
+        "binary"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/HookPoint"
+        },
+        "type": {
+          "type": "string",
+          "const": "plugin.error"
+        }
+      },
+      "required": [
+        "type",
+        "plugin",
+        "point",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "event": {
+          "$ref": "#/$defs/HookPoint"
+        },
+        "handler": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "hook.completed"
+        }
+      },
+      "required": [
+        "type",
+        "event",
+        "handler",
+        "outcome",
+        "duration_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "mcp.elicitation.requested"
+        }
+      },
+      "required": [
+        "type",
+        "server",
+        "request_id",
+        "mode",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "mcp.elicitation.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "server",
+        "request_id",
+        "mode",
+        "action",
+        "source"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "child_id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChildKind"
+        },
+        "spec": {
+          "description": "The spec it was started with, typed so readers do not parse an\nunvalidated JSON value.",
+          "$ref": "#/$defs/ChildSpawnSpec"
+        },
+        "type": {
+          "type": "string",
+          "const": "child.spawned"
+        }
+      },
+      "required": [
+        "type",
+        "child_id",
+        "kind",
+        "spec"
+      ]
+    },
+    {
+      "description": "One `context.edit` the log recorded, in the shape a context policy reads it.",
+      "type": "object",
+      "properties": {
+        "msg_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MsgId"
+          }
+        },
+        "op": {
+          "$ref": "#/$defs/ContextOp"
+        },
+        "text": {
+          "description": "The summary, for [`ContextOp::Summarize`] and for nothing else.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "context.edit"
+        }
+      },
+      "required": [
+        "type",
+        "op",
+        "msg_ids"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/TurnReason"
+        },
+        "stopped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "turn.finished"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id",
+        "reason"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/ReapOutcome"
+        },
+        "pid": {
+          "description": "The process group the record named.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "Why nothing was signalled. Present exactly when `unverified`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "description": "The descendant session the group belonged to. Present only when the\ngroup was one a resumed session settled on behalf of a descendant;\nabsent means the command was this session's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "command.reaped"
+        }
+      },
+      "required": [
+        "type",
+        "pid",
+        "outcome"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invocation_id": {
+          "$ref": "#/$defs/InvocationId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "command.invoked"
+        }
+      },
+      "required": [
+        "type",
+        "invocation_id",
+        "name",
+        "argv"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "invocation_id": {
+          "$ref": "#/$defs/InvocationId"
+        },
+        "type": {
+          "type": "string",
+          "const": "command.finished"
+        }
+      },
+      "required": [
+        "type",
+        "invocation_id",
+        "exit_code",
+        "duration_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "detail": {
+          "description": "What is being asked, typed rather than an open string.",
+          "$ref": "#/$defs/Escalation"
+        },
+        "type": {
+          "type": "string",
+          "const": "approval.requested"
+        }
+      },
+      "required": [
+        "type",
+        "approval_id",
+        "call_id",
+        "detail"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "by": {
+          "$ref": "#/$defs/ApprovalBy"
+        },
+        "decision": {
+          "$ref": "#/$defs/ApprovalDecision"
+        },
+        "type": {
+          "type": "string",
+          "const": "approval.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "approval_id",
+        "decision",
+        "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "allow_blank": {
+          "description": "Whether a free-form answer may be empty or whitespace-only.",
+          "type": "boolean"
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "multiple": {
+          "type": "boolean",
+          "default": false
+        },
+        "question": {
+          "type": "string"
+        },
+        "question_id": {
+          "$ref": "#/$defs/QuestionId"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "question.requested"
+        }
+      },
+      "required": [
+        "type",
+        "question_id",
+        "call_id",
+        "question"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/QuestionOutcome"
+        },
+        "question_id": {
+          "$ref": "#/$defs/QuestionId"
+        },
+        "type": {
+          "type": "string",
+          "const": "question.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "question_id",
+        "outcome"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.warning"
+        }
+      },
+      "required": [
+        "type",
+        "code",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "data": true,
+        "kind": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "plugin.event"
+        }
+      },
+      "required": [
+        "type",
+        "plugin",
+        "kind",
+        "data"
+      ]
+    },
+    {
+      "description": "Broadcast only: input steered into `from_turn` was not read by it and now\nopens `turn_id` as the next turn.",
+      "type": "object",
+      "properties": {
+        "from_turn": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "turn_id": {
+          "$ref": "#/$defs/TurnId"
+        },
+        "type": {
+          "type": "string",
+          "const": "steering.requeued"
+        }
+      },
+      "required": [
+        "type",
+        "from_turn",
+        "turn_id"
+      ]
+    },
+    {
+      "description": "Broadcast only: the streamed reasoning, text, and tool-call fragments.",
+      "type": "object",
+      "properties": {
+        "opaque": {
+          "description": "Provider metadata for the chunk that carried this delta.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasoning": {
+          "description": "What the model is thinking before it answers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool_call_delta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolCallDelta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "model.delta"
+        }
+      },
+      "required": [
+        "type",
+        "req_id"
+      ]
+    },
+    {
+      "description": "Broadcast only: output as it arrives.",
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "data": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.output"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "data"
+      ]
+    },
+    {
+      "description": "Broadcast only: a command's output as it arrives, already redacted.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "shell_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "type": {
+          "type": "string",
+          "const": "shell.output"
+        }
+      },
+      "required": [
+        "type",
+        "shell_id",
+        "data"
+      ]
+    }
+  ],
+  "$defs": {
+    "ApprovalBy": {
+      "description": "Who decided: the person asked, or the standing headless policy.",
+      "type": "string",
+      "enum": [
+        "user",
+        "policy",
+        "hook"
+      ]
+    },
+    "ApprovalDecision": {
+      "oneOf": [
+        {
+          "description": "Rerun once with the offered capabilities.",
+          "type": "string",
+          "const": "allow_once"
+        },
+        {
+          "description": "Rerun once with no sandbox.",
+          "type": "string",
+          "const": "allow_unsandboxed"
+        },
+        {
+          "description": "Do not rerun.",
+          "type": "string",
+          "const": "deny"
+        }
+      ]
+    },
+    "ApprovalId": {
+      "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
+      "type": "string"
+    },
+    "AssistantBlock": {
+      "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "opaque": {
+              "description": "Provider metadata for this thought, such as a signature or an\nencrypted reasoning item.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProviderOpaque"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "reasoning"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "tool_call"
+            }
+          },
+          "$ref": "#/$defs/ToolCall",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "BlobRef": {
+      "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
+      "type": "string"
+    },
+    "CallId": {
+      "description": "Identifies a tool call, and names its saved output file.",
+      "type": "string"
+    },
+    "Capabilities": {
+      "description": "What one run may do on top of the executor's policy.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkGrant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "write": {
+          "description": "Paths that become writable, with everything under them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ChildKind": {
+      "description": "How a child session came to exist.",
+      "oneOf": [
+        {
+          "description": "A plugin started it with a task of its own.",
+          "type": "string",
+          "const": "child"
+        },
+        {
+          "description": "It was seeded from this transcript.",
+          "type": "string",
+          "const": "fork"
+        }
+      ]
+    },
+    "ChildSpawnSpec": {
+      "description": "The spec a child was started with, as recorded in `child.spawned`.",
+      "type": "object",
+      "properties": {
+        "commands": {
+          "$ref": "#/$defs/CommandFilter",
+          "default": "all"
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "granted": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_depth": {
+          "type": "integer",
+          "format": "uint8",
+          "default": 2,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "no_tools": {
+          "type": "boolean"
+        },
+        "system_prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "CommandFilter": {
+      "description": "Which of the session's commands a child may see.\n\nThe filter applies to both the index line in the prompt and the `PATH` shim, so\na child cannot run a command it was not told about. A name the session does not\nhost is ignored rather than an error: a filter is a wish, and the session it is\nhanded to is the one that knows what it hosts.",
+      "oneOf": [
+        {
+          "description": "Every command the session hosts.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "Only the named ones.",
+          "type": "object",
+          "properties": {
+            "only": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "only"
+          ]
+        },
+        {
+          "description": "Every one but the named.",
+          "type": "object",
+          "properties": {
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "except"
+          ]
+        }
+      ]
+    },
+    "ContentPart": {
+      "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "description": "What the person called it, usually the file name. Absent in a log\nwritten before attachments shipped.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "blob"
+          ]
+        },
+        {
+          "description": "A document the model reads whole, such as a PDF.",
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "description": "The name the endpoint is told and a surface shows.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "document"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "blob",
+            "name"
+          ]
+        },
+        {
+          "description": "A recording the model listens to. It mirrors [`ContentPart::Document`]: the\nbytes live in the blob store, and the name is what the endpoint is told and\na surface shows.",
+          "type": "object",
+          "properties": {
+            "blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "audio"
+            }
+          },
+          "required": [
+            "type",
+            "media_type",
+            "blob",
+            "name"
+          ]
+        }
+      ]
+    },
+    "ContextOp": {
+      "description": "What a context edit does to the model's view of the transcript.\n\nThe log is never rewritten: an edit is its own record, and the view a policy\nbuilds from the log changes while the stored messages stay as they were.",
+      "oneOf": [
+        {
+          "description": "Leave the messages out of the view.",
+          "type": "string",
+          "const": "drop"
+        },
+        {
+          "description": "Replace the messages in the view with one summary.",
+          "type": "string",
+          "const": "summarize"
+        },
+        {
+          "description": "Protect the messages from a later `drop` or `summarize`.",
+          "type": "string",
+          "const": "pin"
+        },
+        {
+          "description": "Withdraw a pin.",
+          "type": "string",
+          "const": "unpin"
+        }
+      ]
+    },
+    "Denial": {
+      "description": "One thing the sandbox refused a command.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "description": "The executor's name for the refused operation, e.g. `file-write-create`.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The path or address it was refused on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "target"
+      ]
+    },
+    "Dialect": {
+      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "type": "object",
+      "properties": {
+        "reasoning_echo": {
+          "$ref": "#/$defs/ReasoningEcho",
+          "default": "undeclared"
+        },
+        "strict_tools": {
+          "description": "Whether each tool schema is rewritten to the strict form the endpoint\nvalidates arguments against.",
+          "type": "boolean",
+          "default": false
+        },
+        "system_role": {
+          "$ref": "#/$defs/SystemRole",
+          "default": "system"
+        }
+      }
+    },
+    "ErrorKind": {
+      "description": "The class of a model-endpoint failure. The spec does not enumerate these, so\nit is an open string: a new class must not break stored logs.",
+      "type": "string"
+    },
+    "Escalation": {
+      "description": "Why a rerun is being asked about.",
+      "type": "object",
+      "properties": {
+        "denials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Denial"
+          }
+        },
+        "exit_code": {
+          "description": "How the denied run ended.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "grant": {
+          "description": "The narrow grant on offer. Absent when only an unsandboxed run would\nget past the denials.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "denials"
+      ]
+    },
+    "FinishReason": {
+      "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
+      "type": "string"
+    },
+    "ForkedFrom": {
+      "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "description": "The `seq` of the last record copied from the source.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "session_id": {
+          "description": "The session the fork was copied from.",
+          "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "description": "The turn the fork ends on, counted from 1 in the source's log.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "session_id",
+        "turn",
+        "seq"
+      ]
+    },
+    "HookPoint": {
+      "description": "The points a session offers a plugin a hook at.\n\nThe order is the order a session reaches them in: session boundaries first\nand last, turn and tool points inside a turn, and the operation points where\nthe operation happens. `SessionStart` and `SessionEnd` happen once per\nsession; every other point happens when its operation does, which can be once\nper session, once per turn, or once per call.",
+      "oneOf": [
+        {
+          "description": "Before the session's first turn.",
+          "type": "string",
+          "const": "session_start"
+        },
+        {
+          "description": "After the last one, however the session ended.",
+          "type": "string",
+          "const": "session_end"
+        },
+        {
+          "description": "The turn's record is open and its user message is about to be committed.",
+          "type": "string",
+          "const": "turn_start"
+        },
+        {
+          "description": "The input about to be committed as the turn's `user.message`.",
+          "type": "string",
+          "const": "user_message"
+        },
+        {
+          "description": "The request about to be encoded and sent.",
+          "type": "string",
+          "const": "model_request"
+        },
+        {
+          "description": "The reply that came back, before its tool calls run.",
+          "type": "string",
+          "const": "model_response"
+        },
+        {
+          "description": "A `bash` call that is about to run.",
+          "type": "string",
+          "const": "tool_before"
+        },
+        {
+          "description": "The output of a `bash` call that ran.",
+          "type": "string",
+          "const": "tool_after"
+        },
+        {
+          "description": "A headless session is starting without a person to ask.",
+          "type": "string",
+          "const": "headless"
+        },
+        {
+          "description": "Instructions were loaded for the model.",
+          "type": "string",
+          "const": "instructions_loaded"
+        },
+        {
+          "description": "A turn ended, however it ended.",
+          "type": "string",
+          "const": "turn_end"
+        },
+        {
+          "description": "A running turn was interrupted.",
+          "type": "string",
+          "const": "interrupt"
+        },
+        {
+          "description": "A compaction is about to summarize the transcript.",
+          "type": "string",
+          "const": "pre_compaction"
+        },
+        {
+          "description": "A compaction committed.",
+          "type": "string",
+          "const": "post_compaction"
+        },
+        {
+          "description": "An approval request is about to be offered.",
+          "type": "string",
+          "const": "permission_request"
+        },
+        {
+          "description": "A worktree is about to be created.",
+          "type": "string",
+          "const": "worktree_create"
+        },
+        {
+          "description": "A worktree is about to be removed.",
+          "type": "string",
+          "const": "worktree_remove"
+        },
+        {
+          "description": "A model switch is about to commit.",
+          "type": "string",
+          "const": "pre_model_switch"
+        },
+        {
+          "description": "A model switch committed.",
+          "type": "string",
+          "const": "post_model_switch"
+        },
+        {
+          "description": "An MCP server asked for elicitation.",
+          "type": "string",
+          "const": "mcp_elicitation"
+        },
+        {
+          "description": "An MCP elicitation was resolved.",
+          "type": "string",
+          "const": "mcp_elicitation_result"
+        }
+      ]
+    },
+    "InvocationId": {
+      "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
+      "type": "string"
+    },
+    "ModelRole": {
+      "description": "Which of the configured model roles a child asks, when its spec names no model.\n\nA role is the config's own: `model.summarizer` is the model for summarizing,\nand falls back to the default role when the config does not set one.",
+      "oneOf": [
+        {
+          "description": "The model the spawning session asks.",
+          "type": "string",
+          "const": "default"
+        },
+        {
+          "description": "The `model.summarizer` role.",
+          "type": "string",
+          "const": "summarizer"
+        }
+      ]
+    },
+    "MsgId": {
+      "description": "Identifies a message in the transcript.",
+      "type": "string"
+    },
+    "NetworkGrant": {
+      "description": "Network access added to one run.",
+      "oneOf": [
+        {
+          "description": "Every destination.",
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "description": "These `host:port` destinations, through the egress broker.",
+          "type": "object",
+          "properties": {
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "hosts"
+          ]
+        }
+      ]
+    },
+    "OutputAnnotation": {
+      "description": "What a `tool_after` hook records about a result, beside the text the model\nreads. It is stored with the result and never sent to a provider, so a\nplugin can rebuild what it knows from the transcript without trusting what a\ncommand printed.",
+      "type": "object",
+      "properties": {
+        "data": true,
+        "kind": {
+          "description": "What `data` describes, in the plugin's own words.",
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin that recorded it. The host sets this.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "kind",
+        "data"
+      ]
+    },
+    "PluginRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ]
+    },
+    "ProviderOpaque": {
+      "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
+    },
+    "QuestionId": {
+      "description": "Identifies one question from the model, separate from an approval.",
+      "type": "string"
+    },
+    "QuestionOutcome": {
+      "description": "How the owner answered a question.",
+      "oneOf": [
+        {
+          "description": "The owner supplied an answer. The answer itself is command output, not\npart of this record.",
+          "type": "string",
+          "const": "answered"
+        },
+        {
+          "description": "The owner declined to answer.",
+          "type": "string",
+          "const": "declined"
+        },
+        {
+          "description": "The turn, call, or surface ended before an answer was resolved.",
+          "type": "string",
+          "const": "cancelled"
+        }
+      ]
+    },
+    "ReapOutcome": {
+      "description": "What opening a session did with a process group a dead process left behind.",
+      "oneOf": [
+        {
+          "description": "The group was proven to be the one the record named, and was killed.",
+          "type": "string",
+          "const": "stopped"
+        },
+        {
+          "description": "The recorded group could not be confirmed stopped, so it may still be\nrunning. Nothing was signalled, and the record is kept for a later\nattempt. This does not establish that a process is running.",
+          "type": "string",
+          "const": "unverified"
+        }
+      ]
+    },
+    "ReasoningEcho": {
+      "description": "The shape in which a request echoes a model's earlier reasoning back to it.",
+      "oneOf": [
+        {
+          "description": "Neither config nor the catalog names a shape, so only what arrived as\n`reasoning_content` goes back, under that name, which is what the encoder\nhas always sent. A thought marked with another\n[`ReasoningField`] is not echoed: an endpoint that was never sent it may\nreject a request that carries it.",
+          "type": "string",
+          "const": "undeclared"
+        },
+        {
+          "description": "A plain `reasoning_content` string on the assistant message, whichever\nfield the thought arrived in.",
+          "type": "string",
+          "const": "reasoning_content"
+        },
+        {
+          "description": "A plain `reasoning` string.",
+          "type": "string",
+          "const": "reasoning"
+        },
+        {
+          "description": "The verbatim `reasoning_details` entries.",
+          "type": "string",
+          "const": "reasoning_details"
+        },
+        {
+          "description": "Nothing: the endpoint ignores or rejects an echo.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "ReasoningEffort": {
+      "description": "How hard a model should think before answering, when its endpoint offers a\ncontrol for it.\n\nLevels are provider-defined tokens (`low`, `high`, ...): the config decides\nwhich ones a model supports and whether one is its default, so a new level\nnever requires a harness change. The value is a single token so it can be\nwritten in config, on the command line, and on the wire without quoting.",
+      "type": "string"
+    },
+    "ReasoningField": {
+      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "type": "string",
+      "enum": [
+        "reasoning"
+      ]
+    },
+    "ReqId": {
+      "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
+      "type": "string"
+    },
+    "ServedBy": {
+      "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "system_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SessionId": {
+      "description": "Identifies a session; also its directory name.",
+      "type": "string"
+    },
+    "Sha256Hex": {
+      "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
+      "type": "string"
+    },
+    "StopKind": {
+      "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",
+      "type": "string"
+    },
+    "StoppedBy": {
+      "type": "object",
+      "properties": {
+        "hint": {
+          "description": "How a person can go on, in the plugin's own words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "What the stop was for, when whoever made it said.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StopKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "reason"
+      ]
+    },
+    "SystemRole": {
+      "description": "The role an endpoint gives the instructions at the head of a request.",
+      "oneOf": [
+        {
+          "description": "The role every OpenAI-compatible endpoint accepts.",
+          "type": "string",
+          "const": "system"
+        },
+        {
+          "description": "The role newer OpenAI models want in its place.",
+          "type": "string",
+          "const": "developer"
+        }
+      ]
+    },
+    "ToolCall": {
+      "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",
+      "type": "object",
+      "properties": {
+        "arguments_raw": {
+          "type": "string"
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "opaque": {
+          "description": "Provider metadata attached to this call, returned untouched.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "call_id",
+        "name",
+        "arguments_raw"
+      ]
+    },
+    "ToolCallDelta": {
+      "description": "One fragment of a streamed tool call. Providers send the name and arguments\nas deltas, so every field but the index is optional.",
+      "type": "object",
+      "properties": {
+        "arguments": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "index"
+      ]
+    },
+    "TurnId": {
+      "description": "Identifies a turn: one user message plus every model round it causes.",
+      "type": "string"
+    },
+    "TurnReason": {
+      "description": "Why a turn ended.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "completed",
+            "interrupted",
+            "error"
+          ]
+        },
+        {
+          "description": "A plugin returned `Stop` from a hook.",
+          "type": "string",
+          "const": "stopped"
+        }
+      ]
+    },
+    "Usage": {
+      "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
+      "type": "object",
+      "properties": {
+        "cache_write_tokens": {
+          "description": "Input tokens the provider wrote into its prompt cache, when it says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cached_tokens": {
+          "description": "Input tokens the provider read from its prompt cache, when it says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "input_tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "description": "All output tokens the provider reports, including any of them spent\nreasoning or writing tool arguments.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reasoning_tokens": {
+          "description": "Output tokens spent reasoning, when the provider reports the split.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens"
+      ]
+    },
+    "WakeTrigger": {
+      "description": "What caused the harness to activate an agent turn by itself.\n\nA developer message carries the instruction the model receives; this names\nthe event for the transcript, which says why the harness spoke without\nrepeating the model-facing prompt.",
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}

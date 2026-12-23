@@ -1,0 +1,4379 @@
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use servo_agent_sdk::{
+    HostPort, NetworkDenial, NetworkMode, NetworkPolicy, SessionId, TextRedactor,
+};
+
+use super::*;
+use crate::audit::{Audit, json_string};
+use crate::broker::REFUSALS_PER_CREDENTIAL;
+use crate::broker::request::format_host_header;
+use crate::broker::server::{
+    AcceptState, Connections, Handlers, MAX_ACTIVE_HANDLERS, accept_loop_with,
+};
+use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_denial_reason};
+use crate::denials::REFUSALS_DROPPED;
+use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
+use crate::layout::{git_write_patterns, project_file_pattern};
+use crate::profile::MACH_SERVICES;
+
+fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
+    NetworkPolicy::default()
+        .with_mode(mode)
+        .with_allow(
+            allow
+                .iter()
+                .map(|rule| HostPort::parse(rule).expect("test rule"))
+                .collect(),
+        )
+        .with_deny(
+            deny.iter()
+                .map(|rule| HostPort::parse(rule).expect("test rule"))
+                .collect(),
+        )
+}
+
+fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
+    Profile {
+        layout: Layout {
+            writable: vec![PathBuf::from("/work")],
+            protected: vec![PathBuf::from("/home/me/.ssh")],
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
+        policy,
+        broker_port,
+    }
+    .render(Some("/home/me/.servo/sessions/s/socket"), "servo-t-0", None)
+}
+
+fn start(policy: NetworkPolicy, audit_path: Option<PathBuf>) -> Broker {
+    Broker::start(policy, audit_path, None, None, None).expect("broker starts")
+}
+
+fn auth(broker: &Broker) -> String {
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("credential");
+    format!(
+        "Proxy-Authorization: Basic {}",
+        BASE64.encode(format!("servo:{token}"))
+    )
+}
+
+#[test]
+fn profile_denies_by_default_and_allows_the_broker_on_localhost() {
+    let rendered = profile(
+        policy(NetworkMode::Allowlist, &["example.com"], &[]),
+        Some(4321),
+    );
+    assert!(rendered.contains("(deny default (with message \"servo-t-0\"))"));
+    assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:4321\"))"));
+    assert!(!rendered.contains("127.0.0.1:4321"));
+    assert!(rendered.contains("(remote unix-socket (path \"/home/me/.servo/sessions/s/socket\"))"));
+    assert!(rendered.contains("(allow file-write* (subpath \"/work\"))"));
+    assert!(
+        rendered
+            .contains("(deny file-read* (subpath \"/home/me/.ssh\") (with message \"servo-t-0\"))")
+    );
+    assert!(rendered.starts_with("(version 1)"));
+}
+
+#[test]
+fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keychain() {
+    let rendered = profile(policy(NetworkMode::Off, &[], &[]), None);
+    assert!(rendered.contains("(allow mach-lookup\n"), "{rendered}");
+    assert!(!rendered.contains("(allow mach-lookup)\n"), "{rendered}");
+    for service in MACH_SERVICES {
+        assert!(
+            rendered.contains(&format!("(global-name \"{service}\")")),
+            "{service} missing from profile:\n{rendered}"
+        );
+    }
+    for forbidden in [
+        "com.apple.pasteboard.1",
+        "com.apple.securityd",
+        "com.apple.SecurityServer",
+    ] {
+        assert!(!rendered.contains(forbidden), "{rendered}");
+    }
+}
+
+#[test]
+fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
+    let grant = Capabilities::new(vec!["/home/me".to_owned()], Some(NetworkGrant::Open));
+    let layout = Profile {
+        layout: Layout {
+            writable: vec![PathBuf::from("/work")],
+            protected: vec![PathBuf::from("/home/me/.ssh")],
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
+        policy: policy(NetworkMode::Off, &[], &[]),
+        broker_port: None,
+    };
+
+    let rendered = layout.render(None, "servo-t-0", Some(&grant));
+
+    let allow = rendered
+        .find("(allow file-write* (subpath \"/home/me\"))")
+        .expect("granted path");
+    let deny = rendered
+        .find("(deny file-write* (subpath \"/home/me/.ssh\")")
+        .expect("protection");
+    assert!(allow < deny, "{rendered}");
+    assert!(rendered.contains("(allow network-outbound (remote ip))"));
+    assert!(rendered.contains("mDNSResponder"));
+    assert!(
+        !layout
+            .render(None, "servo-t-0", None)
+            .contains("mDNSResponder")
+    );
+}
+
+#[test]
+fn profile_network_modes_render_off_and_open_without_a_broker_rule() {
+    let off = profile(policy(NetworkMode::Off, &[], &[]), None);
+    assert!(!off.contains("localhost"));
+    assert!(!off.contains("(allow network*"));
+    assert!(off.contains("(remote unix-socket (path \"/home/me/.servo/sessions/s/socket\"))"));
+    let open = profile(policy(NetworkMode::Open, &[], &[]), None);
+    assert!(!open.contains("(allow network*)"));
+    assert!(open.contains("(allow network-outbound (remote ip))"));
+    assert!(open.contains("(allow network-inbound (local ip))"));
+    assert!(!open.contains("localhost:"));
+    assert!(open.contains(
+        "(allow network-outbound (remote unix-socket (path \"/home/me/.servo/sessions/s/socket\")))"
+    ));
+}
+
+#[test]
+fn profile_quotes_paths_with_spaces_and_quotes() {
+    let rendered = Profile {
+        layout: Layout {
+            writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
+            protected: Vec::new(),
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+        },
+        policy: NetworkPolicy::default(),
+        broker_port: None,
+    }
+    .render(None, "servo-t-0", None);
+    assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
+}
+
+#[derive(Default)]
+struct Captured(Mutex<Vec<NetworkDenial>>);
+
+impl AuditSink for Captured {
+    fn record(&self, denial: &NetworkDenial) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(denial.clone());
+    }
+}
+
+#[test]
+fn audit_lines_escape_and_keep_only_metadata() {
+    let dir = std::env::temp_dir().join(format!("servo-macos-audit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("network-denials.jsonl");
+    let captured = Arc::new(Captured::default());
+    let audit = Audit {
+        path: Some(path.clone()),
+        sink: Some(captured.clone()),
+        session_id: Some(SessionId::new("01SESSION")),
+        redactor: None,
+    };
+    audit.record("evil\"host\n", 443, "not on allowlist", Some("call-9"));
+    let text = std::fs::read_to_string(&path).expect("audit line");
+    assert!(text.starts_with("{\"event\":\"sandbox.network.denied\""));
+    assert!(text.contains("\"session_id\":\"01SESSION\""));
+    assert!(text.contains("\"command_id\":\"call-9\""));
+    assert!(text.contains("\"host\":\"evil\\\"host \""));
+    assert!(text.contains("\"port\":443"));
+    assert!(text.contains("\"reason\":\"not on allowlist\""));
+    assert!(!text.contains('\n') || text.matches('\n').count() == 1);
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = std::fs::metadata(&path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+    let events = captured.0.lock().expect("captured");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].session_id, Some(SessionId::new("01SESSION")));
+    assert_eq!(events[0].command_id.as_deref(), Some("call-9"));
+    assert_eq!(events[0].host, "evil\"host\n");
+    assert_eq!(events[0].port, 443);
+    assert_eq!(events[0].reason, "not on allowlist");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One plain-HTTP request through the broker under `token`, answered with its
+/// status line.
+fn through(broker: &Broker, token: &str, host: &str) -> String {
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    let header = format!(
+        "Proxy-Authorization: Basic {}",
+        BASE64.encode(format!("servo:{token}"))
+    );
+    client
+            .write_all(
+                format!(
+                    "GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\n{header}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    response.lines().next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn a_spawns_refusals_are_bounded_and_say_so_past_the_bound() {
+    let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("token");
+
+    for _ in 0..2 {
+        assert!(through(&broker, &token, "repeated.test").contains("403"));
+    }
+    let kept = broker.refusals(&token);
+    assert_eq!(kept, vec![Denial::new(PROXY_REFUSAL, "repeated.test:80")]);
+
+    for n in 0..(REFUSALS_PER_CREDENTIAL + 8) {
+        through(&broker, &token, &format!("host{n}.test"));
+    }
+    let kept = broker.refusals(&token);
+    assert_eq!(kept.len(), REFUSALS_PER_CREDENTIAL + 1, "{kept:?}");
+    assert_eq!(kept.last(), Some(&Denial::new(REFUSALS_DROPPED, "")));
+    assert!(broker.refusals(&token).is_empty(), "asking empties it");
+}
+
+#[test]
+fn an_allowlisted_host_that_resolves_to_a_denied_address_is_denied_not_merely_refused() {
+    let broker = start(
+        policy(NetworkMode::Allowlist, &["localhost"], &["127.0.0.1"]),
+        None,
+    );
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("token");
+
+    assert!(through(&broker, &token, "localhost").contains("403"));
+
+    assert_eq!(
+        broker.refusals(&token),
+        vec![Denial::new(PROXY_DENIED, "localhost:80")]
+    );
+}
+
+#[test]
+fn a_host_off_the_allowlist_is_refused_without_resolving_it() {
+    let resolved = Arc::new(AtomicU32::new(0));
+    let counter = Arc::clone(&resolved);
+    let resolver = Resolver(Arc::new(move |host, port| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        (host, port).to_socket_addrs().map(Iterator::collect)
+    }));
+    let broker = Broker::start_with(
+        policy(NetworkMode::Allowlist, &[], &["127.0.0.1"]),
+        None,
+        None,
+        None,
+        None,
+        resolver,
+    )
+    .expect("broker starts");
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("token");
+
+    for host in ["localhost", "never-resolves.invalid"] {
+        assert!(through(&broker, &token, host).contains("403"), "{host}");
+        assert_eq!(
+            broker.refusals(&token),
+            vec![Denial::new(PROXY_REFUSAL, format!("{host}:80"))],
+            "{host}"
+        );
+    }
+    assert_eq!(
+        resolved.load(Ordering::SeqCst),
+        0,
+        "refused names are not resolved"
+    );
+}
+
+#[test]
+fn broker_denies_and_audits_a_host_off_the_allowlist() {
+    let dir = std::env::temp_dir().join(format!("servo-macos-broker-deny-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let audit = dir.join("denials.jsonl");
+    let broker = start(
+        policy(NetworkMode::Allowlist, &["example.com"], &[]),
+        Some(audit.clone()),
+    );
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    let header = auth(&broker);
+    client
+            .write_all(
+                format!(
+                    "GET http://denied.test/secret?token=1 HTTP/1.1\r\nHost: denied.test\r\n{header}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    // The broker thread records the audit line before rejecting; give the
+    // file a moment if the client read won the race.
+    let mut text = String::new();
+    for _ in 0..50 {
+        text = std::fs::read_to_string(&audit).unwrap_or_default();
+        if !text.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        text.contains("\"event\":\"sandbox.network.denied\""),
+        "{text}"
+    );
+    assert!(text.contains("\"host\":\"denied.test\""), "{text}");
+    assert!(text.contains("\"port\":80"), "{text}");
+    assert!(text.contains("\"reason\":\"not on allowlist\""), "{text}");
+    // The request path and query are never logged.
+    assert!(
+        !text.contains("secret") && !text.contains("token"),
+        "{text}"
+    );
+    broker.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn broker_forwards_an_allowed_plain_http_request() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let upstream_port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        let mut request = [0_u8; 4096];
+        let n = connection.read(&mut request).expect("read request");
+        let request = String::from_utf8_lossy(&request[..n]).to_string();
+        assert!(request.starts_with("GET /hello HTTP/1.1\r\n"), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("proxy-authorization"),
+            "{request}"
+        );
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{upstream_port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    let header = auth(&broker);
+    client
+            .write_all(
+                format!(
+                    "GET http://localhost:{upstream_port}/hello HTTP/1.1\r\nHost: localhost:{upstream_port}\r\n{header}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_denial_reason_prefers_deny_rules() {
+    let policy = policy(NetworkMode::Allowlist, &[], &["*.blocked.test"]);
+    let captured = Arc::new(Captured::default());
+    let broker =
+        Broker::start(policy, None, Some(captured.clone()), None, None).expect("broker starts");
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    let header = auth(&broker);
+    client
+            .write_all(
+                format!("CONNECT api.blocked.test:443 HTTP/1.1\r\nHost: api.blocked.test:443\r\n{header}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    let events = captured.0.lock().expect("captured");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].host, "api.blocked.test");
+    assert_eq!(events[0].port, 443);
+    assert_eq!(events[0].reason, "deny rule");
+    drop(events);
+    broker.stop();
+}
+
+#[test]
+fn broker_requires_its_ephemeral_credential_and_drops_it_on_stop() {
+    let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+    for request in [
+        "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
+        "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic d3Jvbmc=\r\n\r\n",
+    ] {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 407 Proxy Authentication Required"),
+            "{response}"
+        );
+    }
+    let header = auth(&broker);
+    assert_eq!(broker.credentials.lock().expect("credentials").len(), 1);
+    broker.stop();
+    assert!(broker.credentials.lock().expect("credentials").is_empty());
+    // A credential minted before stop is gone, not merely idle.
+    assert!(!header.is_empty());
+}
+
+#[test]
+fn json_string_escapes_backslashes_and_control_characters() {
+    assert_eq!(json_string("a\\b\r\n\u{1}"), "\"a\\\\b   \"");
+}
+
+fn executor_with_broker() -> MacosExecutor {
+    let network = policy(NetworkMode::Allowlist, &["example.com"], &[]);
+    let broker =
+        Arc::new(Broker::start(network.clone(), None, None, None, None).expect("broker starts"));
+    let port = broker.port;
+    MacosExecutor {
+        inner: ProcessExecutor::new(
+            EXECUTOR_ID,
+            ExecutorInfo::new(
+                true,
+                "macOS seatbelt: workspace, scratch, and linked history writes only",
+            ),
+        ),
+        profile: Profile {
+            layout: Layout {
+                writable: vec![PathBuf::from("/work")],
+                protected: Vec::new(),
+                read_deny: Vec::new(),
+                own_session: None,
+                scratch: Vec::new(),
+                write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
+            },
+            policy: network,
+            broker_port: Some(port),
+        },
+        broker: Some(broker),
+        home: None,
+        watcher: Arc::new(watcher(None).expect("watcher")),
+        grants: AtomicU32::new(0),
+    }
+}
+
+#[test]
+fn executor_reports_its_identity_posture_and_reaps_a_missing_guard() {
+    let executor = executor_with_broker();
+    assert_eq!(executor.id(), "macos");
+    assert!(executor.info().sandboxed);
+    let posture = executor.posture();
+    assert!(posture.sandboxed);
+    assert_eq!(posture.executor, "macos");
+    assert_eq!(posture.network.mode, NetworkMode::Allowlist);
+    assert!(posture.egress_broker.is_some());
+    assert_eq!(posture.writable_paths, vec![PathBuf::from("/work")]);
+    assert!(format!("{executor:?}").contains("MacosExecutor"));
+    assert!(format!("{:?}", executor.broker.as_ref().expect("broker")).contains("Broker"));
+    let missing = std::env::temp_dir().join(format!("servo-missing-guard-{}", std::process::id()));
+    let _ = std::fs::remove_file(&missing);
+    let reaped = executor.reap(&missing).expect("reap missing guard");
+    assert!(matches!(reaped, servo_agent_sdk::Reaped::Gone));
+    drop(executor);
+}
+
+#[tokio::test]
+async fn executor_spawn_injects_proxy_environment_and_wraps_the_command() {
+    let executor = executor_with_broker();
+    let socket_dir =
+        std::env::temp_dir().join(format!("servo-macos-socket-{}", std::process::id()));
+    std::fs::create_dir_all(&socket_dir).expect("socket dir");
+    let mut spec = SpawnSpec::new("/nonexistent-servo-test-binary", &socket_dir);
+    spec.command_id = Some("call-7".to_owned());
+    spec.env = vec![
+        ("HTTP_PROXY".to_owned(), "http://old".to_owned()),
+        ("No_Proxy".to_owned(), "*".to_owned()),
+        ("KEEP".to_owned(), "1".to_owned()),
+        (
+            "SERVO_SOCKET".to_owned(),
+            socket_dir.join("socket").to_string_lossy().into_owned(),
+        ),
+    ];
+    match executor.spawn(spec) {
+        Ok(mut child) => {
+            let _ = child.wait().await;
+        }
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("sandbox-exec") || message.contains("nonexistent"),
+                "{message}"
+            );
+        }
+    }
+    assert_eq!(
+        executor
+            .broker
+            .as_ref()
+            .expect("broker")
+            .credentials
+            .lock()
+            .expect("credentials")
+            .len(),
+        0
+    );
+    drop(executor);
+    let _ = std::fs::remove_dir_all(&socket_dir);
+}
+
+#[test]
+fn broker_rejects_malformed_and_oversized_requests() {
+    let broker = start(policy(NetworkMode::Open, &[], &[]), None);
+    let header = auth(&broker);
+
+    // An empty connection closes before a request arrives.
+    let client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    drop(client);
+
+    for (request, expected) in [
+        ("GARBAGE\r\n\r\n".to_owned(), "HTTP/1.1 400 Bad Request"),
+        (
+            format!("GET / HTTP/1.1\r\n{header}\r\n\r\n"),
+            "HTTP/1.1 400 Bad Request",
+        ),
+        (
+            format!("CONNECT :443 HTTP/1.1\r\n{header}\r\n\r\n"),
+            "HTTP/1.1 400 Bad Request",
+        ),
+    ] {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        client.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with(expected), "{response}");
+    }
+
+    // One byte past the 32 KiB limit, so the broker consumes exactly what
+    // was sent and closes without an unread buffer to trigger a reset.
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client.write_all(&vec![b'A'; 32 * 1024 + 1]).expect("write");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(
+        response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
+        "{response}"
+    );
+    broker.stop();
+}
+
+#[test]
+fn broker_answers_bad_gateway_when_the_upstream_refuses() {
+    let probe = TcpListener::bind(("127.0.0.1", 0)).expect("probe");
+    let port = probe.local_addr().expect("addr").port();
+    drop(probe);
+    let rule = format!("127.0.0.1:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+            .write_all(
+                format!(
+                    "GET http://127.0.0.1:{port}/x HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{header}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(
+        response.starts_with("HTTP/1.1 502 Bad Gateway"),
+        "{response}"
+    );
+    broker.stop();
+}
+
+#[test]
+fn broker_tunnels_connect_and_forwards_relative_targets_with_a_body() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        {
+            let (mut connection, _) = upstream.accept().expect("accept tunnel");
+            let mut echo = [0_u8; 4];
+            connection.read_exact(&mut echo).expect("tunnel read");
+            connection.write_all(&echo).expect("tunnel write");
+        }
+        let (mut connection, _) = upstream.accept().expect("accept relative");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        while !request.windows(4).any(|window| window == b"BODY") {
+            match connection.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => request.extend_from_slice(&buffer[..n]),
+                Err(_) => break,
+            }
+        }
+        let text = String::from_utf8_lossy(&request).to_string();
+        assert!(text.starts_with("GET /hello HTTP/1.1\r\n"), "{text}");
+        assert!(text.contains("Content-Length: 4\r\n"), "{text}");
+        assert!(
+            !text.to_ascii_lowercase().contains("proxy-connection"),
+            "{text}"
+        );
+        assert!(
+            !text.to_ascii_lowercase().contains("proxy-authorization"),
+            "{text}"
+        );
+        assert!(text.ends_with("\r\n\r\nBODY"), "{text}");
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("127.0.0.1:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .write_all(
+            format!(
+                "CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{header}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write");
+    let mut established = [0_u8; 512];
+    let n = client.read(&mut established).expect("read established");
+    let established = String::from_utf8_lossy(&established[..n]).to_string();
+    assert!(
+        established.starts_with("HTTP/1.1 200 Connection Established"),
+        "{established}"
+    );
+    client.write_all(b"ping").expect("tunnel payload");
+    let mut echoed = [0_u8; 4];
+    client.read_exact(&mut echoed).expect("echo");
+    assert_eq!(&echoed, b"ping");
+    drop(client);
+
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+            .write_all(
+                format!(
+                    "GET /hello HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nProxy-Connection: keep-alive\r\n{header}\r\nContent-Length: 4\r\n\r\nBODY"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn factory_is_available_on_macos() {
+    assert!(MacosExecutorFactory.availability().is_ok());
+    assert_eq!(MacosExecutorFactory.id(), "macos");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn factory_reports_off_macos() {
+    assert!(MacosExecutorFactory.availability().is_err());
+}
+fn scratch(name: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!(
+        ".servo-macos-{name}-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+#[cfg(target_os = "macos")]
+async fn run(
+    executor: &Arc<dyn Executor>,
+    cwd: &Path,
+    program: &str,
+    args: &[&str],
+    env: Vec<(String, String)>,
+) -> (servo_agent_sdk::ExitStatus, String) {
+    use tokio::io::AsyncReadExt as _;
+    let mut spec = SpawnSpec::new(program, cwd);
+    spec.args = args.iter().map(|arg| (*arg).to_owned()).collect();
+    spec.env = env;
+    let mut child = executor.spawn(spec).expect("spawn");
+    let mut output = String::new();
+    child
+        .output()
+        .read_to_string(&mut output)
+        .await
+        .expect("read output");
+    let status = child.wait().await.expect("wait");
+    (status, output)
+}
+
+#[cfg(target_os = "macos")]
+async fn run_granted(
+    executor: &Arc<dyn Executor>,
+    cwd: &Path,
+    command: &str,
+    grant: Option<Grant>,
+) -> (servo_agent_sdk::ExitStatus, Vec<Denial>) {
+    use tokio::io::AsyncReadExt as _;
+    let mut spec = SpawnSpec::new("/bin/sh", cwd);
+    spec.args = vec!["-c".to_owned(), command.to_owned()];
+    spec.grant = grant;
+    let mut child = executor.spawn(spec).expect("spawn");
+    let mut output = String::new();
+    child
+        .output()
+        .read_to_string(&mut output)
+        .await
+        .expect("read output");
+    let status = child.wait().await.expect("wait");
+    let denials = child.denials().await;
+    (status, denials)
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_protected_file_cannot_be_hard_linked_into_a_readable_path() {
+    let root = home_scratch("hardlink");
+    let home = root.path().join("home");
+    let workspace = root.path().join("workspace");
+    let ssh = home.join(".ssh");
+    for dir in [&workspace, &ssh] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    let key = ssh.join("id_ed25519");
+    std::fs::write(&key, "private key").expect("key");
+    let executor = executor_in(root.path(), &workspace);
+    let target = workspace.join("link");
+
+    let command = format!(
+        "ln {} {} && cat {}",
+        key.display(),
+        target.display(),
+        target.display()
+    );
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", &command],
+        Vec::new(),
+    )
+    .await;
+
+    assert!(!status.success(), "{output}");
+    assert!(!target.exists(), "hard link was created");
+    assert!(!output.contains("private key"));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
+    // Under the home directory, so outside every writable root.
+    let root = scratch("grant");
+    let workspace = root.join("workspace");
+    let outside = root.join("outside");
+    let home = root.join("home");
+    let ssh = home.join(".ssh");
+    for dir in [&workspace, &outside, &ssh] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(ssh.join("id_rsa"), "private key").expect("key");
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(home.join(".servo")),
+                None,
+                workspace.clone(),
+            )
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+    let target = canonical(&outside).join("a.txt");
+    let write = format!("echo yes > {}", target.display());
+
+    let (status, denials) = run_granted(&executor, &workspace, &write, None).await;
+    assert!(!status.success());
+    let raw = denials;
+    // The shell also probes the controlling tty; it is denied, but it is
+    // not what this grant is about.
+    let denials: Vec<Denial> = raw
+        .iter()
+        .filter(|denial| denial.target != "/dev/tty")
+        .cloned()
+        .collect();
+    assert_eq!(
+        denials,
+        vec![Denial::new(
+            "file-write-create",
+            target.to_string_lossy().into_owned()
+        )]
+    );
+    let offered = executor.grant_for(&raw).expect("a narrow grant");
+    assert_eq!(
+        offered.write,
+        vec![canonical(&outside).to_string_lossy().into_owned()]
+    );
+    assert_eq!(executor.posture().escalation_grants, 0);
+
+    let grant = Some(Grant::Capabilities(offered.clone()));
+    let (status, _) = run_granted(&executor, &workspace, &write, grant.clone()).await;
+    assert!(status.success());
+    assert_eq!(std::fs::read_to_string(&target).expect("written"), "yes\n");
+    assert_eq!(executor.posture().escalation_grants, 1);
+
+    // The grant was for that spawn: the next one is confined again.
+    std::fs::remove_file(&target).expect("remove");
+    let (status, _) = run_granted(&executor, &workspace, &write, None).await;
+    assert!(!status.success());
+    assert!(!target.exists());
+
+    // A grant that names a protected folder does not lift the protection.
+    let key = canonical(&ssh).join("id_rsa");
+    let read = format!("cat {}", key.display());
+    let wide = Some(Grant::Capabilities(Capabilities::new(
+        vec![canonical(&home).to_string_lossy().into_owned()],
+        None,
+    )));
+    let (status, denials) = run_granted(&executor, &workspace, &read, wide).await;
+    assert!(!status.success());
+    assert_eq!(executor.grant_for(&denials), None);
+
+    let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
+    assert!(status.success());
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
+    let root = scratch("rename");
+    let workspace = root.join("repo/work");
+    let home = root.join("home");
+    let servo_home = home.join(".servo");
+    for dir in [&workspace, &servo_home] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(servo_home.join("secrets.json"), "secret").expect("secret");
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(servo_home.clone()),
+                None,
+                workspace.clone(),
+            )
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+
+    // Even a grant that names a folder above them cannot rename what holds
+    // a protected path or the workspace.
+    for (granted, moved) in [(&home, &servo_home), (&root, &root.join("repo"))] {
+        let grant = Some(Grant::Capabilities(Capabilities::new(
+            vec![canonical(granted).to_string_lossy().into_owned()],
+            None,
+        )));
+        let command = format!(
+            "mv {} {}",
+            canonical(moved).display(),
+            canonical(granted).join("elsewhere").display()
+        );
+        let (status, _) = run_granted(&executor, &workspace, &command, grant).await;
+        assert!(!status.success(), "{command}");
+        assert!(moved.exists());
+    }
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_canary_never_writes_through_a_link_planted_at_its_name() {
+    let tag = format!("servo-test-canary-{}", std::process::id());
+    let link = std::env::temp_dir().join(&tag);
+    let dir = tempfile::tempdir().expect("dir");
+    let victim = dir.path().join("victim");
+    std::fs::remove_file(&link).ok();
+    std::os::unix::fs::symlink(&victim, &link).expect("link");
+
+    emit_canary(&tag);
+
+    std::fs::remove_file(&link).expect("unlink");
+    assert!(!victim.exists(), "the canary created {}", victim.display());
+}
+
+/// Git as the host runs it, with nobody's own config.
+#[cfg(target_os = "macos")]
+fn git_env() -> Vec<(String, String)> {
+    [
+        ("PATH", "/usr/bin:/bin"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_AUTHOR_NAME", "t"),
+        ("GIT_AUTHOR_EMAIL", "t@example.com"),
+        ("GIT_COMMITTER_NAME", "t"),
+        ("GIT_COMMITTER_EMAIL", "t@example.com"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .to_vec()
+}
+
+#[cfg(target_os = "macos")]
+fn host_git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("/usr/bin/git")
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .envs(git_env())
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A directory under the home directory, so outside every writable root,
+/// that is removed even when the test fails.
+#[cfg(target_os = "macos")]
+fn home_scratch(name: &str) -> tempfile::TempDir {
+    let home = std::env::var_os("HOME").expect("HOME");
+    tempfile::Builder::new()
+        .prefix(&format!(".servo-macos-{name}-"))
+        .tempdir_in(home)
+        .expect("scratch dir")
+}
+
+#[cfg(target_os = "macos")]
+fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
+    MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.to_path_buf(),
+                Some(root.join("home")),
+                Some(root.join("home/.servo")),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor")
+}
+
+/// A repository at `main` with one commit, and a linked worktree at each of
+/// `worktrees`, relative to it.
+#[cfg(target_os = "macos")]
+fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
+    let main = root.join("main");
+    std::fs::create_dir_all(&main).expect("dir");
+    host_git(&main, &["init", "-q", "-b", "main"]);
+    host_git(&main, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    for path in worktrees {
+        let branch = Path::new(path).file_name().expect("name").to_string_lossy();
+        host_git(&main, &["worktree", "add", "-q", "-b", &branch, path]);
+    }
+    std::fs::canonicalize(main).expect("canonical")
+}
+
+#[cfg(target_os = "macos")]
+async fn shell(executor: &Arc<dyn Executor>, cwd: &Path, command: &str) -> (bool, String) {
+    let (status, output) = run(executor, cwd, "/bin/sh", &["-c", command], git_env()).await;
+    (status.success(), output)
+}
+
+/// Beside the main checkout, and inside it as agent tools place them.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_linked_worktree_can_commit_branch_and_stash() {
+    let root = home_scratch("linked");
+    let main = repository(root.path(), &["../beside", ".agents/inside"]);
+    let beside = main.parent().expect("root").join("beside");
+    for linked in [beside, main.join(".agents/inside")] {
+        let executor = executor_in(root.path(), &linked);
+        let (ok, output) = shell(
+            &executor,
+            &linked,
+            "echo a > a.txt && git add a.txt && git commit -qm add && \
+                 git pack-refs --all && git switch -qc more-$$ && echo b >> a.txt && \
+                 git stash -q && git stash pop -q && git commit -qam more",
+        )
+        .await;
+        assert!(ok, "{}: {output}", linked.display());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_linked_worktree_cannot_reach_what_runs_code_or_is_another_checkouts() {
+    let root = home_scratch("linked-guard");
+    let main = repository(root.path(), &[".agents/mine", ".agents/other"]);
+    let mine = main.join(".agents/mine");
+    let executor = executor_in(root.path(), &mine);
+    let git = main.join(".git");
+    let git = git.display();
+
+    for command in [
+        format!("echo x >> {git}/config"),
+        format!("echo x > {git}/hooks/pre-commit"),
+        format!("echo x > {git}/config.worktree"),
+        format!("echo x > {git}/HEAD"),
+        format!("echo x > {git}/index.lock"),
+        format!("echo x > {git}/info/attributes"),
+        format!("echo x > {git}/worktrees/other/index.lock"),
+        format!("echo x > {git}/worktrees/mine/commondir"),
+        format!("echo x > {git}/worktrees/mine/gitdir"),
+        format!("echo x > {git}/worktrees/mine/config.worktree"),
+        format!("mv {git}/worktrees/mine {git}/worktrees/moved"),
+        format!("mv {git}/objects {git}/refs/objects"),
+        format!("mv {git}/hooks {git}/refs/hooks"),
+        "echo gitdir: /tmp > .git".to_owned(),
+    ] {
+        let (ok, output) = shell(&executor, &mine, &command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_checkout_cannot_redirect_its_worktrees_but_can_still_commit_in_them() {
+    let root = home_scratch("main-guard");
+    let main = repository(root.path(), &[".agents/other"]);
+    // A nested repository with a worktree of its own.
+    let nested = main.join("nested");
+    std::fs::create_dir_all(&nested).expect("dir");
+    host_git(&nested, &["init", "-q", "-b", "main"]);
+    host_git(&nested, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    host_git(&nested, &["worktree", "add", "-q", "-b", "deep", "../deep"]);
+    let executor = executor_in(root.path(), &main);
+
+    for dir in [".git/worktrees/other", "nested/.git/worktrees/deep"] {
+        for command in [
+            format!("echo /tmp > {dir}/commondir"),
+            format!("echo /tmp > {dir}/gitdir"),
+            format!("echo x > {dir}/config.worktree"),
+            format!("mv {dir} {dir}-moved"),
+        ] {
+            let (ok, output) = shell(&executor, &main, &command).await;
+            assert!(!ok, "{command}: {output}");
+        }
+    }
+    let (ok, output) = shell(
+        &executor,
+        &main,
+        "git commit -q --allow-empty -m here && \
+             git -C .agents/other commit -q --allow-empty -m there",
+    )
+    .await;
+    assert!(ok, "{output}");
+}
+
+/// A `.git` file is only a claim. Without the repository pointing back at
+/// this workspace, following it would make any directory writable.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_to_another_worktrees_git_file_opens_nothing() {
+    let root = home_scratch("linked-git");
+    let main = repository(root.path(), &["../real"]);
+    let forged = root.path().join("forged");
+    std::fs::create_dir_all(&forged).expect("dir");
+    let real = main.parent().expect("root").join("real/.git");
+    std::os::unix::fs::symlink(real, forged.join(".git")).expect("link");
+
+    let writable = executor_in(root.path(), &forged).posture().writable_paths;
+
+    assert!(
+        !writable.iter().any(|path| path.starts_with(&main)),
+        "{writable:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
+    let root = home_scratch("forged");
+    let main = repository(root.path(), &["../real"]);
+    let forged = root.path().join("forged");
+    std::fs::create_dir_all(&forged).expect("dir");
+    // A copy of another worktree's pointer.
+    let pointer = main.parent().expect("root").join("real/.git");
+    std::fs::copy(pointer, forged.join(".git")).expect("copy");
+
+    let writable = executor_in(root.path(), &forged).posture().writable_paths;
+
+    assert!(
+        !writable.iter().any(|path| path.starts_with(&main)),
+        "{writable:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_network_off_lookup_is_never_offered_a_grant() {
+    let root = scratch("closed-dns");
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(root.clone(), None, None, None, std::env::temp_dir())
+                .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    // curl exits 7 when it cannot connect; anything else means it did.
+    let lookup = "/usr/bin/curl -s -m 1 -o /dev/null \
+                      --unix-socket /private/var/run/mDNSResponder http://x/";
+
+    let (status, denials) = run_granted(&executor, &root, lookup, None).await;
+    assert_eq!(status.code, Some(7));
+    assert!(
+        executor.grant_for(&denials).is_none(),
+        "opening the network is never offered as a narrow grant"
+    );
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+/// A servo home inside the workspace is writable ground, and the cache of
+/// models.dev prices in it is what a spend cap is computed from: a command can
+/// read it, and cannot rewrite, remove, or swap it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_keeps_the_price_cache_readable_and_unwritable_inside_the_workspace() {
+    let root = scratch("price-cache");
+    let workspace = root.join("workspace");
+    let servo_home = workspace.join(".servo");
+    let cache = servo_home.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache directory");
+    std::fs::write(cache.join("models-dev.json"), "{\"prices\":1}").expect("a cache");
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(root.join("home")),
+                Some(servo_home.clone()),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let file = cache.join("models-dev.json");
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/cat",
+        &[&file.to_string_lossy()],
+        Vec::new(),
+    )
+    .await;
+    assert!(status.success(), "the prices stay readable: {output}");
+    assert_eq!(output, "{\"prices\":1}");
+
+    for script in [
+        format!("echo '{{}}' > {}", shell_quote(&file)),
+        format!("rm {}", shell_quote(&file)),
+        format!(
+            "mv {} {}",
+            shell_quote(&cache),
+            shell_quote(&root.join("away"))
+        ),
+        format!("echo x > {}", shell_quote(&cache.join("planted.json"))),
+    ] {
+        let (status, _output) = run(
+            &executor,
+            &workspace,
+            "/bin/sh",
+            &["-c", &script],
+            Vec::new(),
+        )
+        .await;
+        assert!(!status.success(), "{script} should be denied");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("still there"),
+        "{\"prices\":1}",
+        "the cache is as the host wrote it"
+    );
+    assert!(!cache.join("planted.json").exists());
+    assert!(!root.join("away").exists());
+
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", "echo ok > elsewhere.txt"],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        status.success(),
+        "the rest of the workspace is still writable"
+    );
+    drop(executor);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
+    let root = scratch("enforce");
+    let workspace = root.join("workspace");
+    let home = root.join("home");
+    let sessions = home.join(".servo/sessions");
+    let session = sessions.join("mine");
+    let other_session = sessions.join("other");
+    let ssh = home.join(".ssh");
+    for dir in [
+        &workspace,
+        &session,
+        &session.join("tmp"),
+        &other_session,
+        &ssh,
+    ] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(session.join("note.txt"), "session note").expect("session file");
+    std::fs::write(other_session.join("secret.txt"), "other secret").expect("other file");
+    std::fs::write(ssh.join("id_rsa"), "private key").expect("ssh file");
+
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                Some(home.clone()),
+                Some(home.join(".servo")),
+                None,
+                std::env::temp_dir(),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let posture = executor.posture();
+    assert!(posture.sandboxed);
+    assert!(
+        posture
+            .writable_paths
+            .contains(&std::fs::canonicalize(&workspace).expect("canonical"))
+    );
+    assert!(
+        posture
+            .protected_paths
+            .contains(&std::fs::canonicalize(&ssh).expect("canonical"))
+    );
+    assert!(
+        posture
+            .protected_paths
+            .contains(&std::fs::canonicalize(&sessions).expect("canonical"))
+    );
+    assert_eq!(posture.network.mode, NetworkMode::Off);
+    assert!(posture.egress_broker.is_none());
+    assert!(
+        posture.hosted_boundary_outside_containment,
+        "hosted commands run in the session process, outside the sandbox"
+    );
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", "echo hello > out.txt && cat out.txt"],
+        Vec::new(),
+    )
+    .await;
+    assert!(status.success(), "{output}");
+    assert_eq!(output, "hello\n");
+
+    let outside = home.join("plain.txt");
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", &format!("echo no > {}", outside.display())],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        !status.success(),
+        "write outside writable paths should be denied"
+    );
+    assert!(!outside.exists());
+
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/bin/cat",
+        &[&ssh.join("id_rsa").to_string_lossy()],
+        Vec::new(),
+    )
+    .await;
+    assert!(!status.success(), "protected read should be denied");
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/cat",
+        &[&session.join("note.txt").to_string_lossy()],
+        Vec::new(),
+    )
+    .await;
+    assert!(status.success(), "{output}");
+    assert_eq!(output, "session note");
+
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/bin/cat",
+        &[&other_session.join("secret.txt").to_string_lossy()],
+        Vec::new(),
+    )
+    .await;
+    assert!(!status.success(), "another session should stay protected");
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/usr/bin/curl",
+        &[
+            "--noproxy",
+            "*",
+            "--max-time",
+            "2",
+            "-sS",
+            &format!("http://127.0.0.1:{port}/"),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        !status.success(),
+        "network off should deny a loopback request"
+    );
+    drop(listener);
+    drop(executor);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "macos")]
+async fn assert_protected_actions_denied(
+    executor: &Arc<dyn Executor>,
+    workspace: &Path,
+    actions: &[String],
+) {
+    let mut script = String::from("fail=0\n");
+    for action in actions {
+        script.push_str(&format!(
+            "if ( {action} ) 2>/dev/null; then echo ALLOWED; fail=1; fi\n"
+        ));
+    }
+    script.push_str("exit $fail\n");
+    let (status, output) = run(executor, workspace, "/bin/sh", &["-c", &script], Vec::new()).await;
+    assert!(
+        status.success() && output.is_empty(),
+        "sandbox allowed a protected action: {output}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state() {
+    let root = scratch("git-state");
+    let workspace = root.join("workspace");
+    let servo_home = root.join("servo");
+    let session = servo_home.join("sessions/mine");
+    let logs = servo_home.join("logs");
+    for dir in [
+        workspace.join(".git/hooks"),
+        workspace.join(".git/modules/sub/hooks"),
+        workspace.join("nested/.git/hooks"),
+        session.join("run"),
+        session.join("jobs"),
+        session.join("blobs"),
+        session.join("outputs"),
+        session.join("bin"),
+        session.join("plugins/checkpoints"),
+        session.join("tmp"),
+        logs.clone(),
+    ] {
+        std::fs::create_dir_all(&dir).expect("dir");
+    }
+    let original = [
+        (workspace.join(".git/config"), "original"),
+        (workspace.join(".git/config.worktree"), "original"),
+        (workspace.join("nested/.git/config"), "nested"),
+        (workspace.join(".git/modules/sub/config"), "module"),
+        (logs.join("network-denials.jsonl"), "log"),
+        (session.join("meta.json"), "meta"),
+        (session.join("events.jsonl"), "events"),
+        (session.join("lock"), "lock"),
+        (session.join("dropped"), "dropped"),
+        (session.join("reaped"), "reaped"),
+        (session.join("plugins/checkpoints/index"), "index"),
+    ];
+    for (path, text) in &original {
+        std::fs::write(path, text).expect("fixture");
+    }
+
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                None,
+                Some(servo_home.clone()),
+                None,
+                root.join("temp"),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    std::fs::create_dir_all(root.join("temp")).expect("temp");
+
+    let protected_writes = [
+        workspace.join(".git/config"),
+        workspace.join(".git/config.worktree"),
+        workspace.join(".git/hooks/new-hook"),
+        workspace.join("nested/.git/config"),
+        workspace.join("nested/.git/hooks/new-hook"),
+        workspace.join(".git/modules/sub/config"),
+        logs.join("network-denials.jsonl"),
+        logs.join("new.log"),
+        session.join("meta.json"),
+        session.join("meta.json.tmp"),
+        session.join("events.jsonl"),
+        session.join("lock"),
+        session.join("dropped"),
+        session.join("dropped.tmp"),
+        session.join("reaped"),
+        session.join("reaped.tmp"),
+        session.join("run/guard"),
+        session.join("jobs/1.log"),
+        session.join("blobs/new"),
+        session.join("outputs/new"),
+        session.join("bin/new"),
+        session.join("plugins/checkpoints/index"),
+        session.join("plugins/checkpoints/new"),
+        session.join("plugins/another/new"),
+    ];
+    let writes = protected_writes
+        .iter()
+        .map(|path| format!("echo intruder > {}", shell_quote(path)))
+        .collect::<Vec<_>>();
+    assert_protected_actions_denied(&executor, &workspace, &writes).await;
+
+    let renames = [
+        (workspace.join(".git"), workspace.join(".git2")),
+        (
+            workspace.join("nested/.git"),
+            workspace.join("nested/.git2"),
+        ),
+        (session.join("meta.json"), session.join("other.json")),
+        (session.join("run"), session.join("run-moved")),
+        (session.join("plugins"), session.join("plugins-moved")),
+        (
+            session.join("plugins/checkpoints"),
+            session.join("plugins/moved"),
+        ),
+    ]
+    .into_iter()
+    .map(|(from, to)| format!("mv {} {}", shell_quote(&from), shell_quote(&to)))
+    .collect::<Vec<_>>();
+    assert_protected_actions_denied(&executor, &workspace, &renames).await;
+
+    for (path, text) in &original {
+        assert_eq!(
+            std::fs::read_to_string(path).expect("read fixture"),
+            *text,
+            "{} was modified",
+            path.display()
+        );
+    }
+    assert!(workspace.join(".git").is_dir());
+    assert!(!workspace.join(".git2").exists());
+    assert!(workspace.join("nested/.git").is_dir());
+    assert!(!workspace.join("nested/.git2").exists());
+    assert!(session.join("run").is_dir());
+    assert!(!session.join("run-moved").exists());
+    assert!(session.join("plugins/checkpoints").is_dir());
+    assert!(!session.join("plugins-moved").exists());
+    assert!(!session.join("plugins/moved").exists());
+    for path in [
+        workspace.join(".git/hooks/new-hook"),
+        workspace.join("nested/.git/hooks/new-hook"),
+        logs.join("new.log"),
+        session.join("meta.json.tmp"),
+        session.join("dropped.tmp"),
+        session.join("reaped.tmp"),
+        session.join("run/guard"),
+        session.join("jobs/1.log"),
+        session.join("blobs/new"),
+        session.join("outputs/new"),
+        session.join("bin/new"),
+    ] {
+        assert!(!path.exists(), "{} should not be created", path.display());
+    }
+
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/bin/cat",
+        &[&logs.join("network-denials.jsonl").to_string_lossy()],
+        Vec::new(),
+    )
+    .await;
+    assert!(!status.success(), "servo home logs should not be readable");
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &[
+            "-c",
+            "echo scratch > \"$1\" && cat \"$1\"",
+            "sh",
+            &session.join("tmp/scratch.txt").to_string_lossy(),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        status.success(),
+        "own session scratch should be writable: {output}"
+    );
+    assert_eq!(output, "scratch\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_worktree_git_pointer_commondir_and_protected_ancestors() {
+    let root = scratch("worktree");
+    let workspace = root.join("worktree");
+    let store = root.join("store");
+    let gitdir = store.join("worktrees/wt");
+    let common = store.join("main/.git");
+    let servo_home = workspace.join("state");
+    let session = servo_home.join("sessions/mine");
+    for dir in [
+        workspace.clone(),
+        gitdir.join("hooks"),
+        common.join("hooks"),
+        common.join("modules/sub/hooks"),
+        session.clone(),
+        session.join("tmp"),
+    ] {
+        std::fs::create_dir_all(&dir).expect("dir");
+    }
+    let pointer = format!("gitdir: {}\n", gitdir.display());
+    let commondir = format!("{}\n", common.display());
+    std::fs::write(workspace.join(".git"), &pointer).expect("pointer");
+    std::fs::write(gitdir.join("commondir"), &commondir).expect("commondir");
+    std::fs::write(gitdir.join("config"), "worktree config").expect("worktree config");
+    std::fs::write(common.join("config"), "common config").expect("common config");
+    std::fs::write(servo_home.join("config.json"), "{}").expect("servo config");
+
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(
+                workspace.clone(),
+                None,
+                Some(servo_home.clone()),
+                None,
+                root.join("temp"),
+            )
+            .with_session_dir(Some(session.clone()))
+            .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    std::fs::create_dir_all(root.join("temp")).expect("temp");
+
+    let writes = [
+        workspace.join(".git"),
+        gitdir.join("commondir"),
+        gitdir.join("config"),
+        gitdir.join("hooks/new-hook"),
+        common.join("config"),
+        common.join("hooks/new-hook"),
+        common.join("modules/sub/config"),
+        servo_home.join("config.json"),
+    ]
+    .into_iter()
+    .map(|path| format!("echo intruder > {}", shell_quote(&path)))
+    .collect::<Vec<_>>();
+    assert_protected_actions_denied(&executor, &workspace, &writes).await;
+
+    let renames = [
+        (workspace.join(".git"), workspace.join(".git2")),
+        (servo_home.clone(), workspace.join("moved-state")),
+        (
+            servo_home.join("sessions"),
+            workspace.join("moved-sessions"),
+        ),
+    ]
+    .into_iter()
+    .map(|(from, to)| format!("mv {} {}", shell_quote(&from), shell_quote(&to)))
+    .collect::<Vec<_>>();
+    assert_protected_actions_denied(&executor, &workspace, &renames).await;
+
+    assert_eq!(
+        std::fs::read_to_string(workspace.join(".git")).expect("pointer"),
+        pointer
+    );
+    assert_eq!(
+        std::fs::read_to_string(gitdir.join("commondir")).expect("commondir"),
+        commondir
+    );
+    assert!(servo_home.is_dir());
+    assert!(servo_home.join("sessions").is_dir());
+    assert!(!workspace.join("moved-state").exists());
+    assert!(!workspace.join("moved-sessions").exists());
+    assert_eq!(
+        std::fs::read_to_string(servo_home.join("config.json")).expect("servo config"),
+        "{}"
+    );
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &[
+            "-c",
+            "echo workspace > out.txt && echo scratch > \"$1\" && cat out.txt",
+            "sh",
+            &session.join("tmp/scratch.txt").to_string_lossy(),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        status.success(),
+        "writable workspace and own session should remain writable: {output}"
+    );
+    assert_eq!(output, "workspace\n");
+    assert!(workspace.join("out.txt").exists());
+    assert!(session.join("tmp/scratch.txt").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_allows_signals_only_to_same_sandbox_processes() {
+    let root = scratch("signal");
+    let workspace = root.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, root.clone())
+                .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let (status, output) = run(
+            &executor,
+            &workspace,
+            "/bin/sh",
+            &[
+                "-c",
+                "sleep 2 & child=$!; kill \"$child\"; status=$?; kill -9 \"$child\" 2>/dev/null; echo $status",
+            ],
+            Vec::new(),
+        )
+        .await;
+    assert!(status.success(), "{output}");
+    assert_eq!(
+        output.trim(),
+        "0",
+        "signal to same-sandbox child failed: {output}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
+    use std::os::unix::net::UnixListener;
+    let root = scratch("dispatcher");
+    let workspace = root.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let dispatcher = root.join("dispatcher.sock");
+    let blocked = root.join("blocked.sock");
+    let listener = UnixListener::bind(&dispatcher).expect("dispatcher socket");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let blocked_listener = UnixListener::bind(&blocked).expect("blocked socket");
+    blocked_listener.set_nonblocking(true).expect("nonblocking");
+    let server = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut request = [0_u8; 4];
+                    stream.read_exact(&mut request).expect("read request");
+                    assert_eq!(&request, b"ping");
+                    stream.write_all(b"pong").expect("write response");
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        }
+        panic!("dispatcher socket was never reached");
+    });
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, root.clone())
+                .with_read_deny(Vec::new()),
+        )
+        .expect("executor");
+    let env = vec![(
+        "SERVO_SOCKET".to_owned(),
+        dispatcher.to_string_lossy().into_owned(),
+    )];
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", "printf ping | /usr/bin/nc -U \"$SERVO_SOCKET\""],
+        env,
+    )
+    .await;
+    assert!(status.success(), "dispatcher socket denied: {output}");
+    assert_eq!(output, "pong");
+    server.join().expect("server thread");
+
+    let blocked_env = vec![(
+        "SERVO_SOCKET".to_owned(),
+        dispatcher.to_string_lossy().into_owned(),
+    )];
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &[
+            "-c",
+            &format!("printf ping | /usr/bin/nc -U {}", blocked.to_string_lossy()),
+        ],
+        blocked_env,
+    )
+    .await;
+    assert!(
+        !status.success(),
+        "arbitrary unix socket should be denied: {output}"
+    );
+    assert!(blocked_listener.accept().is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_denials() {
+    let root = scratch("broker");
+    let workspace = root.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let audit_path = root.join("network-denials.jsonl");
+
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let upstream_port = upstream.local_addr().expect("addr").port();
+    upstream.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop_thread = Arc::clone(&stop);
+    let accepted_thread = Arc::clone(&accepted);
+    let server = std::thread::spawn(move || {
+        while !stop_thread.load(Ordering::SeqCst) {
+            match upstream.accept() {
+                Ok((mut connection, _)) => {
+                    accepted_thread.fetch_add(1, Ordering::SeqCst);
+                    connection
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .expect("timeout");
+                    let mut request = [0_u8; 4096];
+                    let n = connection.read(&mut request).expect("read request");
+                    let request = String::from_utf8_lossy(&request[..n]).to_string();
+                    assert!(request.starts_with("GET /hello HTTP/1.1\r\n"), "{request}");
+                    connection
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .expect("write response");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        }
+    });
+
+    let allow_rule = format!("127.0.0.1:{upstream_port}");
+    let policy = policy(NetworkMode::Allowlist, &[&allow_rule], &[]);
+    let executor = MacosExecutorFactory
+        .create(
+            &ExecutorContext::new(workspace.clone(), None, None, None, std::env::temp_dir())
+                .with_read_deny(Vec::new())
+                .with_policy(policy)
+                .with_audit_path(Some(audit_path.clone())),
+        )
+        .expect("executor");
+    let posture = executor.posture();
+    let broker = posture.egress_broker.expect("broker address");
+    assert_eq!(posture.network.mode, NetworkMode::Allowlist);
+    assert_eq!(
+        posture.network.allow,
+        vec![HostPort::parse(&allow_rule).expect("rule")]
+    );
+
+    let (status, env_output) = run(&executor, &workspace, "/usr/bin/env", &[], Vec::new()).await;
+    assert!(status.success(), "{env_output}");
+    assert!(
+        env_output.contains("HTTP_PROXY=http://servo:"),
+        "{env_output}"
+    );
+    assert!(
+        env_output.contains(&format!("@127.0.0.1:{}", broker.split(':').nth(1).unwrap())),
+        "{env_output}"
+    );
+    assert!(
+        !env_output.contains(&format!("HTTP_PROXY=http://{broker}\n")),
+        "{env_output}"
+    );
+    assert!(
+        !env_output
+            .lines()
+            .any(|line| line.starts_with("NO_PROXY=") || line.starts_with("no_proxy=")),
+        "NO_PROXY must not be injected or inherited: {env_output}"
+    );
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/usr/bin/curl",
+        &[
+            "--noproxy",
+            "",
+            "--max-time",
+            "3",
+            "-sS",
+            &format!("http://127.0.0.1:{upstream_port}/hello"),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        status.success(),
+        "allowed request through broker failed: {output}"
+    );
+    assert_eq!(output, "ok");
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+    let (status, _output) = run(
+        &executor,
+        &workspace,
+        "/usr/bin/curl",
+        &[
+            "--noproxy",
+            "*",
+            "--max-time",
+            "2",
+            "-sS",
+            &format!("http://127.0.0.1:{upstream_port}/direct"),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(!status.success(), "direct egress should be denied");
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        1,
+        "direct request bypassed the broker"
+    );
+
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/usr/bin/curl",
+        &[
+            "--noproxy",
+            "",
+            "--max-time",
+            "3",
+            "-sS",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "http://denied.test/secret?token=1",
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        status.success(),
+        "broker refusal should still answer HTTP: {output}"
+    );
+    assert_eq!(output, "403");
+    let text = std::fs::read_to_string(&audit_path).expect("audit file");
+    assert!(text.contains("\"host\":\"denied.test\""), "{text}");
+    assert!(text.contains("\"port\":80"), "{text}");
+    assert!(
+        !text.contains("secret") && !text.contains("token"),
+        "{text}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    server.join().expect("upstream thread");
+    drop(executor);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn layout_separates_user_home_from_servo_home() {
+    let root = scratch("layout");
+    let home = root.join("home");
+    let servo_home = root.join("state");
+    let workspace = root.join("workspace");
+    let temp = root.join("temp");
+    let session = servo_home.join("sessions/mine");
+    for dir in [
+        &home,
+        &servo_home,
+        &workspace,
+        &temp,
+        &session,
+        &session.join("tmp"),
+        &home.join(".ssh"),
+        &home.join(".gnupg"),
+        &home.join("Library/Keychains"),
+        &servo_home.join("sessions"),
+    ] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    for file in ["config.json", "secrets.json", "credentials.json"] {
+        std::fs::write(servo_home.join(file), "{}").expect("file");
+    }
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
+    let layout = Layout::from_context(&context);
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+    for relative in [".ssh", ".gnupg", "Library/Keychains"] {
+        assert!(
+            layout.protected.contains(&canonical(&home.join(relative))),
+            "missing user-home protection for {relative}: {:?}",
+            layout.protected
+        );
+    }
+    for relative in [
+        "config.json",
+        "secrets.json",
+        "credentials.json",
+        "sessions",
+    ] {
+        assert!(
+            layout
+                .protected
+                .contains(&canonical(&servo_home.join(relative))),
+            "missing servo-home protection for {relative}: {:?}",
+            layout.protected
+        );
+    }
+    assert!(!layout.protected.contains(&home.join(".servo/config.json")));
+    for path in [&workspace, &temp, &session.join("tmp")] {
+        assert!(layout.writable.contains(&canonical(path)));
+    }
+    assert!(!layout.writable.contains(&canonical(&session)));
+    assert!(
+        layout.write_denied.contains(&canonical(&servo_home)),
+        "the whole servo home is write-denied: {:?}",
+        layout.write_denied
+    );
+    assert!(
+        layout
+            .protected
+            .contains(&canonical(&servo_home).join("logs")),
+        "servo-home logs should be protected: {:?}",
+        layout.protected
+    );
+    for name in [
+        "blobs",
+        "jobs",
+        "outputs",
+        "run",
+        "bin",
+        "plugins",
+        "meta.json",
+        "meta.json.tmp",
+        "events.jsonl",
+        "lock",
+        "dropped",
+        "dropped.tmp",
+        "reaped",
+        "reaped.tmp",
+    ] {
+        let path = canonical(&session).join(name);
+        assert!(
+            layout.write_denied.contains(&path),
+            "host-owned session state should deny writes: {} in {:?}",
+            path.display(),
+            layout.write_denied
+        );
+        assert!(
+            layout.write_denied_entries.contains(&path),
+            "host-owned session entry should be non-replaceable: {} in {:?}",
+            path.display(),
+            layout.write_denied_entries
+        );
+    }
+    assert!(layout.write_denied_entries.contains(&canonical(&session)));
+    assert!(
+        !layout
+            .write_denied
+            .contains(&canonical(&servo_home).join("logs"))
+    );
+    let mut patterns = git_write_patterns(&workspace);
+    patterns.extend(project_file_pattern(&workspace));
+    assert_eq!(layout.write_denied_patterns, patterns);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
+    let root = scratch("layout-temp-guard");
+    let home = root.join("home");
+    let servo_home = root.join("state");
+    let workspace = root.join("workspace");
+    let session = servo_home.join("sessions/mine");
+    let session_tmp = session.join("tmp");
+    for dir in [&home, &servo_home, &workspace, &session, &session_tmp] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    let context = |temp: PathBuf| {
+        ExecutorContext::new(
+            workspace.clone(),
+            Some(home.clone()),
+            Some(servo_home.clone()),
+            None,
+            temp,
+        )
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(Vec::new())
+    };
+    let expected_scratch = normalized(&session_tmp);
+    for temp in [
+        std::env::temp_dir(),
+        std::env::temp_dir().join("servo-501"),
+        home.clone(),
+        servo_home.clone(),
+        workspace.clone(),
+        root.clone(),
+    ] {
+        let layout = Layout::from_context(&context(temp.clone()));
+        let candidates: Vec<PathBuf> = [temp.clone(), std::env::temp_dir().join("servo-501")]
+            .into_iter()
+            .map(|path| normalized(&path))
+            .collect();
+        for candidate in candidates {
+            if candidate == expected_scratch {
+                continue;
+            }
+            assert!(
+                !layout.scratch.contains(&candidate),
+                "{} must not be a scratch root: {:?}",
+                candidate.display(),
+                layout.scratch
+            );
+        }
+    }
+    assert_eq!(
+        Layout::from_context(&context(root.join("private-temp"))).scratch,
+        vec![root.join("private-temp"), session_tmp]
+            .into_iter()
+            .map(|path| normalized(&path))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn layout_rejects_a_session_scratch_that_escapes_through_a_symlink() {
+    let root = scratch("layout-tmp-symlink");
+    let home = root.join("home");
+    let servo_home = root.join("state");
+    let workspace = root.join("workspace");
+    let session = servo_home.join("sessions/mine");
+    let target = servo_home.join("logs");
+    for dir in [&home, &servo_home, &workspace, &session, &target] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::os::unix::fs::symlink(&target, session.join("tmp")).expect("symlink");
+    let layout = Layout::from_context(
+        &ExecutorContext::new(
+            workspace.clone(),
+            Some(home),
+            Some(servo_home),
+            None,
+            root.join("temp"),
+        )
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(Vec::new()),
+    );
+    assert!(!layout.scratch.is_empty(), "fallback temp is valid");
+    assert!(
+        !layout.scratch.contains(&normalized(&session.join("tmp"))),
+        "symlinked scratch must not be writable: {:?}",
+        layout.scratch
+    );
+    assert!(layout.scratch.contains(&normalized(&root.join("temp"))));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn layout_falls_back_to_servo_state_under_user_home() {
+    let root = scratch("layout-fallback");
+    let home = root.join("home");
+    let workspace = root.join("workspace");
+    let temp = root.join("temp");
+    let session = home.join(".servo/sessions/mine");
+    for dir in [&home.join(".servo/sessions"), &session, &workspace, &temp] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(home.join(".servo/config.json"), "{}").expect("file");
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        None,
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
+    let layout = Layout::from_context(&context);
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+    assert!(
+        layout
+            .protected
+            .contains(&canonical(&home.join(".servo/config.json")))
+    );
+    assert!(
+        layout
+            .protected
+            .contains(&canonical(&home.join(".servo/sessions")))
+    );
+    assert!(
+        layout
+            .protected
+            .contains(&canonical(&home.join(".servo")).join("logs"))
+    );
+    assert!(
+        !layout
+            .write_denied
+            .contains(&canonical(&home.join(".servo")).join("logs"))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A command may read the cached prices, as `servo usage` does, but may not
+/// rewrite them or swap the folder for another: with the servo home inside the
+/// workspace, a zeroed price would zero a spend cap.
+#[test]
+fn layout_denies_writes_to_the_price_cache_and_pins_its_entries_but_leaves_it_readable() {
+    let root = scratch("layout-cache");
+    let servo_home = root.join("state");
+    let workspace = root.join("workspace");
+    let temp = root.join("temp");
+    for dir in [&servo_home, &workspace, &temp] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    let context = |servo_home: Option<PathBuf>| {
+        ExecutorContext::new(workspace.clone(), None, servo_home, None, temp.clone())
+            .with_read_deny(Vec::new())
+    };
+
+    let layout = Layout::from_context(&context(Some(servo_home.clone())));
+
+    let canonical_home = std::fs::canonicalize(&servo_home).expect("canonical home");
+    let cache = canonical_home.join("cache");
+    assert!(
+        layout.write_denied.contains(&canonical_home),
+        "the whole servo home is write-denied: {:?}",
+        layout.write_denied
+    );
+    assert!(
+        layout.write_denied_entries.contains(&canonical_home),
+        "{} must not be renamed or replaced: {:?}",
+        canonical_home.display(),
+        layout.write_denied_entries
+    );
+    assert!(
+        !layout.protected.contains(&cache),
+        "reads stay allowed: {:?}",
+        layout.protected
+    );
+
+    let none = Layout::from_context(&context(None));
+    assert!(
+        none.write_denied
+            .iter()
+            .all(|path| !path.ends_with("cache")),
+        "no servo home, no cache to name: {:?}",
+        none.write_denied
+    );
+}
+
+#[test]
+fn layout_protects_absent_paths_history_config_and_git_metadata() {
+    let root = scratch("layout-protected");
+    let home = root.join("home");
+    let servo_home = root.join("state");
+    let workspace = root.join("workspace");
+    let temp = root.join("temp");
+    let session = servo_home.join("sessions/mine");
+    let custom_config = root.join("custom/config.toml");
+    for dir in [&home, &workspace, &temp, &session, &session.join("tmp")] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::create_dir_all(workspace.join(".git/hooks")).expect("git dir");
+    std::fs::create_dir_all(workspace.join(".git/modules/sub/hooks")).expect("modules dir");
+    std::fs::create_dir_all(workspace.join("nested/.git/hooks")).expect("nested git dir");
+    std::fs::create_dir_all(root.join("store/worktrees/wt/hooks")).expect("worktree dir");
+    std::fs::create_dir_all(root.join("store/main/.git/hooks")).expect("common dir");
+    for dir in [
+        workspace.join(".git"),
+        root.join("store/main/.git"),
+        root.join("store/worktrees/wt"),
+    ] {
+        for name in ["config", "config.worktree"] {
+            std::fs::write(dir.join(name), "[core]\n").expect("git config");
+        }
+    }
+    std::fs::write(root.join("store/main/.git/commondir"), "../..\n").expect("commondir");
+    std::fs::write(workspace.join(".git/commondir"), "../..\n").expect("workspace commondir");
+    let worktree = root.join("worktree");
+    std::fs::create_dir_all(&worktree).expect("worktree workspace");
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", root.join("store/worktrees/wt").display()),
+    )
+    .expect("gitdir file");
+    std::fs::write(
+        root.join("store/worktrees/wt/commondir"),
+        format!("{}\n", root.join("store/main/.git").display()),
+    )
+    .expect("commondir");
+    let context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        Some(custom_config.clone()),
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
+    let layout = Layout::from_context(&context);
+    let canonical_root = std::fs::canonicalize(&root).expect("canonical root");
+    for path in [
+        canonical_root.join("home/.ssh"),
+        canonical_root.join("home/.gnupg"),
+        canonical_root.join("home/Library/Keychains"),
+        canonical_root.join("state/history"),
+        canonical_root.join("custom/config.toml"),
+    ] {
+        assert!(
+            layout.protected.contains(&path),
+            "absent or configured path should be protected: {} in {:?}",
+            path.display(),
+            layout.protected
+        );
+    }
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+    for path in [
+        workspace.join(".git/config"),
+        workspace.join(".git/config.worktree"),
+        workspace.join(".git/hooks"),
+        workspace.join(".git/commondir"),
+    ] {
+        assert!(
+            layout.write_denied.contains(&canonical(&path)),
+            "git metadata should deny writes: {} in {:?}",
+            path.display(),
+            layout.write_denied
+        );
+    }
+    for path in [workspace.join(".git"), workspace.clone()] {
+        assert!(
+            layout.write_denied_entries.contains(&canonical(&path)),
+            "git metadata ancestors should be non-replaceable: {} in {:?}",
+            path.display(),
+            layout.write_denied_entries
+        );
+    }
+    for expected in [
+        "(.*/)?[^/]*\\.git$",
+        "(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$",
+        "(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
+        "modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
+    ] {
+        assert!(
+            layout
+                .write_denied_patterns
+                .iter()
+                .any(|pattern| pattern.ends_with(expected)),
+            "missing git metadata pattern ending with {expected}: {:?}",
+            layout.write_denied_patterns
+        );
+    }
+    let mut worktree_context = context;
+    worktree_context.workspace = worktree.clone();
+    let worktree_layout = Layout::from_context(&worktree_context);
+    for path in [
+        root.join("store/main/.git/config"),
+        root.join("store/main/.git/config.worktree"),
+        root.join("store/main/.git/hooks"),
+        root.join("store/main/.git/commondir"),
+        root.join("store/worktrees/wt/config"),
+        root.join("store/worktrees/wt/config.worktree"),
+        root.join("store/worktrees/wt/hooks"),
+        root.join("store/worktrees/wt/commondir"),
+    ] {
+        assert!(
+            worktree_layout.write_denied.contains(&canonical(&path)),
+            "worktree git metadata should deny writes: {} in {:?}",
+            path.display(),
+            worktree_layout.write_denied
+        );
+    }
+
+    let worktree_context = ExecutorContext::new(
+        worktree.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        temp.clone(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new());
+    let worktree_layout = Layout::from_context(&worktree_context);
+    for path in [
+        root.join("store/main/.git/config"),
+        root.join("store/main/.git/hooks"),
+        root.join("store/worktrees/wt/config"),
+        root.join("store/worktrees/wt/config.worktree"),
+        root.join("store/worktrees/wt/hooks"),
+    ] {
+        assert!(
+            worktree_layout.write_denied.contains(&canonical(&path)),
+            "worktree git metadata should deny writes: {} in {:?}",
+            path.display(),
+            worktree_layout.write_denied
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
+    let home = PathBuf::from("/Users/me");
+    let own_session = home.join(".servo/sessions/mine");
+    let logs = home.join(".servo/logs");
+    let events = own_session.join("events.jsonl");
+    let pattern = "^/work/(.*/)?[^/]*\\.git$";
+    let rendered = Profile {
+        layout: Layout {
+            writable: vec![home.clone(), PathBuf::from("/work")],
+            protected: vec![
+                home.join(".ssh"),
+                home.join(".servo/sessions"),
+                logs.clone(),
+            ],
+            read_deny: Vec::new(),
+            own_session: Some(own_session.clone()),
+            scratch: vec![own_session.join("tmp")],
+            write_denied: vec![own_session.join("run"), events.clone()],
+            write_denied_entries: vec![own_session.clone(), events.clone()],
+            write_denied_patterns: vec![pattern.to_owned()],
+        },
+        policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
+        broker_port: Some(1234),
+    }
+    .render(None, "servo-t-0", None);
+    let lines: Vec<&str> = rendered.lines().collect();
+    let index = |line: &str| {
+        lines
+            .iter()
+            .position(|candidate| *candidate == line)
+            .unwrap_or_else(|| panic!("missing rule {line}\n{rendered}"))
+    };
+    let mandatory = |path: &Path, verb: &str| {
+        format!(
+            "({verb} (subpath {}) (with message \"servo-t-0\"))",
+            quote(path.to_str().expect("path"))
+        )
+    };
+    let home_write = index(&format!(
+        "(allow file-write* (subpath {}))",
+        quote(home.to_str().expect("home"))
+    ));
+    let ssh_read_deny = index(&mandatory(&home.join(".ssh"), "deny file-read*"));
+    let ssh_write_deny = index(&mandatory(&home.join(".ssh"), "deny file-write*"));
+    let sessions_read_deny = index(&mandatory(&home.join(".servo/sessions"), "deny file-read*"));
+    let sessions_write_deny = index(&mandatory(
+        &home.join(".servo/sessions"),
+        "deny file-write*",
+    ));
+    let own_read_allow = index(&format!(
+        "(allow file-read* (subpath {}))",
+        quote(own_session.to_str().expect("session"))
+    ));
+    let scratch_write = index(&format!(
+        "(allow file-write* (subpath {}))",
+        quote(own_session.join("tmp").to_str().expect("scratch"))
+    ));
+    let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
+    let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
+    let entry_deny = index(&format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote(own_session.to_str().expect("session"))
+    ));
+    let events_deny = index(&format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote(events.to_str().expect("events"))
+    ));
+    let pattern_deny = index(&format!(
+        "(deny file-write* (regex {}) (with message \"servo-t-0\"))",
+        quote(pattern)
+    ));
+    assert!(home_write < ssh_read_deny, "{rendered}");
+    assert!(home_write < ssh_write_deny, "{rendered}");
+    assert!(home_write < sessions_read_deny, "{rendered}");
+    assert!(home_write < sessions_write_deny, "{rendered}");
+    assert!(home_write < logs_read_deny, "{rendered}");
+    assert!(ssh_read_deny < own_read_allow, "{rendered}");
+    assert!(sessions_read_deny < own_read_allow, "{rendered}");
+    assert!(logs_read_deny < own_read_allow, "{rendered}");
+    assert!(ssh_write_deny < scratch_write, "{rendered}");
+    assert!(sessions_write_deny < scratch_write, "{rendered}");
+    assert!(guard_deny < entry_deny, "{rendered}");
+    assert!(entry_deny < events_deny, "{rendered}");
+    assert!(events_deny < scratch_write, "{rendered}");
+    assert!(scratch_write < pattern_deny, "{rendered}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| {
+                line.starts_with("(allow file-write*")
+                    && line.contains(&format!(
+                        "(subpath {})",
+                        quote(own_session.to_str().expect("session"))
+                    ))
+            })
+            .count(),
+        0,
+        "the own session itself must not be writable outside its scratch\n{rendered}"
+    );
+}
+
+#[test]
+fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_directory() {
+    let rendered = |socket: &str| {
+        Profile {
+            layout: Layout {
+                writable: Vec::new(),
+                protected: Vec::new(),
+                read_deny: Vec::new(),
+                own_session: None,
+                scratch: Vec::new(),
+                write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
+            },
+            policy: policy(NetworkMode::Off, &[], &[]),
+            broker_port: None,
+        }
+        .render(Some(socket), "servo-t-0", None)
+    };
+    let socket = "/private/tmp/servo-501/dispatcher.sock";
+    let parent = "/private/tmp/servo-501";
+    let text = rendered(socket);
+    let literal_socket = format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote(socket)
+    );
+    let subpath_parent = format!(
+        "(deny file-write* (subpath {}) (with message \"servo-t-0\"))",
+        quote(parent)
+    );
+    let literal_parent = format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote(parent)
+    );
+    let connect = format!(
+        "(allow network-outbound (remote unix-socket (path {})))",
+        quote(socket)
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    for rule in [&subpath_parent, &literal_parent, &literal_socket, &connect] {
+        assert!(lines.contains(&rule.as_str()), "missing {rule}\n{text}");
+    }
+    assert!(
+        lines.iter().position(|line| *line == subpath_parent)
+            < lines.iter().position(|line| *line == connect),
+        "{text}"
+    );
+    let primary = rendered("/Users/me/.servo/run/servo-501/dispatcher.sock");
+    assert!(primary.contains(&format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote("/Users/me/.servo/run/servo-501/dispatcher.sock")
+    )));
+    assert!(
+        !primary.contains(&format!(
+            "(deny file-write* (subpath {}) (with message \"servo-t-0\"))",
+            quote("/Users/me/.servo/run/servo-501")
+        )),
+        "only a shared-temp socket parent is write-denied as a subtree: {primary}"
+    );
+}
+
+#[test]
+fn open_network_mode_with_deny_rules_is_refused_before_starting() {
+    let workspace = scratch("open-deny");
+    let mut context = ExecutorContext::new(&workspace, None, None, None, std::env::temp_dir());
+    context.home = None;
+    context.servo_home = None;
+    context.policy = policy(NetworkMode::Open, &[], &["blocked.test"]);
+    let created = match MacosExecutorFactory.create(&context) {
+        Err(error) => error,
+        Ok(_) => panic!("open mode with deny rules should not create an executor"),
+    };
+    assert!(
+        matches!(
+            &created,
+            Error::Invalid(message)
+                if message.contains("open") && message.contains("allowlist")
+        ),
+        "{created:?}"
+    );
+    let posture = match MacosExecutorFactory.posture(&context) {
+        Err(error) => error,
+        Ok(_) => panic!("open mode with deny rules should not report a posture"),
+    };
+    assert!(matches!(posture, Error::Invalid(_)), "{posture:?}");
+    let broker = match Broker::start(context.policy.clone(), None, None, None, None) {
+        Err(error) => error,
+        Ok(_) => panic!("open mode with deny rules should not start a broker"),
+    };
+    assert!(matches!(broker, Error::Invalid(_)), "{broker:?}");
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
+    let root = scratch("posture");
+    let workspace = root.join("workspace");
+    let home = root.join("home");
+    let servo_home = root.join("state");
+    let session = servo_home.join("sessions/mine");
+    for dir in [
+        &workspace,
+        &home.join(".ssh"),
+        &servo_home,
+        &session,
+        &session.join("tmp"),
+    ] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(servo_home.join("config.json"), "{}").expect("file");
+    let audit_path = servo_home.join("logs/network-denials.jsonl");
+    let mut context = ExecutorContext::new(
+        workspace.clone(),
+        Some(home.clone()),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(Vec::new())
+    .with_policy(policy(NetworkMode::Allowlist, &["example.com"], &[]))
+    .with_audit_path(Some(audit_path.clone()));
+    let posture = MacosExecutorFactory.posture(&context).expect("posture");
+    assert_eq!(posture.executor, "macos");
+    assert!(posture.available);
+    assert!(posture.sandboxed);
+    assert_eq!(posture.summary, SUMMARY);
+    assert!(posture.workspace.is_none());
+    assert_eq!(
+        posture.egress_broker.as_deref(),
+        Some("per-session loopback")
+    );
+    assert_eq!(posture.network.mode, NetworkMode::Allowlist);
+    assert!(posture.hosted_boundary_outside_containment);
+    assert_eq!(posture.escalation_grants, 0);
+    let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+    assert!(posture.writable_paths.contains(&canonical(&workspace)));
+    assert!(
+        posture
+            .writable_paths
+            .contains(&canonical(&session.join("tmp")))
+    );
+    assert!(!posture.writable_paths.contains(&canonical(&session)));
+    assert!(
+        posture
+            .protected_paths
+            .contains(&canonical(&home.join(".ssh")))
+    );
+    assert!(
+        posture
+            .protected_paths
+            .contains(&canonical(&servo_home.join("config.json")))
+    );
+    assert!(!canonical(&servo_home).join("logs").exists());
+    assert!(!audit_path.exists());
+
+    context.policy = policy(NetworkMode::Off, &[], &[]);
+    let off = MacosExecutorFactory.posture(&context).expect("off posture");
+    assert_eq!(off.network.mode, NetworkMode::Off);
+    assert!(off.egress_broker.is_none());
+
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let open = MacosExecutorFactory
+        .posture(&context)
+        .expect("open posture");
+    assert_eq!(open.network.mode, NetworkMode::Open);
+    assert!(open.egress_broker.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_refuses_symlinks_and_uses_private_permissions() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let root = std::env::temp_dir().join(format!("servo-audit-secure-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let logs = root.join("private/logs");
+    std::fs::create_dir_all(&logs).expect("logs");
+    let victim = root.join("victim.txt");
+    std::fs::write(&victim, "original").expect("victim");
+    let link = logs.join("network-denials.jsonl");
+    symlink(&victim, &link).expect("symlink");
+    let audit = Audit {
+        path: Some(link.clone()),
+        sink: None,
+        session_id: None,
+        redactor: None,
+    };
+    audit.record("blocked.test", 443, "not on allowlist", None);
+    assert_eq!(
+        std::fs::read_to_string(&victim).expect("victim"),
+        "original"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("metadata")
+            .file_type()
+            .is_symlink()
+    );
+
+    let nested = root.join("fresh/logs/network-denials.jsonl");
+    let audit = Audit {
+        path: Some(nested.clone()),
+        sink: None,
+        session_id: None,
+        redactor: None,
+    };
+    audit.record("blocked.test", 443, "not on allowlist", Some("call-1"));
+    let dir = nested.parent().expect("parent");
+    let dir_mode = std::fs::metadata(dir)
+        .expect("dir metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o700, "audit directory must be private");
+    let file_mode = std::fs::metadata(&nested)
+        .expect("file metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(file_mode, 0o600, "audit file must be private");
+    let text = std::fs::read_to_string(&nested).expect("audit");
+    assert!(text.contains("\"host\":\"blocked.test\""), "{text}");
+    assert!(text.contains("\"command_id\":\"call-1\""), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+struct FakeRedactor;
+
+impl TextRedactor for FakeRedactor {
+    fn redact(&self, text: &str) -> String {
+        text.replace("secret.test", "redacted.test")
+            .replace("secret-token", "redacted-token")
+    }
+}
+
+#[derive(Default)]
+struct CapturedWarnings(Mutex<Vec<String>>);
+
+impl AuditSink for CapturedWarnings {
+    fn record(&self, _denial: &NetworkDenial) {}
+
+    fn warning(&self, message: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(message.to_owned());
+    }
+}
+
+#[test]
+fn audit_redacts_denied_hosts_in_file_and_sink() {
+    let root = std::env::temp_dir().join(format!("servo-audit-redact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let path = root.join("network-denials.jsonl");
+    let captured = Arc::new(Captured::default());
+    let audit = Audit {
+        path: Some(path.clone()),
+        sink: Some(captured.clone()),
+        session_id: Some(SessionId::new("01SESSION")),
+        redactor: Some(Arc::new(FakeRedactor)),
+    };
+    audit.record(
+        "api.secret.test",
+        443,
+        "redirect to secret-token",
+        Some("call-secret-token"),
+    );
+    let text = std::fs::read_to_string(&path).expect("audit line");
+    assert!(text.contains("\"host\":\"api.redacted.test\""), "{text}");
+    assert!(
+        text.contains("\"reason\":\"redirect to redacted-token\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"command_id\":\"call-redacted-token\""),
+        "{text}"
+    );
+    assert!(
+        !text.contains("secret.test") && !text.contains("secret-token"),
+        "{text}"
+    );
+    let events = captured.0.lock().expect("captured");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].host, "api.redacted.test");
+    assert_eq!(events[0].port, 443);
+    assert_eq!(events[0].reason, "redirect to redacted-token");
+    assert_eq!(events[0].command_id.as_deref(), Some("call-redacted-token"));
+    drop(events);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn audit_reports_a_redacted_warning_when_the_file_cannot_be_appended() {
+    let root = std::env::temp_dir().join(format!("servo-audit-warning-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    let captured = Arc::new(Captured::default());
+    let warnings = Arc::new(CapturedWarnings::default());
+    let audit = Audit {
+        path: Some(root.clone()),
+        sink: Some(captured.clone()),
+        session_id: None,
+        redactor: Some(Arc::new(FakeRedactor)),
+    };
+    audit.record("secret.test", 443, "not on allowlist", Some("call-1"));
+    let recorded = captured.0.lock().expect("captured");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].host, "redacted.test");
+    drop(recorded);
+    assert!(warnings.0.lock().expect("warnings").is_empty());
+
+    #[derive(Clone)]
+    struct Both(Arc<Captured>, Arc<CapturedWarnings>);
+    impl AuditSink for Both {
+        fn record(&self, denial: &NetworkDenial) {
+            self.0.record(denial);
+        }
+        fn warning(&self, message: &str) {
+            self.1.warning(message);
+        }
+    }
+    let audit = Audit {
+        path: Some(root.clone()),
+        sink: Some(Arc::new(Both(captured.clone(), warnings.clone()))),
+        session_id: None,
+        redactor: Some(Arc::new(FakeRedactor)),
+    };
+    audit.record("secret.test", 443, "not on allowlist", Some("call-1"));
+    let messages = warnings.0.lock().expect("warnings");
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("could not write sandbox network audit"),
+        "{messages:?}"
+    );
+    assert!(!messages[0].contains("secret.test"), "{messages:?}");
+    drop(messages);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn broker_refuses_connect_when_deny_rules_cannot_be_enforced_on_a_tunnel() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    upstream.set_nonblocking(true).expect("nonblocking");
+    let port = upstream.local_addr().expect("addr").port();
+    let rule = format!("localhost:{port}");
+    let captured = Arc::new(Captured::default());
+    let broker = Broker::start(
+        policy(NetworkMode::Allowlist, &[&rule], &["blocked.test"]),
+        None,
+        Some(captured.clone()),
+        None,
+        None,
+    )
+    .expect("broker starts");
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let header = auth(&broker);
+    client
+        .write_all(
+            format!(
+                "CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    let events = captured.0.lock().expect("captured");
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].host, "localhost");
+    assert_eq!(events[0].port, port);
+    assert_eq!(
+        events[0].reason,
+        "CONNECT cannot enforce hostname deny rules"
+    );
+    drop(events);
+    match upstream.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Ok(_) => panic!("broker connected upstream despite unenforceable deny rules"),
+        Err(error) => panic!("upstream accept: {error}"),
+    }
+    broker.stop();
+}
+
+#[test]
+fn broker_rewrites_host_header_and_rejects_denied_origin_form_host() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let mut raw = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+            let n = connection.read(&mut buffer).expect("read request");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+        }
+        let request = String::from_utf8_lossy(&raw).to_string();
+        assert!(
+            request.starts_with("GET /hello?x=1 HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert_eq!(
+            request
+                .lines()
+                .filter(|line| line.to_ascii_lowercase().starts_with("host:"))
+                .count(),
+            1,
+            "{request}"
+        );
+        assert!(
+            request.contains(&format!("Host: localhost:{port}\r\n")),
+            "{request}"
+        );
+        assert!(!request.contains("denied.test"), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("proxy-authorization"),
+            "{request}"
+        );
+        assert!(
+            !request.to_ascii_lowercase().contains("proxy-connection"),
+            "{request}"
+        );
+        assert!(request.contains("X-Keep: yes\r\n"), "{request}");
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout");
+    client
+            .write_all(
+                format!(
+                    "GET http://localhost:{port}/hello?x=1 HTTP/1.1\r\nHost: denied.test\r\n{header}\r\nProxy-Connection: keep-alive\r\nX-Keep: yes\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+
+    let mut denied = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    denied
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    denied
+        .write_all(
+            format!(
+                "GET /secret HTTP/1.1\r\nHost: denied.test\r\n{header}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write");
+    let mut denied_response = String::new();
+    denied
+        .read_to_string(&mut denied_response)
+        .expect("read denied");
+    assert!(
+        denied_response.starts_with("HTTP/1.1 403 Forbidden"),
+        "{denied_response}"
+    );
+
+    for request in [
+        format!("GET / HTTP/1.1\r\n{header}\r\nConnection: close\r\n\r\n"),
+        format!("GET / HTTP/1.1\r\nHost: bad host\r\n{header}\r\nConnection: close\r\n\r\n"),
+    ] {
+        let mut bad = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        bad.set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        bad.write_all(request.as_bytes()).expect("write");
+        let mut bad_response = String::new();
+        bad.read_to_string(&mut bad_response).expect("read bad");
+        assert!(
+            bad_response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad_response}"
+        );
+    }
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_forwards_plain_http_body_across_reads_without_extra_delimiters() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let body = vec![b'x'; 64 * 1024];
+    let expected = body.clone();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let mut raw = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        let split = loop {
+            let n = connection.read(&mut buffer).expect("read request");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+            if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..split]).to_string();
+        assert!(head.starts_with("POST /upload HTTP/1.1\r\n"), "{head}");
+        assert_eq!(head.matches("\r\n\r\n").count(), 1, "{head}");
+        assert!(!head.contains("\r\n\r\n\r\n"), "{head}");
+        assert!(
+            head.contains(&format!("Host: localhost:{port}\r\n")),
+            "{head}"
+        );
+        while raw.len() < split + expected.len() {
+            let n = connection.read(&mut buffer).expect("read body");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+        }
+        assert_eq!(&raw[split..split + expected.len()], expected.as_slice());
+        assert_eq!(
+            raw.len(),
+            split + expected.len(),
+            "unexpected bytes after request body"
+        );
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    client
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/upload HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .expect("write headers");
+    client
+        .write_all(&body[..body.len() / 2])
+        .expect("write body half");
+    std::thread::sleep(Duration::from_millis(20));
+    client
+        .write_all(&body[body.len() / 2..])
+        .expect("write body rest");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read response");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_stop_closes_an_established_tunnel_promptly() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        let _ = accepted_tx.send(());
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let mut buffer = [0_u8; 16];
+        loop {
+            match connection.read(&mut buffer) {
+                Ok(0) => {
+                    let _ = closed_tx.send(());
+                    break;
+                }
+                Ok(_) => connection.write_all(b"pong").expect("pong"),
+                Err(_) => {
+                    let _ = closed_tx.send(());
+                    break;
+                }
+            }
+        }
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let header = auth(&broker);
+    client
+        .write_all(
+            format!(
+                "CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write");
+    let mut response = Vec::new();
+    while !response.windows(4).any(|window| window == b"\r\n\r\n") {
+        let mut byte = [0_u8; 1];
+        let n = client.read(&mut byte).expect("read response");
+        assert!(n > 0);
+        response.push(byte[0]);
+    }
+    let response = String::from_utf8(response).expect("response text");
+    assert!(
+        response.starts_with("HTTP/1.1 200 Connection Established"),
+        "{response}"
+    );
+    accepted_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("tunnel connected");
+    client.write_all(b"ping").expect("tunnel write");
+    let mut pong = [0_u8; 4];
+    client.read_exact(&mut pong).expect("tunnel read");
+    assert_eq!(&pong, b"pong");
+
+    let started = Instant::now();
+    broker.stop();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stop took {:?}",
+        started.elapsed()
+    );
+    closed_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("upstream observed close");
+    let mut tail = [0_u8; 1];
+    match client.read(&mut tail) {
+        Ok(0) | Err(_) => {}
+        Ok(n) => panic!("tunnel still open: read {n} more bytes"),
+    }
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_forwards_only_one_framed_request_and_strips_hop_headers() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let mut raw = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        let split = loop {
+            let n = connection.read(&mut buffer).expect("read request");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+            if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..split]).to_string();
+        assert!(head.starts_with("POST /first HTTP/1.1\r\n"), "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("x-hop:"),
+            "hop-by-hop header leaked: {head}"
+        );
+        assert!(
+            !head.to_ascii_lowercase().contains("proxy-connection"),
+            "{head}"
+        );
+        assert!(head.contains("Connection: close\r\n"), "{head}");
+        while raw.len() < split + 4 {
+            let n = connection.read(&mut buffer).expect("read body");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+        }
+        assert_eq!(&raw[split..split + 4], b"BODY");
+        connection
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("timeout");
+        let mut extra = Vec::new();
+        let _ = connection.read_to_end(&mut extra);
+        assert!(
+            !String::from_utf8_lossy(&extra).contains("/second"),
+            "broker forwarded a pipelined second request: {}",
+            String::from_utf8_lossy(&extra)
+        );
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout");
+    let second = format!(
+        "POST http://localhost:{port}/second HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    client
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/first HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nConnection: close, X-Hop\r\nX-Hop: drop\r\nProxy-Connection: keep-alive\r\nContent-Length: 4\r\n\r\nBODY{second}"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    assert!(!response.contains("second"), "{response}");
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_forwards_chunked_bodies_and_rejects_ambiguous_framing() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let mut raw = Vec::new();
+        connection.read_to_end(&mut raw).expect("read request");
+        let request = String::from_utf8_lossy(&raw).to_string();
+        assert!(
+            request.starts_with("POST /chunked HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("transfer-encoding: chunked\r\n"),
+            "{request}"
+        );
+        assert!(
+            !request.to_ascii_lowercase().contains("content-length:"),
+            "{request}"
+        );
+        assert!(
+            request.ends_with("\r\n\r\n4\r\nBODY\r\n0\r\n\r\n"),
+            "{request:?}"
+        );
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let request = |extra: &str| {
+        format!(
+            "POST http://localhost:{port}/chunked HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n{extra}Connection: close\r\n\r\n4\r\nBODY\r\n0\r\n\r\n"
+        )
+    };
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout");
+    client
+        .write_all(request("Transfer-Encoding: chunked\r\n").as_bytes())
+        .expect("write chunked");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    server.join().expect("upstream thread");
+
+    for (extra, expected) in [
+        (
+            "Content-Length: 4\r\nTransfer-Encoding: chunked\r\n",
+            "400 Bad Request",
+        ),
+        ("Transfer-Encoding: gzip\r\n", "501 Not Implemented"),
+        (
+            "Content-Length: 4\r\nContent-Length: 5\r\n",
+            "400 Bad Request",
+        ),
+        ("Content-Length: nope\r\n", "400 Bad Request"),
+    ] {
+        let mut rejected = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        rejected
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        rejected
+            .write_all(request(extra).as_bytes())
+            .expect("write rejected");
+        let mut reply = String::new();
+        rejected.read_to_string(&mut reply).expect("read rejected");
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {expected}")),
+            "{extra:?}: {reply}"
+        );
+    }
+    broker.stop();
+}
+
+#[test]
+fn broker_checks_ip_deny_rules_against_resolved_addresses() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    upstream.set_nonblocking(true).expect("nonblocking");
+    let port = upstream.local_addr().expect("addr").port();
+    let allow = format!("localhost:{port}");
+    let deny = format!("127.0.0.1:{port}");
+    let captured = Arc::new(Captured::default());
+    let broker = Broker::start(
+        policy(NetworkMode::Allowlist, &[&allow], &[&deny]),
+        None,
+        Some(captured.clone()),
+        None,
+        None,
+    )
+    .expect("broker starts");
+    let header = auth(&broker);
+    for request in [
+        format!(
+            "GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"
+        ),
+        format!("CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"),
+    ] {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        client.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    }
+    let events = captured.0.lock().expect("captured");
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0].host, "localhost");
+    assert_eq!(events[0].port, port);
+    assert_eq!(events[0].reason, "deny rule");
+    drop(events);
+    match upstream.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Ok(_) => panic!("broker connected to an IP denied by a deny rule"),
+        Err(error) => panic!("upstream accept: {error}"),
+    }
+    broker.stop();
+}
+
+#[test]
+fn broker_rejects_connections_past_the_active_handler_cap() {
+    let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+    let mut idle = Vec::new();
+    for _ in 0..MAX_ACTIVE_HANDLERS {
+        idle.push(TcpStream::connect(("127.0.0.1", broker.port)).expect("idle connect"));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let mut overflow = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    overflow
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let mut response = String::new();
+    overflow.read_to_string(&mut response).expect("read 503");
+    assert!(
+        response.starts_with("HTTP/1.1 503 Service Unavailable"),
+        "{response}"
+    );
+    drop(overflow);
+    drop(idle);
+    broker.stop();
+}
+
+#[test]
+fn broker_rejects_malformed_headers_and_unsupported_targets() {
+    let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+    let header = auth(&broker);
+    let reject = |request: Vec<u8>| {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        client.write_all(&request).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
+        );
+    };
+    let base = format!("GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n{header}\r\n");
+    for malformed in [
+        "Bad Header: value\r\n",
+        ": value\r\n",
+        "MissingColon\r\n",
+        " Space: value\r\n",
+        "X-Nul: va\0lue\r\n",
+        "X-Cr: va\rrue\r\n",
+        "X-Lf: va\nlue\r\n",
+        "X-Del: \x7f\r\n",
+    ] {
+        let mut request = base.as_bytes().to_vec();
+        request.extend_from_slice(malformed.as_bytes());
+        request.extend_from_slice(b"\r\n");
+        reject(request);
+    }
+    for target in [
+        "https://example.com/",
+        "ftp://example.com/",
+        "example.com:80",
+    ] {
+        let request = format!("GET {target} HTTP/1.1\r\nHost: example.com\r\n{header}\r\n\r\n");
+        reject(request.into_bytes());
+    }
+    reject(format!("GET / HTTP/1.1\r\n{header}\r\n\r\n").into_bytes());
+    reject(format!("OPTIONS * HTTP/1.1\r\n{header}\r\n\r\n").into_bytes());
+    broker.stop();
+}
+
+#[test]
+fn broker_forwards_origin_and_asterisk_targets_with_a_host_header() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        for expected in ["GET /origin HTTP/1.1\r\n", "OPTIONS * HTTP/1.1\r\n"] {
+            let (mut connection, _) = upstream.accept().expect("accept");
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("timeout");
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            let split = loop {
+                let n = connection.read(&mut buffer).expect("read request");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+                if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&raw[..split]).to_string();
+            assert!(head.starts_with(expected), "{head}");
+            assert!(
+                head.contains(&format!("Host: localhost:{port}\r\n")),
+                "{head}"
+            );
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("write response");
+        }
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    for request in [
+        format!(
+            "GET /origin HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nConnection: close\r\n\r\n"
+        ),
+        format!(
+            "OPTIONS * HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nConnection: close\r\n\r\n"
+        ),
+    ] {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        client.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    }
+    broker.stop();
+    server.join().expect("upstream thread");
+}
+
+#[test]
+fn broker_handles_expect_continue_and_rejects_other_expectations() {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+    let port = upstream.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = upstream.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        let mut raw = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        let split = loop {
+            let n = connection.read(&mut buffer).expect("read request");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+            if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..split]).to_string();
+        assert!(head.starts_with("POST /expect HTTP/1.1\r\n"), "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("expect:"),
+            "Expect should be stripped upstream: {head}"
+        );
+        while raw.len() < split + 4 {
+            let n = connection.read(&mut buffer).expect("read body");
+            assert!(n > 0);
+            raw.extend_from_slice(&buffer[..n]);
+        }
+        assert_eq!(&raw[split..split + 4], b"BODY");
+        connection
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("write response");
+    });
+    let rule = format!("localhost:{port}");
+    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let header = auth(&broker);
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout");
+    client
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/expect HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write headers");
+    let mut interim = Vec::new();
+    let mut buffer = [0_u8; 256];
+    loop {
+        let n = client.read(&mut buffer).expect("read interim");
+        assert!(n > 0, "broker closed before 100 Continue");
+        interim.extend_from_slice(&buffer[..n]);
+        if let Some(position) = interim.windows(4).position(|window| window == b"\r\n\r\n") {
+            assert_eq!(&interim[..position + 4], b"HTTP/1.1 100 Continue\r\n\r\n");
+            break;
+        }
+    }
+    client.write_all(b"BODY").expect("write body");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read response");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    server.join().expect("upstream thread");
+
+    let mut rejected = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    rejected
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    rejected
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/expect HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nExpect: 123-continue\r\nContent-Length: 4\r\n\r\nBODY"
+                )
+                .as_bytes(),
+            )
+            .expect("write unexpected expectation");
+    let mut id = String::new();
+    rejected.read_to_string(&mut id).expect("read 417");
+    assert!(id.starts_with("HTTP/1.1 417 Expectation Failed"), "{id}");
+    broker.stop();
+}
+
+#[test]
+fn dial_candidates_respects_deadline_slices_candidates_and_shutdown() {
+    let stopping = Arc::new(AtomicBool::new(false));
+    let connections = Connections::new(stopping.clone());
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+    let reachable = listener.local_addr().expect("addr");
+    let unreachable = SocketAddr::from(([127, 0, 0, 1], 1));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let slice = Duration::from_millis(25);
+    let mut seen = Vec::new();
+    let stream = dial_candidates(
+        &[unreachable, reachable],
+        &connections,
+        deadline,
+        slice,
+        |address, timeout| {
+            seen.push((*address, timeout));
+            if *address == unreachable {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "refused",
+                ))
+            } else if seen.len() == 2 {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "try again",
+                ))
+            } else {
+                TcpStream::connect_timeout(address, timeout)
+            }
+        },
+    )
+    .expect("second candidate connects after a retry");
+    assert_eq!(
+        seen.iter().map(|(address, _)| *address).collect::<Vec<_>>(),
+        vec![unreachable, reachable, reachable]
+    );
+    assert!(seen.iter().all(|(_, timeout)| *timeout <= slice));
+    drop(stream);
+    drop(listener);
+
+    let mut dialed = false;
+    let expired = dial_candidates(&[reachable], &connections, Instant::now(), slice, |_, _| {
+        dialed = true;
+        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+    });
+    assert!(expired.is_none());
+    assert!(!dialed, "expired deadline should not start a dial");
+
+    stopping.store(true, Ordering::SeqCst);
+    let mut dialed = false;
+    let stopped = dial_candidates(
+        &[reachable],
+        &connections,
+        Instant::now() + Duration::from_secs(1),
+        slice,
+        |_, _| {
+            dialed = true;
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+        },
+    );
+    assert!(stopped.is_none());
+    assert!(!dialed, "stopping broker should not start a dial");
+
+    stopping.store(false, Ordering::SeqCst);
+    let mut attempts = 0;
+    let start = Instant::now();
+    let timed_out = dial_candidates(
+        &[reachable],
+        &connections,
+        start + Duration::from_millis(15),
+        Duration::from_millis(2),
+        |_, timeout| {
+            attempts += 1;
+            assert!(timeout <= Duration::from_millis(2));
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+        },
+    );
+    assert!(timed_out.is_none());
+    assert!(attempts > 1, "timed-out slices should be retried");
+    assert!(start.elapsed() >= Duration::from_millis(15));
+
+    let mut calls = 0;
+    let cancelled = dial_candidates(
+        &[reachable],
+        &connections,
+        Instant::now() + Duration::from_secs(1),
+        slice,
+        |_, _| {
+            calls += 1;
+            stopping.store(true, Ordering::SeqCst);
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+        },
+    );
+    assert!(cancelled.is_none());
+    assert_eq!(calls, 1, "shutdown should interrupt retrying a slice");
+}
+
+#[test]
+fn accept_loop_retries_transient_errors_until_shutdown() {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let state = AcceptState {
+        policy: Arc::new(policy(NetworkMode::Allowlist, &["example.com"], &[])),
+        audit: Audit {
+            path: None,
+            sink: None,
+            session_id: None,
+            redactor: None,
+        },
+        credentials: Arc::new(Mutex::new(HashMap::new())),
+        connections: Connections::new(shutdown.clone()),
+        handlers: Handlers::new(),
+        resolver: Resolver::system(),
+    };
+    let mut calls = 0;
+    let start = Instant::now();
+    accept_loop_with(
+        || -> std::io::Result<(TcpStream, SocketAddr)> {
+            calls += 1;
+            let kind = match calls {
+                1 => std::io::ErrorKind::Interrupted,
+                2 => std::io::ErrorKind::WouldBlock,
+                _ => std::io::ErrorKind::Other,
+            };
+            if calls == 4 {
+                shutdown.store(true, Ordering::SeqCst);
+            }
+            Err(std::io::Error::new(kind, "transient accept failure"))
+        },
+        shutdown.clone(),
+        state,
+    );
+    assert_eq!(calls, 4);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "accept loop should stop once shutdown is observed"
+    );
+}
+
+#[test]
+fn host_header_formats_default_ports_and_brackets_ipv6() {
+    assert_eq!(format_host_header("example.com", 80, 80), "example.com");
+    assert_eq!(format_host_header("example.com", 443, 443), "example.com");
+    assert_eq!(
+        format_host_header("example.com", 8080, 80),
+        "example.com:8080"
+    );
+    assert_eq!(format_host_header("::1", 443, 443), "[::1]");
+    assert_eq!(format_host_header("::1", 8443, 80), "[::1]:8443");
+}
+
+fn layout_for(workspace: &Path) -> Layout {
+    Layout::from_context(
+        &ExecutorContext::new(
+            workspace.to_path_buf(),
+            None,
+            None,
+            None,
+            std::env::temp_dir(),
+        )
+        .with_read_deny(Vec::new()),
+    )
+}
+
+fn rendered(layout: Layout) -> String {
+    Profile {
+        layout,
+        policy: NetworkPolicy::default(),
+        broker_port: None,
+    }
+    .render(None, "servo-t-0", None)
+}
+
+fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {
+    layout
+        .write_denied_entries
+        .iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == ".servo.json"))
+        .cloned()
+        .collect()
+}
+
+fn project_file_rule(path: &Path) -> String {
+    format!(
+        "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+        quote(path.to_str().expect("path"))
+    )
+}
+
+/// A canonical scratch directory, so expected paths match what the layout
+/// resolves.
+fn canonical_scratch() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let path = std::fs::canonicalize(dir.path()).expect("canonical");
+    (dir, path)
+}
+
+#[test]
+fn the_project_file_is_write_denied_where_the_repository_root_is_the_working_directory() {
+    let (_dir, workspace) = canonical_scratch();
+    std::fs::create_dir(workspace.join(".git")).expect("git dir");
+
+    let layout = layout_for(&workspace);
+
+    // The file does not exist, and the rule is for its name all the same.
+    let file = workspace.join(".servo.json");
+    assert!(!file.exists());
+    assert_eq!(project_file_denies(&layout), vec![file.clone()]);
+    assert!(rendered(layout).contains(&project_file_rule(&file)));
+}
+
+#[test]
+fn the_project_file_is_write_denied_at_every_directory_from_the_root_to_a_nested_working_directory()
+{
+    let (_dir, root) = canonical_scratch();
+    std::fs::create_dir(root.join(".git")).expect("git dir");
+    let workspace = root.join("packages/app");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    // Servo reads this one even though the session starts below it.
+    std::fs::write(root.join(".servo.json"), "{}").expect("root file");
+
+    let layout = layout_for(&workspace);
+
+    let expected = vec![
+        root.join(".servo.json"),
+        root.join("packages/.servo.json"),
+        root.join("packages/app/.servo.json"),
+    ];
+    assert_eq!(project_file_denies(&layout), expected);
+    let profile = rendered(layout);
+    for file in &expected {
+        assert!(profile.contains(&project_file_rule(file)), "{profile}");
+    }
+}
+
+#[test]
+fn a_git_file_marks_the_project_root_like_a_git_directory() {
+    let (_dir, root) = canonical_scratch();
+    // A linked worktree's `.git` is a file.
+    std::fs::write(root.join(".git"), "gitdir: /elsewhere\n").expect("git file");
+    let workspace = root.join("sub");
+    std::fs::create_dir(&workspace).expect("workspace");
+
+    let layout = layout_for(&workspace);
+
+    assert_eq!(
+        project_file_denies(&layout),
+        vec![root.join(".servo.json"), root.join("sub/.servo.json")]
+    );
+}
+
+#[test]
+fn outside_a_repository_only_the_working_directorys_project_file_is_write_denied() {
+    let (_dir, outer) = canonical_scratch();
+    let workspace = outer.join("inner");
+    std::fs::create_dir(&workspace).expect("workspace");
+    assert!(
+        workspace.ancestors().all(|dir| !dir.join(".git").exists()),
+        "the scratch directory must not sit inside a repository"
+    );
+    // Servo ignores a project file above the working directory here.
+    std::fs::write(outer.join(".servo.json"), "{}").expect("outer file");
+
+    let layout = layout_for(&workspace);
+
+    assert_eq!(
+        project_file_denies(&layout),
+        vec![workspace.join(".servo.json")]
+    );
+}
+
+#[test]
+fn the_project_file_denies_come_after_the_workspace_allow_and_leave_the_allows_alone() {
+    let (_dir, workspace) = canonical_scratch();
+    std::fs::create_dir(workspace.join(".git")).expect("git dir");
+    let layout = layout_for(&workspace);
+    assert_eq!(layout.writable, vec![workspace.clone()]);
+    let expected_allows: Vec<String> = layout
+        .writable
+        .iter()
+        .map(|path| {
+            format!(
+                "(allow file-write* (subpath {}))",
+                quote(path.to_str().expect("path"))
+            )
+        })
+        .chain(["(allow file-write* (literal \"/dev/null\"))".to_owned()])
+        .collect();
+
+    let profile = rendered(layout);
+
+    let lines: Vec<&str> = profile.lines().collect();
+    let allows: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.starts_with("(allow file-write*"))
+        .collect();
+    assert_eq!(allows, expected_allows);
+    let allow = lines
+        .iter()
+        .position(|line| *line == expected_allows[0])
+        .expect("workspace allow");
+    let deny = lines
+        .iter()
+        .position(|line| *line == project_file_rule(&workspace.join(".servo.json")))
+        .expect("project file deny");
+    assert!(allow < deny, "{profile}");
+}
+
+#[test]
+fn the_working_directory_and_its_parents_cannot_be_moved_away_from_the_project_file() {
+    let (_dir, outer) = canonical_scratch();
+    let workspace = outer.join("inner");
+    std::fs::create_dir(&workspace).expect("workspace");
+
+    let layout = layout_for(&workspace);
+
+    // A rule names a path, so renaming the directory that holds it would
+    // take the file out from under the rule.
+    for dir in [&workspace, &outer] {
+        assert!(
+            layout.write_denied_entries.contains(dir),
+            "{} can be moved: {:?}",
+            dir.display(),
+            layout.write_denied_entries
+        );
+    }
+}
+
+/// What a command cannot do to the project file in `cwd`, whether or not it
+/// exists yet, and what it can still do to its neighbors.
+#[cfg(target_os = "macos")]
+async fn assert_project_file_protected(executor: &Arc<dyn Executor>, cwd: &Path) {
+    let file = cwd.join(".servo.json");
+    std::fs::write(cwd.join("other.json"), "other").expect("neighbor");
+
+    let create = [
+        "echo '{}' > .servo.json",
+        "ln other.json .servo.json",
+        "ln -s other.json .servo.json",
+        "mv other.json .servo.json",
+        "cp other.json .servo.json",
+    ]
+    .map(str::to_owned);
+    assert_protected_actions_denied(executor, cwd, &create).await;
+    assert!(
+        std::fs::symlink_metadata(&file).is_err(),
+        "the project file was created"
+    );
+
+    let (ok, output) = shell(executor, cwd, "echo '{}' > fresh.json && cat fresh.json").await;
+    assert!(ok, "a neighbor should be writable: {output}");
+    assert_eq!(output, "{}\n");
+
+    std::fs::write(&file, "original").expect("project file");
+    let change = [
+        "echo '{}' > .servo.json",
+        "echo '{}' >> .servo.json",
+        ": > .servo.json",
+        "rm .servo.json",
+        "mv .servo.json moved.json",
+        "mv other.json .servo.json",
+        "ln -f other.json .servo.json",
+    ]
+    .map(str::to_owned);
+    assert_protected_actions_denied(executor, cwd, &change).await;
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("project file"),
+        "original"
+    );
+    assert!(!cwd.join("moved.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("other.json")).expect("neighbor"),
+        "other"
+    );
+}
+
+/// Moving the directory away and back would swap the project file under the
+/// rule that names it.
+#[cfg(target_os = "macos")]
+async fn assert_directories_cannot_be_moved(
+    executor: &Arc<dyn Executor>,
+    cwd: &Path,
+    directories: &[&Path],
+) {
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let moves: Vec<String> = directories
+        .iter()
+        .map(|dir| {
+            format!(
+                "mv {} {}",
+                shell_quote(dir),
+                shell_quote(&elsewhere.path().join("moved"))
+            )
+        })
+        .collect();
+    assert_protected_actions_denied(executor, cwd, &moves).await;
+    for dir in directories {
+        assert!(dir.is_dir(), "{} was moved", dir.display());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_the_project_file_where_the_repository_root_is_the_working_directory()
+{
+    let root = home_scratch("project-root");
+    let repo = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("repo");
+    std::fs::create_dir_all(repo.join(".git")).expect("repository");
+    let executor = executor_in(root.path(), &repo);
+
+    assert_project_file_protected(&executor, &repo).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_the_project_file_in_a_working_directory_below_the_root() {
+    let root = home_scratch("project-nested");
+    let repo = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("repo");
+    let packages = repo.join("packages");
+    let app = packages.join("app");
+    std::fs::create_dir_all(repo.join(".git")).expect("repository");
+    std::fs::create_dir_all(&app).expect("working directory");
+    let executor = executor_in(root.path(), &app);
+
+    assert_project_file_protected(&executor, &app).await;
+    assert_directories_cannot_be_moved(&executor, &app, &[&app, &packages, &repo]).await;
+
+    // A grant that opens the directories above makes them writable, but not
+    // their project files: those are what Servo reads from the root down.
+    let grant = Some(Grant::Capabilities(Capabilities::new(
+        vec![repo.to_string_lossy().into_owned()],
+        None,
+    )));
+    let neighbor = format!("echo ok > {}", shell_quote(&packages.join("neighbor.json")));
+    let (status, _) = run_granted(&executor, &app, &neighbor, grant.clone()).await;
+    assert!(
+        status.success(),
+        "the grant should open {}",
+        packages.display()
+    );
+    for file in [repo.join(".servo.json"), packages.join(".servo.json")] {
+        let write = format!("echo '{{}}' > {}", shell_quote(&file));
+        let (status, _) = run_granted(&executor, &app, &write, grant.clone()).await;
+        assert!(!status.success(), "{} was written", file.display());
+        assert!(!file.exists());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_refused_project_file_write_is_not_offered_a_grant() {
+    let root = home_scratch("project-grant");
+    let repo = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("repo");
+    let app = repo.join("app");
+    std::fs::create_dir_all(repo.join(".git")).expect("repository");
+    std::fs::create_dir_all(&app).expect("working directory");
+    let executor = executor_in(root.path(), &app);
+
+    // One in the working directory, where it is refused by the rule, and one
+    // above it, where it is refused for being outside the workspace.
+    for file in [app.join(".servo.json"), repo.join(".servo.json")] {
+        let write = format!("echo '{{}}' > {}", shell_quote(&file));
+        let (status, denials) = run_granted(&executor, &app, &write, None).await;
+        assert!(!status.success(), "{} was written", file.display());
+        assert!(
+            !denials.is_empty(),
+            "no refusal was read for {}",
+            file.display()
+        );
+        assert_eq!(
+            executor.grant_for(&denials),
+            None,
+            "a grant cannot lift the rule on {}",
+            file.display()
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_a_project_file_anywhere_below_the_working_directory() {
+    let root = home_scratch("project-below");
+    // Dots and a plus in the name, which the rule must escape to match it.
+    let workspace = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("pkg.v1+x");
+    let nested = workspace.join("a/b");
+    std::fs::create_dir_all(&nested).expect("nested directory");
+    std::fs::write(nested.join("other.json"), "other").expect("neighbor");
+    let executor = executor_in(root.path(), &workspace);
+
+    let create = [
+        "echo '{}' > a/.servo.json",
+        "echo '{}' > a/b/.servo.json",
+        "ln a/b/other.json a/b/.servo.json",
+        "ln -s other.json a/b/.servo.json",
+        "mv a/b/other.json a/b/.servo.json",
+        "cp a/b/other.json a/b/.servo.json",
+    ]
+    .map(str::to_owned);
+    assert_protected_actions_denied(&executor, &workspace, &create).await;
+    assert!(std::fs::symlink_metadata(nested.join(".servo.json")).is_err());
+    assert!(std::fs::symlink_metadata(workspace.join("a/.servo.json")).is_err());
+
+    std::fs::write(nested.join(".servo.json"), "original").expect("project file");
+    let change = [
+        "echo '{}' > a/b/.servo.json",
+        "echo '{}' >> a/b/.servo.json",
+        ": > a/b/.servo.json",
+        "rm a/b/.servo.json",
+        "mv a/b/.servo.json a/b/moved.json",
+        "mv a/b/other.json a/b/.servo.json",
+        "ln -f a/b/other.json a/b/.servo.json",
+    ]
+    .map(str::to_owned);
+    assert_protected_actions_denied(&executor, &workspace, &change).await;
+    assert_eq!(
+        std::fs::read_to_string(nested.join(".servo.json")).expect("project file"),
+        "original"
+    );
+    assert!(!nested.join("moved.json").exists());
+
+    // Only that exact name: its neighbors and look-alikes are still writable.
+    let script = "echo '{}' > a/b/fresh.json && \
+            echo x > a/b/x.servo.json && \
+            echo x > a/b/.servo.json.bak && \
+            mkdir a/b/.servo.json.d && \
+            echo x > a/b/.servo.json.d/inner";
+    let (ok, output) = shell(&executor, &workspace, script).await;
+    assert!(ok, "look-alikes should be writable: {output}");
+    for name in [
+        "fresh.json",
+        "x.servo.json",
+        ".servo.json.bak",
+        ".servo.json.d/inner",
+    ] {
+        assert!(nested.join(name).exists(), "{name} was not written");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
+    let root = home_scratch("project-bare");
+    let outer = std::fs::canonicalize(root.path()).expect("canonical");
+    let workspace = outer.join("work");
+    std::fs::create_dir(&workspace).expect("working directory");
+    assert!(
+        workspace.ancestors().all(|dir| !dir.join(".git").exists()),
+        "the scratch directory must not sit inside a repository"
+    );
+    let executor = executor_in(root.path(), &workspace);
+
+    assert_project_file_protected(&executor, &workspace).await;
+    assert_directories_cannot_be_moved(&executor, &workspace, &[&workspace]).await;
+}
+
+#[test]
+fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
+    let (_dir, workspace) = canonical_scratch();
+    std::fs::create_dir(workspace.join(".git")).expect("git dir");
+
+    let layout = layout_for(&workspace);
+
+    // The scratch directory's name starts with a dot, which the pattern escapes.
+    let escaped = workspace.to_str().expect("path").replace('.', "\\.");
+    let pattern = format!("^{escaped}/(.*/)?\\.servo\\.json$");
+    assert!(
+        layout.write_denied_patterns.contains(&pattern),
+        "missing {pattern} in {:?}",
+        layout.write_denied_patterns
+    );
+    let rule = format!(
+        "(deny file-write* (regex {}) (with message \"servo-t-0\"))",
+        quote(&pattern)
+    );
+    assert!(rendered(layout).contains(&rule));
+}
+
+#[test]
+fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
+    assert_eq!(
+        project_file_pattern(Path::new("/work/pkg.v1+x/")),
+        Some("^/work/pkg\\.v1\\+x/(.*/)?\\.servo\\.json$".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workspace_that_is_not_text_gets_no_project_file_pattern() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let workspace = Path::new(std::ffi::OsStr::from_bytes(b"/work/\xff"));
+
+    assert_eq!(project_file_pattern(workspace), None);
+}
+
+#[test]
+fn resolved_local_addresses_are_blocked_by_default() {
+    let hostname_only = policy(NetworkMode::Allowlist, &["local.test:80"], &[]);
+    for address in [
+        "127.0.0.1",
+        "10.0.0.5",
+        "172.16.0.9",
+        "192.168.1.20",
+        "169.254.1.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "::ffff:127.0.0.1",
+        "fe80::1",
+        "fc00::1",
+    ] {
+        let address = address.parse().expect("address");
+        assert_eq!(
+            resolved_denial_reason(&hostname_only, &[], "local.test", 80, address),
+            Some("local or private address"),
+            "{address}"
+        );
+    }
+    assert_eq!(
+        resolved_denial_reason(
+            &hostname_only,
+            &[],
+            "public.test",
+            80,
+            "93.184.216.34".parse().expect("address")
+        ),
+        None
+    );
+    let explicit_ip = policy(NetworkMode::Allowlist, &["10.0.0.5:80"], &[]);
+    assert_eq!(
+        resolved_denial_reason(
+            &explicit_ip,
+            &[],
+            "10.0.0.5",
+            80,
+            "10.0.0.5".parse().expect("address")
+        ),
+        None
+    );
+    let explicit_localhost = policy(NetworkMode::Allowlist, &["localhost:80"], &[]);
+    assert_eq!(
+        resolved_denial_reason(
+            &explicit_localhost,
+            &[],
+            "localhost",
+            80,
+            "127.0.0.1".parse().expect("address")
+        ),
+        None
+    );
+    assert_eq!(
+        resolved_denial_reason(
+            &explicit_localhost,
+            &[],
+            "localhost",
+            80,
+            "10.0.0.5".parse().expect("address")
+        ),
+        Some("local or private address")
+    );
+}
+
+#[test]
+fn broker_denies_a_resolved_private_address_even_when_the_host_is_allowed() {
+    let resolver = Resolver(Arc::new(|_, port| {
+        Ok(vec![SocketAddr::new(
+            "10.1.2.3".parse().expect("address"),
+            port,
+        )])
+    }));
+    let broker = Broker::start_with(
+        policy(NetworkMode::Allowlist, &["local.test"], &[]),
+        None,
+        None,
+        None,
+        None,
+        resolver,
+    )
+    .expect("broker starts");
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("token");
+    assert!(through(&broker, &token, "local.test").contains("403"));
+    assert_eq!(
+        broker.refusals(&token),
+        vec![Denial::new(PROXY_DENIED, "local.test:80")]
+    );
+}
+
+#[test]
+fn connect_requires_an_allow_rule_with_an_explicit_port() {
+    let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+    let token = broker
+        .credential(Some("call-1"), Vec::new())
+        .expect("token");
+    let header = format!(
+        "Proxy-Authorization: Basic {}",
+        BASE64.encode(format!("servo:{token}"))
+    );
+    let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    client
+        .write_all(
+            format!(
+                "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n{header}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write");
+    let mut response = String::new();
+    client.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+    assert_eq!(
+        broker.refusals(&token),
+        vec![Denial::new(PROXY_REFUSAL, "example.com:443")]
+    );
+}
+
+#[test]
+fn relay_tunnel_closes_at_its_deadline() {
+    let client_listener = TcpListener::bind(("127.0.0.1", 0)).expect("client listener");
+    let client =
+        TcpStream::connect(client_listener.local_addr().expect("addr")).expect("client connect");
+    let (_client_peer, _) = client_listener.accept().expect("client accept");
+    let upstream_listener = TcpListener::bind(("127.0.0.1", 0)).expect("upstream listener");
+    let upstream = TcpStream::connect(upstream_listener.local_addr().expect("addr"))
+        .expect("upstream connect");
+    let (_upstream_peer, _) = upstream_listener.accept().expect("upstream accept");
+    let started = Instant::now();
+    let relay = std::thread::spawn(move || {
+        relay_tunnel(
+            client,
+            upstream,
+            Instant::now() + Duration::from_millis(400),
+        )
+    });
+    relay.join().expect("relay thread").expect("relay result");
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "tunnel outlived its deadline by {:?}",
+        started.elapsed()
+    );
+}

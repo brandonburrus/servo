@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0040: User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner"
-description: Ship user-configurable hooks as the published hooks plugin over 21 hook points and 18 configurable events, add MCP elicitation with hook veto, and publish servo-agent-plugin-hooks as the seventeenth crate.
+description: Ship user-configurable hooks as the published hooks plugin over 21 hook points and 18 configurable events, add MCP elicitation with hook veto, and publish servo-agent-plugin-hooks.
 tags: [spec, adr, plugins, hooks, releases]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 ---
 
 # ADR-0040: User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0038](0038-publish-the-jobs-plugin.md)
@@ -78,7 +78,7 @@ sees it.
 names, a `type` (`command` or `http`), a `matcher` regular expression over the
 event subject, and `timeout_s` in 1..=600 (default 30). Unknown keys and invalid
 entries fail naming the file and key for active layers. The user config layer
-and then the project layer are concatenated through `PluginConfig::layers()`;
+and then the project layer are concatenated through the per-file `SettingsLayer`s;
 an untrusted project's whole layer is skipped and the user layer still applies.
 The host-owned `hooks.hook_timeout_s` sets an upper bound for all handlers and
 is refused in project config. Handler ids are `command#<index>` or
@@ -111,7 +111,7 @@ invalid recognized values are handler errors.
 ### Runtime contract
 
 Startup and resume announce `headless` when `ApprovalReport::asks` is false
-(including `servo run`, a headless frontend, and children), one
+(including `servo run` and children), one
 `instructions_loaded` per source, then `session_start`. A turn fires
 `user_message` before the message commits, `turn_start` internally, the work,
 and `turn_end` after the terminal commit; an interruption fires `interrupt`
@@ -156,10 +156,11 @@ A configured handler invocation emits one `hook.completed` before its verdict is
 acted on, including no-ops, errors, and timeouts, carrying `event`, `handler`,
 `outcome` (`continued`, `stopped`, `denied`, `allowed`, `asked`, `error`,
 `timeout`), `duration_ms`, and an optional redacted `reason`. The event is not a
-transcript message. Internal plugin hooks keep `plugin.error { plugin, point,
-message }` and are disabled for the session after one fault, as before;
-configured handlers fail open on `Err` and are disabled only for panic or
-timeout until reload (`clear_handlers()`).
+transcript message. Plugin hooks keep `plugin.error { plugin, point, message }`
+and the fault policy of
+[ADR-0044](0044-hook-fault-policy-and-staged-events.md), under which gating
+hooks fail closed; configured handlers fail open on `Err` and are disabled only
+for panic or timeout until reload (`clear_handlers()`).
 
 ### MCP elicitation
 
@@ -184,25 +185,29 @@ elicitation events as non-transcript.
 
 ### Seams and publication
 
-`HookRunner` gains `fire` and `elicit`; `HookEvent` gains `Observed { payload }`;
-the `Hook` trait gains `configured_handler`, `handler_id`, `call_payload`, and
-`call`, so internal hooks and configured handlers share one chain. Core
-serialises at `HookPoint` and the SDK carries the wire schemas. Approvals add
+A configured handler implements `ConfiguredHook` (point, handler id, timeout,
+and a `call` over a read-only `HookPayload`) and is registered with
+`Registry::hook_configured`, beside the typed per-point plugin traits of
+[ADR-0046](0046-typed-plugin-contract-and-host-only-sdk-surface.md), so plugin
+hooks and configured handlers share one chain. `HookRunner` offers `fire` and
+`elicit`. Core serialises at `HookPoint` and the SDK carries the wire schemas. Approvals add
 `ApprovalBy::Hook`, and `ESCALATION_KIND = "sandbox.escalation"` names the
 escalation kind.
 
-Publish `servo-agent-plugin-hooks` as the seventeenth crate, after
+Publish `servo-agent-plugin-hooks`, after
 `servo-agent-plugin-jobs` and before `servo-agent`, FSL-1.1-MIT, with
 `commands`, the hook chain, and its configuration. `scripts/publish-crates.sh`,
 the release skill, `AGENTS.md`, `spec/ARCHITECTURE.md`, `spec/tech/quality.md`,
-and their docs copies track the seventeen-crate set.
+and their docs copies track the published set.
 
 For project trust (`ADR-0017`), an untrusted project's `hooks.handlers` layer is
 skipped as a whole and `servo config` refuses to write an untrusted project
-file. Content-bound trust (`SEC-2`) remains a known risk: hooks in a trusted
-project run with the user's privileges. That risk is accepted with this
-decision because a trusted repository already controls that checkout's agent
-instructions and commands; docs state the privilege plainly.
+file. Trust is bound to the project's content
+([ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)), so a
+changed `hooks` block is asked about again. An approved handler still runs with
+the user's privileges. That risk is accepted with this decision because a
+trusted repository already controls that checkout's agent instructions and
+commands; docs state the privilege plainly.
 
 ## Alternatives Considered
 
@@ -245,7 +250,7 @@ instructions and commands; docs state the privilege plainly.
   elicitation has an owner path and hook veto, every handler invocation is
   visible in `hook.completed`, and handlers fail open without disabling the
   plugin.
-- **Harder:** The SDK break (`HookPoint`, `HookOutcome`, `Hook` trait,
-  `HookEvent`, approval `by`) reaches external plugin authors; `hooks` is a
-  seventeenth crate to publish; config grows a strict handler schema,
+- **Harder:** The SDK additions (`HookPoint`, `HookOutcome`, `ConfiguredHook`,
+  approval `by`) reach external plugin authors; `hooks` is a
+  new crate to publish; config grows a strict handler schema,
   per-handler state, and a privilege boundary that docs must state plainly.

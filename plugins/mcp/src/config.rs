@@ -1,10 +1,12 @@
 //! Server definitions: the config shape, its validation, and which file wins.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig};
+use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig, SettingsLayer, Sha256Hex};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::McpError;
@@ -14,6 +16,8 @@ pub const MAX_NAME_LEN: usize = 28;
 
 /// The most words a server's description may spend on its index line.
 const MAX_DESCRIPTION_WORDS: usize = 60;
+/// How long a tool call may run when its server sets no `timeout_s`.
+pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Headers the transports set themselves, so a config cannot set them.
 const OWNED_HEADERS: &[&str] = &[
@@ -69,6 +73,8 @@ pub enum Transport {
         args: Vec<String>,
         /// Variables added to its environment.
         env: BTreeMap<String, ValueSource>,
+        /// The working directory for the child, when the config states one.
+        cwd: Option<PathBuf>,
     },
     /// Streamable HTTP.
     Http {
@@ -78,6 +84,8 @@ pub enum Transport {
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
         oauth: Option<OAuthConfig>,
+        /// Whether a plain `http://` URL was explicitly accepted.
+        insecure: bool,
     },
     /// The legacy HTTP+SSE transport (protocol 2024-11-05).
     Sse {
@@ -87,6 +95,8 @@ pub enum Transport {
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
         oauth: Option<OAuthConfig>,
+        /// Whether a plain `http://` URL was explicitly accepted.
+        insecure: bool,
     },
 }
 
@@ -111,6 +121,27 @@ impl Transport {
     }
 }
 
+/// When the session starts a server's connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    /// Connect the first time a command, listing, or status check needs it.
+    #[default]
+    Lazy,
+    /// Start connecting when the session begins, in the background.
+    Eager,
+}
+
+impl Start {
+    /// The word config writes: `lazy` or `eager`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lazy => "lazy",
+            Self::Eager => "eager",
+        }
+    }
+}
+
 /// One configured server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerDef {
@@ -120,9 +151,20 @@ pub struct ServerDef {
     pub transport: Transport,
     /// The command's index line, when the config gives one.
     pub description: Option<String>,
+    /// Whether the session starts this server before a command uses it.
+    pub start: Start,
+    /// How many seconds one tool call may run, when the entry says.
+    pub timeout_s: Option<u64>,
 }
 
 impl ServerDef {
+    /// How long one tool call may run.
+    #[must_use]
+    pub fn call_timeout(&self) -> Duration {
+        self.timeout_s
+            .map_or(DEFAULT_CALL_TIMEOUT, Duration::from_secs)
+    }
+
     /// The command this server is reached through.
     #[must_use]
     pub fn command_name(&self) -> String {
@@ -140,12 +182,30 @@ impl ServerDef {
         })
     }
 
+    /// A SHA-256 digest of the exact effective definition.
+    ///
+    /// Project approvals compare this value, so any change to the server's identity,
+    /// transport, environment, headers, paths, or description invalidates approval.
+    #[must_use]
+    pub fn definition_sha256(&self) -> Sha256Hex {
+        const DOMAIN: &str = "servo-mcp-server-definition-v1\0";
+        let canonical = serde_json::to_string(&self.to_json()).expect("the definition serializes");
+        let digest = Sha256::digest([DOMAIN.as_bytes(), canonical.as_bytes()].concat());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        Sha256Hex::new(hex)
+    }
+
     /// The entry as config writes it, for `servo mcp add`.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut entry = Map::new();
         match &self.transport {
-            Transport::Stdio { command, args, env } => {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => {
                 entry.insert("command".into(), Value::String(command.clone()));
                 if !args.is_empty() {
                     entry.insert("args".into(), json!(args));
@@ -153,16 +213,21 @@ impl ServerDef {
                 if !env.is_empty() {
                     entry.insert("env".into(), sources_json(env));
                 }
+                if let Some(cwd) = cwd {
+                    entry.insert("cwd".into(), Value::String(cwd.display().to_string()));
+                }
             }
             Transport::Http {
                 url,
                 headers,
                 oauth,
+                insecure,
             }
             | Transport::Sse {
                 url,
                 headers,
                 oauth,
+                insecure,
             } => {
                 entry.insert("type".into(), Value::String(self.transport.kind().into()));
                 entry.insert("url".into(), Value::String(url.to_string()));
@@ -172,10 +237,19 @@ impl ServerDef {
                 if let Some(oauth) = oauth {
                     entry.insert("oauth".into(), oauth_json(oauth));
                 }
+                if *insecure {
+                    entry.insert("insecure".into(), Value::Bool(true));
+                }
             }
         }
         if let Some(description) = &self.description {
             entry.insert("description".into(), Value::String(description.clone()));
+        }
+        if self.start == Start::Eager {
+            entry.insert("start".into(), Value::String(self.start.as_str().into()));
+        }
+        if let Some(seconds) = self.timeout_s {
+            entry.insert("timeout_s".into(), json!(seconds));
         }
         Value::Object(entry)
     }
@@ -295,8 +369,26 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         }
     };
     let accepted: &[&str] = match kind {
-        "stdio" => &["type", "command", "args", "env", "description"],
-        _ => &["type", "url", "headers", "oauth", "description"],
+        "stdio" => &[
+            "type",
+            "command",
+            "args",
+            "env",
+            "cwd",
+            "description",
+            "start",
+            "timeout_s",
+        ],
+        _ => &[
+            "type",
+            "url",
+            "headers",
+            "oauth",
+            "insecure",
+            "description",
+            "start",
+            "timeout_s",
+        ],
     };
     for key in entry.keys() {
         if !accepted.contains(&key.as_str()) {
@@ -334,6 +426,31 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     };
+    let start = match entry.get("start") {
+        None => Start::Lazy,
+        Some(Value::String(word)) if word == "eager" => Start::Eager,
+        Some(Value::String(word)) if word == "lazy" => Start::Lazy,
+        Some(_) => {
+            return Err(at.error(
+                "start",
+                "must be \"lazy\" or \"eager\"",
+                "omit it to start on first use, or write `\"start\": \"eager\"` to warm it when the session begins",
+            ));
+        }
+    };
+    let timeout_s =
+        match entry.get("timeout_s") {
+            None => None,
+            Some(value) => Some(value.as_u64().filter(|seconds| *seconds > 0).ok_or_else(
+                || {
+                    at.error(
+                        "timeout_s",
+                        "must be a whole number of seconds above zero",
+                        "omit it to give a tool call 120 seconds, or write `\"timeout_s\": 600`",
+                    )
+                },
+            )?),
+        };
     let transport = match kind {
         "stdio" => Transport::Stdio {
             command: required_string(&at, entry, "command")?,
@@ -343,9 +460,21 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     .then_some(())
                     .ok_or("is not a valid environment variable name")
             })?,
+            cwd: optional_path(&at, entry, "cwd")?,
         },
         kind => {
-            let url = remote_url(&at, entry)?;
+            let insecure = match entry.get("insecure") {
+                None => false,
+                Some(Value::Bool(insecure)) => *insecure,
+                Some(_) => {
+                    return Err(at.error(
+                        "insecure",
+                        "must be true or false",
+                        "write `\"insecure\": true` to allow a plain http URL",
+                    ));
+                }
+            };
+            let url = remote_url(&at, entry, insecure)?;
             let headers = sources(&at, entry, "headers", valid_header_name)?;
             let oauth = entry
                 .get("oauth")
@@ -356,12 +485,14 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     url,
                     headers,
                     oauth,
+                    insecure,
                 }
             } else {
                 Transport::Sse {
                     url,
                     headers,
                     oauth,
+                    insecure,
                 }
             }
         }
@@ -370,15 +501,29 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         name: name.to_owned(),
         transport,
         description,
+        start,
+        timeout_s,
     })
 }
 
 fn is_stdio_only(key: &str) -> bool {
-    matches!(key, "command" | "args" | "env")
+    matches!(key, "command" | "args" | "env" | "cwd")
+}
+
+fn optional_path(
+    at: &Where<'_>,
+    entry: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<PathBuf>, McpError> {
+    match entry.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.into())),
+        Some(_) => Err(at.error(key, "must be a non-empty string", "write a directory path")),
+    }
 }
 
 fn is_remote_only(key: &str) -> bool {
-    matches!(key, "url" | "headers" | "oauth")
+    matches!(key, "url" | "headers" | "oauth" | "insecure")
 }
 
 fn required_string(
@@ -483,10 +628,17 @@ fn secret_reference(
             "secret names are letters, digits, and `. _ / -`, up to 200 characters",
         ));
     }
+    if name.starts_with("mcp/") {
+        return Err(at.error(
+            key,
+            format!("names the reserved secret `{name}`"),
+            "the `mcp/` prefix is reserved for MCP logins; store the value under another name",
+        ));
+    }
     Ok(name.clone())
 }
 
-fn remote_url(at: &Where<'_>, entry: &Map<String, Value>) -> Result<Url, McpError> {
+fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Result<Url, McpError> {
     let text = required_string(at, entry, "url")?;
     let url = Url::parse(&text).map_err(|error| {
         at.error(
@@ -507,6 +659,13 @@ fn remote_url(at: &Where<'_>, entry: &Map<String, Value>) -> Result<Url, McpErro
             "url",
             "must not carry a user name or password",
             "put credentials in `headers` as a secret reference",
+        ));
+    }
+    if url.scheme() == "http" && !insecure {
+        return Err(at.error(
+            "url",
+            "is a plain http URL; its headers and tokens would travel in cleartext",
+            "use an https URL, or opt in with `\"insecure\": true` (and `--insecure`) for a trusted local server",
         ));
     }
     Ok(url)
@@ -605,6 +764,11 @@ pub struct Entry {
     pub scope: ConfigScope,
     /// The winning file. Empty when the settings did not come from a file.
     pub file: PathBuf,
+    /// The neutral directory user-scope stdio servers run in.
+    pub default_cwd: Option<PathBuf>,
+    /// Whether this entry may connect: user entries always are, and project entries
+    /// only when their exact definition was approved for the trusted project.
+    pub approved: bool,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -627,6 +791,12 @@ pub struct Resolved {
     pub servers: BTreeMap<String, Entry>,
     /// The definitions that lost, in the order they were read.
     pub shadowed: Vec<Shadowed>,
+    /// The project root exposed to servers as an MCP root.
+    pub project_root: Option<PathBuf>,
+    /// Where processes coordinate credential refreshes, when the host names a home.
+    pub lock_dir: Option<PathBuf>,
+    /// Where stdio-server process records are kept for reaping by a later start.
+    pub pid_dir: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -638,17 +808,34 @@ pub struct Resolved {
 /// in as one user layer.
 pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     let stand_in;
-    let layers = if config.layers().is_empty() && !config.settings().is_empty() {
-        stand_in = [servo_agent_sdk::SettingsLayer {
-            scope: ConfigScope::User,
-            file: PathBuf::new(),
-            settings: config.settings().clone(),
-        }];
+    let layers = if config
+        .extension::<Vec<SettingsLayer>>()
+        .is_none_or(Vec::is_empty)
+        && !config.settings().is_empty()
+    {
+        stand_in = [servo_agent_sdk::SettingsLayer::new(
+            ConfigScope::User,
+            PathBuf::new(),
+            config.settings().clone(),
+        )];
         &stand_in[..]
     } else {
-        config.layers()
+        config
+            .extension::<Vec<SettingsLayer>>()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     };
-    let mut resolved = Resolved::default();
+    let host = config.host();
+    let default_cwd = host.servo_home().map(Path::to_path_buf).or_else(|| {
+        host.home()
+            .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
+    });
+    let mut resolved = Resolved {
+        project_root: host.project_root().map(PathBuf::from),
+        lock_dir: host.servo_home().map(|home| home.join("locks").join("mcp")),
+        pid_dir: host.servo_home().map(|home| home.join("mcp").join("pids")),
+        ..Resolved::default()
+    };
     for layer in layers {
         let file = layer.file.display().to_string();
         for key in layer.settings.keys() {
@@ -683,11 +870,18 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             ));
         };
         for (name, entry) in servers {
-            let def = parse_server(name, entry, &file)?;
+            let mut def = parse_server(name, entry, &file)?;
+            anchor_paths(&mut def, &layer.file);
+            let approved = layer.scope == ConfigScope::User
+                || host.approves("mcp", name, &def.definition_sha256());
             let entry = Entry {
                 def,
                 scope: layer.scope,
                 file: layer.file.clone(),
+                default_cwd: (layer.scope == ConfigScope::User)
+                    .then(|| default_cwd.clone())
+                    .flatten(),
+                approved,
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -702,440 +896,44 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     Ok(resolved)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use servo_agent_sdk::SettingsLayer;
-
-    fn parse(entry: Value) -> Result<ServerDef, McpError> {
-        parse_server("github", &entry, "config.json")
+fn anchor_paths(def: &mut ServerDef, file: &Path) {
+    let base = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let Some(base) = base else { return };
+    let Transport::Stdio { command, cwd, .. } = &mut def.transport else {
+        return;
+    };
+    if is_relative_path(command) {
+        *command = normalize_path(&base.join(&*command)).display().to_string();
     }
-
-    fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
-        SettingsLayer {
-            scope,
-            file: file.into(),
-            settings: settings.as_object().cloned().expect("an object"),
-        }
-    }
-
-    fn problem(result: Result<ServerDef, McpError>) -> String {
-        result.expect_err("is refused").problem().to_owned()
-    }
-
-    #[test]
-    fn a_stdio_server_parses_with_args_env_and_a_secret_reference() {
-        let def = parse(json!({
-            "command": "github-mcp-server",
-            "args": ["stdio"],
-            "env": { "TOKEN": { "secret": "github-pat" }, "MODE": "ro" },
-            "description": "GitHub issues and pull requests."
-        }))
-        .expect("parses");
-        assert_eq!(
-            def.transport,
-            Transport::Stdio {
-                command: "github-mcp-server".into(),
-                args: vec!["stdio".into()],
-                env: BTreeMap::from([
-                    ("MODE".into(), ValueSource::Plain("ro".into())),
-                    ("TOKEN".into(), ValueSource::Secret("github-pat".into())),
-                ]),
-            }
-        );
-        assert_eq!(def.summary(), "GitHub issues and pull requests.");
-        assert_eq!(def.command_name(), "mcp-github");
-    }
-
-    #[test]
-    fn a_remote_server_parses_with_headers_and_a_preregistered_oauth_client() {
-        let def = parse(json!({
-            "type": "http",
-            "url": "https://mcp.example.com/mcp",
-            "headers": { "X-Api-Key": { "secret": "key" } },
-            "oauth": {
-                "client_id": "abc",
-                "client_secret": { "secret": "client-secret" },
-                "scopes": ["read", "write"],
-                "callback_port": 8123
-            }
-        }))
-        .expect("parses");
-        let Transport::Http {
-            url,
-            headers,
-            oauth,
-        } = def.transport
-        else {
-            panic!("an http server");
-        };
-        assert_eq!(url.as_str(), "https://mcp.example.com/mcp");
-        assert_eq!(headers["X-Api-Key"], ValueSource::Secret("key".into()));
-        assert_eq!(
-            oauth,
-            Some(OAuthConfig {
-                client_id: Some("abc".into()),
-                client_secret: Some("client-secret".into()),
-                scopes: vec!["read".into(), "write".into()],
-                callback_port: Some(8123),
-            })
-        );
-    }
-
-    #[test]
-    fn an_sse_server_is_a_remote_server_of_its_own_kind() {
-        let def = parse(json!({ "type": "sse", "url": "http://localhost:9000/sse" })).unwrap();
-        assert_eq!(def.transport.kind(), "sse");
-        assert_eq!(
-            def.transport.url().map(Url::as_str),
-            Some("http://localhost:9000/sse")
-        );
-    }
-
-    #[test]
-    fn the_default_summary_names_the_server_and_how_to_list_its_tools() {
-        let def = parse(json!({ "command": "x" })).unwrap();
-        assert_eq!(
-            def.summary(),
-            "Call tools on the github MCP server; run mcp-github to list them."
-        );
-    }
-
-    #[test]
-    fn an_entry_round_trips_through_its_config_form() {
-        for entry in [
-            json!({ "command": "run", "args": ["a"], "env": { "K": "v", "S": { "secret": "s" } }, "description": "d" }),
-            json!({ "type": "http", "url": "https://h.example/mcp", "headers": { "A": "b" } }),
-            json!({ "type": "sse", "url": "https://h.example/sse", "oauth": { "client_id": "i", "scopes": ["x"], "callback_port": 4000 } }),
-        ] {
-            let def = parse(entry.clone()).expect("parses");
-            assert_eq!(parse(def.to_json()).expect("reparses"), def);
-        }
-    }
-
-    #[test]
-    fn names_are_lower_case_words_that_fit_a_command_name() {
-        assert!(is_valid_name("github"));
-        assert!(is_valid_name("my-server2"));
-        assert!(is_valid_name(&"a".repeat(MAX_NAME_LEN)));
-        assert!(!is_valid_name(&"a".repeat(MAX_NAME_LEN + 1)));
-        for bad in ["", "GitHub", "1abc", "a--b", "a-", "-a", "a_b", "a b"] {
-            assert!(!is_valid_name(bad), "{bad:?} is refused");
-        }
-    }
-
-    #[test]
-    fn a_bad_server_name_is_refused_with_the_rule() {
-        let error = parse_server("Bad_Name", &json!({ "command": "x" }), "config.json")
-            .expect_err("refused");
-        assert!(error.problem().contains("`Bad_Name`"));
-        assert!(error.hint().contains("lower-case"));
-    }
-
-    #[test]
-    fn secret_names_follow_the_store_spelling() {
-        assert!(is_valid_secret_name("github-pat"));
-        assert!(is_valid_secret_name("mcp/github"));
-        for bad in ["", "/a", "a/", "a//b", "a b", &"x".repeat(201)] {
-            assert!(!is_valid_secret_name(bad), "{bad:?} is refused");
-        }
-    }
-
-    #[test]
-    fn a_missing_command_is_refused_with_the_key_path() {
-        let message = problem(parse(json!({ "args": [] })));
-        assert!(message.contains("config.json: `mcp.servers.github.command` is required"));
-    }
-
-    #[test]
-    fn a_key_for_the_other_transport_is_refused_by_name() {
-        let message = problem(parse(json!({ "command": "x", "url": "https://h.example" })));
-        assert!(message.contains("`mcp.servers.github.url`"));
-        assert!(message.contains("only to `http` and `sse`"));
-        let message = problem(parse(
-            json!({ "type": "http", "url": "https://h.example", "command": "x" }),
-        ));
-        assert!(message.contains("only to `stdio`"));
-    }
-
-    #[test]
-    fn an_unknown_key_is_refused_and_the_accepted_keys_are_listed() {
-        let error = parse(json!({ "command": "x", "colour": "red" })).expect_err("refused");
-        assert!(error.problem().contains("`mcp.servers.github.colour`"));
-        assert!(error.hint().contains("command, args, env"));
-    }
-
-    #[test]
-    fn an_unknown_transport_type_is_refused() {
-        let message = problem(parse(
-            json!({ "type": "websocket", "url": "https://h.example" }),
-        ));
-        assert!(message.contains("`mcp.servers.github.type`"));
-    }
-
-    #[test]
-    fn a_url_must_be_an_absolute_http_or_https_url_without_credentials() {
-        for (url, expect) in [
-            ("not a url", "is not a URL"),
-            ("ftp://h.example/x", "http or https"),
-            ("https://user:pw@h.example/x", "user name or password"),
-        ] {
-            let message = problem(parse(json!({ "type": "http", "url": url })));
-            assert!(message.contains(expect), "{url}: {message}");
-        }
-    }
-
-    #[test]
-    fn headers_the_transport_owns_are_refused_in_any_case() {
-        for name in [
-            "Accept",
-            "content-type",
-            "Mcp-Session-Id",
-            "MCP-PROTOCOL-VERSION",
-            "Last-Event-Id",
-        ] {
-            let message = problem(parse(json!({
-                "type": "http", "url": "https://h.example", "headers": { name: "x" }
-            })));
-            assert!(
-                message.contains("set by the transport"),
-                "{name}: {message}"
-            );
-        }
-        let message = problem(parse(json!({
-            "type": "http", "url": "https://h.example", "headers": { "bad header": "x" }
-        })));
-        assert!(message.contains("not a valid header name"));
-    }
-
-    #[test]
-    fn an_environment_name_must_be_a_variable_name() {
-        let message = problem(parse(json!({ "command": "x", "env": { "1BAD": "v" } })));
-        assert!(message.contains("`mcp.servers.github.env.1BAD`"));
-    }
-
-    #[test]
-    fn a_value_must_be_a_string_or_a_one_key_secret_reference() {
-        for value in [
-            json!(5),
-            json!({ "secret": "ok", "extra": 1 }),
-            json!({ "nope": "x" }),
-            json!({ "secret": 3 }),
-        ] {
-            let message = problem(parse(json!({ "command": "x", "env": { "K": value } })));
-            assert!(message.contains("string or"), "{message}");
-        }
-        let message = problem(parse(
-            json!({ "command": "x", "env": { "K": { "secret": "bad name" } } }),
-        ));
-        assert!(message.contains("not a valid secret name"));
-    }
-
-    #[test]
-    fn args_must_be_an_array_of_strings() {
-        assert!(
-            problem(parse(json!({ "command": "x", "args": "a" }))).contains("array of strings")
-        );
-        assert!(
-            problem(parse(json!({ "command": "x", "args": ["a", 1] }))).contains("only strings")
-        );
-    }
-
-    #[test]
-    fn a_description_is_one_short_non_empty_string() {
-        assert!(problem(parse(json!({ "command": "x", "description": "" }))).contains("non-empty"));
-        assert!(problem(parse(json!({ "command": "x", "description": 4 }))).contains("non-empty"));
-        let long = "word ".repeat(61);
-        assert!(
-            problem(parse(json!({ "command": "x", "description": long })))
-                .contains("over 60 words")
-        );
-        let ok = "word ".repeat(60);
-        assert!(parse(json!({ "command": "x", "description": ok })).is_ok());
-    }
-
-    #[test]
-    fn an_oauth_block_takes_only_its_keys_and_a_secret_reference_for_the_secret() {
-        let remote =
-            |oauth: Value| json!({ "type": "http", "url": "https://h.example", "oauth": oauth });
-        assert!(
-            problem(parse(remote(json!({ "colour": 1 }))))
-                .contains("`mcp.servers.github.oauth.colour`")
-        );
-        assert!(
-            problem(parse(remote(
-                json!({ "client_id": "a", "client_secret": "plain" })
-            )))
-            .contains("secret reference")
-        );
-        assert!(
-            problem(parse(remote(json!({ "client_secret": { "secret": "s" } }))))
-                .contains("`oauth.client_id`")
-        );
-        assert!(problem(parse(remote(json!({ "client_id": "" })))).contains("non-empty"));
-        assert!(problem(parse(remote(json!(3)))).contains("must be an object"));
-    }
-
-    #[test]
-    fn the_callback_port_is_an_unprivileged_port() {
-        let remote = |port: Value| {
-            json!({
-                "type": "http", "url": "https://h.example", "oauth": { "callback_port": port }
-            })
-        };
-        for bad in [
-            json!(80),
-            json!(1023),
-            json!(70000),
-            json!("8000"),
-            json!(-1),
-        ] {
-            assert!(problem(parse(remote(bad))).contains("1024 to 65535"));
-        }
-        assert!(parse(remote(json!(1024))).is_ok());
-        assert!(parse(remote(json!(65535))).is_ok());
-    }
-
-    #[test]
-    fn the_oauth_scopes_must_be_strings() {
-        let message = problem(parse(json!({
-            "type": "http", "url": "https://h.example", "oauth": { "scopes": [1] }
-        })));
-        assert!(message.contains("only strings"));
-    }
-
-    #[test]
-    fn an_entry_that_is_not_an_object_is_refused() {
-        assert!(problem(parse(json!("github-mcp-server"))).contains("must be an object"));
-    }
-
-    #[test]
-    fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![
-            layer(
-                ConfigScope::User,
-                "/home/me/.servo/config.json",
-                json!({ "servers": {
-                    "github": { "command": "user-gh", "env": { "A": "1" } },
-                    "only-user": { "command": "u" }
-                } }),
-            ),
-            layer(
-                ConfigScope::Project,
-                "/repo/.servo.json",
-                json!({ "servers": { "github": { "command": "project-gh" } } }),
-            ),
-            layer(
-                ConfigScope::Project,
-                "/repo/pkg/.servo.json",
-                json!({ "servers": { "github": { "command": "nested-gh" } } }),
-            ),
-        ]);
-        let resolved = resolve(&config).expect("resolves");
-        let github = &resolved.servers["github"];
-        assert_eq!(github.file, PathBuf::from("/repo/pkg/.servo.json"));
-        assert_eq!(github.scope, ConfigScope::Project);
-        assert!(
-            matches!(&github.def.transport, Transport::Stdio { command, env, .. }
-            if command == "nested-gh" && env.is_empty()),
-            "no field of an earlier file survives"
-        );
-        assert!(resolved.servers.contains_key("only-user"));
-        assert_eq!(
-            resolved.shadowed,
-            vec![
-                Shadowed {
-                    name: "github".into(),
-                    scope: ConfigScope::User,
-                    file: "/home/me/.servo/config.json".into(),
-                    by: "/repo/.servo.json".into(),
-                },
-                Shadowed {
-                    name: "github".into(),
-                    scope: ConfigScope::Project,
-                    file: "/repo/.servo.json".into(),
-                    by: "/repo/pkg/.servo.json".into(),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn a_layer_without_servers_adds_nothing() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
-            ConfigScope::User,
-            "c.json",
-            json!({}),
-        )]);
-        assert_eq!(resolve(&config).expect("resolves"), Resolved::default());
-    }
-
-    #[test]
-    fn merged_settings_stand_in_as_one_user_layer_when_the_host_gave_no_layers() {
-        let settings = json!({ "servers": { "github": { "command": "x" } } });
-        let config = PluginConfig::new(settings.as_object().cloned().unwrap());
-        let resolved = resolve(&config).expect("resolves");
-        assert_eq!(resolved.servers["github"].scope, ConfigScope::User);
-        assert!(resolved.servers["github"].file.as_os_str().is_empty());
-    }
-
-    #[test]
-    fn no_settings_at_all_is_no_servers() {
-        assert_eq!(
-            resolve(&PluginConfig::default()).unwrap(),
-            Resolved::default()
-        );
-    }
-
-    #[test]
-    fn an_unknown_key_under_mcp_is_refused_naming_the_file() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
-            ConfigScope::User,
-            "/home/me/.servo/config.json",
-            json!({ "serverz": {} }),
-        )]);
-        let error = resolve(&config).expect_err("refused");
-        assert!(
-            error
-                .problem()
-                .starts_with("/home/me/.servo/config.json: `mcp.serverz`")
-        );
-    }
-
-    #[test]
-    fn servers_that_is_not_an_object_is_refused() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
-            ConfigScope::User,
-            "c.json",
-            json!({ "servers": [] }),
-        )]);
-        assert!(
-            resolve(&config)
-                .unwrap_err()
-                .problem()
-                .contains("object of servers")
-        );
-    }
-
-    #[test]
-    fn an_invalid_entry_in_any_layer_fails_the_whole_resolution() {
-        let config = PluginConfig::new(Map::new()).with_layers(vec![
-            layer(
-                ConfigScope::User,
-                "u.json",
-                json!({ "servers": { "ok": { "command": "x" } } }),
-            ),
-            layer(
-                ConfigScope::Project,
-                "/repo/.servo.json",
-                json!({ "servers": { "bad": {} } }),
-            ),
-        ]);
-        let error = resolve(&config).expect_err("refused");
-        assert!(
-            error
-                .problem()
-                .starts_with("/repo/.servo.json: `mcp.servers.bad.command`")
-        );
+    if let Some(path) = cwd.as_mut().filter(|path| path.is_relative()) {
+        *path = normalize_path(&base.join(&*path));
     }
 }
+
+fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn is_relative_path(command: &str) -> bool {
+    let path = Path::new(command);
+    !path.is_absolute() && path.components().count() > 1
+}
+
+#[cfg(test)]
+mod tests;

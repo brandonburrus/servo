@@ -41,15 +41,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           cache: false
           # The workspace lint gate already passes `-D warnings`; a second,
@@ -65,19 +65,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.14.0"
       - name: Lint
         run: task lint
+      - name: Check invariants
+        run: task invariants
 
   # The advisories, licenses, and sources audit reads the lockfile and the
   # manifests; the plugin dependency rule reads the manifests. Neither compiles a
@@ -87,13 +95,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-targets: false
@@ -102,15 +112,17 @@ jobs:
           cache-bin: false
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
+      - name: Install cargo-deny and cargo-machete
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
-          # Keep this in step with CARGO_DENY in Taskfile.yml.
-          tool: cargo-deny@0.21
+          # Keep these in step with CARGO_DENY and CARGO_MACHETE in Taskfile.yml.
+          tool: cargo-deny@0.21,cargo-machete@0.9.2
       - name: Check plugin dependency rule
         run: task deps:rule
       - name: Check advisories, licenses, and sources
         run: task deny
+      - name: Check unused dependencies
+        run: task machete
 
   # The unit and integration suite runs under coverage instrumentation, so this
   # one job both runs the tests and gates them: `task coverage:collect` uses the
@@ -123,19 +135,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest and cargo-llvm-cov
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           # Keep these in step with CARGO_NEXTEST and CARGO_LLVM_COV in Taskfile.yml.
           tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
@@ -162,7 +176,7 @@ jobs:
         run: task test:doctests
       - name: Upload the coverage report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage
           path: target/coverage
@@ -179,19 +193,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Run end-to-end tests
@@ -205,36 +221,86 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Task
-        uses: arduino/setup-task@v3
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
       - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Run native sandbox tests
         run: task test:native
 
+  # The cheap invariant gate. Most of it also runs inside Lint, which is a
+  # required check, so these invariants block a merge before the ruleset is
+  # updated to require this job too. The musl build is the artifact the eval
+  # harness and release downloads use, so it only needs to run on main and on
+  # manual dispatch instead of every pull request.
+  invariants:
+    name: Invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          targets: x86_64-unknown-linux-musl
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.14.0"
+      - name: Install cargo-zigbuild and zig
+        run: |
+          cargo install --locked cargo-zigbuild@0.25.1
+          uv tool install ziglang==0.17.1
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - name: Check invariants
+        run: task invariants
+      - name: Build the Linux musl binary
+        run: task build:musl
+      - name: Upload the Linux musl binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: servo-musl-x86_64
+          path: target/x86_64-unknown-linux-musl/dist/servo
+          if-no-files-found: error
+          retention-days: 14
+
   # Builds and verifies the public docs site. It is fast and needs no Rust
-  # toolchain, so it runs beside the code gates rather than behind them.
+  # toolchain, so it runs beside the code gates rather than behind them. PRs
+  # build only the current docs; the selected archives are verified by the
+  # scheduled full check and before deployment.
   docs:
     name: Docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
@@ -242,6 +308,6 @@ jobs:
       - name: Install docs dependencies
         working-directory: docs
         run: npm ci
-      - name: Check docs site
+      - name: Check current docs site
         working-directory: docs
-        run: npm run check
+        run: npm run check:current

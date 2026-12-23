@@ -15,7 +15,6 @@ The default build includes these plugins:
 | Plugin | Default | What it adds |
 |---|---|---|
 | [`core`](/reference/built-in-plugins/core/) | Required | The `bash` command, the owner-only `ask-user` command, base instructions, and core settings |
-| [`headless`](/reference/built-in-plugins/headless/) | Required | The non-interactive frontend used when no terminal interface is linked |
 | [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface and its slash commands |
 | [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): the `skill` command, a slash command per skill, and the skill list in the prompt |
 | [`mcp`](/reference/built-in-plugins/mcp/) | On | One `mcp-<server>` command per configured server, and `/mcp` |
@@ -31,8 +30,7 @@ The default build includes these plugins:
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | On | The macOS sandbox, network proxy, and denial audit |
 | [`secrets`](/reference/built-in-plugins/secrets/) | On | Keychain secret storage, provider key lookup, and redaction |
 
-The core and the headless frontend are required, so disabling either stops
-startup. The rest are optional.
+The core is required, so disabling it stops startup. The rest are optional.
 
 ## Inspect and change plugins
 

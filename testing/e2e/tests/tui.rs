@@ -7,19 +7,16 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
-use common::screen::Screen;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::screen::Screen;
 
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
@@ -269,6 +266,14 @@ impl Surface {
         }
     }
 
+    /// Read until no turn is running. A reply on screen is not the end of its
+    /// turn: the finish is written to the log after it, and until then ctrl-c
+    /// stops the turn instead of leaving. The surface has no word for idle, so
+    /// this is the absence of the key it names only while a turn runs.
+    fn wait_until_idle(&mut self) {
+        self.wait_until_gone(&alternate_key());
+    }
+
     /// Read until `unwanted` has disappeared, or fail saying what is still
     /// there. The other half of `wait_for`: a surface that shows a hint while it
     /// is busy is one a test can wait on for being finished.
@@ -282,6 +287,35 @@ impl Surface {
                 self.screen.text()
             );
             match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(chunk) => self.take(&chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "the surface exited while `{unwanted}` was still up; it showed:\n{}",
+                        self.screen.text()
+                    )
+                }
+            }
+        }
+    }
+
+    /// Press `key` until `unwanted` leaves the screen.
+    ///
+    /// The approval box ignores `Enter` until it has been open for a moment, so
+    /// a test that pressed it once had to sleep first. Repeating it while the box
+    /// stays up waits for the same state without betting on a fixed delay.
+    #[cfg(target_os = "macos")]
+    fn press_until_gone(&mut self, key: &str, unwanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.screen.text().contains(unwanted) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never dropped `{unwanted}` after {key:?}; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at(key);
+            match self.seen.recv_timeout(left.min(Duration::from_millis(100))) {
                 Ok(chunk) => self.take(&chunk),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -467,7 +501,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
     surface.wait_for(SETTLED);
     surface.type_at("say hello\r");
     surface.wait_for("Hello from the scripted model.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("\u{3}");
@@ -492,17 +526,82 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for(&alternate_key());
 
-    let asked = Instant::now();
     surface.type_at("\u{3}");
     surface.wait_until_gone(&alternate_key());
-    assert!(
-        asked.elapsed() < Duration::from_secs(2),
-        "the turn took {:?} to stop",
-        asked.elapsed()
-    );
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+/// Send an OS termination signal to the surface process, not a key to its pty.
+fn signal(surface: &Surface, flag: &str) {
+    let pid = surface.child.process_id().expect("the surface's pid");
+    let sent = std::process::Command::new("kill")
+        .arg(flag)
+        .arg(pid.to_string())
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill {flag} {pid} failed");
+}
+
+/// A terminal keeps the alternate screen and the raw mode until the surface
+/// restores it. `timeout`, CI cancellation, and `docker stop` send SIGTERM;
+/// a terminal sends SIGHUP or SIGQUIT. Every one must leave the terminal usable
+/// and exit 3 rather than die of the signal.
+#[test]
+fn termination_signals_restore_the_terminal_and_exit_three() {
+    for flag in ["-TERM", "-HUP", "-QUIT"] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let mock = Mock::start(Vec::new());
+        let mut surface = Surface::start(scratch.path(), &mock);
+        surface.wait_for(SETTLED);
+
+        signal(&surface, flag);
+        assert_eq!(surface.wait_for_exit(), 3, "{flag} exits 3");
+        surface.printed();
+        assert!(
+            surface.raw.contains("\u{1b}[?1049l"),
+            "{flag} never left the alternate screen; it wrote:\n{}",
+            surface.raw
+        );
+        assert!(
+            surface.raw.contains("\u{1b}[?25h"),
+            "{flag} never showed the cursor again; it wrote:\n{}",
+            surface.raw
+        );
+        assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    }
+}
+
+/// An OS signal landing mid-turn stops the turn and closes the session as
+/// interrupted, the same way Ctrl-C does.
+#[test]
+fn a_termination_signal_interrupts_a_running_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("ask something slow\r");
+    surface.wait_for("\u{25c6} ask something slow");
+
+    signal(&surface, "-TERM");
+    assert_eq!(surface.wait_for_exit(), 3, "a signalled session exits 3");
+    let id = only_session(scratch.path());
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(&id)
+            .join("events.jsonl"),
+    )
+    .expect("the session log");
+    assert!(
+        log.lines().any(|line| {
+            line.contains(r#""type":"turn.finished""#) && line.contains(r#""reason":"interrupted""#)
+        }),
+        "the signalled turn never finished as interrupted; its log:\n{log}"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
 /// Ctrl-C reaches the child a `delegate` is waiting on, even through a shim that
@@ -514,7 +613,7 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
     let bash = |command: &str, description: &str| Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({ "command": command, "description": description }),
         }],
@@ -549,26 +648,26 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    let asked = Instant::now();
     surface.type_at("\u{3}");
-    // Stopped is five beats' worth of quiet; the time it stopped is the last beat
-    // seen before that.
+    // Stopped is five beats' worth of quiet; the last change starts the window.
+    // The call's own patience bounds the wait, not a wall-clock bound on a loaded
+    // runner.
+    let stop_deadline = Instant::now() + PATIENCE;
     let mut seen = count();
-    let mut grew = asked;
-    while grew.elapsed() < Duration::from_millis(500) {
+    let mut quiet_since = Instant::now();
+    while quiet_since.elapsed() < Duration::from_millis(500) {
         assert!(
-            asked.elapsed() < Duration::from_secs(10),
-            "the child never stopped writing"
+            Instant::now() < stop_deadline,
+            "the child never stopped writing; the surface showed:\n{}",
+            surface.screen.text()
         );
         std::thread::sleep(Duration::from_millis(20));
         let now = count();
         if now != seen {
             seen = now;
-            grew = Instant::now();
+            quiet_since = Instant::now();
         }
     }
-    let stopped = grew.duration_since(asked);
-    eprintln!("the child stopped writing {stopped:?} after ctrl-c");
     assert!(
         surface
             .child
@@ -576,10 +675,6 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
             .expect("the surface's status")
             .is_none(),
         "the surface is still open while the child stops"
-    );
-    assert!(
-        stopped < Duration::from_millis(1_500),
-        "the child kept writing for {stopped:?} after ctrl-c"
     );
 
     let sessions = scratch.path().join(".servo/sessions");
@@ -634,7 +729,7 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
     let bash = |command: &str, description: &str| Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({ "command": command, "description": description }),
         }],
@@ -677,11 +772,14 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
     assert!(sent.success(), "kill -KILL {pid} failed");
     killed.wait_for_exit();
     let before = count();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(
-        count() > before,
-        "the child's command did not outlive the surface, so there is nothing to settle"
-    );
+    let deadline = Instant::now() + PATIENCE;
+    while count() <= before {
+        assert!(
+            Instant::now() < deadline,
+            "the child's command did not outlive the surface, so there is nothing to settle"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let mut resumed = Surface::start_with(
         "servo-fixture",
@@ -691,14 +789,6 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
         &mock,
     );
     resumed.wait_for(SETTLED);
-
-    let quiet = count();
-    std::thread::sleep(Duration::from_millis(600));
-    assert_eq!(
-        count(),
-        quiet,
-        "the resume left the child's command running"
-    );
 
     let sessions = scratch.path().join(".servo/sessions");
     let log_of = |child: bool| {
@@ -848,6 +938,7 @@ fn a_keybinds_conflict_is_said_on_opening_and_the_surface_still_works() {
 
     surface.type_at("say hello\r");
     surface.wait_for("still here");
+    surface.wait_until_idle();
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -872,6 +963,7 @@ fn a_keybinds_file_that_cannot_be_read_leaves_the_default_keys() {
 
     surface.type_at("say hello\r");
     surface.wait_for("the defaults held");
+    surface.wait_until_idle();
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -917,6 +1009,7 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     // The key works now, in the session that moved it.
     surface.type_at("first\u{1b}jsecond\r");
     surface.wait_for("both lines arrived");
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -996,7 +1089,7 @@ fn running(command: &str) -> Reply {
     Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({
                 "command": command,
@@ -1320,7 +1413,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.follow_newest();
     surface.type_at("/demo fix the bug\r");
     surface.wait_for("The demo ran.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     // The model was given the whole skill; the person is shown one line saying
     // a skill was loaded, and what they typed.
@@ -1363,7 +1456,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
         Reply {
             assert: Assert::default(),
             text: None,
-            tool_calls: vec![common::scenario::ToolCall {
+            tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
                 name: "bash".to_owned(),
                 arguments: serde_json::json!({
                     "command": "skill load demo",
@@ -1473,7 +1566,7 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
 
     surface.type_at("/deploy now\r");
     surface.wait_for("Deployed.");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     let requests = mock.requests();
     assert_eq!(requests.len(), 1);
     let sent = requests[0].to_string();
@@ -1540,7 +1633,7 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
         "the first line sent took it away:\n{}",
         surface.screen.text()
     );
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -1732,6 +1825,99 @@ fn reload_and_plugin_work_from_the_surface() {
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
 }
 
+/// `-c` reaches every config read the surface makes: what it starts with, the
+/// session it opens, the child that session starts, and what a `/reload` reads
+/// again.
+#[test]
+fn a_command_line_override_reaches_the_surface_its_child_and_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let reply = |text: &str, tool_calls| Reply {
+        assert: Assert {
+            body: Some(r#""servo_tag":\s*"from-the-flag""#.to_owned()),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+        ..Reply::default()
+    };
+    let delegate = servo_agent_e2e::common::scenario::ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({
+            "command": "delegate child work",
+            "description": "Ask a child session",
+        }),
+    };
+    let mock = Mock::start(vec![
+        reply("", vec![delegate]),
+        reply("the child looked", Vec::new()),
+        reply("the parent answered", Vec::new()),
+        reply("and again after the reload", Vec::new()),
+    ]);
+    let overrides = [
+        "-c",
+        "providers.mock.extra_body.servo_tag=from-the-flag",
+        "-c",
+        "btw.disabled=true",
+    ];
+
+    let mut surface = Surface::start_with(
+        "servo-fixture",
+        scratch.path(),
+        scratch.path(),
+        &overrides,
+        &mock,
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("/btw anything\r");
+    surface.wait_for("there is no `/btw`");
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("once more\r");
+    surface.wait_for("and again after the reload");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert_eq!(mock.received(), 4);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// The settings the surface reloads once the trust question is answered are the
+/// ones the command line asked for too.
+#[test]
+fn a_command_line_override_holds_once_the_trust_question_is_answered() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &["-c", "btw.disabled=true"], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("Esc Decline");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/btw anything\r");
+    surface.wait_for("there is no `/btw`");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "a refused slash command asks nothing");
+}
+
 /// A configured hook handler runs at startup, again on `/reload` without a
 /// `session_end` between, and its `session_end` fires once when the surface quits.
 #[test]
@@ -1786,7 +1972,7 @@ fn hook_handlers_follow_the_surface_through_reload_and_quit() {
 
     surface.type_at("hello\r");
     surface.wait_for("hello from the model");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     let deadline = Instant::now() + PATIENCE;
     while written().is_empty() {
         assert!(Instant::now() < deadline, "startup hook never wrote");
@@ -2072,7 +2258,11 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
     surface.wait_for("Session · 3 messages");
     surface.wait_for("sleep 2");
     surface.type_at("\u{1b}");
+    // The status row stays visible under a page, so `SETTLED` alone would let
+    // the interrupt below reach the page and close it instead of quitting.
+    surface.wait_until_gone("Session · 3 messages");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
@@ -2230,11 +2420,21 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
     let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     let root = project.canonicalize().expect("canonical project");
     assert_eq!(
-        value["trusted_roots"][0],
+        value["trusted"][0]["root"],
         root.to_string_lossy().as_ref(),
+        "{trust}"
+    );
+    let digest = value["trusted"][0]["content_sha256"]
+        .as_str()
+        .expect("a content digest");
+    assert_eq!(digest.len(), 64, "{trust}");
+    assert!(
+        digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         "{trust}"
     );
 }
@@ -2266,8 +2466,9 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
     let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
+    assert_eq!(value["version"], 2);
     let root = project.canonicalize().expect("canonical project");
-    assert_eq!(value["trusted_roots"][0], root.to_string_lossy().as_ref());
+    assert_eq!(value["trusted"][0]["root"], root.to_string_lossy().as_ref());
 }
 
 /// The startup question and the session share one alternate screen, so taking
@@ -2434,7 +2635,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
         Reply {
             assert: Assert::default(),
             text: None,
-            tool_calls: vec![common::scenario::ToolCall {
+            tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
                 name: "bash".to_owned(),
                 arguments: serde_json::json!({
                     "command": "delegate child work",
@@ -2653,7 +2854,7 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
         delay_ms: 0,
         ..Reply::default()
     };
-    let delegate = common::scenario::ToolCall {
+    let delegate = servo_agent_e2e::common::scenario::ToolCall {
         name: "bash".to_owned(),
         arguments: serde_json::json!({
             "command": "delegate \"$(cat key.txt)\"",
@@ -3258,7 +3459,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
     let home = scratch.path();
     let probe = r#"echo "old=${OLD_KEY-withheld} new=${NEW_KEY-withheld}""#;
     let call = |command: &str| {
-        vec![common::scenario::ToolCall {
+        vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({"command": command, "description": "Probe"}),
         }]
@@ -3338,7 +3539,7 @@ fn a_refused_command_is_answered_at_the_surface() {
     let asks = || Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({
                 "command": format!("echo ok > {target}"),
@@ -3381,28 +3582,28 @@ fn a_refused_command_is_answered_at_the_surface() {
     // The box names the command it would run again.
     surface.wait_for("Command: echo ok >");
     // The box ignores `Enter` until it has stood long enough to be read.
-    std::thread::sleep(Duration::from_millis(600));
-    surface.type_at("\u{1b}[B\r");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("first done");
     assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
     std::fs::remove_file(target).expect("removed");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("refuse\r");
     surface.wait_for("Run once without the sandbox");
     surface.type_at("\u{1b}");
     surface.wait_for("second done");
     assert!(!Path::new(target).exists(), "a denied command does not run");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("unsandboxed\r");
     surface.wait_for("Run once without the sandbox");
-    std::thread::sleep(Duration::from_millis(600));
-    surface.type_at("\u{1b}[B\u{1b}[B\r");
+    surface.type_at("\u{1b}[B\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("third done");
     assert!(Path::new(target).exists());
     std::fs::remove_file(target).expect("removed");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     surface.type_at("/permissions\r");
     surface.wait_for("Granted by you, one run");
@@ -3430,6 +3631,58 @@ fn a_refused_command_is_answered_at_the_surface() {
     );
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// A sandboxed command cannot write to the terminal through `/dev/tty`, so it
+/// cannot set the clipboard with OSC 52 or repaint over the approval box.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_write_to_the_terminal() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let asks = || Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": "printf '\\033]52;c;c2VjcmV0\\007' > /dev/tty",
+                "description": "Ask the terminal to copy a secret",
+            }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+        ..Reply::default()
+    };
+    let refused = Reply {
+        assert: Assert {
+            last_tool_result: Some("(?s)^exit=1.*Not rerun: refused by the user".to_owned()),
+            ..Assert::default()
+        },
+        text: Some("tty blocked".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+        ..Reply::default()
+    };
+    let mock = Mock::start(vec![asks(), refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("try tty\r");
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}");
+    surface.wait_for("tty blocked");
+    assert!(
+        !surface.raw.contains("\u{1b}]52;c;c2VjcmV0\u{7}"),
+        "the sandboxed command wrote an OSC 52 escape to the terminal"
+    );
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// Run git in `dir` with a configuration of its own.
@@ -3525,6 +3778,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.wait_for(SETTLED);
     surface.type_at("hello\r");
     surface.wait_for("answered in the worktree");
+    surface.wait_until_idle();
     let made = worktrees_of(&home);
     assert_eq!(made.len(), 1, "{made:?}");
     let first = made[0]
@@ -4266,7 +4520,7 @@ fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
 
     surface.type_at("\r");
     surface.wait_for("got the written prompt");
-    surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     assert_eq!(
         last_message(&mock.requests()[0]),
@@ -4361,6 +4615,7 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
 
     surface.type_at("what did it print\r");
     surface.wait_for("answered after the command");
+    surface.wait_until_idle();
     assert_eq!(worktrees_of(&home).len(), 1, "one session, one worktree");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

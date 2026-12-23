@@ -42,9 +42,7 @@ def replace_exactly(
 
 
 def rewrite_manifest(text: str, version: str) -> str:
-    package = re.search(
-        r"(?ms)^\[workspace\.package\]\n(?P<body>.*?)(?=^\[|\Z)", text
-    )
+    package = re.search(r"(?ms)^\[workspace\.package\]\n(?P<body>.*?)(?=^\[|\Z)", text)
     if package is None:
         fail("Cargo.toml has no [workspace.package] section")
     body, changes = re.subn(
@@ -57,18 +55,14 @@ def rewrite_manifest(text: str, version: str) -> str:
         fail("Cargo.toml [workspace.package] has no version field")
     text = text[: package.start("body")] + body + text[package.end("body") :]
 
-    dependencies = re.search(
-        r"(?ms)^\[workspace\.dependencies\]\n(?P<body>.*?)(?=^\[|\Z)", text
-    )
+    dependencies = re.search(r"(?ms)^\[workspace\.dependencies\]\n(?P<body>.*?)(?=^\[|\Z)", text)
     if dependencies is None:
         fail("Cargo.toml has no [workspace.dependencies] section")
     body = dependencies.group("body")
 
     def rewrite_dependency(match: re.Match[str]) -> str:
         line = match.group(0)
-        updated, changes = re.subn(
-            r'(?<=version = ")[^"]*(?=")', version, line, count=1
-        )
+        updated, changes = re.subn(r'(?<=version = ")[^"]*(?=")', version, line, count=1)
         if changes != 1:
             fail(f"workspace dependency {line!r} has no inline version")
         return updated
@@ -150,9 +144,7 @@ def main(argv: list[str]) -> int:
     version = match.group("version")
     is_prerelease = "-" in version
     if prerelease == "true" and not is_prerelease:
-        fail(
-            f"release tag {tag} is not an rc version; pass false for prerelease"
-        )
+        fail(f"release tag {tag} is not an rc version; pass false for prerelease")
     if prerelease == "false" and is_prerelease:
         fail(f"release tag {tag} is an rc version; pass true for prerelease")
 

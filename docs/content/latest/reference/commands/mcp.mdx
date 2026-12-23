@@ -22,6 +22,7 @@ servo mcp add <name> --type http|sse --url URL [--scope user|project] [--descrip
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
 servo mcp rm <name> [--scope user|project]
 servo mcp login <name>
+servo mcp approve <name>
 ```
 
 Without a subcommand it lists the servers, the same output as `servo mcp ls`.
@@ -44,7 +45,7 @@ docs    http   project  ready        4      /work/app/.servo.json
 | `NAME` | The server's name. |
 | `TYPE` | `stdio`, `http` (Streamable HTTP), or `sse` (legacy HTTP+SSE). |
 | `SCOPE` | `user` for the user config, `project` for a `.servo.json`. |
-| `STATUS` | `ready`, `needs login`, `failed: <reason>`, or `shadowed by <file>`. |
+| `STATUS` | `ready`, `needs login`, `needs approval`, `failed: <reason>`, or `shadowed by <file>`. |
 | `TOOLS` | How many tools a ready server offers, otherwise `-`. |
 | `SOURCE` | The file that defines it. |
 
@@ -56,7 +57,9 @@ that fails to start or answer is a row with its reason, not a failed command:
 it whole.
 
 A project that is not trusted contributes no servers. `ls` says so on stderr,
-naming the project and the `servo trust grant` command that would include it.
+naming the project and the `servo trust grant` command that would include it. A
+trusted project server whose exact definition is not approved is listed as
+`needs approval` and is not started or probed.
 
 `--json` prints one array of objects:
 
@@ -83,7 +86,7 @@ naming the project and the `servo trust grant` command that would include it.
 | Field | Notes |
 |---|---|
 | `name`, `type`, `scope`, `source` | As in the table. `source` is the file's path. |
-| `status` | One of `ready`, `failed`, `needs_login`, `shadowed`. |
+| `status` | One of `ready`, `failed`, `needs_login`, `needs_approval`, `shadowed`. |
 | `tools` | The tool count, for `ready` rows. |
 | `error` | The whole failure reason, for `failed` rows. |
 | `shadowed_by` | The file whose definition is in effect, for `shadowed` rows. |
@@ -99,14 +102,16 @@ objects, where `input_schema` is the tool's JSON Schema and `title` and
 `description` are left out when the tool has none.
 
 A name nothing defines exits 2 and lists the names that are defined. A server
-that cannot be started or reached, or that needs a login, prints the `Error:`
-and `Hint:` lines and exits 1, because it is the server that failed and not the
-way it was asked about.
+that cannot be started or reached, needs a login, or is an unapproved project
+server, prints the `Error:` and `Hint:` lines and exits 1, because it is the
+server that failed and not the way it was asked about. The approval hint names
+the terminal-only `servo mcp approve <name>` command.
 
 ## `servo mcp add <name> ...`
 
 Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting,
-and unrelated settings are preserved, and the write is atomic. The entry is
+and unrelated settings are preserved, and the write is atomic. An object that
+gains a key is laid out one property per line. The entry is
 validated exactly as it will be read back before anything is written, so a name
 or a flag the plugin would refuse never reaches the file. A name already defined
 at that scope, in any of its files, is refused with a hint to remove it first.
@@ -155,8 +160,9 @@ the command exits 2 with a hint to run
 Granting trust to a project that defines servers lets their programs run on the
 host, outside the sandbox.
 
-The command prints where the entry went and that the server starts with the next
-session, or after `/reload` in a running one.
+A project entry is not approved by writing it. The command prints where the entry went
+and that the server starts with the next session, or after `/reload` in a running one,
+once you run `servo mcp approve <name>` in the project.
 
 ## `servo mcp rm <name> [--scope user|project]`
 
@@ -169,6 +175,20 @@ login is deleted too, and the command says so. A stdio server has no login, so
 removing one does not touch the secret store. If the entry was removed but the
 store could not delete the login, the command reports that and exits 1.
 
+## `servo mcp approve <name>`
+
+Approves one project MCP server for its exact current definition. The approval is
+stored in the project trust store as the SHA-256 of the path-anchored definition, so
+changing the command, arguments, environment, working directory, URL, insecure flag,
+headers, OAuth settings, or description invalidates it and the server must be approved
+again. Approval covers one server, not every server in the project, and it is consulted
+only while the project is trusted for its current content. It prints that the server
+starts with the next session or after `/reload`.
+
+The command exits 2, writing nothing, when the project is not trusted (with the
+`servo trust grant` hint), when no server has that name, or when the server is defined
+in user config (user-scope servers are always approved). There is no `/mcp approve`.
+
 ## `servo mcp login <name>`
 
 Runs the OAuth flow for an `http` or `sse` server that answered with a request
@@ -178,15 +198,17 @@ store as `mcp/<name>`. It prints the scopes the server granted. A stdio server
 has no login and is refused with exit 2.
 
 A server that needs a login fails `mcp-<name>` calls with a message naming this
-command; the model cannot run it.
+command; the model cannot run it. An unapproved project server fails the same way with
+the terminal-only `servo mcp approve <name>` hint.
 
 ## Agent access
 
-Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, and `login` and
-their help pages are refused with exit 2 and left out of `servo mcp --help` and
-the root help, which offers `mcp` for listing only. Adding a server is running a
-program on the host outside the sandbox, and a login is interactive, so only a
-person does either. `servo mcp ls` and `servo mcp tools` stay available.
+Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, `login`, and
+`approve` and their help pages are refused with exit 2 and left out of
+`servo mcp --help` and the root help, which offers `mcp` for listing only.
+Adding or approving a server can run a program on the host outside the sandbox,
+and a login is interactive, so only a person does these. `servo mcp ls` and
+`servo mcp tools` stay available.
 
 ## Exit codes
 

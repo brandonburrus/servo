@@ -1,6 +1,7 @@
 ---
 import { getCollection } from 'astro:content';
 import Redirect from '../../../../components/Redirect.astro';
+import { archivesEnabled } from '../../../../lib/build-mode';
 import { manifest } from '../../../../lib/site';
 import {
   archivedReleases,
@@ -15,6 +16,7 @@ import {
 } from '../../../../lib/nav';
 
 export async function getStaticPaths() {
+  if (!archivesEnabled) return [];
   const archived = archivedReleases(manifest);
   if (archived.length === 0) return [];
   const all = await getCollection('versioned');

@@ -6,17 +6,20 @@
 mod app;
 mod args;
 mod assemble;
+mod blocking;
 mod changelog;
 mod child;
 mod config;
 mod doctor;
-mod headless;
 mod hint;
 mod inspect;
 mod logging;
 mod manager;
 mod mcp;
+mod out;
+mod plan;
 mod plugins;
+mod relay;
 mod run;
 mod sandbox;
 mod secrets;
@@ -37,10 +40,14 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_sdk::{FrontendStart, Plugin, ResumeTarget, SessionManager};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
+use servo_agent_sdk::{
+    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
+    SessionSurfaces, Sessions, WorktreeAdmin,
+};
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
+use verbs::Needs;
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -50,7 +57,11 @@ use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
 /// a process entry point and installs its plugin list once per process.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);
-    let mut args = std::env::args_os();
+    dispatch(program, std::env::args_os())
+}
+
+/// [`run`] over a command line the caller supplies, argv0 first.
+fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
     if let Some(name) = args
@@ -61,53 +72,50 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         return as_command(&name, &argv);
     }
+    let raw_args: Vec<std::ffi::OsString> = args.collect();
     let access = args::Access::from_env();
-    let args::Invocation { overrides, command } =
-        match args::parse_invocation(std::env::args_os().skip(1)) {
-            Ok(invocation) => invocation,
-            Err(fail) => return usage(fail),
-        };
+    // Refuse a denied verb path from the raw command line, before parsing can
+    // answer with help or usage that names hidden sub-commands.
+    if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
+        return usage(fail);
+    }
+    let invocation = match args::parse_invocation(raw_args) {
+        Ok(invocation) => invocation,
+        Err(fail) => return usage(fail),
+    };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
     if let Some(fail) = access
-        .denied(&command)
-        .or_else(|| access.denies_overrides(&overrides))
+        .denied(&invocation)
+        .or_else(|| access.denies_overrides(&invocation.overrides))
+        .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);
     }
     // These write the user file, and what they check a write against would
     // include the override: `-c sandbox.mode=none plugin disable sandbox` would
     // pass a check the next plain `servo` fails.
-    let writes_config = matches!(
-        command,
-        Command::Config(_)
-            | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
-    );
-    if writes_config && !overrides.is_empty() {
-        return usage(Fail::new(
-            "`-c` does not apply to `servo config` or `servo plugin enable|disable`",
-            "`-c` changes one run; these read and write the user config file",
-        ));
+    let needs = invocation.needs();
+    if needs.writes_config && !invocation.overrides.is_empty() {
+        return usage(verbs::overrides_refused());
     }
-    servo_agent_core::set_config_overrides(overrides);
+    let args::Invocation {
+        overrides,
+        command,
+        verb,
+    } = invocation;
     match command {
-        Command::Help(topic) => {
-            print!("{}", style::stdout(args::help(topic, access)));
-            ExitCode::SUCCESS
-        }
-        Command::Version => {
-            println!("{}", version::line());
-            ExitCode::SUCCESS
-        }
-        Command::Run(run_args) => match runtime() {
-            Ok(runtime) => match runtime.block_on(run::run(run_args, access)) {
+        Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
+        Command::Version => printed(|out| out.line(version::line())),
+        Command::Run(run_args) => match runtime(needs) {
+            Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             },
             Err(fail) => usage(fail),
         },
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
-            inspect_prompt(json)
+            inspect_prompt(json, needs, &overrides)
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
             match inspect::request(&session, seq) {
@@ -126,6 +134,8 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(None),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
+            needs,
+            overrides,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
             Ok(code) => ExitCode::from(code),
@@ -140,8 +150,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
+            needs,
+            overrides,
         ),
-        Command::Secret(secret_args) => match secrets::run(secret_args) {
+        Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -149,27 +161,29 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+        Command::Sandbox(SandboxArgs::Status { json }) => {
+            match sandbox::status(json, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Doctor(mode) => match doctor::run(mode) {
+        Command::Skill(skill_args) => match skills::run(skill_args, access, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Skill(skill_args) => match skills::run(skill_args, access) {
+        Command::Usage(usage_args) => match usage::run(usage_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Usage(usage_args) => match usage::run(usage_args) {
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Mcp(mcp_args) => match mcp::run(mcp_args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
+        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -203,10 +217,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
 /// a resume of another project's session reads that project's setting, so the
 /// reading cannot happen before the workspace is known.
 fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    FrontendStart {
-        resume,
-        ..FrontendStart::default()
-    }
+    FrontendStart::default().with_resume(resume)
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -229,12 +240,12 @@ fn as_command(name: &str, argv: &[String]) -> ExitCode {
     }
 }
 
-fn inspect_prompt(json: bool) -> ExitCode {
-    let runtime = match runtime() {
+fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> ExitCode {
+    let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let rendered = match runtime.block_on(app::render_prompt()) {
+    let rendered = match runtime.block_on(app::render_prompt(needs, overrides)) {
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
@@ -245,10 +256,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
-            Ok(text) => {
-                println!("{text}");
-                ExitCode::SUCCESS
-            }
+            Ok(text) => printed(|out| out.line(table::printable_json(text))),
             Err(error) => missing(
                 &format!("the report could not be serialized: {error}"),
                 "this is a bug in servo",
@@ -257,12 +265,28 @@ fn inspect_prompt(json: bool) -> ExitCode {
     } else {
         // The report already ends with the budget warning, so saying it here too
         // would print it twice on a terminal.
-        print!("{}", inspect::human(&prompt, &tools));
-        ExitCode::SUCCESS
+        printed(|out| out.text(inspect::human(&prompt, &tools)))
     }
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
+/// Run one write to stdout, printing a real write failure as the usual error
+/// and treating a closed pipe as the quiet end of output.
+fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
+    let mut stream = out::Out::stdout();
+    match write(&mut stream) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fail) => usage(fail),
+    }
+}
+
+/// The async runtime, for a command whose verb says it drives async work.
+fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
+    if !needs.runtime {
+        return Err(Fail::new(
+            "this command declares no async runtime",
+            "this is a bug in servo",
+        ));
+    }
     // The terminal surface draws and polls while commands run. A blocking
     // keychain read on the session must not hold the thread that drives it.
     tokio::runtime::Builder::new_multi_thread()
@@ -281,7 +305,14 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
-fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+fn surface(
+    id: &str,
+    mut start: FrontendStart,
+    problem: &str,
+    hint: &str,
+    needs: Needs,
+    overrides: Vec<ConfigOverride>,
+) -> ExitCode {
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
@@ -292,8 +323,8 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
     let cwd = at.as_deref().map(Path::new);
-    let question = match trust::inspect_tui(cwd) {
-        Ok(question) => question,
+    let inspection = match trust::inspect(cwd, &overrides) {
+        Ok(inspection) => inspection,
         Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
@@ -301,6 +332,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
             return usage(fail);
         }
     };
+    let question = inspection.question;
     // An untrusted project's gated config is ignored until the surface asks and
     // the answer says otherwise; everything the bootstrap can show is safe.
     let policy = if question.is_some() {
@@ -310,12 +342,30 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     };
     // The surface is chosen from the plugins the configuration left on, so a
     // config that will not load is the config's problem, said as one.
-    let plugins_on = match app::load_plugins_at_policy(cwd, policy) {
-        Ok(plugins) => plugins,
+    let loaded = match inspection.loaded {
+        Some(loaded) => Ok(loaded),
+        None => app::read_at(cwd, policy, &overrides),
+    };
+    let config = match loaded {
+        Ok(loaded) => loaded,
         Err(fail) => {
             // A resume settles what a killed servo left running before anything
             // reads the config, so a config that will not load still must not
             // leave a command editing the workspace unwatched.
+            if let Some(target) = start.resume.as_ref() {
+                manager::settle_leftovers(target);
+            }
+            return usage(fail);
+        }
+    };
+    let setup = config.prompt_setup();
+    let registered = needs.plugin_set().and_then(|load| {
+        plugins::register(&setup.plugins, &setup.pricing, config.sources(), load)
+            .map_err(app::fail_plugin)
+    });
+    let plugins_on = match registered {
+        Ok(plugins) => plugins,
+        Err(fail) => {
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
             }
@@ -333,7 +383,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         return match plugins::owner(id).ok().flatten() {
             Some(plugin) => missing(
                 &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-                &format!("remove `{plugin}.disabled` to start it"),
+                &app::enable_hint(&plugin),
             ),
             None => missing(problem, hint),
         };
@@ -341,11 +391,10 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // The level comes from the workspace the session runs in, which is known
     // only here: `started` read it from the directory the command was typed in,
     // and that is the wrong project whenever one is resumed from another.
-    start.commands = app::commands_at_policy(cwd, policy);
-    start.transcript = app::transcript_at_policy(cwd, policy);
-    start.submit_while_running = app::submit_at_policy(cwd, policy);
-    start.theme = app::theme_at_policy(cwd, policy);
-    let runtime = match runtime() {
+    start.presentation = manager::presentation_of(&setup.tui);
+    style::adopt(&setup.tui.theme);
+    start.theme = setup.tui.theme;
+    let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
@@ -356,13 +405,34 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
-    let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::with_startup(
+    let manager = manager::Manager::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,
         question,
         Some(chosen.id.clone()),
-    ));
-    match runtime.block_on(chosen.frontend.run(manager, start)) {
+        overrides,
+    );
+    // The first session opened takes this rather than loading it all again.
+    let assembled = Arc::new(match needs.plugin_set() {
+        Ok(verbs::Load::Full) => manager.holding(app::Startup {
+            config,
+            plugins: plugins_on,
+        }),
+        _ => manager,
+    });
+    let sessions: Arc<dyn Sessions> = assembled.clone();
+    let control: Arc<dyn SessionControl> = assembled.clone();
+    let surfaces: Arc<dyn SessionSurfaces> = assembled.clone();
+    let config: Arc<dyn ConfigAdmin> = assembled.clone();
+    let plugins: Arc<dyn PluginAdmin> = assembled.clone();
+    let worktrees: Arc<dyn WorktreeAdmin> = assembled;
+    let host = FrontendHost::new(sessions)
+        .with_control(control)
+        .with_surfaces(surfaces)
+        .with_config(config)
+        .with_plugins(plugins)
+        .with_worktrees(worktrees);
+    match runtime.block_on(chosen.frontend.run(host, start)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }
@@ -380,3 +450,6 @@ fn missing(problem: &str, hint: &str) -> ExitCode {
     Fail::new(problem, hint).print();
     ExitCode::from(2)
 }
+
+#[cfg(test)]
+mod tests;

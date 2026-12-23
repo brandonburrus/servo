@@ -8,8 +8,9 @@
 //! a process can show — how a signal lands, what a real child shell does, and
 //! whether the events a run emits are the ones the spec promises.
 //!
-//! `tests/common/` holds the drivers. Integration tests link a library crate
-//! without its dev-dependencies, so the mock server and the process runner are
-//! compiled alongside the tests themselves.
+//! The `common` module holds the drivers (process runner, mock server, screen
+//! reader), compiled once into this library and shared by every integration test.
 
 #![cfg(unix)]
+
+pub mod common;

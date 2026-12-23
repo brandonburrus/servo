@@ -8,9 +8,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::AsyncWrite;
 
+use crate::CancellationToken;
 use crate::Result;
 use crate::protocol::{QuestionReply, QuestionRequest};
-use crate::session::SessionHandle;
+use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
 ///
@@ -18,7 +19,8 @@ use crate::session::SessionHandle;
 /// index is a prompt contribution, and a command whose summary is a paragraph
 /// spends the session's budget on itself. `help` is printed for `--help` and is
 /// never in the prompt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct CommandSpec {
     /// The name on `PATH`, matching `^[a-z][a-z0-9-]{1,31}$`.
     pub name: String,
@@ -142,6 +144,11 @@ pub trait Command: Send + Sync {
     }
 
     /// Run the command. The return value is the process exit code.
+    ///
+    /// The host cancels [`invocation.cancel`](Invocation::cancel) when the call
+    /// is interrupted, its connection hangs up, or the session closes. A command
+    /// that runs children should stop them when it observes cancellation; the
+    /// host gives it a bounded grace period before aborting the future.
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
 
     /// Answer a lone `--help` or `-h` from something only known now, such as the
@@ -174,11 +181,16 @@ pub struct Invocation {
     /// The caller's stdin, when it was not `/dev/null` and fit the size cap.
     pub stdin: Option<Vec<u8>>,
     /// The session this command is running inside, when a session hosts it.
-    pub session: Option<Arc<dyn SessionHandle>>,
+    pub session: Option<Arc<dyn SessionOps>>,
+    /// Cancelled when the call, connection, or session that is running this
+    /// command goes away. A command with child processes stops them itself (or
+    /// through its executor) when it observes this.
+    pub cancel: CancellationToken,
 }
 
 impl Invocation {
-    /// A call with no environment, no stdin, and no session.
+    /// A call with no environment, no stdin, no session, and a fresh
+    /// cancellation token.
     #[must_use]
     pub fn new(argv: Vec<String>, cwd: PathBuf) -> Self {
         Self {
@@ -187,6 +199,7 @@ impl Invocation {
             env: BTreeMap::new(),
             stdin: None,
             session: None,
+            cancel: CancellationToken::new(),
         }
     }
 
@@ -207,8 +220,15 @@ impl Invocation {
 
     /// The session the command runs inside.
     #[must_use]
-    pub fn with_session(mut self, session: Arc<dyn SessionHandle>) -> Self {
+    pub fn with_session(mut self, session: Arc<dyn SessionOps>) -> Self {
         self.session = Some(session);
+        self
+    }
+
+    /// The token that is cancelled when this invocation should stop.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = cancel;
         self
     }
 }
@@ -221,11 +241,13 @@ impl fmt::Debug for Invocation {
             .field("env", &self.env)
             .field("stdin", &self.stdin)
             .field("session", &self.session.as_deref())
+            .field("cancelled", &self.cancel.is_cancelled())
             .finish()
     }
 }
 
-/// The handle is context, so two calls that differ only in it are the same call.
+/// The session handle and cancellation token are context, so two calls that
+/// differ only in them are the same call.
 impl PartialEq for Invocation {
     fn eq(&self, other: &Self) -> bool {
         self.argv == other.argv
@@ -256,6 +278,7 @@ pub trait QuestionHost: Send + Sync {
     async fn ask_question(&self, request: &QuestionRequest) -> Result<QuestionReply>;
 }
 
+#[non_exhaustive]
 pub struct CommandIo {
     stdout: Box<dyn AsyncWrite + Send + Unpin>,
     stderr: Box<dyn AsyncWrite + Send + Unpin>,
@@ -319,164 +342,4 @@ impl fmt::Debug for CommandIo {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io;
-    use std::pin::Pin;
-    use std::sync::{Arc, Mutex};
-    use std::task::{Context, Poll};
-
-    use super::*;
-
-    /// A sink a test can read back, since [`CommandIo`] takes its writers by value.
-    #[derive(Clone, Debug, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Capture {
-        fn text(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
-    }
-
-    impl AsyncWrite for Capture {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            buf: &[u8],
-        ) -> Poll<io::Result<usize>> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Poll::Ready(Ok(buf.len()))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    struct Echo;
-
-    #[async_trait]
-    impl Command for Echo {
-        fn spec(&self) -> CommandSpec {
-            CommandSpec::new("echo", "Print the arguments.", "echo <words>")
-        }
-
-        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
-            use tokio::io::AsyncWriteExt;
-            let line = invocation.argv.join(" ");
-            io.stdout()
-                .write_all(format!("{line}\n").as_bytes())
-                .await
-                .expect("the sink accepts writes");
-            Ok(0)
-        }
-    }
-
-    #[tokio::test]
-    async fn a_command_writes_where_the_host_streams() {
-        let out = Capture::default();
-        let err = Capture::default();
-        let io = CommandIo::new(out.clone(), err.clone());
-        let invocation = Invocation::new(vec!["hi".to_owned()], PathBuf::from("/tmp"));
-        assert_eq!(Echo.invoke(invocation, io).await.unwrap(), 0);
-        assert_eq!(out.text(), "hi\n");
-        assert_eq!(err.text(), "");
-    }
-
-    /// A command whose `invoke` would write, so a help that wrongly ran it shows up
-    /// as output the default promises not to produce.
-    #[tokio::test]
-    async fn a_command_that_does_not_override_help_leaves_the_answer_to_the_spec() {
-        for flag in ["--help", "-h"] {
-            let out = Capture::default();
-            let err = Capture::default();
-            let io = CommandIo::new(out.clone(), err.clone());
-            let invocation = Invocation::new(vec![flag.to_owned()], PathBuf::from("/tmp"));
-
-            let answer = Echo
-                .help(invocation, io)
-                .await
-                .expect("the default cannot fail");
-
-            assert_eq!(answer, None, "{flag} defers to CommandSpec::help");
-            assert_eq!(out.text(), "", "{flag} writes nothing to stdout");
-            assert_eq!(err.text(), "", "{flag} writes nothing to stderr");
-        }
-    }
-
-    /// The default `help` is asked with whatever the host built, so it must stay
-    /// silent for an invocation that carries more than the flag too.
-    #[tokio::test]
-    async fn the_default_help_ignores_the_rest_of_the_invocation() {
-        let out = Capture::default();
-        let io = CommandIo::new(out.clone(), Capture::default());
-        let invocation = Invocation::new(
-            vec!["--help".to_owned(), "extra".to_owned()],
-            PathBuf::from("/tmp"),
-        )
-        .with_stdin(b"piped".to_vec());
-
-        assert_eq!(Echo.help(invocation, io).await.unwrap(), None);
-        assert_eq!(out.text(), "");
-    }
-
-    #[test]
-    fn the_summary_is_counted_in_words() {
-        let spec = CommandSpec::new("echo", "Print  the  arguments.", "help");
-        assert_eq!(spec.summary_words(), 3);
-    }
-
-    #[test]
-    fn a_wrapped_summary_becomes_one_line() {
-        let spec = CommandSpec::new("echo", "  Print\n  the  arguments.\t", "help");
-        assert_eq!(spec.one_line_summary(), "Print the arguments.");
-        assert_eq!(spec.summary_words(), 3);
-    }
-
-    #[test]
-    fn a_command_name_is_lower_case_words() {
-        for valid in ["jo", "job", "hello", "a-1", "mcp-github"] {
-            assert!(CommandSpec::is_valid_name(valid), "{valid}");
-        }
-        for invalid in [
-            "",
-            "j",
-            "Job",
-            "1job",
-            "-job",
-            "job_list",
-            "job ",
-            &"j".repeat(33),
-        ] {
-            assert!(!CommandSpec::is_valid_name(invalid), "{invalid:?}");
-        }
-    }
-
-    #[test]
-    fn a_command_is_visible_without_an_owner_unless_it_asks_for_one() {
-        assert!(!Echo.requires_owner());
-    }
-
-    #[tokio::test]
-    async fn a_command_without_a_question_host_is_refused() {
-        let io = CommandIo::new(Capture::default(), Capture::default());
-        let error = io
-            .ask_question(&QuestionRequest::new("Which file?"))
-            .await
-            .expect_err("no owner can answer");
-        assert!(error.to_string().contains("no owner"));
-    }
-
-    #[test]
-    fn a_spelling_can_be_one_letter() {
-        for valid in ["q", "jo", "mcp-github"] {
-            assert!(CommandSpec::is_valid_spelling(valid), "{valid}");
-        }
-        for invalid in ["", "Q", "1q", "-q", "q q", &"q".repeat(33)] {
-            assert!(!CommandSpec::is_valid_spelling(invalid), "{invalid:?}");
-        }
-    }
-}
+mod tests;

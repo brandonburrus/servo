@@ -1,0 +1,71 @@
+name: Fuzz
+
+# Nightly fuzzing only: this workflow never runs on pull requests. Each target
+# gets a bounded run so the whole job stays under the ten-minute CI cap. The
+# fuzz crate lives outside the workspace and is compiled only here.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  fuzz:
+    name: Fuzz targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust nightly
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          toolchain: nightly
+          build-warnings: ""
+          cache-on-failure: false
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz@0.13.2
+      - name: Fuzz SSE parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run sse_parser -- -max_total_time=45
+      - name: Fuzz shell framing
+        working-directory: fuzz
+        run: cargo +nightly fuzz run shell_sentinel -- -max_total_time=45
+      - name: Fuzz JSONC writer
+        working-directory: fuzz
+        run: cargo +nightly fuzz run jsonc_writer -- -max_total_time=45
+      - name: Fuzz torn-tail repair
+        working-directory: fuzz
+        run: cargo +nightly fuzz run torn_tail_repair -- -max_total_time=45
+      - name: Fuzz context-files parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run context_files_parser -- -max_total_time=45
+      - name: Fuzz broker request framing
+        working-directory: fuzz
+        run: cargo +nightly fuzz run broker_framing -- -max_total_time=45
+      - name: Fuzz broker request parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run broker_request -- -max_total_time=45
+      - name: Fuzz denial message parser
+        working-directory: fuzz
+        run: cargo +nightly fuzz run denial_message -- -max_total_time=45
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          retention-days: 14
+          if-no-files-found: ignore

@@ -15,7 +15,9 @@ id_type! {
 pub const ESCALATION_KIND: &str = "sandbox.escalation";
 
 /// One thing the sandbox refused a command.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Denial {
     /// The executor's name for the refused operation, e.g. `file-write-create`.
     pub operation: String,
@@ -33,8 +35,10 @@ impl Denial {
 }
 
 /// Network access added to one run.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum NetworkGrant {
     /// Every destination.
     Open,
@@ -43,7 +47,9 @@ pub enum NetworkGrant {
 }
 
 /// What one run may do on top of the executor's policy.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Capabilities {
     /// Paths that become writable, with everything under them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -53,6 +59,11 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
+    #[must_use]
+    pub fn new(write: Vec<String>, network: Option<NetworkGrant>) -> Self {
+        Self { write, network }
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.write.is_empty() && self.network.is_none()
@@ -70,7 +81,9 @@ pub enum Grant {
 }
 
 /// Why a rerun is being asked about.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Escalation {
     /// How the denied run ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,8 +95,21 @@ pub struct Escalation {
     pub grant: Option<Capabilities>,
 }
 
+impl Escalation {
+    #[must_use]
+    pub fn new(exit_code: Option<i32>, denials: Vec<Denial>, grant: Option<Capabilities>) -> Self {
+        Self {
+            exit_code,
+            denials,
+            grant,
+        }
+    }
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ApprovalDecision {
     /// Rerun once with the offered capabilities.
     AllowOnce,
@@ -105,9 +131,10 @@ impl ApprovalDecision {
 }
 
 /// Who decided: the person asked, or the standing headless policy.
-#[non_exhaustive]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ApprovalBy {
     User,
     Policy,
@@ -128,6 +155,7 @@ impl ApprovalBy {
 /// How a session with nobody to ask answers a request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ApprovalPolicy {
     /// Refuse every request.
     #[default]
@@ -157,7 +185,8 @@ impl ApprovalPolicy {
 }
 
 /// One approval as the log tells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub struct ApprovalRecord {
     pub approval_id: ApprovalId,
     pub call_id: CallId,
@@ -166,159 +195,22 @@ pub struct ApprovalRecord {
     pub resolution: Option<(ApprovalDecision, ApprovalBy)>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::protocol::{CallId, EventPayload};
-
-    fn denial() -> Denial {
-        Denial::new("file-write-create", "/opt/out/a.txt")
-    }
-
-    #[test]
-    fn a_request_is_recorded_with_its_denials_and_the_offered_grant() {
-        let payload = EventPayload::ApprovalRequested {
-            approval_id: ApprovalId::from("apr_1"),
-            call_id: CallId::from("call_1"),
-            kind: ESCALATION_KIND.to_owned(),
-            detail: Escalation {
-                exit_code: Some(1),
-                denials: vec![denial()],
-                grant: Some(Capabilities {
-                    write: vec!["/opt/out".to_owned()],
-                    network: None,
-                }),
-            },
-        };
-
-        let json = serde_json::to_value(&payload).unwrap();
-
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "approval.requested",
-                "approval_id": "apr_1",
-                "call_id": "call_1",
-                "kind": "sandbox.escalation",
-                "detail": {
-                    "exit_code": 1,
-                    "denials": [{"operation": "file-write-create", "target": "/opt/out/a.txt"}],
-                    "grant": {"write": ["/opt/out"]}
-                }
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn a_resolution_names_the_decision_and_who_made_it() {
-        let payload = EventPayload::ApprovalResolved {
-            approval_id: ApprovalId::from("apr_1"),
-            decision: ApprovalDecision::AllowUnsandboxed,
-            by: ApprovalBy::User,
-        };
-
-        let json = serde_json::to_value(&payload).unwrap();
-
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "type": "approval.resolved",
-                "approval_id": "apr_1",
-                "decision": "allow_unsandboxed",
-                "by": "user"
-            })
-        );
-        assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn network_grants_say_whether_they_open_everything_or_name_hosts() {
-        let open = Capabilities {
-            write: Vec::new(),
-            network: Some(NetworkGrant::Open),
-        };
-        let hosts = Capabilities {
-            write: Vec::new(),
-            network: Some(NetworkGrant::Hosts(vec!["crates.io:443".to_owned()])),
-        };
-
-        assert_eq!(
-            serde_json::to_value(&open).unwrap(),
-            serde_json::json!({"network": "open"})
-        );
-        assert_eq!(
-            serde_json::to_value(&hosts).unwrap(),
-            serde_json::json!({"network": {"hosts": ["crates.io:443"]}})
-        );
-    }
-
-    #[test]
-    fn capabilities_with_nothing_in_them_grant_nothing() {
-        assert!(Capabilities::default().is_empty());
-        assert!(
-            !Capabilities {
-                write: Vec::new(),
-                network: Some(NetworkGrant::Open),
-            }
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn an_unknown_decision_is_refused_rather_than_read_as_an_allow() {
-        assert!(serde_json::from_str::<ApprovalDecision>("\"allow_always\"").is_err());
-    }
-
-    #[test]
-    fn hook_approvals_elicitation_and_hook_completions_are_pinned_on_the_wire() {
-        let events = vec![
-            EventPayload::ApprovalResolved {
-                approval_id: ApprovalId::from("apr_1"),
-                decision: ApprovalDecision::AllowOnce,
-                by: ApprovalBy::Hook,
-            },
-            EventPayload::McpElicitationRequested {
-                server: "asks".to_owned(),
-                request_id: "elicit_1".to_owned(),
-                mode: "form".to_owned(),
-                message: "Need your name".to_owned(),
-            },
-            EventPayload::McpElicitationResolved {
-                server: "asks".to_owned(),
-                request_id: "elicit_1".to_owned(),
-                mode: "form".to_owned(),
-                action: "accept".to_owned(),
-                source: "hook".to_owned(),
-                reason: None,
-            },
-            EventPayload::HookCompleted {
-                event: crate::protocol::HookPoint::ToolBefore,
-                handler: "command#0".to_owned(),
-                outcome: "denied".to_owned(),
-                duration_ms: 12,
-                reason: Some("not this command".to_owned()),
-            },
-        ];
-
-        insta::assert_snapshot!(serde_json::to_string_pretty(&events).unwrap());
-    }
-
-    #[test]
-    fn a_headless_policy_defaults_to_never() {
-        assert_eq!(ApprovalPolicy::default(), ApprovalPolicy::Never);
-        assert_eq!(
-            ApprovalPolicy::parse("always"),
-            Some(ApprovalPolicy::Always)
-        );
-        assert_eq!(ApprovalPolicy::parse("never"), Some(ApprovalPolicy::Never));
-        assert_eq!(ApprovalPolicy::parse("Always"), None);
-        assert_eq!(ApprovalPolicy::Always.as_str(), "always");
+impl ApprovalRecord {
+    #[must_use]
+    pub fn new(
+        approval_id: ApprovalId,
+        call_id: CallId,
+        detail: Escalation,
+        resolution: Option<(ApprovalDecision, ApprovalBy)>,
+    ) -> Self {
+        Self {
+            approval_id,
+            call_id,
+            detail,
+            resolution,
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

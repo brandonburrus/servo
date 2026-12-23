@@ -4,9 +4,7 @@
 //! Unit tests that only need a deterministic provider belong here rather than in
 //! `servo-agent-e2e`, which pays for a real process and a real filesystem.
 
-mod fake;
-
-pub use fake::{FakeManager, FakeSession, FakeTurn};
+pub use servo_agent_sdk::testing::{FakeManager, FakeSession, FakeTurn};
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -106,9 +104,9 @@ impl Provider for ScriptedProvider {
             .lock()
             .expect("the request record is only locked here")
             .push(request.clone());
-        Ok(WireRequest {
-            body: serde_json::to_vec(request).unwrap_or_default(),
-        })
+        Ok(WireRequest::new(
+            serde_json::to_vec(request).unwrap_or_default(),
+        ))
     }
 
     fn encoder_version(&self) -> u32 {
@@ -202,7 +200,7 @@ impl RecordingSink {
     pub fn committed(&self) -> Vec<Event> {
         self.events()
             .into_iter()
-            .filter(|event| event.seq.is_some())
+            .filter(|event| event.seq().is_some())
             .collect()
     }
 
@@ -295,7 +293,7 @@ impl DyingSink {
             .lock()
             .expect("the event record is only locked here")
             .iter()
-            .filter(|event| event.seq.is_some())
+            .filter(|event| event.seq().is_some())
             .cloned()
             .collect()
     }
@@ -363,6 +361,7 @@ pub fn tool_calls_reply(calls: &[(&str, &str, &str)]) -> Vec<ModelDelta> {
             id: Some(CallId::from(*call_id)),
             name: Some((*name).to_owned()),
             arguments: Some((*arguments).to_owned()),
+            opaque: None,
         })
         .collect();
     deltas.push(ModelDelta::Finish {

@@ -29,7 +29,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S168** — Drive a full session through the connection's types inside one process, beyond individual round trips.
 - [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F65`)
   - [ ] **S184** — View events, prompt/context, and stored requests and their verification status.
-  - [ ] **S323** — Inspect a pending diff in depth: per-file hunks, syntax highlighting, and side-by-side or unified layout, with no editing. The rich surface is desktop and web; the TUI keeps the basic review from `S296`.
+  - [ ] **S323** — Offer rich desktop and web diff inspection with hunks, highlighting, and layout options without editing.
 - [ ] **F69 — Additional desktop inputs** (M14) (P3)
   - [ ] **S188** — Attach an image and inspect how it reaches the request (after `F14`).
 - [ ] **F66 — Shared desktop sessions** (M14) (P3) (after `F65`)

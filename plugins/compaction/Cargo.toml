@@ -13,10 +13,14 @@ license = "FSL-1.1-MIT"
 async-trait.workspace = true
 serde.workspace = true
 servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
+futures.workspace = true
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host"] }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [lints]
 workspace = true

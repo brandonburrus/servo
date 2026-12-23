@@ -13,62 +13,58 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError, Result as KeyringResult};
-use servo_agent_sdk::{Error, Result};
+use servo_agent_sdk::{Result, SecretError};
 
 /// The keychain service every Servo entry uses.
 pub(crate) const SERVICE: &str = "servo-agent";
 
 /// How a backend failed, in Servo's two-line error shape. No value is part of it.
-pub(crate) fn map_keyring_error(error: KeyringError) -> Error {
+pub(crate) fn map_keyring_error(error: KeyringError) -> SecretError {
     match error {
-        KeyringError::NoEntry => Error::Secret {
-            problem: "the requested secret is not in the OS keychain".to_owned(),
-            hint: "store it with `servo secret set <name>`".to_owned(),
-        },
-        KeyringError::NoStorageAccess(_) => Error::Secret {
-            problem: "the OS keychain is locked or access was not allowed".to_owned(),
-            hint: "unlock your login keychain (or allow access when prompted) and try again"
-                .to_owned(),
-        },
-        KeyringError::PlatformFailure(_) | KeyringError::BadStoreFormat(_) => Error::Secret {
-            problem: "the OS keychain could not complete the operation".to_owned(),
-            hint: "check that the OS keychain is available and unlocked, then try again".to_owned(),
-        },
-        KeyringError::BadEncoding(_) => Error::Secret {
-            problem: "the keychain entry is not UTF-8 text".to_owned(),
-            hint: "remove it with `servo secret rm <name>` and store it again".to_owned(),
-        },
-        KeyringError::BadDataFormat(..) => Error::Secret {
-            problem: "the keychain entry has an unexpected data format".to_owned(),
-            hint: "remove it with `servo secret rm <name>` and store it again".to_owned(),
-        },
-        KeyringError::TooLong(attribute, limit) => Error::Secret {
-            problem: format!(
-                "the secret is too long for the OS keychain ({attribute} limit {limit})"
-            ),
-            hint: "use a shorter secret name or value".to_owned(),
-        },
-        KeyringError::Invalid(attribute, _) => Error::Secret {
-            problem: format!("the OS keychain rejected the secret ({attribute} is invalid)"),
-            hint: "check the secret name and value".to_owned(),
-        },
-        KeyringError::Ambiguous(_) => Error::Secret {
-            problem: "more than one keychain entry matches this secret".to_owned(),
-            hint: "remove duplicate entries for service `servo-agent` in your OS keychain"
-                .to_owned(),
-        },
-        KeyringError::NoDefaultStore => Error::Secret {
-            problem: "no keychain store is configured in this build".to_owned(),
-            hint: "use a build with a platform keychain backend".to_owned(),
-        },
-        KeyringError::NotSupportedByStore(_) => Error::Secret {
-            problem: "the OS keychain store does not support this operation".to_owned(),
-            hint: "check that a persistent Secret Service provider is running".to_owned(),
-        },
-        _ => Error::Secret {
-            problem: "the OS keychain operation failed".to_owned(),
-            hint: "check that the OS keychain is available and unlocked, then try again".to_owned(),
-        },
+        KeyringError::NoEntry => SecretError::new(
+            "the requested secret is not in the OS keychain",
+            "store it with `servo secret set <name>`",
+        ),
+        KeyringError::NoStorageAccess(_) => SecretError::new(
+            "the OS keychain is locked or access was not allowed",
+            "unlock your login keychain (or allow access when prompted) and try again".to_owned(),
+        ),
+        KeyringError::PlatformFailure(_) | KeyringError::BadStoreFormat(_) => SecretError::new(
+            "the OS keychain could not complete the operation",
+            "check that the OS keychain is available and unlocked, then try again",
+        ),
+        KeyringError::BadEncoding(_) => SecretError::new(
+            "the keychain entry is not UTF-8 text",
+            "remove it with `servo secret rm <name>` and store it again",
+        ),
+        KeyringError::BadDataFormat(..) => SecretError::new(
+            "the keychain entry has an unexpected data format",
+            "remove it with `servo secret rm <name>` and store it again",
+        ),
+        KeyringError::TooLong(attribute, limit) => SecretError::new(
+            format!("the secret is too long for the OS keychain ({attribute} limit {limit})"),
+            "use a shorter secret name or value",
+        ),
+        KeyringError::Invalid(attribute, _) => SecretError::new(
+            format!("the OS keychain rejected the secret ({attribute} is invalid)"),
+            "check the secret name and value",
+        ),
+        KeyringError::Ambiguous(_) => SecretError::new(
+            "more than one keychain entry matches this secret",
+            "remove duplicate entries for service `servo-agent` in your OS keychain".to_owned(),
+        ),
+        KeyringError::NoDefaultStore => SecretError::new(
+            "no keychain store is configured in this build",
+            "use a build with a platform keychain backend",
+        ),
+        KeyringError::NotSupportedByStore(_) => SecretError::new(
+            "the OS keychain store does not support this operation",
+            "check that a persistent Secret Service provider is running",
+        ),
+        _ => SecretError::new(
+            "the OS keychain operation failed",
+            "check that the OS keychain is available and unlocked, then try again",
+        ),
     }
 }
 
@@ -110,7 +106,9 @@ impl OsBackend {
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         let store: KeyringResult<Arc<CredentialStore>> = Err(KeyringError::NoDefaultStore);
 
-        store.map(|store| Self { store }).map_err(map_keyring_error)
+        store
+            .map(|store| Self { store })
+            .map_err(|error| map_keyring_error(error).into())
     }
 
     fn entry(&self, account: &str) -> KeyringResult<Entry> {
@@ -279,48 +277,4 @@ mod fixture_backend {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keyring_errors_map_without_leaking_inner_text() {
-        let error = map_keyring_error(KeyringError::NoStorageAccess(Box::new(
-            std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "sensitive inner detail",
-            ),
-        )));
-        let message = error.to_string();
-        assert!(message.contains("locked"), "{message}");
-        assert!(!message.contains("sensitive inner detail"), "{message}");
-    }
-
-    #[test]
-    fn no_entry_maps_to_a_missing_secret_hint() {
-        let error = map_keyring_error(KeyringError::NoEntry);
-        match error {
-            Error::Secret { problem, hint } => {
-                assert!(problem.contains("not in the OS keychain"), "{problem}");
-                assert!(hint.contains("servo secret set"), "{hint}");
-            }
-            other => panic!("unexpected error: {other}"),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn opening_secret_service_inside_a_tokio_runtime_does_not_panic() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("runtime");
-        let outcome = runtime.block_on(async { OsBackend::open().map(drop) });
-        match outcome {
-            Ok(()) => {}
-            Err(Error::Secret { problem, hint }) => {
-                assert!(!problem.is_empty(), "a failure names what happened");
-                assert!(!hint.is_empty(), "a failure says how to fix it");
-            }
-            Err(other) => panic!("a keychain failure must be a two-line secret error: {other}"),
-        }
-    }
-}
+mod tests;

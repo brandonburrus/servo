@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional"
 description: Sandboxing as a pluggable executor, OS-native by default.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
 

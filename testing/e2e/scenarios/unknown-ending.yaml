@@ -20,12 +20,12 @@ expect:
       stdout_contains:
         - "cut short by a filter"
         - 'finish_reason":"content_filter'
-        - '"type":"warning","code":"content_filter"'
+        - '"type":"session.warning","code":"content_filter"'
     - exit: 0
       stdout_contains:
         - "ended for a reason nobody knows"
         - 'finish_reason":"weird_reason'
-        - '"type":"warning","code":"finish_reason"'
+        - '"type":"session.warning","code":"finish_reason"'
         - "weird_reason"
       stdout_absent:
         - '"code":"content_filter"'
@@ -34,9 +34,9 @@ expect:
         - "finished normally"
         - 'finish_reason":"stop'
       stdout_absent:
-        - '"type":"warning"'
+        - '"type":"session.warning"'
   events:
-    - type: warning
-    - type: warning
+    - type: session.warning
+    - type: session.warning
     - type: turn.finished
       reason: completed

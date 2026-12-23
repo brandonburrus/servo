@@ -13,9 +13,14 @@ vars:
   # cargo-deny 0.22+ requires rustc 1.95, which is ahead of the pinned
   # toolchain. Drop the pin once rust-toolchain.toml moves.
   CARGO_DENY: cargo-deny@^0.21
-  # Keep this in step with the pin in the Test job of
-  # .github/workflows/ci.yml.
+  # Keep these in step with the pins in .github/workflows/ci.yml.
+  CARGO_INSTA: cargo-insta@1.49.0
   CARGO_LLVM_COV: cargo-llvm-cov@0.9.4
+  CARGO_MACHETE: cargo-machete@0.9.2
+  CARGO_NEXTEST: cargo-nextest@0.9.152
+  CARGO_ZIGBUILD: cargo-zigbuild@0.25.1
+  PYYAML: PyYAML==6.0.5
+  RUFF: ruff==0.17.6
 
 tasks:
   default:
@@ -28,15 +33,17 @@ tasks:
     desc: Install the pinned toolchain, cargo tools, and eval dependencies
     cmds:
       - rustup toolchain install {{.RUST_VERSION}} --profile minimal --component clippy --component rustfmt --component llvm-tools-preview --target {{.MUSL_TARGETS | join ","}}
-      - cmd: command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
+      - cmd: command -v cargo-nextest >/dev/null || cargo install --locked {{.CARGO_NEXTEST}}
         silent: true
       - cmd: command -v cargo-deny >/dev/null || cargo install --locked {{.CARGO_DENY}}
         silent: true
       - cmd: command -v cargo-llvm-cov >/dev/null || cargo install --locked {{.CARGO_LLVM_COV}}
         silent: true
-      - cmd: command -v cargo-insta >/dev/null || cargo install --locked cargo-insta
+      - cmd: command -v cargo-machete >/dev/null || cargo install --locked {{.CARGO_MACHETE}}
         silent: true
-      - cmd: command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
+      - cmd: command -v cargo-insta >/dev/null || cargo install --locked {{.CARGO_INSTA}}
+        silent: true
+      - cmd: command -v cargo-zigbuild >/dev/null || cargo install --locked {{.CARGO_ZIGBUILD}}
         silent: true
       - cmd: 'command -v zig >/dev/null || echo "note: zig is not installed; run brew install zig before task build:musl"'
         silent: true
@@ -55,25 +62,25 @@ tasks:
   lint:
     desc: Clippy across all targets, warnings denied
     cmds:
-      - cargo clippy --workspace --all-targets -- -D warnings
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
 
   check:
     desc: Type-check the workspace, and the CLI with no frontend linked
     cmds:
-      - cargo check --workspace --all-targets
+      - cargo check --workspace --all-targets --locked
       # Frontends are plugins: the CLI has to build and stay frontend-free
       # without its default features.
-      - cargo check -p servo-agent --no-default-features
+      - cargo check -p servo-agent --no-default-features --locked
 
   build:
     desc: Build the workspace in debug
     cmds:
-      - cargo build --workspace
+      - cargo build --workspace --locked
 
   build:release:
     desc: Build the workspace in release
     cmds:
-      - cargo build --workspace --release
+      - cargo build --workspace --profile dist --locked
 
   build:musl:
     desc: Cross-compile the servo binary for static Linux (needs zig)
@@ -87,7 +94,7 @@ tasks:
           shadows rustup on PATH, put ~/.cargo/bin first and retry.
     cmds:
       - for: { var: MUSL_TARGETS }
-        cmd: cargo zigbuild --release -p servo-agent --target {{.ITEM}}
+        cmd: cargo zigbuild --profile dist --locked -p servo-agent --target {{.ITEM}}
 
   test:
     desc: Run all tests
@@ -95,10 +102,10 @@ tasks:
       - task: test:unit
       # Build the production and fixture binaries separately so the E2E
       # package's `fixtures` feature does not unify into the production binary.
-      - cargo build -p servo-agent --bin servo
-      - cargo build -p servo-agent-e2e --bin servo-fixture
-      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
+      - cargo build -p servo-agent --bin servo --locked
+      - cargo build -p servo-agent-e2e --bin servo-fixture --locked
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass --locked
       - task: test:doctests
 
   test:unit:
@@ -108,16 +115,17 @@ tasks:
       # it: the published `servo` and the fixture-enabled `servo-fixture` the
       # hosted-command scenarios drive. Running it in the same invocation would
       # rebuild one without the other, so it runs on its own.
-      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
+      - cargo nextest run --workspace --no-fail-fast --no-tests=pass --locked -E 'not package(servo-agent-e2e)'
 
   test:native:
     desc: Run the platform-gated native sandbox and CLI containment tests
     cmds:
-      - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass
-      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass -E 'test(/macos/)'
-      # The end-to-end escalation tests need the real kernel and binary too.
-      - cargo build -p servo-agent --bin servo
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast -E 'test(/a_refused_command|an_approved_rerun/)'
+      - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass --locked
+      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos/)'
+      # The end-to-end containment tests need the real kernel and binary too:
+      # escalation, the mach-lookup allowlist, and the refused terminal write.
+      - cargo build -p servo-agent --bin servo --locked
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_command_cannot/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -127,7 +135,7 @@ tasks:
       # doctest. The gate stays: it runs the whole set as soon as one appears.
       - cmd: |
           if grep -rqE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing; then
-            cargo test --workspace --doc
+            cargo test --workspace --doc --locked
           else
             echo "no doctests in the workspace; nothing to run"
           fi
@@ -141,10 +149,10 @@ tasks:
       # crate links the fixture plugin. `mcp_fixture` is the MCP plugin's stdio
       # test server, an example of that crate rather than a binary of this one,
       # which the MCP scenarios configure as a real server.
-      - cargo build -p servo-agent --bin servo
-      - cargo build -p servo-agent-e2e --bin servo-fixture
-      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture
-      - cargo nextest run -p servo-agent-e2e --no-tests=pass
+      - cargo build -p servo-agent --bin servo --locked
+      - cargo build -p servo-agent-e2e --bin servo-fixture --locked
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
+      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked
 
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
@@ -172,7 +180,7 @@ tasks:
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report
+      - cargo llvm-cov nextest --locked --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report
 
   coverage:report:
     desc: Write the lcov and HTML reports from the profile data of a run
@@ -203,12 +211,29 @@ tasks:
   bench:
     desc: Run benchmarks
     cmds:
-      - cargo bench --workspace
+      - cargo bench --workspace --locked
+
+  compare:
+    desc: 'Compare a candidate eval report against a baseline (task compare BASE=... CANDIDATE=...)'
+    cmds:
+      - task evals:compare BASE={{.BASE | default ""}} CANDIDATE={{.CANDIDATE | default ""}}
+
+  bench:tui:
+    desc: 'Measure TUI startup, keypress, and idle RSS (task bench:tui -- --json FILE --baseline FILE)'
+    cmds:
+      - cargo build --workspace --profile dist --locked
+      - python3 scripts/tui-bench.py --binary target/dist/servo {{.CLI_ARGS}}
 
   deny:
     desc: Check advisories, licenses, and dependency sources
     cmds:
+      # cargo-deny has no --locked option; it reads Cargo.lock directly.
       - cargo deny check
+
+  machete:
+    desc: Check for unused dependencies
+    cmds:
+      - cargo machete --skip-target-dir
 
   deps:rule:
     desc: Assert plugins depend only on the public contracts
@@ -227,6 +252,32 @@ tasks:
     cmds:
       - python3 scripts/roadmap.py spec
 
+  spec:lint:
+    desc: Check roadmap IDs, checkboxes, relative links, and roadmap line length
+    cmds:
+      - python3 scripts/spec-lint.py spec
+
+  schema:check:
+    desc: Verify the wire JSON Schema snapshot matches the SDK protocol types
+    cmds:
+      - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
+
+  invariants:
+    desc: Run the cheap invariant checks that gate pull requests
+    cmds:
+      - task: schema:check
+      - task: spec:lint
+      - python3 scripts/roadmap.py --check spec
+      - cargo check -p servo-agent --no-default-features --locked
+      - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
+      - uv run --no-project --with {{.PYYAML}} python scripts/okf/validate.py spec --strict
+      - python3 scripts/check-sdk-non-exhaustive.py
+      - python3 -m unittest discover -s scripts/tests
+      - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
+      - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests
+      - task: evals:lint
+      - task: evals:test
+
   docs:dev:
     desc: Run the documentation site dev server
     dir: docs
@@ -239,11 +290,24 @@ tasks:
     cmds:
       - npm run build
 
+  docs:config:
+    desc: Rewrite the generated tables in the config reference from the key tree
+    env:
+      UPDATE_CONFIG_DOCS: "1"
+    cmds:
+      - cargo test -p servo-agent-core --locked --lib the_reference_tables_match_the_key_tree
+
   docs:check:
-    desc: Check docs types, tests, build, and local links
+    desc: Check docs types, tests, build, and local links for every edition
     dir: docs
     cmds:
       - npm run check
+
+  docs:check-current:
+    desc: Check docs types, tests, build, and local links for the current edition
+    dir: docs
+    cmds:
+      - npm run check:current
 
   docs:archive:
     desc: 'Freeze the docs at tag v<version> as an archive (task docs:archive -- <version>)'
@@ -258,16 +322,19 @@ tasks:
       - npm run release -- {{.CLI_ARGS}}
 
   verify:
-    desc: Everything CI runs (task verify:changed for the local subset)
+    desc: Full local gate (format, audits, invariants, lint, tests; CI also runs coverage floors, macOS, and docs)
     # The gates that do not drive the compiler run together, before it: formatting,
-    # the advisory and license audit, and the plugin dependency rule share no state
-    # with each other or with cargo's build. `lint` and `test` stay in `cmds`
-    # because they do share one target directory, and cargo would only make the
-    # second wait for the first.
+    # the advisory and license audit, the unused-dependency check, the plugin
+    # dependency rule, and the cheap invariants share no state with each other or
+    # with cargo's build. `lint` and `test` stay in `cmds` because they do share
+    # one target directory, and cargo would only make the second wait for the
+    # first.
     deps:
       - task: fmt:check
       - task: deny
+      - task: machete
       - task: deps:rule
+      - task: invariants
     cmds:
       - task: lint
       - task: test
@@ -280,7 +347,7 @@ tasks:
   run:
     desc: 'Run the servo binary (task run -- --help)'
     cmds:
-      - cargo run -p servo-agent -- {{.CLI_ARGS}}
+      - cargo run -p servo-agent --locked -- {{.CLI_ARGS}}
 
   benchmark:
     desc: Build the musl binary and run the fixed benchmark subset (needs Docker and OPENAI_API_KEY)

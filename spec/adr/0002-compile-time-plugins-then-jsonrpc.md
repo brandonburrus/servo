@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0002: Compile-time Rust plugins now, JSON-RPC subprocess plugins later"
 description: Compile-time Rust plugins now, JSON-RPC subprocess plugins later.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0002: Compile-time Rust plugins now, JSON-RPC subprocess plugins later
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
 

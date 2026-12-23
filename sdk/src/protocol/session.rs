@@ -14,7 +14,9 @@ use crate::protocol::SessionId;
 /// This is a convenience for a listing, not a lock: a process that dies mid-turn
 /// leaves `active` behind, and opening the session is what corrects it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SessionStatus {
     /// A turn is in flight.
     Active,
@@ -28,6 +30,8 @@ pub enum SessionStatus {
 
 /// One session, as `meta.json` records it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct SessionMeta {
     pub id: SessionId,
     /// The directory the session was started in; `session resume` with no id
@@ -61,12 +65,50 @@ pub struct SessionMeta {
     pub servo_version: String,
 }
 
+impl SessionMeta {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: SessionId,
+        cwd: String,
+        title: Option<String>,
+        created_at: String,
+        updated_at: String,
+        model: String,
+        provider: String,
+        api: String,
+        parent_id: Option<SessionId>,
+        depth: u8,
+        forked_from: Option<ForkedFrom>,
+        status: SessionStatus,
+        servo_version: String,
+    ) -> Self {
+        Self {
+            id,
+            cwd,
+            title,
+            created_at,
+            updated_at,
+            model,
+            provider,
+            api,
+            parent_id,
+            depth,
+            forked_from,
+            status,
+            servo_version,
+        }
+    }
+}
+
 /// Where a fork was cut from: the session it copied and the turn it ends on.
 ///
 /// The fork holds its own copy of everything before the cut, so this is lineage
 /// to show a person, not a reference a resume follows: a fork whose source is
 /// gone still resumes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
 pub struct ForkedFrom {
     /// The session the fork was copied from.
     pub session_id: SessionId,
@@ -74,4 +116,79 @@ pub struct ForkedFrom {
     pub turn: u32,
     /// The `seq` of the last record copied from the source.
     pub seq: u64,
+}
+
+impl ForkedFrom {
+    #[must_use]
+    pub fn new(session_id: SessionId, turn: u32, seq: u64) -> Self {
+        Self {
+            session_id,
+            turn,
+            seq,
+        }
+    }
+}
+
+/// How deep children may go by default: a session, its child, and that child's
+/// child. The bound exists so a plugin that spawns on every turn cannot fork the
+/// process into a tree.
+pub const DEFAULT_MAX_DEPTH: u8 = 2;
+
+/// Which of the session's commands a child may see.
+///
+/// The filter applies to both the index line in the prompt and the `PATH` shim, so
+/// a child cannot run a command it was not told about. A name the session does not
+/// host is ignored rather than an error: a filter is a wish, and the session it is
+/// handed to is the one that knows what it hosts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CommandFilter {
+    /// Every command the session hosts.
+    #[default]
+    All,
+    /// Only the named ones.
+    Only(Vec<String>),
+    /// Every one but the named.
+    Except(Vec<String>),
+}
+
+impl CommandFilter {
+    /// Whether a command by this name is visible to the child.
+    #[must_use]
+    pub fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(only) => only.iter().any(|allowed| allowed == name),
+            Self::Except(except) => !except.iter().any(|denied| denied == name),
+        }
+    }
+}
+
+/// Which of the configured model roles a child asks, when its spec names no model.
+///
+/// A role is the config's own: `model.summarizer` is the model for summarizing,
+/// and falls back to the default role when the config does not set one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ModelRole {
+    /// The model the spawning session asks.
+    #[default]
+    Default,
+    /// The `model.summarizer` role.
+    Summarizer,
+}
+
+impl ModelRole {
+    /// The name the config and the log spell the role with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Summarizer => "summarizer",
+        }
+    }
 }

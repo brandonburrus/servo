@@ -19,7 +19,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ContextEdit, EditContextPolicy, EndReason, Error, Event, EventPayload, Message, PromptEnv,
-    Result, SessionHandle, StreamItem, TurnReason,
+    Result, SessionHandle, StreamItem, TransientPayload, TurnReason,
 };
 use servo_agent_testkit::{DyingSink, RecordingSink, Script, ScriptedProvider, text_reply};
 
@@ -70,12 +70,13 @@ fn settings(cwd: &Path) -> SessionSettings {
 }
 
 fn prompt(cwd: &Path) -> Prompt {
-    render(
+    futures::FutureExt::now_or_never(render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-    )
+    ))
+    .expect("a prompt with nothing to wait for renders at once")
 }
 
 /// A session started through the actor, with the sink it writes through.
@@ -251,7 +252,7 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
 
     let turn = rig
         .session
-        .send("what did that print?")
+        .send(servo_agent_sdk::Input::new("what did that print?"))
         .await
         .expect("a turn");
     let outcome = rig.session.wait_idle().await.expect("the turn ends");
@@ -280,17 +281,22 @@ async fn a_persons_command_runs_through_the_handle_and_the_model_reads_it_next()
     );
     // The request cites the command's message by the id its record carries, which
     // is what lets a replay of the request find the transcript it was built from.
-    let cited = rig
+    let (count, hash) = rig
         .sink
         .payloads()
         .into_iter()
         .find_map(|payload| match payload {
-            EventPayload::ModelRequest { message_ids, .. } => Some(message_ids),
+            EventPayload::ModelRequest {
+                message_count,
+                message_ids_hash,
+                ..
+            } => Some((message_count, message_ids_hash)),
             _ => None,
         })
         .expect("a request was made");
     let ids: Vec<_> = snapshot.ids.iter().flatten().cloned().collect();
-    assert_eq!(cited, ids[..2]);
+    assert_eq!(count, 2);
+    assert_eq!(hash, servo_agent_sdk::message_ids_hash(ids[..2].iter()));
     rig.close().await;
 }
 
@@ -302,10 +308,13 @@ async fn a_turn_sent_while_a_command_runs_waits_for_it() {
         .await
         .expect("the command starts");
 
-    let turn = tokio::time::timeout(Duration::from_secs(5), rig.session.send("go"))
-        .await
-        .expect("a send is queued, not held for the command")
-        .expect("a turn");
+    let turn = tokio::time::timeout(
+        Duration::from_secs(5),
+        rig.session.send(servo_agent_sdk::Input::new("go")),
+    )
+    .await
+    .expect("a send is queued, not held for the command")
+    .expect("a turn");
     assert!(
         !rig.committed_types().contains(&"turn.started".to_owned()),
         "the turn has not begun while the command holds the session"
@@ -335,7 +344,10 @@ async fn a_command_is_refused_while_a_turn_runs() {
         vec![Script::Gated(text_reply("slow"), Arc::clone(&gate))],
     )
     .await;
-    rig.session.send("one").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("one"))
+        .await
+        .expect("a turn");
 
     let refused = rig
         .session
@@ -385,7 +397,7 @@ async fn an_interrupt_stops_the_command_and_the_session_is_idle_again() {
         .await
         .expect("the command starts");
     rig.seen(|payload| {
-        matches!(payload, EventPayload::ShellOutput { data, .. } if data.contains("begun"))
+        matches!(payload, EventPayload::Transient(TransientPayload::ShellOutput { data, .. }) if data.contains("begun"))
     })
     .await;
 
@@ -395,10 +407,14 @@ async fn an_interrupt_stops_the_command_and_the_session_is_idle_again() {
     let results = rig.results();
     let [
         EventPayload::ShellFinished {
-            interrupted,
-            timed_out,
-            duration_ms,
-            output_inline,
+            outcome:
+                servo_agent_sdk::protocol::ExecOutcome {
+                    interrupted,
+                    timed_out,
+                    duration_ms,
+                    output_inline,
+                    ..
+                },
             ..
         },
     ] = results.as_slice()
@@ -469,7 +485,10 @@ async fn closing_the_session_stops_a_running_command() {
     assert!(matches!(
         rig.results().as_slice(),
         [EventPayload::ShellFinished {
-            interrupted: true,
+            outcome: servo_agent_sdk::protocol::ExecOutcome {
+                interrupted: true,
+                ..
+            },
             ..
         }]
     ));
@@ -514,7 +533,10 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
         context.entries
     );
 
-    rig.session.send("first").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("first"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     assert!(
         rig.provider.requests()[0].messages[0]
@@ -527,11 +549,17 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
         .edit_context(ContextEdit::drop_messages(vec![msg_id]))
         .await
         .expect("the edit is accepted");
-    rig.session.send("second").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("second"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     // What a new process would find on disk before the third question is asked.
     let log = rig.sink.committed();
-    rig.session.send("third").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("third"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     let live = rig.provider.requests().last().unwrap().messages.clone();
     assert!(
@@ -614,8 +642,12 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
     let EventPayload::ShellFinished {
         shell_id,
         msg_id,
-        interrupted,
-        output_inline,
+        outcome:
+            servo_agent_sdk::protocol::ExecOutcome {
+                interrupted,
+                output_inline,
+                ..
+            },
         ..
     } = &written[0].payload
     else {
@@ -628,7 +660,10 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
         "{output_inline}"
     );
 
-    rig.session.send("carry on").await.expect("a turn");
+    rig.session
+        .send(servo_agent_sdk::Input::new("carry on"))
+        .await
+        .expect("a turn");
     rig.session.wait_idle().await.expect("done");
     let messages = &rig.provider.requests()[0].messages;
     assert_eq!(messages.len(), 2, "{messages:?}");
@@ -695,4 +730,20 @@ async fn a_log_that_dies_after_the_command_started_ends_the_session() {
     .await
     .expect("the stream ends with the session");
     assert_eq!(dying.types(), ["session.created", "shell.started"]);
+}
+
+/// The handle a frontend drives answers with the prompt its session published,
+/// which it reads for itself: the handle a command holds has no such call.
+#[tokio::test]
+async fn a_started_session_reports_the_prompt_it_published() {
+    let rig = Rig::open("published-prompt", Vec::new()).await;
+
+    let report = rig
+        .session
+        .system_prompt()
+        .await
+        .expect("the session published its prompt");
+
+    assert_eq!(report.text, prompt(&rig.dir).text());
+    rig.close().await;
 }

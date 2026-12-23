@@ -2,15 +2,12 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::Path;
 use std::process::Output;
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
 
 fn reply(text: &str) -> Reply {
     Reply {
@@ -133,6 +130,6 @@ fn an_unwritable_log_path_warns_once_and_the_run_still_finishes() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("the answer still arrives"), "{stdout}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let warning = "local log file could not be written; file logging is off for this process";
+    let warning = "local log file could not be written; lines are lost until a retry succeeds";
     assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
 }

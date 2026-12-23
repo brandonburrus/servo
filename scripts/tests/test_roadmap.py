@@ -75,9 +75,7 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(self.run_script()[0], 0)
         text = self.index.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("before\n") and text.endswith("\nafter\n"))
-        self.assertIn(
-            "| [F2](roadmap/open/e01-core.md) | Later | P3 | M2 | `F1`, `S1` |", text
-        )
+        self.assertIn("| [F2](roadmap/open/e01-core.md) | Later | P3 | M2 | `F1`, `S1` |", text)
         self.assertIn("| M1 | First | delivered | none |", text)
         self.assertIn("| M2 | Second (proposed) | open | `F2` |", text)
         self.assertIn(
@@ -132,9 +130,7 @@ class RoadmapTests(unittest.TestCase):
         self.assert_refused("M1 has no '**Requires:**' list")
 
     def test_refuses_a_broken_link_on_an_indented_line(self) -> None:
-        self.write(
-            "open/e01-core.md", OPEN + "  - [ ] **S9** — See [x](../gone.md#part).\n"
-        )
+        self.write("open/e01-core.md", OPEN + "  - [ ] **S9** — See [x](../gone.md#part).\n")
         self.assert_refused("broken link ../gone.md")
 
     def test_ignores_urls_and_anchors(self) -> None:

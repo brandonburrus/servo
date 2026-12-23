@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkMode, NetworkPolicy};
+use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILE};
+
+use crate::layout::is_shared_temp;
 
 /// The operation of a refusal the egress broker made, whose target is
 /// `host:port`. The kernel has no such operation.
@@ -37,6 +39,11 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
     let mut hosts = Vec::new();
     for denial in denials {
         let operation = denial.operation.as_str();
+        if denial.target == "/dev/tty" {
+            // The terminal is never a narrow grant: a command must not be
+            // handed the approval surface or clipboard back on a rerun.
+            continue;
+        }
         if operation == PROXY_DENIED {
             return None;
         }
@@ -48,8 +55,9 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
                 grant.write.push(path);
             }
         } else if operation.starts_with("network-") {
-            open_network(rules.policy, &denial.target)?;
-            grant.network = Some(NetworkGrant::Open);
+            // An open network is never auto-granted: the kernel cannot narrow
+            // it to the configured hosts, so a refusal stays a refusal.
+            return None;
         } else {
             // Reads are refused only on protected paths.
             return None;
@@ -63,6 +71,11 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
 }
 
 fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
+    // Shared temporary directories are never a writable root, and the fallback
+    // dispatcher socket directory lives in one: no grant is offered there.
+    if is_shared_temp(path) {
+        return None;
+    }
     let roots = || {
         rules
             .writable
@@ -84,7 +97,11 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
             .to_str()
             .is_some_and(|name| name == ".git" || name.ends_with(".git"))
     });
+    let project_file = path
+        .components()
+        .any(|part| part.as_os_str() == PROJECT_FILE);
     let guarded = git_internal
+        || project_file
         || !path.is_absolute()
         || roots().any(|root| path.starts_with(root))
         || rules.write_denied_entries.iter().any(|entry| entry == path)
@@ -93,9 +110,18 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
         return None;
     }
     // The folder, so that the lock and temporary files written beside a path are
-    // covered too, unless it holds something.
+    // covered too, unless it holds something. A folder holding `.git` or the
+    // project file is never granted whole: the rerun may only write the exact
+    // path that was refused.
     let folder = path.parent().filter(|folder| !holds(folder));
+    let folder = folder.filter(|folder| !holds_git_or_project(folder));
     folder.unwrap_or(path).to_str().map(str::to_owned)
+}
+
+fn holds_git_or_project(folder: &Path) -> bool {
+    [".git", PROJECT_FILE]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok())
 }
 
 fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {
@@ -111,235 +137,5 @@ fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {
     (!refused_anyway).then(|| rule.to_string())
 }
 
-fn open_network(policy: &NetworkPolicy, target: &str) -> Option<()> {
-    let unix_socket = target.starts_with('/') && target != DNS_SOCKET;
-    (policy.mode == NetworkMode::Off && policy.deny.is_empty() && !unix_socket).then_some(())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use servo_agent_sdk::HostPort;
-
-    struct Fixture {
-        writable: Vec<PathBuf>,
-        protected: Vec<PathBuf>,
-        entries: Vec<PathBuf>,
-        policy: NetworkPolicy,
-    }
-
-    impl Fixture {
-        fn new(mode: NetworkMode) -> Self {
-            Self {
-                writable: vec![PathBuf::from("/work"), PathBuf::from("/private/tmp")],
-                protected: vec![PathBuf::from("/home/me/.ssh")],
-                entries: vec![PathBuf::from("/home/me")],
-                policy: NetworkPolicy {
-                    mode,
-                    allow: Vec::new(),
-                    deny: Vec::new(),
-                },
-            }
-        }
-
-        fn grant(&self, denials: &[(&str, &str)]) -> Option<Capabilities> {
-            let denials: Vec<Denial> = denials
-                .iter()
-                .map(|(operation, target)| Denial::new(*operation, *target))
-                .collect();
-            narrow_grant(
-                &Rules {
-                    writable: &self.writable,
-                    protected: &self.protected,
-                    write_denied: &[],
-                    write_denied_entries: &self.entries,
-                    home: Some(Path::new("/home/me")),
-                    policy: &self.policy,
-                },
-                &denials,
-            )
-        }
-    }
-
-    fn write(paths: &[&str]) -> Option<Capabilities> {
-        Some(Capabilities {
-            write: paths.iter().map(|path| (*path).to_owned()).collect(),
-            network: None,
-        })
-    }
-
-    #[test]
-    fn a_refused_write_grants_its_folder_once() {
-        let fixture = Fixture::new(NetworkMode::Off);
-
-        let grant = fixture.grant(&[
-            ("file-write-create", "/opt/out/a.lock"),
-            ("file-write-data", "/opt/out/a"),
-        ]);
-
-        assert_eq!(grant, write(&["/opt/out"]));
-    }
-
-    #[test]
-    fn a_folder_too_broad_to_grant_leaves_only_the_path() {
-        let fixture = Fixture::new(NetworkMode::Off);
-
-        for path in ["/home/me/.zshrc", "/toplevel", "/home/other"] {
-            assert_eq!(
-                fixture.grant(&[("file-write-create", path)]),
-                write(&[path]),
-                "{path}"
-            );
-        }
-    }
-
-    /// Write access to a folder is also the right to rename it, and a protected
-    /// path inside it goes along to a name no rule matches.
-    #[test]
-    fn a_folder_that_holds_a_protection_is_never_granted() {
-        let mut fixture = Fixture::new(NetworkMode::Off);
-        fixture
-            .protected
-            .push(PathBuf::from("/srv/app/secrets.json"));
-
-        // The folder holds a protection, or a writable root: only the path.
-        for path in ["/srv/app/x", "/private/x"] {
-            assert_eq!(
-                fixture.grant(&[("file-write-create", path)]),
-                write(&[path]),
-                "{path}"
-            );
-        }
-        // The path itself holds one: nothing.
-        for path in ["/srv/app", "/srv", "/home/me", "/", "/private"] {
-            assert_eq!(
-                fixture.grant(&[("file-write-create", path)]),
-                None,
-                "{path}"
-            );
-        }
-    }
-
-    #[test]
-    fn git_internals_are_never_offered_wherever_they_sit() {
-        let fixture = Fixture::new(NetworkMode::Off);
-
-        for path in [
-            "/srv/repo/.git/worktrees/other/gitdir",
-            "/srv/store/project.git/hooks/pre-commit",
-            "/srv/repo/.git",
-        ] {
-            assert_eq!(
-                fixture.grant(&[("file-write-create", path)]),
-                None,
-                "{path}"
-            );
-        }
-        assert!(
-            fixture
-                .grant(&[("file-write-create", "/srv/repo/src/a.rs")])
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn a_destination_the_broker_would_refuse_anyway_is_never_offered() {
-        let fixture = Fixture::new(NetworkMode::Allowlist);
-
-        assert_eq!(fixture.grant(&[(PROXY_DENIED, "localhost:80")]), None);
-        assert_eq!(
-            fixture.grant(&[
-                (PROXY_REFUSAL, "crates.io:443"),
-                (PROXY_DENIED, "localhost:80")
-            ]),
-            None
-        );
-    }
-
-    #[test]
-    fn a_protection_is_never_granted() {
-        let fixture = Fixture::new(NetworkMode::Off);
-
-        for denials in [
-            // A protected path, read or written.
-            vec![("file-read-data", "/home/me/.ssh/id_rsa")],
-            vec![("file-write-create", "/home/me/.ssh/authorized_keys")],
-            // Inside a writable root, so a protection is what refused it.
-            vec![("file-write-create", "/work/.git/hooks/pre-commit")],
-            // Renaming or removing what holds a protected path.
-            vec![("file-write-unlink", "/home/me")],
-            vec![("file-write-data", "/home/me/.ssh")],
-            // One ungrantable refusal withholds the whole offer.
-            vec![
-                ("file-write-create", "/opt/out/a"),
-                ("file-read-data", "/home/me/.ssh/id_rsa"),
-            ],
-            vec![("file-write-create", "not-absolute")],
-        ] {
-            assert_eq!(fixture.grant(&denials), None, "{denials:?}");
-        }
-        assert_eq!(fixture.grant(&[]), None);
-    }
-
-    #[test]
-    fn with_the_network_off_an_ip_refusal_opens_the_network() {
-        let mut fixture = Fixture::new(NetworkMode::Off);
-        let open = Some(Capabilities {
-            write: Vec::new(),
-            network: Some(NetworkGrant::Open),
-        });
-
-        for (operation, target) in [
-            ("network-outbound", "/private/var/run/mDNSResponder"),
-            ("network-outbound", "remote:*:443"),
-            ("network-bind", "local:*:8080"),
-        ] {
-            assert_eq!(fixture.grant(&[(operation, target)]), open, "{target}");
-        }
-        // Another program's socket stays closed with the network open.
-        assert_eq!(
-            fixture.grant(&[("network-outbound", "/private/var/run/docker.sock")]),
-            None
-        );
-        // Opening the network would drop a deny rule.
-        fixture.policy.deny = vec![HostPort::parse("evil.test").expect("rule")];
-        assert_eq!(fixture.grant(&[("network-outbound", "remote:*:443")]), None);
-    }
-
-    #[test]
-    fn in_allowlist_mode_only_the_brokers_refusals_can_be_granted() {
-        let mut fixture = Fixture::new(NetworkMode::Allowlist);
-        fixture.policy.deny = vec![HostPort::parse("10.0.0.1").expect("rule")];
-
-        assert_eq!(
-            fixture.grant(&[
-                (PROXY_REFUSAL, "crates.io:443"),
-                (PROXY_REFUSAL, "[::1]:8080"),
-            ]),
-            Some(Capabilities {
-                write: Vec::new(),
-                network: Some(NetworkGrant::Hosts(vec![
-                    "crates.io:443".to_owned(),
-                    "[::1]:8080".to_owned()
-                ])),
-            })
-        );
-        assert_eq!(fixture.grant(&[(PROXY_REFUSAL, "10.0.0.1:80")]), None);
-        assert_eq!(
-            fixture.grant(&[(PROXY_REFUSAL, "*.com:443")]),
-            None,
-            "a destination is one host, never a pattern"
-        );
-        assert_eq!(
-            fixture.grant(&[("network-outbound", "remote:*:22")]),
-            None,
-            "a client that ignores the proxy cannot be allowlisted"
-        );
-        fixture.policy.deny = vec![HostPort::parse("evil.test").expect("rule")];
-        assert_eq!(
-            fixture.grant(&[(PROXY_REFUSAL, "crates.io:443")]),
-            None,
-            "a tunnel stays refused while a hostname deny rule exists"
-        );
-    }
-}
+mod tests;

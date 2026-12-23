@@ -1,0 +1,193 @@
+//! Renders a layout and a network policy as a seatbelt (SBPL) profile.
+
+use std::path::Path;
+
+use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
+
+use crate::grant::DNS_SOCKET;
+use crate::layout::{Layout, git_write_patterns, is_shared_temp, project_file_pattern};
+
+/// What every spawn's seatbelt profile of one executor is rendered from.
+#[derive(Debug)]
+pub(crate) struct Profile {
+    pub(crate) layout: Layout,
+    pub(crate) policy: NetworkPolicy,
+    pub(crate) broker_port: Option<u16>,
+}
+
+/// The launchd services ordinary commands and toolchains look up: logging,
+/// notifications, preferences, and user lookup. The pasteboard and keychain
+/// services stay out so a command cannot read or change them.
+pub(crate) const MACH_SERVICES: &[&str] = &[
+    "com.apple.system.logger",
+    "com.apple.system.notification_center",
+    "com.apple.cfprefsd.agent",
+    "com.apple.distributed_notifications@1v3",
+    "com.apple.bsd.dirhelper",
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.system.opendirectoryd.membership",
+];
+
+pub(crate) fn quote(value: &str) -> String {
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+impl Profile {
+    /// The profile of one spawn: every refusal is logged with `tag`, and
+    /// `grant` adds to what the policy allows without lifting a protection.
+    pub(crate) fn render(
+        &self,
+        socket: Option<&str>,
+        tag: &str,
+        grant: Option<&Capabilities>,
+    ) -> String {
+        let tagged = format!("(with message {})", quote(tag));
+        let open = matches!(
+            grant.and_then(|grant| grant.network.as_ref()),
+            Some(NetworkGrant::Open)
+        ) && self.policy.deny.is_empty();
+        debug_assert!(
+            self.policy.mode != NetworkMode::Open || self.policy.deny.is_empty(),
+            "open network mode cannot enforce deny rules"
+        );
+        let mut out = format!(
+            "(version 1)\n\
+             (deny default {tagged})\n\
+             (allow process*)\n\
+             (allow signal (target same-sandbox))\n\
+             (allow sysctl-read)\n"
+        );
+        out.push_str("(allow mach-lookup\n");
+        for service in MACH_SERVICES {
+            out.push_str(&format!("  (global-name {})\n", quote(service)));
+        }
+        out.push_str(")\n(allow file-read*)\n");
+        for path in &self.layout.writable {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
+        // Before the protections, so that the later rule wins over a grant.
+        for path in grant.iter().flat_map(|grant| &grant.write) {
+            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(path)));
+        }
+        out.push_str("(allow file-write* (literal \"/dev/null\"))\n");
+        out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
+        for path in &self.layout.protected {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-read* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        // The session's own directory stays readable (its notes and logs are the
+        // session's work), though not writable outside its private scratch.
+        if let Some(path) = &self.layout.own_session
+            && let Some(text) = path.to_str()
+        {
+            out.push_str(&format!("(allow file-read* (subpath {}))\n", quote(text)));
+        }
+        for path in &self.layout.write_denied {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        for path in &self.layout.write_denied_entries {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write* (literal {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        // The session's private scratch is carved out of the whole-home and
+        // coarse parent protections.
+        for path in &self.layout.scratch {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
+        for pattern in &self.layout.write_denied_patterns {
+            out.push_str(&format!(
+                "(deny file-write* (regex {}) {tagged})\n",
+                quote(pattern)
+            ));
+        }
+        // Every granted root gets the same git and project-file protections as the
+        // workspace: a grant is for ordinary files, never host-run configuration.
+        for path in grant.iter().flat_map(|grant| &grant.write) {
+            let root = Path::new(path);
+            for pattern in git_write_patterns(root)
+                .into_iter()
+                .chain(project_file_pattern(root))
+            {
+                out.push_str(&format!(
+                    "(deny file-write* (regex {}) {tagged})\n",
+                    quote(&pattern)
+                ));
+            }
+        }
+        for path in &self.layout.read_deny {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-read* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        if let Some(socket) = socket {
+            let path = socket.trim();
+            out.push_str(&format!(
+                "(deny file-write* (literal {}) {tagged})\n",
+                quote(path)
+            ));
+            if let Some(parent) = Path::new(path).parent()
+                && parent != Path::new("/")
+                && is_shared_temp(parent)
+                && let Some(parent) = parent.to_str()
+            {
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(parent)
+                ));
+                out.push_str(&format!(
+                    "(deny file-write* (literal {}) {tagged})\n",
+                    quote(parent)
+                ));
+            }
+            out.push_str(&format!(
+                "(allow network-outbound (remote unix-socket (path {})))\n",
+                quote(path)
+            ));
+        }
+        if open || self.policy.mode == NetworkMode::Open {
+            out.push_str(&format!(
+                "(allow network-outbound (remote ip))\n\
+                 (allow network-inbound (local ip))\n\
+                 (allow network-outbound (remote unix-socket (path-literal {})))\n",
+                quote(DNS_SOCKET)
+            ));
+        }
+        match self.policy.mode {
+            NetworkMode::Open | NetworkMode::Off => {}
+            NetworkMode::Allowlist => {
+                if let Some(port) = self.broker_port {
+                    out.push_str(&format!(
+                        "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+                    ));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}

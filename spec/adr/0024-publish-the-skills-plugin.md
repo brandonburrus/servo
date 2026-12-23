@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0024: Publish the skills plugin as the tenth crate, and give plugins the workspace"
+title: "ADR-0024: Publish the skills plugin and give plugins the workspace"
 description: Publish servo-agent-plugin-skills because the CLI links it, and settle how a plugin reads the session's workspace, trust, and slash names.
 tags: [spec, adr]
-status: draft
+status: stable
 generated: { by: "claude-code/opus-5-5", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0024: Publish the skills plugin as the tenth crate, and give plugins the workspace
+# ADR-0024: Publish the skills plugin, and give plugins the workspace
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md)
@@ -40,15 +40,16 @@ registry package cannot resolve unless the plugin is on crates.io, as with
 
 ## Decision
 
-Publish `servo-agent-plugin-skills` as the tenth crate, and extend the plugin
+Publish `servo-agent-plugin-skills`, and extend the plugin
 contract additively so a plugin can read the workspace it is registered for.
 
 - **Published set:** `servo-agent-plugin-skills` sets `publish = true`, keeps the
   `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
-  depends only on `servo-agent-sdk` among workspace crates. It publishes after
-  `servo-agent-plugin-context-files` and before `servo-agent`; `scripts/publish-crates.sh`
-  and the release skill carry the ten-crate list. The release procedure in
-  [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged.
+  depends only on `servo-agent-sdk` among workspace crates.
+  [ADR-0042](0042-published-set-from-manifests.md) derives the published set
+  and order from the manifests, placing it before `servo-agent`. The release
+  procedure in [ADR-0014](0014-local-releases-with-the-release-skill.md) is
+  otherwise unchanged.
 - **Host context:** `PluginConfig::host()` returns a `HostContext` with the
   session's working directory, project root, whether the project is trusted, the
   user's home, and Servo's home. The host builds it from the same config sources a
@@ -124,7 +125,7 @@ contract additively so a plugin can read the workspace it is registered for.
 
 ### Fold skills into `servo-agent-core`
 
-- **Pros:** No tenth crate.
+- **Pros:** No extra published crate.
 - **Cons:** Puts filesystem discovery and a parser for a third-party format in the
   loop's crate, and breaks the rule that capabilities arrive as removable plugins.
 - **Why rejected:** The plugin boundary keeps skills removable.
@@ -133,7 +134,7 @@ contract additively so a plugin can read the workspace it is registered for.
 
 - **Easier:** A plugin that contributes from the workspace reads the right one in
   every session, and a plugin can say what it skipped without printing.
-- **Harder:** There are ten crates to publish and hold in step on each bump. A
+- **Harder:** Every published crate is held in step on each bump. A
   skill added to disk reaches a running session only on `/reload`, because the
   catalog is read when the plugin registers. A child whose command filter hides
   `skill` still gets the `skills.index` block, because the host renders every

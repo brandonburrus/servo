@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ConfigScope, Hook, HookOutcome, HookPayload, HookPoint, HostContext, PluginConfig, RedactFn,
-    Registry, SessionCtx, SessionId, SessionState, SettingsLayer,
+    ConfigScope, ConfiguredHook, HookOutcome, HookPayload, HookPoint, HostContext, PluginConfig,
+    RedactFn, Registry, SessionCtx, SessionId, SettingsLayer,
 };
 
 use crate::{PLUGIN_ID, plugin};
@@ -19,10 +20,11 @@ fn registered(
     host: HostContext,
 ) -> servo_agent_sdk::Result<servo_agent_sdk::Contributions> {
     let mut registry = Registry::new(PLUGIN_ID);
-    plugin().register(
+    futures::FutureExt::now_or_never(plugin().register(
         &mut registry,
         &PluginConfig::new(object(settings)).with_host(host),
-    )?;
+    ))
+    .expect("registration waits on nothing")?;
     Ok(registry.into_contributions())
 }
 
@@ -45,9 +47,15 @@ fn command_and_http_handlers_register_in_order() {
     .expect("registers");
     let hooks = contributions.hooks();
     assert_eq!(hooks.len(), 2);
-    assert_eq!(hooks[0].hook().point(), HookPoint::ToolBefore);
-    assert_eq!(hooks[1].hook().point(), HookPoint::PermissionRequest);
-    assert!(hooks.iter().all(|hook| hook.hook().configured_handler()));
+    assert_eq!(
+        hooks[0].configured_hook().expect("a handler").point(),
+        HookPoint::ToolBefore
+    );
+    assert_eq!(
+        hooks[1].configured_hook().expect("a handler").point(),
+        HookPoint::PermissionRequest
+    );
+    assert!(hooks.iter().all(|hook| hook.configured_hook().is_some()));
 }
 
 #[test]
@@ -148,27 +156,27 @@ fn bad_entries_are_refused_and_name_the_key() {
 
 #[test]
 fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
-    let user = SettingsLayer {
-        scope: ConfigScope::User,
-        file: "/home/u/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    let user = SettingsLayer::new(
+        ConfigScope::User,
+        "/home/u/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "session_start", "type": "command", "command": "/bin/true"}
         ]})),
-    };
-    let project = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    );
+    let project = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "tool_before", "type": "command", "command": "/bin/true"}
         ]})),
-    };
+    );
     let make = |trusted| {
         let mut registry = Registry::new(PLUGIN_ID);
         let config = PluginConfig::new(Map::new())
-            .with_layers(vec![user.clone(), project.clone()])
+            .with_extension(vec![user.clone(), project.clone()])
             .with_host(HostContext::new().with_project("/repo", trusted));
-        plugin()
-            .register(&mut registry, &config)
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
             .expect("registers");
         registry.into_contributions()
     };
@@ -178,33 +186,37 @@ fn layers_concatenate_and_untrusted_project_layers_are_skipped() {
 
 #[test]
 fn untrusted_project_layer_is_skipped_without_a_project_root() {
-    let layer = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [
             {"event": "tool_before", "type": "command", "command": "/bin/true"}
         ]})),
-    };
+    );
     let mut registry = Registry::new(PLUGIN_ID);
     let config = PluginConfig::new(Map::new())
-        .with_layers(vec![layer])
+        .with_extension(vec![layer])
         .with_host(HostContext::new());
-    plugin().register(&mut registry, &config).expect("skips");
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("skips");
     assert!(registry.into_contributions().hooks().is_empty());
 }
 
 #[test]
 fn invalid_untrusted_project_layer_is_skipped() {
-    let layer = SettingsLayer {
-        scope: ConfigScope::Project,
-        file: "/repo/.servo.json".into(),
-        settings: object(serde_json::json!({"handlers": [{"event": "bogus"}]})),
-    };
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [{"event": "bogus"}]})),
+    );
     let mut registry = Registry::new(PLUGIN_ID);
     let config = PluginConfig::new(Map::new())
-        .with_layers(vec![layer])
+        .with_extension(vec![layer])
         .with_host(HostContext::new().with_project("/repo", false));
-    plugin().register(&mut registry, &config).expect("skips");
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("skips");
     assert!(registry.into_contributions().hooks().is_empty());
 }
 
@@ -224,7 +236,7 @@ fn headers_with_bad_secret_names_are_refused() {
     );
 }
 
-fn hook_for(event: &str, script: &str) -> Arc<dyn Hook> {
+fn hook_for(event: &str, script: &str) -> Arc<dyn ConfiguredHook> {
     let contributions = registered(
         serde_json::json!({"handlers": [{
             "event": event,
@@ -235,14 +247,16 @@ fn hook_for(event: &str, script: &str) -> Arc<dyn Hook> {
         HostContext::new(),
     )
     .expect("registers");
-    contributions.hooks()[0].hook()
+    contributions.hooks()[0]
+        .configured_hook()
+        .expect("a handler")
 }
 
-fn http_hook(event: &str, url: &str) -> Arc<dyn Hook> {
+fn http_hook(event: &str, url: &str) -> Arc<dyn ConfiguredHook> {
     http_hook_with(event, url, serde_json::json!({}))
 }
 
-fn http_hook_with(event: &str, url: &str, headers: Value) -> Arc<dyn Hook> {
+fn http_hook_with(event: &str, url: &str, headers: Value) -> Arc<dyn ConfiguredHook> {
     let contributions = registered(
         serde_json::json!({"handlers": [{
             "event": event,
@@ -253,7 +267,9 @@ fn http_hook_with(event: &str, url: &str, headers: Value) -> Arc<dyn Hook> {
         HostContext::new(),
     )
     .expect("registers");
-    contributions.hooks()[0].hook()
+    contributions.hooks()[0]
+        .configured_hook()
+        .expect("a handler")
 }
 
 fn ctx() -> SessionCtx {
@@ -288,7 +304,7 @@ fn permission() -> HookPayload {
     payload
 }
 
-fn response_hook(event: &str, output: &str) -> Arc<dyn Hook> {
+fn response_hook(event: &str, output: &str) -> Arc<dyn ConfiguredHook> {
     let script = format!(
         "cat >/dev/null\nprintf '%s' '{}'",
         output.replace('\'', "'\\''")
@@ -309,8 +325,11 @@ async fn defaults_and_bounds_are_applied() {
             registered(serde_json::json!({"handlers": [entry]}), HostContext::new())
                 .expect("registers");
         assert_eq!(
-            contributions.hooks()[0].hook().timeout(),
-            Some(Duration::from_secs(expected))
+            contributions.hooks()[0]
+                .configured_hook()
+                .expect("a handler")
+                .timeout(),
+            Duration::from_secs(expected)
         );
     }
 }
@@ -343,7 +362,7 @@ echo '{"decision":"block","reason":"no sk-secret here"}'"#,
     );
 
     let outcome = hook
-        .call_payload(&tool_before("bash"), &redacting_ctx())
+        .call(tool_before("bash"), &redacting_ctx())
         .await
         .expect("answers");
 
@@ -399,7 +418,7 @@ echo '{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionRea
     }));
 
     assert_eq!(
-        hook.call_payload(&payload, &ctx).await.expect("answers"),
+        hook.call(payload.clone(), &ctx).await.expect("answers"),
         HookOutcome::Allow {
             reason: "ok".to_owned()
         }
@@ -417,10 +436,12 @@ async fn a_matcher_selects_the_subject_by_point() {
         HostContext::new(),
     )
     .expect("registers");
-    let hook = contributions.hooks()[0].hook();
+    let hook = contributions.hooks()[0]
+        .configured_hook()
+        .expect("a handler");
 
     assert_eq!(
-        hook.call_payload(&tool_before("bash"), &ctx())
+        hook.call(tool_before("bash"), &ctx())
             .await
             .expect("answers"),
         HookOutcome::Block {
@@ -428,9 +449,7 @@ async fn a_matcher_selects_the_subject_by_point() {
         }
     );
     assert_eq!(
-        hook.call_payload(&tool_before("read"), &ctx())
-            .await
-            .expect("skips"),
+        hook.call(tool_before("read"), &ctx()).await.expect("skips"),
         HookOutcome::Continue
     );
 }
@@ -446,12 +465,14 @@ async fn a_matcher_runs_on_the_redacted_subject() {
         HostContext::new(),
     )
     .expect("registers");
-    let hook = contributions.hooks()[0].hook();
+    let hook = contributions.hooks()[0]
+        .configured_hook()
+        .expect("a handler");
     let mut user = payload(HookPoint::UserMessage);
     user.prompt = Some("my sk-secret".to_owned());
 
     assert_eq!(
-        hook.call_payload(&user, &redacting_ctx())
+        hook.call(user.clone(), &redacting_ctx())
             .await
             .expect("skips"),
         HookOutcome::Continue
@@ -466,7 +487,7 @@ async fn exit_codes_map_as_the_plan_says() {
     );
     assert_eq!(
         block
-            .call_payload(&tool_before("bash"), &redacting_ctx())
+            .call(tool_before("bash"), &redacting_ctx())
             .await
             .expect("blocks"),
         HookOutcome::Block {
@@ -477,20 +498,15 @@ async fn exit_codes_map_as_the_plan_says() {
     let observe = hook_for("tool_after", "cat >/dev/null; echo 'ignored' >&2; exit 2");
     let mut after = payload(HookPoint::ToolAfter);
     after.tool_name = Some("bash".to_owned());
-    assert!(observe.call_payload(&after, &ctx()).await.is_err());
+    assert!(observe.call(after.clone(), &ctx()).await.is_err());
 
     let failed = hook_for("tool_before", "cat >/dev/null; exit 7");
-    assert!(
-        failed
-            .call_payload(&tool_before("bash"), &ctx())
-            .await
-            .is_err()
-    );
+    assert!(failed.call(tool_before("bash"), &ctx()).await.is_err());
 
     let silent = hook_for("tool_before", "cat >/dev/null");
     assert_eq!(
         silent
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("continues"),
         HookOutcome::Continue
@@ -499,7 +515,7 @@ async fn exit_codes_map_as_the_plan_says() {
     let not_json = hook_for("tool_before", "cat >/dev/null; printf 'done'");
     assert_eq!(
         not_json
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("continues"),
         HookOutcome::Continue
@@ -512,7 +528,7 @@ async fn exit_two_reason_is_bounded_to_one_kib_without_splitting_characters() {
         "cat >/dev/null; i=0; while [ $i -lt 600 ]; do printf 'é'; i=$((i+1)); done >&2; exit 2";
     let hook = hook_for("tool_before", script);
     let HookOutcome::Block { reason } = hook
-        .call_payload(&tool_before("bash"), &ctx())
+        .call(tool_before("bash"), &ctx())
         .await
         .expect("blocks")
     else {
@@ -530,12 +546,12 @@ async fn closed_stdin_and_oversized_streams_are_errors() {
     payload.tool_output = Some(serde_json::Value::String(huge));
 
     let closed = hook_for("tool_before", "exec 0<&-; exit 0");
-    assert!(closed.call_payload(&payload, &ctx()).await.is_err());
+    assert!(closed.call(payload.clone(), &ctx()).await.is_err());
 
     let blocked = hook_for("tool_before", "exec 0<&-; echo blocked >&2; exit 2");
     assert_eq!(
         blocked
-            .call_payload(&payload, &ctx())
+            .call(payload.clone(), &ctx())
             .await
             .expect("exit 2 blocks"),
         HookOutcome::Block {
@@ -547,20 +563,14 @@ async fn closed_stdin_and_oversized_streams_are_errors() {
         "tool_before",
         "cat >/dev/null; head -c 1100000 /dev/zero | tr '\\0' x",
     );
-    let error = big_out
-        .call_payload(&tool_before("bash"), &ctx())
-        .await
-        .unwrap_err();
+    let error = big_out.call(tool_before("bash"), &ctx()).await.unwrap_err();
     assert!(error.to_string().contains("exceeded 1 MiB"), "{error}");
 
     let big_err = hook_for(
         "tool_before",
         "cat >/dev/null; head -c 1100000 /dev/zero | tr '\\0' x >&2",
     );
-    let error = big_err
-        .call_payload(&tool_before("bash"), &ctx())
-        .await
-        .unwrap_err();
+    let error = big_err.call(tool_before("bash"), &ctx()).await.unwrap_err();
     assert!(error.to_string().contains("exceeded 1 MiB"), "{error}");
 }
 
@@ -574,7 +584,7 @@ async fn a_command_handler_takes_its_children_down_with_it() {
     );
     let hook = hook_for("tool_before", &script);
     assert_eq!(
-        hook.call_payload(&tool_before("bash"), &ctx())
+        hook.call(tool_before("bash"), &ctx())
             .await
             .expect("continues"),
         HookOutcome::Continue
@@ -588,7 +598,7 @@ async fn a_command_handler_takes_its_children_down_with_it() {
     let hook = hook_for("tool_before", &script);
     let _ = tokio::time::timeout(
         Duration::from_millis(100),
-        hook.call_payload(&tool_before("bash"), &ctx()),
+        hook.call(tool_before("bash"), &ctx()),
     )
     .await;
 
@@ -605,7 +615,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     let block = response_hook("tool_before", r#"{"decision":"block","reason":"no"}"#);
     assert_eq!(
         block
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("blocks"),
         HookOutcome::Block {
@@ -615,7 +625,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
 
     let stop = response_hook("tool_before", r#"{"continue":false,"stopReason":"enough"}"#);
     assert_eq!(
-        stop.call_payload(&tool_before("bash"), &ctx())
+        stop.call(tool_before("bash"), &ctx())
             .await
             .expect("blocks"),
         HookOutcome::Block {
@@ -626,7 +636,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     let stop_default = response_hook("tool_before", r#"{"continue":false}"#);
     assert_eq!(
         stop_default
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("blocks"),
         HookOutcome::Block {
@@ -639,10 +649,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
         r#"{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"ok"}}"#,
     );
     assert_eq!(
-        allow
-            .call_payload(&permission(), &ctx())
-            .await
-            .expect("allows"),
+        allow.call(permission(), &ctx()).await.expect("allows"),
         HookOutcome::Allow {
             reason: "ok".to_owned()
         }
@@ -653,9 +660,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
         r#"{"hookSpecificOutput":{"permissionDecision":"deny"}}"#,
     );
     assert_eq!(
-        deny.call_payload(&permission(), &ctx())
-            .await
-            .expect("denies"),
+        deny.call(permission(), &ctx()).await.expect("denies"),
         HookOutcome::Deny {
             reason: "denied by hook".to_owned()
         }
@@ -667,9 +672,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
             &format!(r#"{{"hookSpecificOutput":{{"permissionDecision":"{answer}"}}}}"#),
         );
         assert_eq!(
-            hook.call_payload(&permission(), &ctx())
-                .await
-                .expect("asks"),
+            hook.call(permission(), &ctx()).await.expect("asks"),
             HookOutcome::Ask {
                 reason: "ask".to_owned()
             }
@@ -682,7 +685,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     );
     assert_eq!(
         tool_deny
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("denies"),
         HookOutcome::Deny {
@@ -696,7 +699,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     );
     assert_eq!(
         tool_allow
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("ignores"),
         HookOutcome::Continue
@@ -710,7 +713,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     elicit.server = Some("fixture".to_owned());
     assert_eq!(
         elicit_deny
-            .call_payload(&elicit, &ctx())
+            .call(elicit.clone(), &ctx())
             .await
             .expect("declines"),
         HookOutcome::Deny {
@@ -720,7 +723,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
 
     let noop = response_hook("tool_before", r#"{"additionalContext":"ignored"}"#);
     assert_eq!(
-        noop.call_payload(&tool_before("bash"), &ctx())
+        noop.call(tool_before("bash"), &ctx())
             .await
             .expect("ignores"),
         HookOutcome::Continue
@@ -732,7 +735,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     );
     assert_eq!(
         reason_only
-            .call_payload(&permission(), &ctx())
+            .call(permission(), &ctx())
             .await
             .expect("ignores"),
         HookOutcome::Continue
@@ -741,7 +744,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     let array = response_hook("tool_before", "[]");
     assert_eq!(
         array
-            .call_payload(&tool_before("bash"), &ctx())
+            .call(tool_before("bash"), &ctx())
             .await
             .expect("ignores"),
         HookOutcome::Continue
@@ -755,7 +758,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     after.tool_name = Some("bash".to_owned());
     assert_eq!(
         observe
-            .call_payload(&after, &ctx())
+            .call(after.clone(), &ctx())
             .await
             .expect("ignores all decisions"),
         HookOutcome::Continue
@@ -773,9 +776,7 @@ async fn decision_json_is_parsed_and_invalid_values_are_errors() {
     ] {
         let hook = response_hook("tool_before", invalid);
         assert!(
-            hook.call_payload(&tool_before("bash"), &ctx())
-                .await
-                .is_err(),
+            hook.call(tool_before("bash"), &ctx()).await.is_err(),
             "{invalid} should be an error"
         );
     }
@@ -847,7 +848,7 @@ async fn http_posts_redacted_json_with_headers_and_parses_the_answer() {
     );
 
     let outcome = hook
-        .call_payload(&permission(), &redacting_ctx())
+        .call(permission(), &redacting_ctx())
         .await
         .expect("answers");
     task.await.expect("server");
@@ -876,7 +877,7 @@ async fn http_empty_or_non_json_2xx_is_success() {
         let (url, task) = serve_once(http_response("200 OK", body), captured).await;
         let hook = http_hook("tool_before", &url);
         assert_eq!(
-            hook.call_payload(&tool_before("bash"), &ctx())
+            hook.call(tool_before("bash"), &ctx())
                 .await
                 .expect("continues"),
             HookOutcome::Continue
@@ -894,11 +895,7 @@ async fn http_non_2xx_redirect_and_oversized_bodies_are_errors() {
     )
     .await;
     let hook = http_hook("tool_before", &url);
-    assert!(
-        hook.call_payload(&tool_before("bash"), &ctx())
-            .await
-            .is_err()
-    );
+    assert!(hook.call(tool_before("bash"), &ctx()).await.is_err());
     task.await.expect("server");
     assert_eq!(captured.lock().expect("not poisoned").len(), 1);
 
@@ -909,11 +906,7 @@ async fn http_non_2xx_redirect_and_oversized_bodies_are_errors() {
     )
     .await;
     let hook = http_hook("tool_before", &url);
-    assert!(
-        hook.call_payload(&tool_before("bash"), &ctx())
-            .await
-            .is_err()
-    );
+    assert!(hook.call(tool_before("bash"), &ctx()).await.is_err());
     task.await.expect("server");
     assert_eq!(captured.lock().expect("not poisoned").len(), 1);
 
@@ -921,10 +914,7 @@ async fn http_non_2xx_redirect_and_oversized_bodies_are_errors() {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let (url, task) = serve_once(http_response("200 OK", &huge), captured).await;
     let hook = http_hook("tool_before", &url);
-    let error = hook
-        .call_payload(&tool_before("bash"), &ctx())
-        .await
-        .unwrap_err();
+    let error = hook.call(tool_before("bash"), &ctx()).await.unwrap_err();
     assert!(error.to_string().contains("exceeded 1 MiB"), "{error}");
     task.await.expect("server");
 }
@@ -937,10 +927,7 @@ async fn a_http_secret_header_without_a_store_is_an_error() {
         serde_json::json!({"Authorization": {"secret": "hooks/token"}}),
     );
 
-    let error = hook
-        .call_payload(&tool_before("bash"), &ctx())
-        .await
-        .unwrap_err();
+    let error = hook.call(tool_before("bash"), &ctx()).await.unwrap_err();
 
     assert!(error.to_string().contains("secret store"), "{error}");
 }
@@ -972,7 +959,7 @@ if [ -z "$PATH" ]; then printf '{"decision":"block","reason":"PATH is absent"}\n
 exit 0"#,
     );
     assert_eq!(
-        hook.call_payload(&tool_before("bash"), &ctx())
+        hook.call(tool_before("bash"), &ctx())
             .await
             .expect("answers"),
         HookOutcome::Continue
