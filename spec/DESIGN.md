@@ -190,7 +190,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
@@ -504,6 +504,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the band, so the band never reads as a panel and the page keeps its rhythm.
   Exactly one blank row sits between any two blocks, except successive command
   blocks at `description`, and the band contributes none of it.
+- **A real command keeps its accent.** A `/name` the build has, at the head of a
+  command's line, and each skill a line names further along, stay `ACCENT` on the
+  band, as the field drew them. A name nothing answers to, a pasted word, and a
+  line read back from a stored session are plain.
 - **A file is a dim row under the words.** A turn that carried files draws one
   row per file, in the order they were sent, in the body's column: the kind, ` · `,
   then the file name, as `Image · shot.png` and `PDF · spec.pdf`, or a bare `Image`

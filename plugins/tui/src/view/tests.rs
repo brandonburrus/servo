@@ -28,6 +28,7 @@ fn turn(text: &str) -> Block {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }
 }
 
@@ -1999,6 +2000,7 @@ fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
         ran: true,
         files: Vec::new(),
         attachments,
+        marks: Vec::new(),
     }
 }
 
@@ -3598,6 +3600,7 @@ fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
         ran: false,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
     let (x, y) = (0..16)
@@ -5212,6 +5215,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
             },
         ],
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
@@ -8157,4 +8161,30 @@ fn a_persons_command_keeps_its_row_of_air_at_the_description_level() {
     let (_, model) = frame.find("$ run the tests");
     assert_eq!(second - first, 2, "a blank row between two of the person's");
     assert_eq!(model - second, 2, "and before the model's");
+}
+
+/// A real command keeps the field's accent once its line is a turn, on whichever
+/// row the wrap put it, and the words around it stay prose.
+#[test]
+fn a_marked_name_keeps_its_accent_in_the_transcript() {
+    let blocks = vec![Block::User {
+        text: "please look this over carefully with /okf now".to_owned(),
+        ran: true,
+        files: Vec::new(),
+        attachments: Vec::new(),
+        marks: vec![std::ops::Range { start: 37, end: 41 }],
+    }];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 30, 14);
+    let (name, row) = frame.find("/okf");
+    assert_eq!(frame.hue(name, row), hue(Role::Accent));
+    assert_eq!(frame.hue(name + 3, row), hue(Role::Accent));
+    assert_ne!(
+        frame.hue(name + 5, row),
+        hue(Role::Accent),
+        "`now` is prose"
+    );
+    let (first, top) = frame.find("please");
+    assert_ne!(frame.hue(first, top), hue(Role::Accent));
+    assert!(row > top, "the name wrapped to a later row");
 }

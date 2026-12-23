@@ -1974,7 +1974,9 @@ fn dock_section<S: AsRef<str>>(
     for text in &lines[..shown] {
         drawn.push(turned(
             Some("◆"),
-            &clip(text.as_ref(), width.saturating_sub(2)),
+            vec![Span::raw(
+                clip(text.as_ref(), width.saturating_sub(2)).to_string(),
+            )],
             width,
             Ink::new(palette),
             palette.style(role),
@@ -2906,7 +2908,7 @@ fn clip(text: &str, room: usize) -> String {
 /// the edge so the band is a block rather than a highlighted paragraph.
 fn turned(
     mark: Option<&str>,
-    text: &str,
+    words: Vec<Span<'static>>,
     width: usize,
     ink: Ink,
     mark_style: Style,
@@ -2914,17 +2916,16 @@ fn turned(
     // One cell before the mark, so a turn does not sit against the terminal's own
     // edge. Every row of a turn keeps that cell, whether or not it carries a mark,
     // so a wrapped line stays in the column its first row started in.
-    let mut spans = Vec::with_capacity(5);
+    let drawn: usize = words.iter().map(|span| cells(&span.content)).sum();
+    let mut spans = Vec::with_capacity(words.len() + 4);
     spans.push(Span::raw(" ".repeat(MARK - 2)));
     match mark {
         Some(mark) => spans.push(Span::styled(mark.to_owned(), mark_style)),
         None => spans.push(Span::raw(" ")),
     }
     spans.push(Span::raw(" "));
-    spans.push(Span::raw(text.to_owned()));
-    spans.push(Span::raw(
-        " ".repeat(width.saturating_sub(MARK + cells(text))),
-    ));
+    spans.extend(words);
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(MARK + drawn))));
     Line::from(spans).style(ink.band)
 }
 
@@ -3436,7 +3437,8 @@ fn block_lines_stream(
             ran,
             files,
             attachments,
-        } => user_lines(out, (text, *ran), files, attachments, width, ink),
+            marks,
+        } => user_lines(out, (text, *ran, marks), files, attachments, width, ink),
         Block::Reply {
             text,
             reasoning,
@@ -3497,7 +3499,7 @@ fn block_lines_stream(
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran): (&str, bool),
+    (text, ran, marks): (&str, bool, &[Range<usize>]),
     files: &[crate::mention::Mentioned],
     attachments: &[Attachment],
     width: usize,
@@ -3517,11 +3519,11 @@ fn user_lines(
         true => ink.mark,
         false => ink.alert,
     };
-    let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
-    let first = rows.remove(0);
-    out.push(turned(Some("◆"), &first, width, ink, mark));
-    for row in rows {
-        out.push(turned(None, &row, width, ink, mark));
+    let room = width.saturating_sub(MARK).max(1);
+    let rows = prompt_lines(text, room);
+    for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
+        let words = marked(row, offset, marks, ink.accent);
+        out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the
     // band is the turn's own words and nothing else, and a file is something

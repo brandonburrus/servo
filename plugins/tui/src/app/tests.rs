@@ -883,6 +883,7 @@ fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
             ran: true,
             files: Vec::new(),
             attachments: Vec::new(),
+            marks: Vec::new(),
         });
     }
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
@@ -5181,6 +5182,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             ran: true,
             files: Vec::new(),
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .chain(std::iter::once(Block::Reply {
             text: "done".to_owned(),
@@ -5227,6 +5229,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     });
     draw(&mut app);
     let unseen = app.unseen;
@@ -7407,4 +7410,46 @@ fn the_wheel_over_an_approval_scrolls_a_command_that_overflows() {
         "held at the end, not passed on"
     );
     assert_eq!((scroll(&app), app.scroll), (3, 10));
+}
+
+/// The byte ranges marked on the newest turn.
+fn newest_marks(app: &App) -> Vec<std::ops::Range<usize>> {
+    app.blocks
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            Block::User { marks, .. } => Some(marks.clone()),
+            _ => None,
+        })
+        .expect("a turn")
+}
+
+#[test]
+fn an_echoed_command_marks_its_name_only_when_the_build_has_it() {
+    let mut app = skills();
+    app.slashed("/help /okf");
+    assert_eq!(newest_marks(&app), [std::ops::Range { start: 0, end: 5 }], "the name, not its arguments");
+    app.slashed("/Reference this");
+    assert_eq!(newest_marks(&app), [std::ops::Range { start: 0, end: 10 }], "an alias, in any case");
+    for line in ["/nonesuch", "/"] {
+        app.slashed(line);
+        assert!(newest_marks(&app).is_empty(), "{line}");
+    }
+}
+
+#[test]
+fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
+    let mut app = skills();
+    chars(&mut app, "use /okf and ");
+    app.paste("/review");
+    let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a typed skill loads");
+    };
+    app.slashed_with(&line, Vec::new());
+    assert_eq!(newest_marks(&app), [std::ops::Range { start: 4, end: 8 }], "{line}");
+
+    app.input.replace("no skill here");
+    pressed(&mut app, KeyCode::Enter);
+    app.slashed("other words");
+    assert!(newest_marks(&app).is_empty(), "nothing is left over");
 }

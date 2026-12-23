@@ -51,7 +51,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.
 - [ ] **F146 — Transcript legibility** (P1) ([view](../../../plugins/tui/src/view.rs), [app](../../../plugins/tui/src/app.rs), [markdown](../../../plugins/tui/src/markdown.rs))
   - [x] **S610** — Draw the line of a `!` command as a turn: a green `$` however it ended, on the turn band, with its output on the page and a blank row around it at every command level.
-  - [ ] **S611** — Colour the names of real slash commands and skills in a sent message, and nothing pasted or unknown.
+  - [x] **S611** — Colour the names of real slash commands and skills in a sent message, and nothing pasted or unknown.
   - [ ] **S612** — Say what the harness has to say as feedback messages: the hint diamond in the muted tone, with no label, in place of the `~` remarks and of the short lines commands printed.
   - [ ] **S613** — Count MCP tool calls in the Transcript Rollup as `called N MCP tools`, apart from commands, leaving out listings and help.
   - [ ] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.

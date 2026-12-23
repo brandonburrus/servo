@@ -916,6 +916,7 @@ impl Conversation {
                 ran: true,
                 files,
                 attachments,
+                marks: Vec::new(),
             });
             for note in notes {
                 self.emit_warning(note);

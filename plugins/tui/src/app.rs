@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -142,6 +143,10 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
+        /// The stretches of `text` that name a real command or skill, drawn in
+        /// the tone the field gave them. Only a line the surface echoed knows
+        /// which of its bytes were typed, so a line read back from a log has none.
+        marks: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -1133,6 +1138,9 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
+    /// Where the line just submitted typed the name of a skill, for the row
+    /// that echoes it.
+    skill_marks: Vec<Range<usize>>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1246,6 +1254,7 @@ impl App {
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
+            skill_marks: Vec::new(),
             unsent: None,
             workspace: PathBuf::new(),
             scan: None,
@@ -1705,7 +1714,9 @@ impl App {
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
         let mut skills: Vec<String> = Vec::new();
-        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+        self.skill_marks.clear();
+        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            self.skill_marks.push(range);
             if !skills.contains(&name) {
                 skills.push(name);
             }
@@ -1861,12 +1872,37 @@ impl App {
     /// The line a prompt sent for a command, with the files it named shown beside it.
     pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
+        // A line that opens with a slash is a command, and only its name is one:
+        // what follows are its arguments, which load no skill of their own.
+        let marks = match line.starts_with('/') {
+            true => self.command_name(line),
+            false => std::mem::take(&mut self.skill_marks),
+        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
             files,
             attachments: Vec::new(),
+            marks,
         });
+    }
+
+    /// The stretch of `line` that names a command or a skill this build has, or
+    /// nothing for a name it does not.
+    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        let name = &line[1..end];
+        let named = self.candidates.iter().any(|candidate| {
+            candidate.name.eq_ignore_ascii_case(name)
+                || candidate
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(name))
+        });
+        match named && !name.is_empty() {
+            true => vec![Range { start: 0, end }],
+            false => Vec::new(),
+        }
     }
 
     /// Drop what was said about a line that will never become a user message.
