@@ -149,7 +149,10 @@ fn plugins_check_fails_on_issues_and_warns_on_warnings() {
     };
     assert_eq!(plugins_check(Some(&pass)).status, Status::Pass);
     let warn = PluginDiagnosis {
-        warnings: vec!["something to review".to_owned()],
+        warnings: vec![servo_agent_sdk::Warning::new(
+            "something to review",
+            "review it",
+        )],
         ..pass.clone()
     };
     assert_eq!(plugins_check(Some(&warn)).status, Status::Warn);
@@ -455,7 +458,10 @@ fn several_plugin_warnings_are_counted_and_disabled_plugins_reported() {
         "1 plugins enabled; 1 disabled"
     );
 
-    diagnosis.warnings = vec!["first".to_owned(), "second".to_owned()];
+    diagnosis.warnings = vec![
+        servo_agent_sdk::Warning::new("first", "review it"),
+        servo_agent_sdk::Warning::new("second", "review it"),
+    ];
     let warned = plugins_check(Some(&diagnosis));
 
     assert_eq!(warned.status, Status::Warn);
@@ -538,7 +544,7 @@ fn roles_sharing_a_key_are_checked_once_and_every_key_must_be_present() {
     assert_eq!(missing.status, Status::Fail);
     assert_eq!(
         missing.summary,
-        "2 credential problems: environment variable `OPENAI_API_KEY` is missing or empty"
+        "2 credential problems: environment variable OPENAI_API_KEY is missing or empty"
     );
 }
 
@@ -553,7 +559,7 @@ fn a_secret_that_cannot_be_read_says_why() {
     assert!(why(None).ends_with("plugin diagnosis is unavailable"));
     assert!(
         why(Some(&plugin_diagnosis(None, false)))
-            .ends_with("the `secrets` plugin is disabled or not present")
+            .ends_with("the secrets plugin is disabled or not present")
     );
     assert!(why(Some(&plugin_diagnosis(None, true))).ends_with("no secret store is registered"));
 }
@@ -573,7 +579,7 @@ fn several_unverified_secrets_are_counted() {
     assert!(
         result
             .summary
-            .starts_with("2 unverified secret-backed credentials: secret `provider/a`"),
+            .starts_with("2 unverified secret-backed credentials: secret provider/a"),
         "{}",
         result.summary
     );
@@ -640,23 +646,23 @@ fn a_git_that_cannot_report_its_version_names_the_reason() {
 
     assert_eq!(
         summary(git_output(true, "\n", "")),
-        "Git could not be checked: `git --version` printed no version"
+        "Git could not be checked: git --version printed no version"
     );
     assert_eq!(
         summary(git_output(false, "out", "\n  broken install\nmore")),
-        "Git could not be checked: `git --version` failed: broken install"
+        "Git could not be checked: git --version failed: broken install"
     );
     assert_eq!(
         summary(git_output(false, "said on stdout", "  ")),
-        "Git could not be checked: `git --version` failed: said on stdout"
+        "Git could not be checked: git --version failed: said on stdout"
     );
     assert_eq!(
         summary(git_output(false, "", "")),
-        "Git could not be checked: `git --version` failed: git exited unsuccessfully"
+        "Git could not be checked: git --version failed: git exited unsuccessfully"
     );
     assert_eq!(
         summary(GitOutcome::TimedOut),
-        "Git could not be checked: `git --version` timed out"
+        "Git could not be checked: git --version timed out"
     );
 }
 
@@ -679,7 +685,7 @@ fn a_repository_check_that_fails_is_a_failure_only_inside_a_repository() {
     assert_eq!(slow.status, Status::Warn);
     assert!(
         slow.summary
-            .ends_with("`git rev-parse --show-toplevel` timed out")
+            .ends_with("git rev-parse --show-toplevel timed out")
     );
     assert_eq!(slow.data["inside_repository"], false);
 
@@ -850,7 +856,7 @@ fn a_home_that_cannot_be_resolved_fails_the_log_check() {
     assert_eq!(result.status, Status::Fail);
     assert_eq!(
         result.summary,
-        "the Servo home `state` could not be resolved: no current directory"
+        "the Servo home state could not be resolved: no current directory"
     );
     assert_eq!(result.data["error"], "no current directory");
 }

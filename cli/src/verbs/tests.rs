@@ -584,65 +584,65 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
     for (words, message) in [
         (
             &["session", "bogus"][..],
-            "`session bogus` is not a sub-command (the sub-commands are `ls`, `resume`, \
-             `fork`, `rename`, and `inspect`)",
+            "session bogus is not a sub-command (the sub-commands are ls, resume, \
+             fork, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
-            "`secret bogus` is not a sub-command (the sub-commands are `ls`, `set`, `get`, \
-             and `rm`)",
+            "secret bogus is not a sub-command (the sub-commands are ls, set, get, \
+             and rm)",
         ),
         (
             &["mcp", "bogus"][..],
-            "`mcp bogus` is not a sub-command (the sub-commands are `ls`, `tools`, `add`, \
-             `rm`, `login`, and `approve`)",
+            "mcp bogus is not a sub-command (the sub-commands are ls, tools, add, \
+             rm, login, and approve)",
         ),
         (
             &["sandbox", "bogus"][..],
-            "`sandbox bogus` is not a command (the command is `status`)",
+            "sandbox bogus is not a command (the command is status)",
         ),
         (
             &["skill", "bogus"][..],
-            "`skill bogus` is not a sub-command (the sub-commands are `ls` and `load`)",
+            "skill bogus is not a sub-command (the sub-commands are ls and load)",
         ),
         (
             &["trust", "bogus"][..],
-            "`trust bogus` is not a sub-command (the sub-commands are `status`, `grant`, \
-             and `revoke`)",
+            "trust bogus is not a sub-command (the sub-commands are status, grant, \
+             and revoke)",
         ),
         (
             &["plugin", "bogus"][..],
-            "`plugin bogus` is not a sub-command (the sub-commands are `ls`, `enable`, and \
-             `disable`)",
+            "plugin bogus is not a sub-command (the sub-commands are ls, enable, and \
+             disable)",
         ),
         (
             &["config", "bogus"][..],
-            "`config bogus` is not a sub-command (the sub-commands are `get`, `set`, `ls`, \
-             `unset`, and `edit`)",
+            "config bogus is not a sub-command (the sub-commands are get, set, ls, \
+             unset, and edit)",
         ),
         (
             &["session", "inspect", "bogus"][..],
-            "`session inspect bogus` is not a subject (the subjects are `--system-prompt`, \
-             `request`, and `response`)",
+            "session inspect bogus is not a subject (the subjects are --system-prompt, \
+             request, and response)",
         ),
         (
             &["session", "inspect"][..],
-            "`session inspect` needs a subject (the subjects are `--system-prompt`, \
-             `request`, and `response`; see `servo session inspect --help`)",
+            "session inspect needs a subject (the subjects are --system-prompt, \
+             request, and response; see servo session inspect --help)",
         ),
         (
             &["secret", "--bogus"][..],
-            "invalid option '--bogus' (options belong to a sub-command; see `servo secret \
-             --help`)",
+            "invalid option '--bogus' (options belong to a sub-command; see servo secret \
+             --help)",
         ),
         (
             &["sandbox", "--bogus"][..],
-            "invalid option '--bogus' (run `servo --help`, then `servo <command> --help` for \
+            "invalid option '--bogus' (run servo --help, then servo <command> --help for \
              its options)",
         ),
         (
             &["bogus"][..],
-            "`bogus` is not a command (run `servo --help` to see the commands)",
+            "bogus is not a command (run servo --help to see the commands)",
         ),
     ] {
         assert_eq!(refused(words), message, "{words:?}");
@@ -653,13 +653,13 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "`servo plugin enable|disable` is not available from a bash tool call (ask a person \
-         to change plugins; `servo plugin ls` shows what is on)"
+        "servo plugin enable|disable is not available from a bash tool call (ask a person \
+         to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
-        "`servo mcp add`, `rm`, `login`, and `approve` are not available from a bash tool \
-         call (ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show \
+        "servo mcp add, rm, login, and approve are not available from a bash tool \
+         call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
 }
@@ -930,7 +930,7 @@ fn only_a_verb_that_declares_one_gets_an_async_runtime() {
 fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
-        "`-c` does not apply to `servo config`, `servo mcp add|rm`, or `servo plugin \
-         enable|disable` (`-c` changes one run; these read and write the user config file)"
+        "-c does not apply to servo config, servo mcp add|rm, or servo plugin \
+         enable|disable (-c changes one run; these read and write the user config file)"
     );
 }

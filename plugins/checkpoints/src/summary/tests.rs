@@ -17,11 +17,11 @@ fn the_report_names_every_kind_of_change_with_its_count() {
         "{text}"
     );
     assert!(
-        text.contains("- Changed back (2): `src/a.rs`, `b.rs`"),
+        text.contains("- Changed back (2): src/a.rs, b.rs"),
         "{text}"
     );
-    assert!(text.contains("- Re-created (1): `c.rs`"), "{text}");
-    assert!(text.contains("- Removed (1): `d.rs`"), "{text}");
+    assert!(text.contains("- Re-created (1): c.rs"), "{text}");
+    assert!(text.contains("- Removed (1): d.rs"), "{text}");
     assert!(!text.contains("saved first"), "no outside changes: {text}");
 }
 
@@ -37,21 +37,21 @@ fn the_report_names_the_outside_changes_it_saved_first() {
     let mut undone = undone();
     undone.outside = vec!["mine.txt".to_owned()];
     let text = report("Edit main", &undone);
-    assert!(text.contains("saved first (`mine.txt`)"), "{text}");
+    assert!(text.contains("saved first (mine.txt)"), "{text}");
 }
 
 #[test]
 fn a_long_list_names_twenty_paths_and_counts_the_rest() {
     let many: Vec<String> = (0..25).map(|n| format!("f{n}.rs")).collect();
     let listed = list(&many);
-    assert!(listed.contains("`f19.rs`"), "{listed}");
-    assert!(!listed.contains("`f20.rs`"), "{listed}");
+    assert!(listed.contains("f19.rs"), "{listed}");
+    assert!(!listed.contains("f20.rs"), "{listed}");
     assert!(listed.ends_with("and 5 more"), "{listed}");
     assert_eq!(
         list(&many[..20]),
         many[..20]
             .iter()
-            .map(|p| format!("`{p}`"))
+            .map(|p| p.to_string())
             .collect::<Vec<_>>()
             .join(", ")
     );
@@ -75,9 +75,9 @@ fn the_note_tells_the_model_what_moved_and_to_read_again() {
         text.starts_with("[checkpoints: the person ran /undo"),
         "{text}"
     );
-    assert!(text.contains("Changed back: `src/a.rs`, `b.rs`."), "{text}");
-    assert!(text.contains("Re-created: `c.rs`."), "{text}");
-    assert!(text.contains("Removed: `d.rs`."), "{text}");
+    assert!(text.contains("Changed back: src/a.rs, b.rs."), "{text}");
+    assert!(text.contains("Re-created: c.rs."), "{text}");
+    assert!(text.contains("Removed: d.rs."), "{text}");
     assert!(text.contains("read a file again"), "{text}");
     assert!(text.ends_with(']'), "{text}");
     assert_eq!(text.lines().count(), 1, "one line");

@@ -5,6 +5,7 @@ fn warning() -> CommittedPayload {
     CommittedPayload::Warning {
         code: "truncated".to_owned(),
         message: "reply hit the token limit".to_owned(),
+        hint: Some("raise providers.<name>.max_output".to_owned()),
     }
 }
 
@@ -21,7 +22,8 @@ fn committed_events_are_flat_lines() {
             "ts": "2026-12-09T10:00:00.000Z",
             "type": "session.warning",
             "code": "truncated",
-            "message": "reply hit the token limit"
+            "message": "reply hit the token limit",
+            "hint": "raise providers.<name>.max_output"
         })
     );
     assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
@@ -304,7 +306,7 @@ fn a_committed_event_carries_one_stamp() {
     assert_eq!(event.ts(), Some("2026-12-09T10:00:00.000Z"));
     assert_eq!(
         serde_json::to_string(&event).unwrap(),
-        r#"{"seq":7,"ts":"2026-12-09T10:00:00.000Z","type":"session.warning","code":"truncated","message":"reply hit the token limit"}"#
+        r#"{"seq":7,"ts":"2026-12-09T10:00:00.000Z","type":"session.warning","code":"truncated","message":"reply hit the token limit","hint":"raise providers.<name>.max_output"}"#
     );
 
     let transient = Event::transient(TransientPayload::ToolOutput {
@@ -914,6 +916,7 @@ fn logged_keeps_an_unknown_record_typed_and_migrates_v1_known_records() {
         EventPayload::Warning {
             code: "truncated".to_owned(),
             message: "reply hit the token limit".to_owned(),
+            hint: None,
         }
     );
 }
@@ -1197,4 +1200,38 @@ fn a_finished_tool_keeps_its_annotations_and_an_old_record_has_none() {
         let committed = CommittedPayload::known(&payload).unwrap();
         assert_eq!(serde_json::to_value(&committed).unwrap(), json);
     }
+}
+
+#[test]
+fn a_notice_keeps_an_unknown_kind_verbatim() {
+    assert_eq!(NoticeKind::new("compaction"), NoticeKind::Compaction);
+    assert_eq!(
+        NoticeKind::new("future"),
+        NoticeKind::Other("future".to_owned())
+    );
+    let event = Event::committed(
+        8,
+        "2026-12-09T10:00:00.000Z",
+        CommittedPayload::Notice {
+            kind: NoticeKind::Other("future".to_owned()),
+            message: "noted".to_owned(),
+        },
+    );
+    let json = serde_json::to_value(&event).unwrap();
+    assert_eq!(json["type"], "session.notice");
+    assert_eq!(json["kind"], "future");
+    assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
+}
+
+#[test]
+fn an_old_warning_without_a_hint_decodes_with_none() {
+    let line = br#"{"seq":3,"ts":"2026-08-01T00:00:03Z","type":"session.warning","code":"c","message":"m"}"#;
+    assert_eq!(
+        serde_json::from_slice::<Event>(line).unwrap().payload,
+        EventPayload::Warning {
+            code: "c".to_owned(),
+            message: "m".to_owned(),
+            hint: None,
+        }
+    );
 }

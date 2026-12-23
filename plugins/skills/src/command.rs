@@ -166,7 +166,7 @@ impl SkillCommand {
         }
         if let Some(withheld) = &catalog.withheld {
             out.push_str(&format!(
-                "\nnot loaded: {} project skill(s) under {}, which is not trusted; run `servo trust grant` there to load them\n",
+                "\nnot loaded: {} project skill(s) under {}, which is not trusted; run servo trust grant there to load them\n",
                 withheld.found,
                 withheld.root.display()
             ));
@@ -191,21 +191,21 @@ impl SkillCommand {
     fn load(&self, name: &str) -> std::result::Result<String, Failure> {
         let skill = self.catalog.find(name).ok_or_else(|| Failure {
             code: 1,
-            problem: format!("no skill named `{name}`"),
-            hint: "`skill ls` lists the skills this session can load".to_owned(),
+            problem: format!("no skill named {name}"),
+            hint: "skill ls lists the skills this session can load".to_owned(),
         })?;
         if self.audience == Audience::Model && !skill.model_invocable {
             return Err(if skill.user_invocable {
                 Failure {
                     code: 1,
-                    problem: format!("the skill `{name}` can only be run by the user"),
-                    hint: format!("ask them to type `/{name}`"),
+                    problem: format!("the skill {name} can only be run by the user"),
+                    hint: format!("ask them to type /{name}"),
                 }
             } else {
                 Failure {
                     code: 1,
-                    problem: format!("the skill `{name}` is not available to the model"),
-                    hint: "`skill ls` lists the skills this session can load".to_owned(),
+                    problem: format!("the skill {name} is not available to the model"),
+                    hint: "skill ls lists the skills this session can load".to_owned(),
                 }
             });
         }
@@ -217,8 +217,8 @@ impl SkillCommand {
 pub(crate) fn render(skill: &Skill) -> std::result::Result<String, Failure> {
     load::render(skill).map_err(|problem| Failure {
         code: 1,
-        problem: format!("the skill `{}` could not be loaded: {problem}", skill.name),
-        hint: "check its SKILL.md, or run `skill ls`".to_owned(),
+        problem: format!("the skill {} could not be loaded: {problem}", skill.name),
+        hint: "check its SKILL.md, or run skill ls".to_owned(),
     })
 }
 
@@ -244,7 +244,7 @@ impl Failure {
         Self {
             code: 2,
             problem: problem.into(),
-            hint: "run `skill --help`".to_owned(),
+            hint: "run skill --help".to_owned(),
         }
     }
 }
@@ -261,11 +261,9 @@ impl Command for SkillCommand {
             [] | ["ls"] => Ok(self.list(false)),
             ["ls", "--json"] | ["--json"] => Ok(self.list(true)),
             ["load", name] => self.load(name),
-            ["load"] => Err(Failure::usage("`skill load` needs the name of a skill")),
-            ["load", ..] => Err(Failure::usage("`skill load` takes one skill name")),
-            [other, ..] => Err(Failure::usage(format!(
-                "`{other}` is not a `skill` command"
-            ))),
+            ["load"] => Err(Failure::usage("skill load needs the name of a skill")),
+            ["load", ..] => Err(Failure::usage("skill load takes one skill name")),
+            [other, ..] => Err(Failure::usage(format!("{other} is not a skill command"))),
         };
         match outcome {
             Ok(text) => {

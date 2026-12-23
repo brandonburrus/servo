@@ -23,7 +23,7 @@ pub(crate) fn map_keyring_error(error: KeyringError) -> SecretError {
     match error {
         KeyringError::NoEntry => SecretError::new(
             "the requested secret is not in the OS keychain",
-            "store it with `servo secret set <name>`",
+            "store it with servo secret set <name>",
         ),
         KeyringError::NoStorageAccess(_) => SecretError::new(
             "the OS keychain is locked or access was not allowed",
@@ -35,11 +35,11 @@ pub(crate) fn map_keyring_error(error: KeyringError) -> SecretError {
         ),
         KeyringError::BadEncoding(_) => SecretError::new(
             "the keychain entry is not UTF-8 text",
-            "remove it with `servo secret rm <name>` and store it again",
+            "remove it with servo secret rm <name> and store it again",
         ),
         KeyringError::BadDataFormat(..) => SecretError::new(
             "the keychain entry has an unexpected data format",
-            "remove it with `servo secret rm <name>` and store it again",
+            "remove it with servo secret rm <name> and store it again",
         ),
         KeyringError::TooLong(attribute, limit) => SecretError::new(
             format!("the secret is too long for the OS keychain ({attribute} limit {limit})"),
@@ -51,7 +51,7 @@ pub(crate) fn map_keyring_error(error: KeyringError) -> SecretError {
         ),
         KeyringError::Ambiguous(_) => SecretError::new(
             "more than one keychain entry matches this secret",
-            "remove duplicate entries for service `servo-agent` in your OS keychain".to_owned(),
+            "remove duplicate entries for service servo-agent in your OS keychain".to_owned(),
         ),
         KeyringError::NoDefaultStore => SecretError::new(
             "no keychain store is configured in this build",

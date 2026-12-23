@@ -112,11 +112,14 @@ fn an_untrusted_project_contributes_only_the_users_skills_and_says_so() {
     let warnings = contributions.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0].message.contains("1 project skill(s) under"),
+        warnings[0]
+            .warning
+            .message
+            .contains("1 project skill(s) under"),
         "{warnings:?}"
     );
     assert!(
-        warnings[0].message.contains("servo trust grant"),
+        warnings[0].warning.message.contains("servo trust grant"),
         "{warnings:?}"
     );
     assert_eq!(warnings[0].plugin, "skills");
@@ -165,7 +168,7 @@ fn invalid_and_shadowed_skills_are_reported_once_each_not_per_file() {
     let said: Vec<&str> = contributions
         .warnings()
         .iter()
-        .map(|warning| warning.message.as_str())
+        .map(|warning| warning.warning.message.as_str())
         .collect();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(
@@ -191,9 +194,9 @@ fn a_skill_whose_name_cannot_be_typed_is_loadable_but_has_no_slash_command() {
         .map(|registered| registered.item().name())
         .collect();
     assert!(!slash.contains(&"3d-model"), "{slash:?}");
-    let said = contributions.warnings()[0].message.as_str();
+    let said = contributions.warnings()[0].warning.message.as_str();
     assert!(
-        said.contains("`3d-model` cannot be typed as a slash command"),
+        said.contains("3d-model cannot be typed as a slash command"),
         "{said}"
     );
     let block = prompt_text(&contributions).unwrap();
@@ -366,20 +369,19 @@ fn a_name_that_cannot_be_typed_is_reported_by_who_can_still_reach_it() {
     let said: Vec<&str> = contributions
         .warnings()
         .iter()
-        .map(|warning| warning.message.as_str())
+        .map(|warning| warning.warning.message.as_str())
         .collect();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(
         said.iter()
-            .any(|message| message.starts_with("`3d-open` cannot be typed")
+            .any(|message| message.starts_with("3d-open cannot be typed")
                 && message.ends_with("so only the model can load it")),
         "{said:?}"
     );
     assert!(
         said.iter()
-            .any(|message| message.starts_with("`3d-hidden` cannot be typed")
-                && message
-                    .contains("hidden from the model, so only `servo skill load` can read it")),
+            .any(|message| message.starts_with("3d-hidden cannot be typed")
+                && message.contains("hidden from the model, so only servo skill load can read it")),
         "{said:?}"
     );
 }

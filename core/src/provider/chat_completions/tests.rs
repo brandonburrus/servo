@@ -2669,7 +2669,7 @@ fn a_key_that_is_not_in_the_environment_names_the_variable_it_came_from() {
     assert!(
         error
             .to_string()
-            .contains("the environment variable `SERVO_TEST_KEY_THAT_IS_NOT_SET` is not set"),
+            .contains("the environment variable SERVO_TEST_KEY_THAT_IS_NOT_SET is not set"),
         "{error}"
     );
 
@@ -3593,10 +3593,7 @@ mod dialect {
             ),
         ] {
             let message = encode_error(&with_param(key, value.clone()));
-            assert!(
-                message.contains(&format!("`{key}`")),
-                "{key} {value}: {message}"
-            );
+            assert!(message.contains(key), "{key} {value}: {message}");
         }
     }
 
@@ -3894,7 +3891,7 @@ mod dialect {
                 &[("sha256:aud", AUDIO_BYTES)],
             );
             let message = encode_error(&req);
-            assert!(message.contains(&format!("`{media_type}`")), "{message}");
+            assert!(message.contains(media_type), "{message}");
             assert!(
                 message.contains("wav") && message.contains("mp3"),
                 "{message}"
@@ -4750,7 +4747,7 @@ mod coverage {
                 "test-model",
                 "sk-test",
             ));
-            assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+            assert!(text.contains(key), "{key}: {text}");
             assert!(text.contains("remove"), "the hint says what to do: {text}");
         }
     }
@@ -4761,14 +4758,14 @@ mod coverage {
             let mut request = request();
             request.params.insert(key.to_owned(), value.clone());
             let text = invalid_text(subject(Map::new()).encode(&request));
-            assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+            assert!(text.contains(key), "{key}: {text}");
 
             // Set after the build, which refuses it, to reach the check over
             // the merged body.
             let mut provider = subject(Map::new());
             provider.extra_body = Map::from_iter([(key.to_owned(), value)]);
             let text = invalid_text(provider.encode(&self::request()));
-            assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+            assert!(text.contains(key), "{key}: {text}");
         }
     }
 
@@ -4939,7 +4936,7 @@ mod replayed_version_four {
             "doc"
         );
         let refused = encode(audio("audio/ogg")).expect_err("ogg");
-        assert!(refused.contains("`audio/ogg`"), "{refused}");
+        assert!(refused.contains("audio/ogg"), "{refused}");
         let refused = encode(document("text/html")).expect_err("html");
         assert!(refused.contains("text/html documents"), "{refused}");
         let missing = at_four(&attached_request(vec![audio("audio/wav")], &[]))

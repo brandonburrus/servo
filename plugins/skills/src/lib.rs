@@ -103,24 +103,31 @@ fn warn_untypeable(registry: &mut Registry, untypeable: &[&Skill]) {
     let names = |skills: Vec<&&Skill>| {
         skills
             .iter()
-            .map(|skill| format!("`{}`", skill.name))
+            .map(|skill| skill.name.to_string())
             .collect::<Vec<_>>()
             .join(", ")
     };
     let (loadable, stranded): (Vec<_>, Vec<_>) =
         untypeable.iter().partition(|skill| skill.model_invocable);
     if !loadable.is_empty() {
-        registry.warning(format!(
-            "{} cannot be typed as a slash command, so only the model can load it",
-            names(loadable)
-        ));
+        registry.warning(
+            format!(
+                "{} cannot be typed as a slash command, so only the model can load it",
+                names(loadable)
+            ),
+            "rename each skill to a valid command name: lower-case letters, digits, and hyphens, \
+             starting with a letter and at most 32 characters",
+        );
     }
     if !stranded.is_empty() {
-        registry.warning(format!(
-            "{} cannot be typed as a slash command and is hidden from the model, so only \
-             `servo skill load` can read it",
-            names(stranded)
-        ));
+        registry.warning(
+            format!(
+                "{} cannot be typed as a slash command and is hidden from the model, so only \
+                 servo skill load can read it",
+                names(stranded)
+            ),
+            "rename each skill to a valid command name, or load it by path with servo skill load",
+        );
     }
 }
 
@@ -129,28 +136,41 @@ fn warn_untypeable(registry: &mut Registry, untypeable: &[&Skill]) {
 /// time a session starts.
 fn report(registry: &mut Registry, dirs: &Dirs, catalog: &Catalog) {
     for warning in &dirs.warnings {
-        registry.warning(warning.clone());
+        registry.warning(
+            warning.clone(),
+            "set skills.global_dirs to an absolute path or a ~/ path under an existing home",
+        );
     }
     if let Some(withheld) = &catalog.withheld {
-        registry.warning(format!(
-            "{} project skill(s) under `{}` were not loaded because it is not trusted; \
-             run `servo trust grant` there to load them",
-            withheld.found,
-            withheld.root.display()
-        ));
+        registry.warning(
+            format!(
+                "{} project skill(s) under {} were not loaded because it is not trusted; \
+                 run servo trust grant there to load them",
+                withheld.found,
+                withheld.root.display()
+            ),
+            "trust the project with servo trust grant, or move the skills into a global skills \
+             directory",
+        );
     }
     if !catalog.skipped.is_empty() {
-        registry.warning(format!(
-            "{} skill(s) were skipped as invalid; `servo skill ls` says why",
-            catalog.skipped.len()
-        ));
+        registry.warning(
+            format!(
+                "{} skill(s) were skipped as invalid; servo skill ls says why",
+                catalog.skipped.len()
+            ),
+            "run servo skill ls, then fix each listed file's frontmatter",
+        );
     }
     if !catalog.shadowed.is_empty() {
-        registry.warning(format!(
-            "{} skill(s) share a name with one that loads first and were not loaded; \
-             `servo skill ls` says which",
-            catalog.shadowed.len()
-        ));
+        registry.warning(
+            format!(
+                "{} skill(s) share a name with one that loads first and were not loaded; \
+                 servo skill ls says which",
+                catalog.shadowed.len()
+            ),
+            "run servo skill ls and rename the shadowed skills so their names are unique",
+        );
     }
 }
 

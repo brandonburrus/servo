@@ -27,6 +27,7 @@ use crate::protocol::{
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::Theme;
+use crate::warning::Warning;
 use crate::{EndReason, Result};
 use async_trait::async_trait;
 
@@ -41,7 +42,7 @@ pub struct Opened {
     /// A frontend shows these; nothing here is written to the terminal by the
     /// manager itself, because the surface that asked is the one that knows where
     /// a warning can be seen without wrecking its layout.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 impl Opened {
@@ -54,7 +55,7 @@ impl Opened {
         }
     }
 
-    with_fields!(with_warnings => warnings: Vec<String>);
+    with_fields!(with_warnings => warnings: Vec<Warning>);
 }
 
 impl fmt::Debug for Opened {
@@ -77,13 +78,13 @@ pub struct Listing {
     /// A stored session that cannot be read is one line here, naming it, rather
     /// than a failed listing or a session that silently disappeared from the
     /// frontend's history. Shown the same way as [`Opened::warnings`].
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 impl Listing {
     with_fields!(
         with_entries => entries: Vec<SessionMeta>,
-        with_warnings => warnings: Vec<String>,
+        with_warnings => warnings: Vec<Warning>,
     );
 }
 
@@ -494,7 +495,7 @@ pub struct StartupAnswer {
     /// Whether a session may be opened.
     pub proceed: bool,
     /// Problems that did not stop the session from opening.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
     /// The slash commands the surface should run with, when they changed.
     pub commands: Option<Vec<Arc<SlashCommandEntry>>>,
     /// The prompt adornments the surface should draw with, when they changed.
@@ -549,7 +550,7 @@ impl StartupAnswer {
     }
 
     with_fields!(
-        with_warnings => warnings: Vec<String>,
+        with_warnings => warnings: Vec<Warning>,
         with_commands => commands: Option<Vec<Arc<SlashCommandEntry>>>,
         with_prompt_adornments => prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
         with_statuses => statuses: Option<Vec<Arc<dyn StatusContribution>>>,

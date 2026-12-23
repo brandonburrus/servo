@@ -161,17 +161,17 @@ impl AttachmentError {
 impl fmt::Display for AttachmentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Empty { name } => write!(f, "`{name}` is empty"),
+            Self::Empty { name } => write!(f, "{name} is empty"),
             Self::TooLarge { name, bytes } => write!(
                 f,
-                "`{name}` is {} MiB, over the {} MiB limit for one attachment",
+                "{name} is {} MiB, over the {} MiB limit for one attachment",
                 bytes.div_ceil(1024 * 1024),
                 MAX_BYTES / (1024 * 1024)
             ),
             Self::Unrecognized { name } => {
                 write!(
                     f,
-                    "`{name}` is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file"
+                    "{name} is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file"
                 )
             }
         }

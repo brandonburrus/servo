@@ -138,7 +138,7 @@ fn servers_start_lazily_unless_configured_eager() {
     assert_eq!(explicit_lazy.definition_sha256(), lazy.definition_sha256());
 
     let message = problem(parse(json!({ "command": "run", "start": "warm" })));
-    assert!(message.contains("`mcp.servers.github.start`"), "{message}");
+    assert!(message.contains("mcp.servers.github.start"), "{message}");
     assert!(message.contains("\"lazy\" or \"eager\""), "{message}");
 
     let remote =
@@ -172,7 +172,7 @@ fn a_call_timeout_that_is_not_a_positive_whole_number_is_refused() {
     for value in [json!(0), json!(-1), json!(1.5), json!("30"), json!(null)] {
         let message = problem(parse(json!({ "command": "run", "timeout_s": value })));
         assert!(
-            message.contains("`mcp.servers.github.timeout_s` must be a whole number of seconds"),
+            message.contains("mcp.servers.github.timeout_s must be a whole number of seconds"),
             "{value}: {message}"
         );
     }
@@ -193,7 +193,7 @@ fn names_are_lower_case_words_that_fit_a_command_name() {
 fn a_bad_server_name_is_refused_with_the_rule() {
     let error =
         parse_server("Bad_Name", &json!({ "command": "x" }), "config.json").expect_err("refused");
-    assert!(error.problem().contains("`Bad_Name`"));
+    assert!(error.problem().contains("Bad_Name"));
     assert!(error.hint().contains("lower-case"));
 }
 
@@ -209,24 +209,24 @@ fn secret_names_follow_the_store_spelling() {
 #[test]
 fn a_missing_command_is_refused_with_the_key_path() {
     let message = problem(parse(json!({ "args": [] })));
-    assert!(message.contains("config.json: `mcp.servers.github.command` is required"));
+    assert!(message.contains("config.json: mcp.servers.github.command is required"));
 }
 
 #[test]
 fn a_key_for_the_other_transport_is_refused_by_name() {
     let message = problem(parse(json!({ "command": "x", "url": "https://h.example" })));
-    assert!(message.contains("`mcp.servers.github.url`"));
-    assert!(message.contains("only to `http` and `sse`"));
+    assert!(message.contains("mcp.servers.github.url"));
+    assert!(message.contains("only to http and sse"));
     let message = problem(parse(
         json!({ "type": "http", "url": "https://h.example", "command": "x" }),
     ));
-    assert!(message.contains("only to `stdio`"));
+    assert!(message.contains("only to stdio"));
 }
 
 #[test]
 fn an_unknown_key_is_refused_and_the_accepted_keys_are_listed() {
     let error = parse(json!({ "command": "x", "colour": "red" })).expect_err("refused");
-    assert!(error.problem().contains("`mcp.servers.github.colour`"));
+    assert!(error.problem().contains("mcp.servers.github.colour"));
     assert!(error.hint().contains("command, args, env"));
 }
 
@@ -235,7 +235,7 @@ fn an_unknown_transport_type_is_refused() {
     let message = problem(parse(
         json!({ "type": "websocket", "url": "https://h.example" }),
     ));
-    assert!(message.contains("`mcp.servers.github.type`"));
+    assert!(message.contains("mcp.servers.github.type"));
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn plain_http_is_refused_without_an_explicit_opt_in_even_on_loopback() {
         let error = parse(json!({ "type": "http", "url": url })).expect_err("refused");
         let message = error.problem();
         assert!(
-            message.contains("`mcp.servers.github.url`"),
+            message.contains("mcp.servers.github.url"),
             "{url}: {message}"
         );
         assert!(message.contains("cleartext"), "{url}: {message}");
@@ -282,16 +282,10 @@ fn insecure_must_be_a_boolean_remote_only_and_omitted_when_false() {
         "url": "https://h.example",
         "insecure": "yes"
     })));
-    assert!(
-        message.contains("`mcp.servers.github.insecure`"),
-        "{message}"
-    );
+    assert!(message.contains("mcp.servers.github.insecure"), "{message}");
     let message = problem(parse(json!({ "command": "x", "insecure": true })));
-    assert!(
-        message.contains("`mcp.servers.github.insecure`"),
-        "{message}"
-    );
-    assert!(message.contains("only to `http` and `sse`"), "{message}");
+    assert!(message.contains("mcp.servers.github.insecure"), "{message}");
+    assert!(message.contains("only to http and sse"), "{message}");
     let def = parse(json!({
         "type": "http",
         "url": "https://h.example",
@@ -327,7 +321,7 @@ fn headers_the_transport_owns_are_refused_in_any_case() {
 #[test]
 fn an_environment_name_must_be_a_variable_name() {
     let message = problem(parse(json!({ "command": "x", "env": { "1BAD": "v" } })));
-    assert!(message.contains("`mcp.servers.github.env.1BAD`"));
+    assert!(message.contains("mcp.servers.github.env.1BAD"));
 }
 
 #[test]
@@ -370,8 +364,7 @@ fn an_oauth_block_takes_only_its_keys_and_a_secret_reference_for_the_secret() {
     let remote =
         |oauth: Value| json!({ "type": "http", "url": "https://h.example", "oauth": oauth });
     assert!(
-        problem(parse(remote(json!({ "colour": 1 }))))
-            .contains("`mcp.servers.github.oauth.colour`")
+        problem(parse(remote(json!({ "colour": 1 })))).contains("mcp.servers.github.oauth.colour")
     );
     assert!(
         problem(parse(remote(
@@ -381,7 +374,7 @@ fn an_oauth_block_takes_only_its_keys_and_a_secret_reference_for_the_secret() {
     );
     assert!(
         problem(parse(remote(json!({ "client_secret": { "secret": "s" } }))))
-            .contains("`oauth.client_id`")
+            .contains("oauth.client_id")
     );
     assert!(problem(parse(remote(json!({ "client_id": "" })))).contains("non-empty"));
     assert!(problem(parse(remote(json!(3)))).contains("must be an object"));
@@ -509,7 +502,7 @@ fn an_unknown_key_under_mcp_is_refused_naming_the_file() {
     assert!(
         error
             .problem()
-            .starts_with("/home/me/.servo/config.json: `mcp.serverz`")
+            .starts_with("/home/me/.servo/config.json: mcp.serverz")
     );
 }
 
@@ -546,7 +539,7 @@ fn an_invalid_entry_in_any_layer_fails_the_whole_resolution() {
     assert!(
         error
             .problem()
-            .starts_with("/repo/.servo.json: `mcp.servers.bad.command`")
+            .starts_with("/repo/.servo.json: mcp.servers.bad.command")
     );
 }
 
@@ -575,7 +568,7 @@ fn a_cwd_must_be_a_non_empty_string_and_stdio_only() {
         json!({ "command": "x", "cwd": 3 }),
     ] {
         let message = problem(parse(entry));
-        assert!(message.contains("`mcp.servers.github.cwd`"), "{message}");
+        assert!(message.contains("mcp.servers.github.cwd"), "{message}");
         assert!(message.contains("non-empty string"), "{message}");
     }
     for entry in [
@@ -583,8 +576,8 @@ fn a_cwd_must_be_a_non_empty_string_and_stdio_only() {
         json!({ "type": "sse", "url": "https://h.example", "cwd": "/work" }),
     ] {
         let message = problem(parse(entry));
-        assert!(message.contains("`mcp.servers.github.cwd`"), "{message}");
-        assert!(message.contains("only to `stdio`"), "{message}");
+        assert!(message.contains("mcp.servers.github.cwd"), "{message}");
+        assert!(message.contains("only to stdio"), "{message}");
     }
 }
 
@@ -708,14 +701,11 @@ fn secret_references_cannot_use_the_mcp_login_namespace() {
         json!({ "type": "http", "url": "https://h.example", "oauth": { "client_id": "c", "client_secret": { "secret": "mcp/github" } } }),
     ] {
         let message = problem(parse(entry));
-        assert!(
-            message.contains("reserved secret `mcp/github`"),
-            "{message}"
-        );
+        assert!(message.contains("reserved secret mcp/github"), "{message}");
     }
     assert!(
         parse(json!({ "command": "x", "env": { "K": { "secret": "mcp_github" } } })).is_ok(),
-        "only the `mcp/` prefix is reserved, not names merely starting `mcp`"
+        "only the mcp/ prefix is reserved, not names merely starting mcp"
     );
     assert!(
         is_valid_secret_name("mcp/github"),

@@ -62,8 +62,8 @@ fn session_operations_name_their_session_and_arguments() {
         json!({"session_id": "sess_1", "edit": {"op": "drop", "msg_ids": ["m1"]}}),
     );
     shaped(
-        &WarnParams::new(session(), "careful"),
-        json!({"session_id": "sess_1", "message": "careful"}),
+        &WarnParams::new(session(), "careful", "check the config"),
+        json!({"session_id": "sess_1", "message": "careful", "hint": "check the config"}),
     );
 }
 
@@ -137,7 +137,7 @@ fn each_result_has_its_wire_shape() {
 
 #[test]
 fn params_without_a_session_are_refused() {
-    let wire = json!({"message": "careful"});
+    let wire = json!({"message": "careful", "hint": "check the config"});
 
     let error = serde_json::from_value::<WarnParams>(wire).unwrap_err();
 

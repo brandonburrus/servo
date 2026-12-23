@@ -363,6 +363,10 @@ impl Emitter {
         let payload = CommittedPayload::Warning {
             code: LOGGING_WARNING_CODE.to_owned(),
             message: crate::logging::LOGGING_WARNING_MESSAGE.to_owned(),
+            hint: Some(
+                "check that the session directory is writable and has free space, then restart servo"
+                    .to_owned(),
+            ),
         };
         if self.commit_durable(payload) {
             attachment.log.consume_warning(&attachment.session);
@@ -392,6 +396,10 @@ impl Emitter {
         let payload = CommittedPayload::Warning {
             code: TELEMETRY_WARNING_CODE.to_owned(),
             message: message.to_owned(),
+            hint: Some(
+                "check the otlp endpoint configuration and that the collector is reachable"
+                    .to_owned(),
+            ),
         };
         if self.commit_durable(payload) {
             attachment.telemetry.consume_warning(&attachment.session);

@@ -256,7 +256,7 @@ fn compile(patterns: &[String]) -> Result<Vec<GlobMatcher>, String> {
                 .literal_separator(true)
                 .build()
                 .map(|glob: Glob| glob.compile_matcher())
-                .map_err(|error| format!("bad pattern `{pattern}`: {error}"))
+                .map_err(|error| format!("bad pattern {pattern}: {error}"))
         })
         .collect()
 }
@@ -321,10 +321,10 @@ fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), Str
             fields.insert(key.clone(), values);
             last = Some(key);
         } else {
-            return Err(format!("cannot read front matter line `{trimmed}`"));
+            return Err(format!("cannot read front matter line {trimmed}"));
         }
     }
-    Err("the front matter is never closed with `---`".to_owned())
+    Err("the front matter is never closed with ---".to_owned())
 }
 
 /// `value` without a trailing `# comment`. A `#` only starts one after whitespace

@@ -165,35 +165,26 @@ fn config_asks_for_its_help_pages() {
 #[test]
 fn a_malformed_config_command_is_a_usage_error() {
     for (argv, problem) in [
-        (&["config", "get"][..], "`config get` needs a key"),
-        (&["config", "unset"][..], "`config unset` needs a key"),
-        (
-            &["config", "get", "a", "b"][..],
-            "`config get` takes one key",
-        ),
+        (&["config", "get"][..], "config get needs a key"),
+        (&["config", "unset"][..], "config unset needs a key"),
+        (&["config", "get", "a", "b"][..], "config get takes one key"),
         (
             &["config", "unset", "a", "b"][..],
-            "`config unset` takes one key",
+            "config unset takes one key",
         ),
-        (
-            &["config", "set"][..],
-            "`config set` needs a key and a value",
-        ),
-        (&["config", "set", "k"][..], "`config set k` needs a value"),
+        (&["config", "set"][..], "config set needs a key and a value"),
+        (&["config", "set", "k"][..], "config set k needs a value"),
         (
             &["config", "set", "k", "v", "w"][..],
-            "takes one value, but `w`",
+            "takes one value, but w",
         ),
-        (
-            &["config", "frob"][..],
-            "`config frob` is not a sub-command",
-        ),
+        (&["config", "frob"][..], "config frob is not a sub-command"),
         (&["config", "--all"][..], "--all"),
         (&["config", "edit", "x"][..], "x"),
         (&["config", "ls", "--all"][..], "--all"),
         (&["config", "get", "--json"][..], "--json"),
         (&["config", "set", "--json"][..], "--json"),
-        (&["help", "config", "frob"][..], "`frob` is not a subject"),
+        (&["help", "config", "frob"][..], "frob is not a subject"),
     ] {
         let fail = parse_args(argv).unwrap_err();
         assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
@@ -230,7 +221,7 @@ fn overrides_come_before_the_command_in_order() {
 fn a_malformed_override_is_a_usage_error() {
     for (argv, problem) in [
         (&["-c"][..], "missing argument"),
-        (&["-c", "nokey"][..], "no `=value`"),
+        (&["-c", "nokey"][..], "no =value"),
         (&["-c", "=v"][..], "empty key segment"),
         (&["run", "-c", "a=1", "task"][..], "-c"),
         (&["--frob"][..], "--frob"),
@@ -258,7 +249,7 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
             .denied(&command)
             .unwrap_or_else(|| panic!("{argv:?} should be refused"));
         assert!(
-            fail.to_string().contains("`servo config`"),
+            fail.to_string().contains("servo config"),
             "{argv:?}: {fail}"
         );
         assert!(Access::Human.denied(&command).is_none(), "{argv:?}");
@@ -269,7 +260,7 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     let fail = Access::AgentBash
         .denies_overrides(&overrides)
         .expect("an override is refused");
-    assert!(fail.to_string().contains("`-c`"), "{fail}");
+    assert!(fail.to_string().contains("-c"), "{fail}");
     assert!(Access::Human.denies_overrides(&overrides).is_none());
     assert!(Access::AgentBash.denies_overrides(&[]).is_none());
     let run = parse_args(&["run", "task"]).expect("a run");
@@ -666,7 +657,7 @@ fn a_bad_skill_command_is_a_usage_error() {
     assert!(
         unknown
             .to_string()
-            .contains("`skill bogus` is not a sub-command"),
+            .contains("skill bogus is not a sub-command"),
         "{unknown}"
     );
 }
@@ -756,7 +747,7 @@ fn a_since_that_is_not_a_date_is_refused_with_the_form_to_write() {
         "",
     ] {
         let fail = parse_args(&["usage", "--since", bad]).unwrap_err();
-        assert_eq!(fail.problem, format!("`--since {bad}` is not a date"));
+        assert_eq!(fail.problem, format!("--since {bad} is not a date"));
         assert!(
             fail.hint.contains("YYYY-MM-DD") && fail.hint.contains("--since 2026-12-18"),
             "{}",
@@ -778,7 +769,7 @@ fn a_bad_usage_command_line_is_a_usage_error() {
         assert!(parse_args(argv).is_err(), "{argv:?}");
     }
     let positional = parse_args(&["usage", "01ABC"]).unwrap_err();
-    assert_eq!(positional.problem, "`usage` takes no arguments");
+    assert_eq!(positional.problem, "usage takes no arguments");
     assert!(positional.hint.contains("--session"), "{}", positional.hint);
 }
 
@@ -964,10 +955,7 @@ fn attach_is_repeatable_and_keeps_its_order() {
 #[test]
 fn attach_without_a_path_says_what_it_takes() {
     let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
-    assert!(
-        fail.to_string().contains("`--attach` takes a file"),
-        "{fail}"
-    );
+    assert!(fail.to_string().contains("--attach takes a file"), "{fail}");
 }
 
 #[test]
@@ -1186,11 +1174,8 @@ fn a_bare_plugin_lists_and_ls_says_the_same() {
 #[test]
 fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
     let error = parse_args(&["plugin", "install"]).unwrap_err();
-    assert_eq!(error.problem, "`plugin install` is not a sub-command");
-    assert_eq!(
-        error.hint,
-        "the sub-commands are `ls`, `enable`, and `disable`"
-    );
+    assert_eq!(error.problem, "plugin install is not a sub-command");
+    assert_eq!(error.hint, "the sub-commands are ls, enable, and disable");
     assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
 }
 
@@ -1538,10 +1523,10 @@ fn a_value_that_is_not_text_is_refused_where_it_was_read() {
     assert_eq!(error.problem, "a command has to be text");
 
     let error = parse_os(vec!["run".into(), "-m".into(), bad()]).unwrap_err();
-    assert_eq!(error.problem, "`--model` takes text");
+    assert_eq!(error.problem, "--model takes text");
 
     let error = parse_os(vec!["run".into(), "--bash-verbosity".into(), bad()]).unwrap_err();
-    assert_eq!(error.problem, "`--bash-verbosity` takes a level");
+    assert_eq!(error.problem, "--bash-verbosity takes a level");
 
     let mut resume = std::ffi::OsString::from("--resume=");
     resume.push(bad());
@@ -1595,10 +1580,10 @@ fn an_option_at_the_wrong_level_points_at_the_sub_command_help() {
 #[test]
 fn a_session_sub_command_that_is_not_one_is_refused() {
     let error = parse_args(&["session", "rm"]).unwrap_err();
-    assert_eq!(error.problem, "`session rm` is not a sub-command");
+    assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`"
+        "the sub-commands are ls, resume, fork, rename, and inspect"
     );
 }
 
@@ -1615,7 +1600,7 @@ fn resume_takes_one_session_id() {
         Command::Session(SessionArgs::Resume { id: None })
     );
     let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
-    assert_eq!(error.problem, "`session resume` takes one session id");
+    assert_eq!(error.problem, "session resume takes one session id");
 }
 
 #[test]
@@ -1653,12 +1638,12 @@ fn fork_takes_an_id_and_an_optional_turn() {
 #[test]
 fn fork_refuses_what_is_not_an_id_and_a_turn() {
     let error = parse_args(&["session", "fork"]).unwrap_err();
-    assert_eq!(error.problem, "`session fork` needs the session to copy");
+    assert_eq!(error.problem, "session fork needs the session to copy");
     let error = parse_args(&["session", "fork", "01ABC", "01DEF"]).unwrap_err();
-    assert_eq!(error.problem, "`session fork` takes one session id");
+    assert_eq!(error.problem, "session fork takes one session id");
     for turn in ["0", "-1", "x", "4294967296"] {
         let error = parse_args(&["session", "fork", "01ABC", "--at", turn]).unwrap_err();
-        assert_eq!(error.problem, format!("`--at {turn}` is not a turn"));
+        assert_eq!(error.problem, format!("--at {turn} is not a turn"));
         assert_eq!(
             error.hint,
             "turns are counted from 1, in the order they ran"
@@ -1705,13 +1690,10 @@ fn rename_takes_an_id_and_the_words_after_it_as_the_name() {
 #[test]
 fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
     let error = parse_args(&["session", "rename"]).unwrap_err();
-    assert_eq!(
-        error.problem,
-        "`session rename` needs the session to rename"
-    );
+    assert_eq!(error.problem, "session rename needs the session to rename");
     let error = parse_args(&["session", "rename", "01ABC"]).unwrap_err();
-    assert_eq!(error.problem, "`session rename` needs a name");
-    assert_eq!(error.hint, "`servo session rename <id> <name>`");
+    assert_eq!(error.problem, "session rename needs a name");
+    assert_eq!(error.hint, "servo session rename <id> <name>");
     assert!(parse_args(&["session", "rename", "01ABC", "--json"]).is_err());
 }
 
@@ -1732,10 +1714,7 @@ fn an_agent_may_fork_a_session() {
 #[test]
 fn inspect_refuses_a_subject_it_does_not_know() {
     let error = parse_args(&["session", "inspect", "transcript"]).unwrap_err();
-    assert_eq!(
-        error.problem,
-        "`session inspect transcript` is not a subject"
-    );
+    assert_eq!(error.problem, "session inspect transcript is not a subject");
     assert!(error.hint.contains("--system-prompt"));
 
     let error = parse_args(&["session", "inspect", "--bogus"]).unwrap_err();
@@ -1856,7 +1835,7 @@ fn help_refuses_a_subject_of_a_command_that_has_none() {
     let error = parse_args(&["help", "run", "ls"]).unwrap_err();
     assert_eq!(
         error.problem,
-        "`ls` is not a subject of the command before it"
+        "ls is not a subject of the command before it"
     );
 
     let error = parse_args(&["help", "--json"]).unwrap_err();
@@ -1882,8 +1861,8 @@ fn sandbox_status_takes_json_and_nothing_else() {
         Command::Sandbox(SandboxArgs::Status { json: true })
     );
     let error = parse_args(&["sandbox", "inspect"]).unwrap_err();
-    assert_eq!(error.problem, "`sandbox inspect` is not a command");
-    assert_eq!(error.hint, "the command is `status`");
+    assert_eq!(error.problem, "sandbox inspect is not a command");
+    assert_eq!(error.hint, "the command is status");
     let error = parse_args(&["sandbox", "status", "--all"]).unwrap_err();
     assert!(error.problem.contains("--all"), "{}", error.problem);
 }
@@ -2092,30 +2071,30 @@ fn mcp_add_without_a_program_still_parses_so_the_request_can_say_what_is_missing
 #[test]
 fn the_mcp_forms_refuse_what_they_cannot_read() {
     for (argv, problem) in [
-        (&["mcp", "bogus"][..], "`mcp bogus` is not a sub-command"),
+        (&["mcp", "bogus"][..], "mcp bogus is not a sub-command"),
         (&["mcp", "ls", "extra"][..], "extra"),
         (&["mcp", "ls", "--bogus"][..], "--bogus"),
-        (&["mcp", "tools"][..], "`mcp tools` needs a server name"),
+        (&["mcp", "tools"][..], "mcp tools needs a server name"),
         (&["mcp", "tools", "a", "b"][..], "one server name"),
-        (&["mcp", "rm"][..], "`mcp rm` needs a server name"),
+        (&["mcp", "rm"][..], "mcp rm needs a server name"),
         (&["mcp", "rm", "a", "b"][..], "one server name"),
         (
             &["mcp", "rm", "a", "--scope", "global"][..],
-            "`global` is not a scope",
+            "global is not a scope",
         ),
         (&["mcp", "rm", "a", "--scope"][..], "--scope"),
         (
             &["mcp", "rm", "a", "--scope", "user", "--scope", "user"][..],
             "--scope",
         ),
-        (&["mcp", "login"][..], "`mcp login` needs a server name"),
+        (&["mcp", "login"][..], "mcp login needs a server name"),
         (&["mcp", "login", "a", "b"][..], "one server name"),
-        (&["mcp", "approve"][..], "`mcp approve` needs a server name"),
+        (&["mcp", "approve"][..], "mcp approve needs a server name"),
         (&["mcp", "approve", "a", "b"][..], "one server name"),
-        (&["mcp", "add"][..], "`mcp add` needs a server name"),
+        (&["mcp", "add"][..], "mcp add needs a server name"),
         (
             &["mcp", "add", "--", "prog"][..],
-            "`mcp add` needs a server name",
+            "mcp add needs a server name",
         ),
         (
             &["mcp", "add", "a", "b", "--", "prog"][..],
@@ -2123,7 +2102,7 @@ fn the_mcp_forms_refuse_what_they_cannot_read() {
         ),
         (
             &["mcp", "add", "a", "--token", "x", "--", "p"][..],
-            "`--token` is not a flag",
+            "--token is not a flag",
         ),
         (
             &["mcp", "add", "a", "--env", "NOEQUALS", "--", "p"][..],
@@ -2131,7 +2110,7 @@ fn the_mcp_forms_refuse_what_they_cannot_read() {
         ),
         (
             &["mcp", "add", "a", "--scope", "global", "--", "p"][..],
-            "`global` is not a scope",
+            "global is not a scope",
         ),
         (&["mcp", "add", "a", "--env"][..], "--env"),
         (&["mcp", "add", "a", "-e", "--", "p"][..], "-e"),

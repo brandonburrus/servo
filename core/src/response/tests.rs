@@ -261,8 +261,8 @@ fn a_response_lookup_refuses_an_event_that_is_not_a_model_response() {
 
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
     let text = error.to_string();
-    assert!(text.contains("not a `model.response`"), "{text}");
-    assert!(text.contains("`user.message`"), "{text}");
+    assert!(text.contains("not a model.response"), "{text}");
+    assert!(text.contains("user.message"), "{text}");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn a_response_lookup_refuses_a_blob_reference_that_is_not_a_sha256_name() {
 
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
     let text = error.to_string();
-    assert!(text.contains("not a `sha256:` blob reference"), "{text}");
+    assert!(text.contains("not a sha256: blob reference"), "{text}");
 }
 
 #[test]
@@ -324,10 +324,7 @@ fn a_response_lookup_refuses_a_blob_whose_text_disagrees_with_the_event() {
 
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
     let text = error.to_string();
-    assert!(
-        text.contains("does not match the `text` recorded"),
-        "{text}"
-    );
+    assert!(text.contains("does not match the text recorded"), "{text}");
 }
 
 #[test]
@@ -345,7 +342,7 @@ fn a_response_lookup_refuses_a_null_finish_on_an_uninterrupted_reply() {
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
     let text = error.to_string();
     assert!(
-        text.contains("does not match the `finish_reason` recorded"),
+        text.contains("does not match the finish_reason recorded"),
         "{text}"
     );
 }
@@ -365,7 +362,7 @@ fn a_response_lookup_refuses_a_missing_reasoning_when_the_event_recorded_one() {
     let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();
     let text = error.to_string();
     assert!(
-        text.contains("does not match the `reasoning` recorded"),
+        text.contains("does not match the reasoning recorded"),
         "{text}"
     );
 }
@@ -473,7 +470,7 @@ fn a_response_lookup_refuses_a_tool_call_list_that_disagrees_with_the_event() {
     assert!(
         error
             .to_string()
-            .contains("does not match the `tool_calls` recorded")
+            .contains("does not match the tool_calls recorded")
     );
 }
 
@@ -494,7 +491,7 @@ fn a_response_lookup_refuses_a_reasoning_that_disagrees_with_the_event() {
     assert!(
         error
             .to_string()
-            .contains("does not match the `reasoning` recorded")
+            .contains("does not match the reasoning recorded")
     );
 }
 
@@ -514,7 +511,7 @@ fn a_response_lookup_refuses_a_usage_that_disagrees_with_the_event() {
     assert!(
         error
             .to_string()
-            .contains("does not match the `usage` recorded")
+            .contains("does not match the usage recorded")
     );
 }
 
@@ -534,7 +531,7 @@ fn a_response_lookup_refuses_a_finish_that_disagrees_with_the_event() {
     assert!(
         error
             .to_string()
-            .contains("does not match the `finish_reason` recorded")
+            .contains("does not match the finish_reason recorded")
     );
 }
 
@@ -765,7 +762,7 @@ fn a_response_lookup_refuses_reasoning_details_that_disagree_with_the_event() {
         .unwrap_err()
         .to_string();
     assert!(
-        text.contains("does not match the `reasoning_details` recorded"),
+        text.contains("does not match the reasoning_details recorded"),
         "{text}"
     );
 
@@ -833,7 +830,7 @@ fn a_response_lookup_checks_which_field_the_reasoning_arrived_in() {
     ] {
         let refusal = recorded(blob(in_blob), in_event).unwrap_err().to_string();
         assert!(
-            refusal.contains("does not match the `reasoning_field` recorded"),
+            refusal.contains("does not match the reasoning_field recorded"),
             "{refusal}"
         );
     }
@@ -885,14 +882,14 @@ fn every_response_refusal_names_the_event_and_what_was_wrong_with_it() {
                 seq: 9,
                 kind: "user.message".to_owned(),
             },
-            "seq 9 is a `user.message`",
+            "seq 9 is a user.message",
         ),
         (
             ResponseError::InvalidBlobRef {
                 seq: 9,
                 blob: blob.clone(),
             },
-            "not a `sha256:` blob reference",
+            "not a sha256: blob reference",
         ),
         (
             ResponseError::MissingBlob {
@@ -922,7 +919,7 @@ fn every_response_refusal_names_the_event_and_what_was_wrong_with_it() {
                 blob,
                 field: "text",
             },
-            "does not match the `text` recorded at seq 9",
+            "does not match the text recorded at seq 9",
         ),
         (
             ResponseError::HashMismatch {
@@ -930,7 +927,7 @@ fn every_response_refusal_names_the_event_and_what_was_wrong_with_it() {
                 recorded: "aaa".to_owned(),
                 computed: "bbb".to_owned(),
             },
-            "records reply hash `aaa`, but its parsed reply hashes to `bbb`",
+            "records reply hash aaa, but its parsed reply hashes to bbb",
         ),
         (
             ResponseError::MissingHash { seq: 9 },

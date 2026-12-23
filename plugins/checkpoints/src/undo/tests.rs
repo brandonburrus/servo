@@ -88,8 +88,8 @@ async fn picking_a_change_puts_the_files_back_and_names_what_moved() {
         said.contains("Restored the workspace to before \"Edit the readme\""),
         "{said}"
     );
-    assert!(said.contains("Changed back (1): `README`"), "{said}");
-    assert!(said.contains("Removed (1): `new.txt`"), "{said}");
+    assert!(said.contains("Changed back (1): README"), "{said}");
+    assert!(said.contains("Removed (1): new.txt"), "{said}");
 }
 
 #[tokio::test]
@@ -102,8 +102,8 @@ async fn the_model_is_told_at_its_next_message_and_only_then() {
         sent.starts_with("carry on\n\n[checkpoints: the person ran /undo"),
         "{sent}"
     );
-    assert!(sent.contains("Changed back: `README`."), "{sent}");
-    assert!(sent.contains("Removed: `new.txt`."), "{sent}");
+    assert!(sent.contains("Changed back: README."), "{sent}");
+    assert!(sent.contains("Removed: new.txt."), "{sent}");
     assert_eq!(project.turn("more").await, "more");
 }
 
@@ -138,7 +138,7 @@ async fn the_persons_own_changes_are_saved_first_and_named() {
     run(&project, &surface, "").await;
 
     let said = surface.text();
-    assert!(said.contains("saved first (`mine.txt`)"), "{said}");
+    assert!(said.contains("saved first (mine.txt)"), "{said}");
     let labels: Vec<String> = project.rows().into_iter().map(|row| row.label).collect();
     assert!(
         labels.contains(&"Changes since the last checkpoint".to_owned()),

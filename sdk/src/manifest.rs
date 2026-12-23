@@ -51,10 +51,10 @@ impl ApiVersionError {
     pub fn problem(&self, plugin_id: &str) -> String {
         match self {
             Self::PluginTooOld { plugin, min } => format!(
-                "the `{plugin_id}` plugin targets servo-agent-sdk {plugin}, but this servo requires at least {min}"
+                "the {plugin_id} plugin targets servo-agent-sdk {plugin}, but this servo requires at least {min}"
             ),
             Self::PluginTooNew { plugin, host } => format!(
-                "the `{plugin_id}` plugin targets servo-agent-sdk {plugin}, newer than this servo's {host}"
+                "the {plugin_id} plugin targets servo-agent-sdk {plugin}, newer than this servo's {host}"
             ),
         }
     }

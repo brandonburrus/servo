@@ -605,12 +605,12 @@ fn every_way_a_store_can_be_damaged_is_refused_saying_which() {
     let hash = format!("\"{}\"", "a".repeat(64));
     let cases = [
         ("[]".to_owned(), "top level is not an object"),
-        (r#"{"trusted":[]}"#.to_owned(), "`version` is missing"),
+        (r#"{"trusted":[]}"#.to_owned(), "version is missing"),
         (
             r#"{"version":1,"other":1}"#.to_owned(),
-            "unknown field `other`",
+            "unknown field other",
         ),
-        (r#"{"version":1}"#.to_owned(), "`trusted_roots` is missing"),
+        (r#"{"version":1}"#.to_owned(), "trusted_roots is missing"),
         (
             r#"{"version":1,"trusted_roots":[3]}"#.to_owned(),
             "a trusted root is not a string",
@@ -619,10 +619,10 @@ fn every_way_a_store_can_be_damaged_is_refused_saying_which() {
             r#"{"version":1,"trusted_roots":["relative"]}"#.to_owned(),
             "is invalid",
         ),
-        (r#"{"version":2}"#.to_owned(), "`trusted` is missing"),
+        (r#"{"version":2}"#.to_owned(), "trusted is missing"),
         (store("3", ""), "a trusted entry is not an object"),
-        (store(r#"{"content_sha256":"x"}"#, ""), "`root` is missing"),
-        (store(r#"{"root":"/r"}"#, ""), "`content_sha256` is missing"),
+        (store(r#"{"content_sha256":"x"}"#, ""), "root is missing"),
+        (store(r#"{"root":"/r"}"#, ""), "content_sha256 is missing"),
         (
             store(r#"{"root":"/r","content_sha256":"ABC"}"#, ""),
             "is not 64 lowercase hex digits",
@@ -634,31 +634,31 @@ fn every_way_a_store_can_be_damaged_is_refused_saying_which() {
         (store(&entry, "3"), "an approval is not an object"),
         (
             approval("4", "\"mcp\"", "\"s\"", &hash),
-            "an approval's `root`",
+            "an approval's root",
         ),
         (
             approval("\"/r\"", "4", "\"s\"", &hash),
-            "an approval's `plugin`",
+            "an approval's plugin",
         ),
         (
             approval("\"/r\"", "\"m c\"", "\"s\"", &hash),
-            "plugin id `m c`",
+            "plugin id m c",
         ),
         (
             approval("\"/r\"", "\"mcp\"", "4", &hash),
-            "an approval's `entry`",
+            "an approval's entry",
         ),
         (
             approval("\"/r\"", "\"mcp\"", "\" s\"", &hash),
-            "entry name ` s`",
+            "entry name  s",
         ),
         (
             approval("\"/r\"", "\"mcp\"", "\"s\"", "4"),
-            "`definition_sha256` is missing",
+            "definition_sha256 is missing",
         ),
         (
             approval("\"/r\"", "\"mcp\"", "\"s\"", "\"nope\""),
-            "the approved definition hash `nope`",
+            "the approved definition hash nope",
         ),
     ];
     for (text, wanted) in cases {

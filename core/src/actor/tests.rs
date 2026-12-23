@@ -2453,7 +2453,7 @@ mod through_a_driver {
                  - watch: killed by signal 9\n\
                  - wait: still running\n\
                  - odd: unverified: the guard was unreadable\n\
-                 Use `job list` or `job logs <id>` for details, then continue."
+                 Use job list or job logs <id> for details, then continue."
         );
     }
 
@@ -2536,7 +2536,7 @@ mod through_a_driver {
         let prompt = latest_developer_text(&requests[0]);
         assert!(prompt.contains("Background jobs you asked to wake on settled:"));
         assert!(prompt.contains("- build: exited 0"));
-        assert!(prompt.contains("Use `job list` or `job logs <id>`"));
+        assert!(prompt.contains("Use job list or job logs <id>"));
         let events = driven.keeps.events();
         assert!(events.iter().any(|event| matches!(
             &event.payload,

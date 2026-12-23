@@ -177,7 +177,7 @@ async fn grep_narrows_the_listing_and_a_missing_pattern_is_a_usage_error() {
 
     let missing = run(&command, &["--grep"]).await;
     assert_eq!(missing.exit_code, 2);
-    assert!(missing.stderr.contains("`--grep` needs a pattern"));
+    assert!(missing.stderr.contains("--grep needs a pattern"));
     let extra = run(&command, &["--grep", "one", "two"]).await;
     assert_eq!(extra.exit_code, 2);
     assert!(extra.stderr.contains("takes one pattern"));
@@ -308,14 +308,14 @@ async fn bad_arguments_are_usage_errors_and_the_tool_is_not_called() {
     let command = command(&fake);
 
     for (words, expected) in [
-        (&["add", "--a", "two", "--b", "1"][..], "not `two`"),
+        (&["add", "--a", "two", "--b", "1"][..], "not two"),
         (
             &["echo", "--colour", "red"],
-            "`--colour` is not a flag this tool takes",
+            "--colour is not a flag this tool takes",
         ),
         (
             &["echo", "--text", "a", "--text", "b"],
-            "`--text` was given twice",
+            "--text was given twice",
         ),
         (
             &["echo", "--json", "{}", "--text", "a"],
@@ -323,8 +323,8 @@ async fn bad_arguments_are_usage_errors_and_the_tool_is_not_called() {
         ),
         (&["echo", "--json", "not json"], "is not valid JSON"),
         (&["echo", "--json", "[1]"], "must be a JSON object"),
-        (&["echo", "--text"], "`--text` needs a value"),
-        (&["echo", "stray"], "`stray` is not a flag"),
+        (&["echo", "--text"], "--text needs a value"),
+        (&["echo", "stray"], "stray is not a flag"),
     ] {
         let outcome = run(&command, words).await;
 
@@ -357,8 +357,8 @@ async fn an_unknown_tool_exits_2_with_a_hint_to_list_the_tools() {
     assert_eq!(outcome.exit_code, 2);
     assert_eq!(
         outcome.stderr,
-        "error: `nope` is not a tool of the `fixture` server\n\
-             hint: run `mcp-fixture` to list its tools\n"
+        "error: nope is not a tool of the fixture server\n\
+             hint: run mcp-fixture to list its tools\n"
     );
     assert_eq!(outcome.stdout, "");
 }
@@ -371,7 +371,7 @@ async fn a_flag_where_the_tool_name_belongs_exits_2_without_connecting() {
 
     assert_eq!(outcome.exit_code, 2);
     assert!(
-        outcome.stderr.contains("`--text` is not a tool name"),
+        outcome.stderr.contains("--text is not a tool name"),
         "{}",
         outcome.stderr
     );
@@ -388,7 +388,7 @@ async fn a_json_rpc_error_from_the_server_exits_1_naming_the_server() {
     assert!(
         outcome
             .stderr
-            .starts_with("error: mcp server `fixture`: `text` is required"),
+            .starts_with("error: mcp server fixture: `text` is required"),
         "{}",
         outcome.stderr
     );
@@ -447,15 +447,15 @@ async fn a_server_that_needs_a_login_exits_1_with_the_standard_message() {
     let outcome = run(&command(&fake), &[]).await;
 
     assert_eq!(
-            outcome,
-            Outcome {
-                stdout: String::new(),
-                stderr: "error: mcp server `fixture` needs authorization\n\
-                         hint: run `servo mcp login fixture` in a terminal, or `/mcp login fixture`\n"
-                    .to_owned(),
-                exit_code: 1,
-            }
-        );
+        outcome,
+        Outcome {
+            stdout: String::new(),
+            stderr: "error: mcp server fixture needs authorization\n\
+                         hint: run servo mcp login fixture in a terminal, or /mcp login fixture\n"
+                .to_owned(),
+            exit_code: 1,
+        }
+    );
 }
 
 #[tokio::test]
@@ -724,7 +724,7 @@ async fn help_for_a_server_that_cannot_start_says_why_and_exits_1() {
     assert!(
         stderr
             .text()
-            .starts_with("error: mcp server `fixture` could not be reached")
+            .starts_with("error: mcp server fixture could not be reached")
     );
     assert!(stderr.text().contains("\nhint: "));
 }

@@ -133,7 +133,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             "tui",
             started(None),
             "the terminal frontend is not in this build",
-            "use `servo run <task>` for a headless run",
+            "use servo run <task> for a headless run",
             needs,
             overrides,
         ),
@@ -148,8 +148,8 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
-            "`session resume` needs the terminal frontend",
-            "use `servo run --resume` to continue a session headlessly",
+            "session resume needs the terminal frontend",
+            "use servo run --resume to continue a session headlessly",
             needs,
             overrides,
         ),
@@ -382,7 +382,7 @@ fn surface(
         // both absent here, and only the first is the person's to turn back on.
         return match plugins::owner(id).ok().flatten() {
             Some(plugin) => missing(
-                &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
+                &format!("the {id} frontend is off: the {plugin} plugin is disabled"),
                 &app::enable_hint(&plugin),
             ),
             None => missing(problem, hint),

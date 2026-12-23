@@ -63,13 +63,10 @@ fn a_disabled_plugin_says_how_to_turn_it_back_on() {
             .unwrap(),
     );
     let fail = require_enabled(&set_with(&settings)).expect_err("the plugin is off");
-    assert!(
-        fail.to_string().contains("`skills` plugin is off"),
-        "{fail}"
-    );
+    assert!(fail.to_string().contains("skills plugin is off"), "{fail}");
     assert!(
         fail.message()
-            .contains("turn it on with `servo plugin enable skills`"),
+            .contains("turn it on with servo plugin enable skills"),
         "{}",
         fail.message()
     );

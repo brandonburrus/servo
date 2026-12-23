@@ -85,7 +85,7 @@ fn exclude_patterns(value: Option<Value>) -> Result<Vec<String>> {
         .map(|item| match item {
             Value::String(pattern) if is_pattern(&pattern) => Ok(pattern),
             other => Err(Error::Invalid(format!(
-                "{ID}.exclude holds {other}, but each entry is a non-empty pattern on one line that does not start with `!` or `#`"
+                "{ID}.exclude holds {other}, but each entry is a non-empty pattern on one line that does not start with ! or #"
             ))),
         })
         .collect()

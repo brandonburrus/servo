@@ -176,7 +176,7 @@ fn unknown(set: &PluginSet, id: &str) -> PluginError {
         .map(|installed| &*installed.manifest.id)
         .collect();
     PluginError::new(
-        format!("no plugin named `{id}` is installed"),
+        format!("no plugin named {id} is installed"),
         format!("installed plugins: {}", installed.join(", ")),
     )
 }
@@ -191,7 +191,7 @@ fn refuse_disable(
 ) -> Result<(), PluginError> {
     if required.contains(&id) {
         return Err(PluginError::new(
-            format!("the `{id}` plugin cannot be disabled"),
+            format!("the {id} plugin cannot be disabled"),
             "this build requires it to start; leave it enabled",
         ));
     }
@@ -205,7 +205,7 @@ fn refuse_disable(
     }) {
         return Err(PluginError::new(
             format!(
-                "the `{id}` plugin supplies the active frontend `{}`",
+                "the {id} plugin supplies the active frontend {}",
                 frontend.item().id()
             ),
             "start a different surface before disabling it",
@@ -216,11 +216,11 @@ fn refuse_disable(
     }) {
         return Err(PluginError::new(
             format!(
-                "the `{id}` plugin provides the provider api `{}`, which this session is using",
+                "the {id} plugin provides the provider api {}, which this session is using",
                 provider.item().api()
             ),
             format!(
-                "switch the session's model away from `{}` before disabling `{id}`",
+                "switch the session's model away from {} before disabling {id}",
                 provider.item().api()
             ),
         ));
@@ -230,11 +230,11 @@ fn refuse_disable(
     }) {
         return Err(PluginError::new(
             format!(
-                "the `{id}` plugin provides the executor `{}`, which this session is using",
+                "the {id} plugin provides the executor {}, which this session is using",
                 executor.item().id()
             ),
             format!(
-                "change `sandbox.mode` away from `{}` before disabling `{id}`",
+                "change sandbox.mode away from {} before disabling {id}",
                 executor.item().id()
             ),
         ));
@@ -247,12 +247,12 @@ fn refuse_disable(
     {
         return Err(PluginError::new(
             format!(
-                "the `{id}` plugin provides the secret store `{}`, which provider `{}` reads its key from",
+                "the {id} plugin provides the secret store {}, which provider {} reads its key from",
                 store.item().id(),
                 key.provider
             ),
             format!(
-                "replace the secret `{}` with providers.{}.api_key_env before disabling `{id}`",
+                "replace the secret {} with providers.{}.api_key_env before disabling {id}",
                 key.secret, key.provider
             ),
         ));
@@ -325,7 +325,7 @@ where
     })?;
     let plugin = row(&rebuilt, required, id).ok_or_else(|| {
         PluginError::new(
-            format!("the `{id}` plugin disappeared after the config write"),
+            format!("the {id} plugin disappeared after the config write"),
             format!("inspect {}", edit.path.display()),
         )
     })?;

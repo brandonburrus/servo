@@ -156,14 +156,20 @@ impl Shared {
                 )
             }
             Some(Ok(None)) => {
-                ctx.warn(&format!(
-                    "checkpoints are off: {} is not a git checkout",
-                    root.display()
-                ));
+                ctx.warn(
+                    &format!(
+                        "checkpoints are off: {} is not a git checkout",
+                        root.display()
+                    ),
+                    "open the session inside a git checkout, or disable the checkpoints plugin",
+                );
                 (Slot::Off, None)
             }
             Some(Err(refusal)) => {
-                ctx.warn(&format!("checkpoints are off: {refusal}"));
+                ctx.warn(
+                    &format!("checkpoints are off: {refusal}"),
+                    "fix the shadow repository problem named above, then reload the session",
+                );
                 (Slot::Off, None)
             }
             None => (Slot::Off, None),
@@ -186,9 +192,13 @@ impl Shared {
                 let first = ctx
                     .with_state(|state: &mut State| !std::mem::replace(&mut state.reported, true));
                 if first {
-                    ctx.warn(&format!(
-                        "checkpoints: {what} failed: {refusal}. Later failures are not reported."
-                    ));
+                    ctx.warn(
+                        &format!(
+                            "checkpoints: {what} failed: {refusal}. Later failures are not reported."
+                        ),
+                        "check the shadow repository state, then retry the action; run /undo \
+                         to list what was kept",
+                    );
                 }
                 None
             }

@@ -127,7 +127,7 @@ fn convert(value: JsonValue<'_>) -> Result<Value, String> {
     Ok(match value {
         JsonValue::String(text) => Value::String(text.into_owned()),
         JsonValue::Number(text) => Value::Number(
-            Number::from_str(text).map_err(|error| format!("invalid number `{text}`: {error}"))?,
+            Number::from_str(text).map_err(|error| format!("invalid number {text}: {error}"))?,
         ),
         JsonValue::Boolean(value) => Value::Bool(value),
         JsonValue::Null => Value::Null,
@@ -285,7 +285,7 @@ pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
         return Err(ConfigError::file(
             path,
             "must hold a JSON object at the top level",
-            "wrap the settings in `{ }`",
+            "wrap the settings in { }",
         ));
     }
     Ok(Some(value))
@@ -500,8 +500,8 @@ fn edit_plugin_disabled(text: &str, id: &str, disabled: bool) -> Result<String, 
     let plugin = settings.as_ref().and_then(|settings| settings.get(id));
     if plugin.is_some_and(|plugin| !plugin.is_object()) {
         return Err((
-            format!("`{id}` in the user config is not an object"),
-            format!("set `{id}` to an object before changing its disabled state"),
+            format!("{id} in the user config is not an object"),
+            format!("set {id} to an object before changing its disabled state"),
         ));
     }
     let keys = [id.to_owned(), "disabled".to_owned()];
@@ -525,7 +525,7 @@ fn editable(text: &str, syntax_hint: &str) -> Result<Option<Value>, (String, Str
     if settings.as_ref().is_some_and(|value| !value.is_object()) {
         return Err((
             "must hold a JSON object at the top level".to_owned(),
-            "wrap the settings in `{ }`".to_owned(),
+            "wrap the settings in { }".to_owned(),
         ));
     }
     Ok(settings)
@@ -544,8 +544,8 @@ fn edit_keys(text: &str, keys: &[String], change: &Change) -> Result<String, (St
         let entered = depth + 1 < keys.len();
         if entered && held.is_some_and(|value| !value.is_object()) {
             return Err((
-                format!("`{key}` is not an object"),
-                format!("make `{key}` an object before changing what is inside it"),
+                format!("{key} is not an object"),
+                format!("make {key} an object before changing what is inside it"),
             ));
         }
     }

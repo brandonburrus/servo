@@ -4,7 +4,7 @@ use super::*;
 fn a_login_error_names_the_server_and_both_ways_to_log_in() {
     let error = McpError::needs_login("linear");
     assert_eq!(error.kind(), Kind::NeedsLogin);
-    assert_eq!(error.problem(), "mcp server `linear` needs authorization");
+    assert_eq!(error.problem(), "mcp server linear needs authorization");
     assert!(error.hint().contains("servo mcp login linear"));
     assert!(error.hint().contains("/mcp login linear"));
 }
@@ -13,7 +13,7 @@ fn a_login_error_names_the_server_and_both_ways_to_log_in() {
 fn a_missing_secret_error_names_the_secret_and_the_command_that_stores_it() {
     let error = McpError::missing_secret("github", "github-pat");
     assert_eq!(error.kind(), Kind::MissingSecret);
-    assert!(error.problem().contains("`github-pat`"));
+    assert!(error.problem().contains("github-pat"));
     assert!(error.hint().contains("servo secret set github-pat"));
 }
 
@@ -22,7 +22,7 @@ fn a_build_without_a_secret_store_says_so_and_names_the_plugin() {
     let error = McpError::no_secret_store("github", "github-pat");
     assert_eq!(error.kind(), Kind::MissingSecret);
     assert!(error.problem().contains("no secret store"));
-    assert!(error.hint().contains("`secrets` plugin"));
+    assert!(error.hint().contains("secrets plugin"));
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn the_display_form_is_the_problem_alone() {
     let error = McpError::connect("github", "no such file");
     assert_eq!(
         error.to_string(),
-        "mcp server `github` could not be reached: no such file"
+        "mcp server github could not be reached: no such file"
     );
 }
 

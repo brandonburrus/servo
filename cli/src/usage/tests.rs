@@ -158,7 +158,7 @@ fn an_id_nothing_has_is_refused_pointing_at_the_listing() {
 
     assert!(
         fail.message()
-            .contains("`servo session ls` shows what is stored"),
+            .contains("servo session ls shows what is stored"),
         "{}",
         fail.message()
     );
@@ -190,9 +190,9 @@ fn a_directory_with_no_readable_log_is_named_in_a_warning_and_the_rest_report() 
     assert_eq!(sources(&gathered), [("01AAA", Some("task for 01AAA"))]);
     assert_eq!(gathered.warnings.len(), 1, "{:?}", gathered.warnings);
     assert!(
-        gathered.warnings[0].starts_with("skipped 01BAD: "),
+        gathered.warnings[0].message.starts_with("skipped 01BAD: "),
         "{}",
-        gathered.warnings[0]
+        gathered.warnings[0].message
     );
 }
 
@@ -317,7 +317,7 @@ fn a_disabled_plugin_says_how_to_turn_it_back_on() {
 
     assert_eq!(
         fail.to_string(),
-        "the `budgeting` plugin is off, so there is no usage report"
+        "the budgeting plugin is off, so there is no usage report"
     );
     assert!(
         fail.message().contains("servo plugin enable budgeting"),
@@ -703,9 +703,11 @@ fn a_log_the_report_cannot_read_is_a_warning_and_the_others_still_report() {
 
     assert_eq!(said.warnings.len(), 1, "{:?}", said.warnings);
     assert!(
-        said.warnings[0].starts_with("skipped 01BBB: could not read its log: "),
-        "{}",
         said.warnings[0]
+            .message
+            .starts_with("skipped 01BBB: could not read its log: "),
+        "{}",
+        said.warnings[0].message
     );
     assert!(
         said.stdout.starts_with("Usage across all 1 session\n"),
@@ -786,7 +788,7 @@ fn a_session_the_store_could_not_list_is_a_warning_in_the_report_too() {
     let said = said(&store, &priced(), None, None, false);
 
     assert_eq!(said.warnings.len(), 1);
-    assert!(said.warnings[0].starts_with("skipped 01BAD: "));
+    assert!(said.warnings[0].message.starts_with("skipped 01BAD: "));
     assert!(said.stdout.contains("mock/scenario"));
     assert!(
         said.stdout
@@ -820,6 +822,6 @@ fn a_report_is_read_through_the_loader_and_refused_with_the_plugin_off() {
         .expect("the plugin is off");
     assert_eq!(
         fail.to_string(),
-        "the `budgeting` plugin is off, so there is no usage report"
+        "the budgeting plugin is off, so there is no usage report"
     );
 }

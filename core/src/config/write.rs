@@ -139,7 +139,7 @@ fn parse(source: &Path, text: &str) -> Result<Value, ConfigError> {
         return Err(ConfigError::file(
             source,
             "must hold a JSON object at the top level",
-            "wrap the settings in `{ }`",
+            "wrap the settings in { }",
         ));
     }
     Ok(value)
@@ -190,7 +190,7 @@ pub(crate) fn edit_text(
             let mut object = root.object_value_or_create().ok_or_else(|| {
                 (
                     "must hold a JSON object at the top level".to_owned(),
-                    "wrap the settings in `{ }`".to_owned(),
+                    "wrap the settings in { }".to_owned(),
                 )
             })?;
             // An object a property is added to is laid out one property per
@@ -217,8 +217,8 @@ pub(crate) fn edit_text(
                         _ => {
                             let held = keys::display(&key[..=depth]);
                             return Err((
-                                format!("holds `{held}` as something other than an object"),
-                                format!("unset `{held}` first, or set it to an object"),
+                                format!("holds {held} as something other than an object"),
+                                format!("unset {held} first, or set it to an object"),
                             ));
                         }
                     },

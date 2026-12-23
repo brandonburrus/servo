@@ -18,10 +18,11 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin,
 };
-use crate::protocol::PickItem;
+use crate::protocol::{NoticeKind, PickItem};
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::{Role, Theme};
+use crate::warning::Warning;
 
 /// What a frontend is asked to start on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -879,12 +880,23 @@ pub trait FrontendServices: Send + Sync {
 
     /// Tell the person something to look twice at, where the command carried on.
     ///
-    /// Plain text, bare of any `warning:` label: the surface draws it the way it
-    /// draws every other warning, so what a command says reads the same as what
-    /// the surface said when it opened. The default prints it with a label, for a
-    /// surface that has no style of its own for one.
-    fn warn(&self, message: &str) {
-        self.print(&format!("Warning: {message}"));
+    /// The warning carries both what happened and a specific hint for resolving
+    /// it; the surface draws it the way it draws every other warning, so what a
+    /// command says reads the same as what the surface said when it opened. The
+    /// default prints `Warning: <message>`, for a surface with no style of its
+    /// own for one.
+    fn warn(&self, warning: &Warning) {
+        self.print(&format!("Warning: {}", warning.message));
+    }
+
+    /// Tell the person something worth noting that needs no action, where the
+    /// command carried on.
+    ///
+    /// The default prints the text plainly, for a surface with no styled note
+    /// of its own.
+    fn notice(&self, kind: NoticeKind, message: &str) {
+        let _ = kind;
+        self.print(message);
     }
 
     /// Send `text` to the model as the next turn, once the command has returned.

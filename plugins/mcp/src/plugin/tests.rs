@@ -328,7 +328,7 @@ fn a_config_error_fails_registration_naming_the_file_and_the_key_and_adds_nothin
 
     let message = error.to_string();
     assert!(message.contains(PROJECT_FILE), "{message}");
-    assert!(message.contains("`mcp.servers.bad.command`"), "{message}");
+    assert!(message.contains("mcp.servers.bad.command"), "{message}");
     let contributions = registry.into_contributions();
     assert!(contributions.commands().is_empty());
     assert!(contributions.hooks().is_empty());
@@ -496,10 +496,10 @@ async fn a_secret_reference_fails_while_the_build_has_no_secret_store() {
     assert_eq!(code, 1);
     assert_eq!(stdout, "");
     assert!(
-        stderr.contains("`alpha-token`, but this build has no secret store"),
+        stderr.contains("alpha-token, but this build has no secret store"),
         "{stderr}"
     );
-    assert!(stderr.contains("`secrets` plugin"), "{stderr}");
+    assert!(stderr.contains("secrets plugin"), "{stderr}");
 }
 
 #[tokio::test]

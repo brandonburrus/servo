@@ -22,7 +22,7 @@ use servo_agent_core::{
     StoredLog, TuiConfig, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
-use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId};
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId, Warning};
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
@@ -59,14 +59,14 @@ pub(crate) struct Opening {
     /// running is something the person has to be told, and the frontend that
     /// asked owns the screen. The messages carry no `warning:` of their own, so
     /// whatever prints them adds the one label it always does.
-    pub(crate) recovery: Vec<String>,
+    pub(crate) recovery: Vec<Warning>,
     /// Sessions a latest-lookup had to pass over, one line each.
     ///
     /// The newest session may be one the store cannot read, and resuming an older
     /// one without a word would look like the newest conversation simply
     /// continued. Returned rather than printed because a surface decides where a
     /// line like this can be seen without wrecking its layout.
-    pub(crate) skipped: Vec<String>,
+    pub(crate) skipped: Vec<Warning>,
     /// The sessions below the one being resumed, with what they left running
     /// already stopped. Those whose log was read are held locked until the resume
     /// has written what was found; the rest are only reported.
@@ -186,7 +186,7 @@ const DEEPEST: usize = 255;
 /// that stops a session from being opened is said and counted as unsettled, as is a
 /// log that will not read: the commands it left are stopped and reported all the
 /// same, and the file that remembers them stays.
-fn settle_below(store: &SessionStore, parent: &SessionId, recovery: &mut Vec<String>) -> Below {
+fn settle_below(store: &SessionStore, parent: &SessionId, recovery: &mut Vec<Warning>) -> Below {
     // A session is visited once: a log that names an ancestor, or a session twice,
     // would otherwise be locked by a process that already holds it.
     let mut seen = BTreeSet::from([parent.clone()]);
@@ -199,20 +199,27 @@ fn said(line: String) -> String {
     servo_agent_sdk::display_safe(&line).into_owned()
 }
 
+fn recovery_warning(message: String, hint: &str) -> Warning {
+    Warning::new(said(message), said(hint.to_owned()))
+}
+
 fn walk(
     store: &SessionStore,
     parent: &SessionId,
     depth: usize,
     seen: &mut BTreeSet<SessionId>,
-    recovery: &mut Vec<String>,
+    recovery: &mut Vec<Warning>,
 ) -> Below {
     let children = match store.children_of(parent) {
         Ok(children) => children,
         Err(error) => {
-            recovery.push(said(format!(
-                "the sessions that session {parent} started could not be listed, so what they \
-                 left running was not looked for: {error}"
-            )));
+            recovery.push(recovery_warning(
+                format!(
+                    "the sessions that session {parent} started could not be listed, so what they \
+                     left running was not looked for: {error}"
+                ),
+                "check that the session store is readable, then resume again",
+            ));
             return Below {
                 nodes: Vec::new(),
                 unlisted: true,
@@ -222,10 +229,14 @@ fn walk(
     // Past the bound only a log that names a session is refused: the session at
     // the deepest level starts none, and is asked like any other.
     if depth > DEEPEST && !children.is_empty() {
-        recovery.push(said(format!(
-            "session {parent} names sessions more than {DEEPEST} levels down, which no session can \
-             start; what they left running was not looked for"
-        )));
+        recovery.push(recovery_warning(
+            format!(
+                "session {parent} names sessions more than {DEEPEST} levels down, which no session \
+                 can start; what they left running was not looked for"
+            ),
+            "start a new session instead of resuming this one, and inspect the session's log if \
+             that history matters",
+        ));
         return Below {
             nodes: Vec::new(),
             unlisted: true,
@@ -241,41 +252,49 @@ fn walk(
             Err(StoreError::NotFound(_)) => continue,
             Err(StoreError::SessionLocked { pid, .. }) => {
                 let holder = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
-                recovery.push(said(format!(
-                    "session {id} is held open{holder}; its own work is settled there"
-                )));
+                recovery.push(recovery_warning(
+                    format!("session {id} is held open{holder}; its own work is settled there"),
+                    "wait for that process to finish, or close the session, then resume again",
+                ));
                 nodes.push(DescendantOpen::unreachable(id));
                 continue;
             }
             Err(error) => {
-                recovery.push(said(format!(
-                    "session {id} could not be opened to settle what it left running: {error}"
-                )));
+                recovery.push(recovery_warning(
+                    format!(
+                        "session {id} could not be opened to settle what it left running: {error}"
+                    ),
+                    sessions::hint(&error),
+                ));
                 nodes.push(DescendantOpen::unreachable(id));
                 continue;
             }
         };
         let (reaped, rewrite, unsettled, lines) = crate::run::reconcile(&locked);
-        recovery.extend(
-            lines
-                .into_iter()
-                .map(|line| said(format!("session {id}: {line}"))),
-        );
-        let (open, interrupted, unreadable) =
-            match locked.into_session().and_then(OpenSession::scan) {
-                Ok(open) => {
-                    let interrupted = turn_left_open(open.events());
-                    (Some(Arc::new(open)), interrupted, false)
-                }
-                // Made and never started: nothing ran in it.
-                Err(StoreError::NotInitialized(_)) => continue,
-                Err(error) => {
-                    recovery.push(said(format!(
-                        "session {id} could not be read, so its log was not closed: {error}"
-                    )));
-                    (None, false, true)
-                }
-            };
+        recovery.extend(lines.into_iter().map(|warning| {
+            Warning::new(
+                said(format!("session {id}: {}", warning.message)),
+                said(warning.hint),
+            )
+        }));
+        let (open, interrupted, unreadable) = match locked
+            .into_session()
+            .and_then(OpenSession::scan)
+        {
+            Ok(open) => {
+                let interrupted = turn_left_open(open.events());
+                (Some(Arc::new(open)), interrupted, false)
+            }
+            // Made and never started: nothing ran in it.
+            Err(StoreError::NotInitialized(_)) => continue,
+            Err(error) => {
+                recovery.push(recovery_warning(
+                    format!("session {id} could not be read, so its log was not closed: {error}"),
+                    sessions::hint(&error),
+                ));
+                (None, false, true)
+            }
+        };
         // Below a session whose log would not read are still sessions: the file that
         // names them is read without being parsed whole.
         let below = walk(store, &id, depth + 1, seen, recovery);
@@ -430,7 +449,7 @@ fn lock(
     store: &SessionStore,
     request: &Resume,
     here: &str,
-    skipped: &mut Vec<String>,
+    skipped: &mut Vec<Warning>,
 ) -> Result<LockedDir, OpenError> {
     let id = match request {
         // A prefix is resolved to the one id it names before anything is locked,
@@ -439,7 +458,7 @@ fn lock(
         Resume::Id(id) => store.resolve(id).map_err(missing)?,
         Resume::Latest => {
             let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_message));
+            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
             id
         }
     };
@@ -483,7 +502,7 @@ fn missing(error: StoreError) -> OpenError {
 /// frontend it belongs to decides where noisy goes.
 ///
 /// The store's refusals keep the classification `opening` gives them.
-pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<String>), OpenError> {
+pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), OpenError> {
     // Classified here too: a directory the store never started is an absence, and
     // a frontend that was told "no session to resume" for the lock cannot be told
     // something else for the same absence a step later.
@@ -677,10 +696,10 @@ pub(crate) struct Built {
     /// What the session is wired with, kept current across reloads.
     pub(crate) installed: Arc<Mutex<Installed>>,
     /// What the frontend should report about the session it just opened.
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
     /// A command hidden behind another binary of the same name: worth knowing
     /// about, and not worth refusing.
-    pub(crate) shadowed: Vec<String>,
+    pub(crate) shadowed: Vec<Warning>,
     /// The models.dev refresh this session started, when it did. A surface that
     /// outlives the fetch lets it go; a run that ends first settles it.
     pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
@@ -983,15 +1002,23 @@ impl SessionRefresher for CliRefresher {
 
 /// The encoder sends `reasoning_effort` only from the session's level, so one a
 /// config still sets in `extra_body` is named rather than silently dropped.
-pub(crate) fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<String> {
+pub(crate) fn ignored_effort_warnings(
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Vec<Warning> {
     providers
         .iter()
         .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
         .map(|(name, _)| {
-            format!(
-                "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels in \
-                 providers.{name}.capabilities.reasoning.efforts and the default in \
-                 providers.{name}.models.<id>.default_reasoning_effort"
+            Warning::new(
+                format!(
+                    "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels \
+                     in providers.{name}.capabilities.reasoning.efforts and the default in \
+                     providers.{name}.models.<id>.default_reasoning_effort"
+                ),
+                format!(
+                    "remove providers.{name}.extra_body.reasoning_effort and set session \
+                     reasoning effort or declare it in the provider's capabilities"
+                ),
             )
         })
         .collect()
@@ -1011,8 +1038,8 @@ pub(crate) fn validate_reasoning(
     if reasoning.supported.is_empty() {
         return Err(Fail::new(
             format!(
-                "provider `{provider}` model `{model}` declares no reasoning levels, so \
-                 `{effort}` cannot be selected"
+                "provider {provider} model {model} declares no reasoning levels, so \
+                 {effort} cannot be selected"
             ),
             REASONING_CAPABILITIES_HINT,
         ));
@@ -1024,11 +1051,11 @@ pub(crate) fn validate_reasoning(
         .collect();
     Err(Fail::new(
         format!(
-            "provider `{provider}` model `{model}` does not support reasoning effort \
-             `{effort}`; supported: {}",
+            "provider {provider} model {model} does not support reasoning effort \
+             {effort}; supported: {}",
             supported.join(", ")
         ),
-        "pass a supported level with `--effort`, or clear the override",
+        "pass a supported level with --effort, or clear the override",
     ))
 }
 

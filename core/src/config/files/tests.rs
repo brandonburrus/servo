@@ -407,8 +407,8 @@ fn the_editor_refuses_broken_shapes_with_a_two_line_error() {
     assert!(hint.contains("{ }"), "{hint}");
     let (problem, hint) =
         edit_plugin_disabled("{\"jobs\": 3}", "jobs", true).expect_err("not object");
-    assert!(problem.contains("`jobs`"), "{problem}");
-    assert!(hint.contains("set `jobs` to an object"), "{hint}");
+    assert!(problem.contains("jobs"), "{problem}");
+    assert!(hint.contains("set jobs to an object"), "{hint}");
 }
 
 #[test]
@@ -919,10 +919,10 @@ fn a_non_object_in_the_middle_of_the_path_is_refused_by_name() {
     for change in [Change::Set(json!(1)), Change::Remove] {
         let (problem, hint) = edit_keys(before, &path(&["hello", "servers", "github"]), &change)
             .expect_err("servers is a number");
-        assert_eq!(problem, "`servers` is not an object");
+        assert_eq!(problem, "servers is not an object");
         assert_eq!(
             hint,
-            "make `servers` an object before changing what is inside it"
+            "make servers an object before changing what is inside it"
         );
     }
     let (problem, _) = edit_keys(
@@ -931,14 +931,14 @@ fn a_non_object_in_the_middle_of_the_path_is_refused_by_name() {
         &Change::Set(json!(1)),
     )
     .expect_err("the plugin block is a number");
-    assert_eq!(problem, "`hello` is not an object");
+    assert_eq!(problem, "hello is not an object");
     let (problem, _) = edit_keys(
         "{\"hello\": [1]}",
         &path(&["hello", "mode"]),
         &Change::Remove,
     )
     .expect_err("the plugin block is an array");
-    assert_eq!(problem, "`hello` is not an object");
+    assert_eq!(problem, "hello is not an object");
 }
 
 /// The last key may be anything, because it is replaced rather than entered.
@@ -981,7 +981,7 @@ fn a_top_level_that_is_not_an_object_is_refused_in_both_directions() {
                 problem, "must hold a JSON object at the top level",
                 "{text}"
             );
-            assert_eq!(hint, "wrap the settings in `{ }`");
+            assert_eq!(hint, "wrap the settings in { }");
         }
     }
 }
@@ -1488,9 +1488,9 @@ fn edit_setting_names_the_key_when_the_path_runs_into_a_non_object() {
     )
     .expect_err("servers is a number");
 
-    assert_eq!(error.problem(), "`servers` is not an object");
+    assert_eq!(error.problem(), "servers is not an object");
     assert!(
-        error.hint().contains("make `servers` an object"),
+        error.hint().contains("make servers an object"),
         "{}",
         error.hint()
     );

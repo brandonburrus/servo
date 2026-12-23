@@ -15,6 +15,7 @@ mod clipboard;
 mod commands;
 mod compose;
 mod editor;
+mod error_hint;
 mod files;
 mod frontend;
 mod highlight;

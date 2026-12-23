@@ -200,10 +200,10 @@ fn push_unverified(
         let id = safe_text(&item.id, redact);
         let reason = safe_text(&item.reason, redact);
         if reason.is_empty() {
-            out.push_str(&format!("unverified background job `{id}` was not armed\n"));
+            out.push_str(&format!("unverified background job {id} was not armed\n"));
         } else {
             out.push_str(&format!(
-                "unverified background job `{id}` was not armed: {reason}\n"
+                "unverified background job {id} was not armed: {reason}\n"
             ));
         }
     }
@@ -258,7 +258,7 @@ pub(crate) fn parse_command(argv: &[String]) -> std::result::Result<Request, Str
         "kill" => Ok(Request::Kill {
             id: parse_kill(rest)?,
         }),
-        other => Err(format!("unknown subcommand `{other}`")),
+        other => Err(format!("unknown subcommand {other}")),
     }
 }
 
@@ -281,11 +281,11 @@ pub(crate) fn parse_slash(args: &str) -> std::result::Result<SlashRequest, Strin
             id: parse_kill(&rest)?,
         }),
         "start" => Err(
-            "`/jobs` does not start jobs; the model starts them with the `job start` command"
+            "/jobs does not start jobs; the model starts them with the job start command"
                 .to_owned(),
         ),
         other => Err(format!(
-            "`/jobs {other}` is not something it does; it takes `list`, `logs <id>`, or `kill <id>`"
+            "/jobs {other} is not something it does; it takes list, logs <id>, or kill <id>"
         )),
     }
 }
@@ -326,17 +326,17 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
             name = Some(validate_name(value)?);
             index += 1;
         } else if token.starts_with('-') {
-            return Err(format!("unknown option `{token}` for job start"));
+            return Err(format!("unknown option {token} for job start"));
         } else {
-            return Err("job start takes options, then `--`, then the command".to_owned());
+            return Err("job start takes options, then --, then the command".to_owned());
         }
     }
     if !separated {
-        return Err("job start needs `--` before the command".to_owned());
+        return Err("job start needs -- before the command".to_owned());
     }
     let argv = &args[index..];
     if argv.is_empty() {
-        return Err("job start needs a command after `--`".to_owned());
+        return Err("job start needs a command after --".to_owned());
     }
     Ok(Request::Start {
         name,
@@ -394,7 +394,7 @@ fn parse_logs(args: &[String]) -> std::result::Result<(String, LogSelection), St
             from = Some(parse_from(value)?);
             index += 1;
         } else if token.starts_with('-') {
-            return Err(format!("unknown option `{token}` for job logs"));
+            return Err(format!("unknown option {token} for job logs"));
         } else if id.is_none() {
             id = Some(token.clone());
             index += 1;
@@ -438,7 +438,7 @@ fn parse_wake(args: &[String]) -> std::result::Result<BackgroundWake, String> {
     let mut selector: Option<BackgroundWake> = None;
     for token in args {
         if token.starts_with('-') {
-            return Err(format!("unknown option `{token}` for job wake"));
+            return Err(format!("unknown option {token} for job wake"));
         }
         if selector.is_some() {
             return Err("job wake takes at most one selector".to_owned());
@@ -456,7 +456,7 @@ fn parse_kill(args: &[String]) -> std::result::Result<String, String> {
     let mut id: Option<String> = None;
     for token in args {
         if token.starts_with('-') {
-            return Err(format!("unknown option `{token}` for job kill"));
+            return Err(format!("unknown option {token} for job kill"));
         }
         if id.is_some() {
             return Err("job kill takes one job id".to_owned());

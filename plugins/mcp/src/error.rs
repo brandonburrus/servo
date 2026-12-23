@@ -56,16 +56,16 @@ impl McpError {
     pub(crate) fn connect(server: &str, detail: impl fmt::Display) -> Self {
         Self::new(
             Kind::Connect,
-            format!("mcp server `{server}` could not be reached: {detail}"),
-            "run `servo mcp ls` to see its status, and check its entry in the config",
+            format!("mcp server {server} could not be reached: {detail}"),
+            "run servo mcp ls to see its status, and check its entry in the config",
         )
     }
 
     pub(crate) fn needs_login(server: &str) -> Self {
         Self::new(
             Kind::NeedsLogin,
-            format!("mcp server `{server}` needs authorization"),
-            format!("run `servo mcp login {server}` in a terminal, or `/mcp login {server}`"),
+            format!("mcp server {server} needs authorization"),
+            format!("run servo mcp login {server} in a terminal, or /mcp login {server}"),
         )
     }
 
@@ -73,17 +73,17 @@ impl McpError {
         Self::new(
             Kind::NeedsApproval,
             format!(
-                "mcp server `{server}` is defined by the project but its current definition is not approved"
+                "mcp server {server} is defined by the project but its current definition is not approved"
             ),
-            format!("run `servo mcp approve {server}` in a terminal, then start a new session"),
+            format!("run servo mcp approve {server} in a terminal, then start a new session"),
         )
     }
 
     pub(crate) fn missing_secret(server: &str, secret: &str) -> Self {
         Self::new(
             Kind::MissingSecret,
-            format!("mcp server `{server}` refers to the secret `{secret}`, which is not stored"),
-            format!("store it with `servo secret set {secret}`, or fix the entry"),
+            format!("mcp server {server} refers to the secret {secret}, which is not stored"),
+            format!("store it with servo secret set {secret}, or fix the entry"),
         )
     }
 
@@ -91,17 +91,17 @@ impl McpError {
         Self::new(
             Kind::MissingSecret,
             format!(
-                "mcp server `{server}` refers to the secret `{secret}`, but this build has no secret store"
+                "mcp server {server} refers to the secret {secret}, but this build has no secret store"
             ),
-            "enable the `secrets` plugin, or write the value in the entry instead of a secret reference",
+            "enable the secrets plugin, or write the value in the entry instead of a secret reference",
         )
     }
 
     pub(crate) fn request(server: &str, detail: impl fmt::Display) -> Self {
         Self::new(
             Kind::Request,
-            format!("mcp server `{server}`: {detail}"),
-            "run `servo mcp ls` to see whether the server is healthy",
+            format!("mcp server {server}: {detail}"),
+            "run servo mcp ls to see whether the server is healthy",
         )
     }
 

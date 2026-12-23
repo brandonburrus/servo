@@ -22,7 +22,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
-    SecretStore, SessionId, TextRedactor,
+    SecretStore, SessionId, TextRedactor, Warning,
 };
 
 /// Everything a surface needs before it makes a session.
@@ -383,7 +383,7 @@ pub(crate) fn require_plugin(set: &PluginSet, owner: Option<Owner>) -> Result<()
 
 /// How every refusal says to turn a plugin back on.
 pub(crate) fn enable_hint(plugin: &str) -> String {
-    format!("turn it on with `servo plugin enable {plugin}`")
+    format!("turn it on with servo plugin enable {plugin}")
 }
 
 /// [`load`] for the surface, which has a workspace and an answered trust question
@@ -531,7 +531,7 @@ impl Prepared {
                 .map(|registered| registered.item().api())
                 .collect();
             return Err(Fail::new(
-                format!("this build has no provider for `{api}`"),
+                format!("this build has no provider for {api}"),
                 format!("the apis in this build are: {}", known.join(", ")),
             ));
         };
@@ -699,15 +699,15 @@ impl Prepared {
                 .map(|registered| registered.item().id())
                 .collect();
             return Err(Fail::new(
-                format!("this build has no executor for `{mode}`"),
-                format!("set `sandbox.mode` to one of: {}", available.join(", ")),
+                format!("this build has no executor for {mode}"),
+                format!("set sandbox.mode to one of: {}", available.join(", ")),
             ));
         };
         if let Err(reason) = registered.item().availability() {
             return Err(Fail::new(
-                format!("the `{mode}` sandbox executor is unavailable: {reason}"),
+                format!("the {mode} sandbox executor is unavailable: {reason}"),
                 format!(
-                    "fix that requirement or set `sandbox.mode` to `{}`",
+                    "fix that requirement or set sandbox.mode to {}",
                     DEFAULT_SANDBOX_MODE
                 ),
             ));
@@ -715,7 +715,7 @@ impl Prepared {
         let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
         registered.item().create(&context).map_err(|error| {
             Fail::new(
-                format!("the `{mode}` sandbox executor could not start: {error}"),
+                format!("the {mode} sandbox executor could not start: {error}"),
                 "check the sandbox settings and the session directory",
             )
         })
@@ -837,6 +837,10 @@ impl AuditSink for SessionAudit {
         self.emitter.commit(CommittedPayload::Warning {
             code: "sandbox.audit".to_owned(),
             message: self.redactor.redact(message),
+            hint: Some(self.redactor.redact(
+                "check the command's network needs and the sandbox network policy, then adjust \
+                 sandbox.network or the tool command",
+            )),
         });
     }
 }
@@ -860,16 +864,24 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
 /// The warn limit's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
 /// edits to `servo-agent-core`.
-pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
-    prompt.budget_warning().or_else(|| {
-        let over_base = prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS;
-        over_base.then(|| {
+pub(crate) fn budget_warning(prompt: &Prompt) -> Option<Warning> {
+    if let Some(message) = prompt.budget_warning() {
+        return Some(Warning::new(
+            message,
+            servo_agent_core::SYSTEM_PROMPT_WARN_HINT,
+        ));
+    }
+    let over_base = prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS;
+    over_base.then(|| {
+        Warning::new(
             format!(
                 "{CORE_BASE} is {} tokens, over its {} token budget",
                 prompt.base_tokens(),
                 servo_agent_core::BASE_PROMPT_MAX_TOKENS
-            )
-        })
+            ),
+            "remove or shorten prompt instructions that push the base prompt over its token \
+             budget",
+        )
     })
 }
 
@@ -887,7 +899,7 @@ fn fail_key(error: SdkError) -> Fail {
         Ok(secret) => Fail::new(secret.problem, secret.hint),
         Err(other) => Fail::new(
             format!("the provider key could not be resolved: {other}"),
-            "check the provider configuration and that the `secrets` plugin is enabled",
+            "check the provider configuration and that the secrets plugin is enabled",
         ),
     }
 }

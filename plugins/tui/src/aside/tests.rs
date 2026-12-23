@@ -23,7 +23,8 @@ fn a_pending_box_shows_the_failure_that_lands() {
         open.state,
         State::Failed {
             problem: "no route".to_owned(),
-            hint: None,
+            hint: "ask again; if the failure repeats, check the session is still running"
+                .to_owned(),
         }
     );
 }
@@ -41,7 +42,7 @@ fn a_failure_that_names_its_next_step_keeps_it() {
         open.state,
         State::Failed {
             problem: "the keychain is locked".to_owned(),
-            hint: Some("unlock it and ask again".to_owned()),
+            hint: "unlock it and ask again".to_owned(),
         }
     );
 }
@@ -164,6 +165,50 @@ fn a_frame_that_found_less_to_scroll_pulls_the_box_back() {
     assert_eq!(open.top(), 20);
     open.drew(Shown { rows: 12, page: 10 });
     assert_eq!(open.top(), 2);
+}
+
+/// The aside's failure rows, wrapped to its width.
+fn failure_text(problem: &str, hint: &str) -> String {
+    let rows = failure(problem, hint, 40, palette());
+    rows.iter()
+        .map(|row| {
+            row.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A failed aside is feedback like any other: plain prose with one mark per
+/// block, controls dropped, and a hint under its problem.
+#[test]
+fn a_failed_box_draws_plain_problem_and_hint_rows() {
+    let text = failure_text("the `model` ended\x07", "check `/status`, then `ask again`");
+    assert!(text.starts_with(" ▲ Error: the model ended"), "{text}");
+    assert!(
+        text.contains("\n ✦ Hint: check /status, then ask again"),
+        "{text}"
+    );
+    assert!(!text.contains('`'), "{text}");
+    assert!(!text.contains('\x07'), "{text}");
+}
+
+/// A long inline word keeps its mark, label, and prose on one row, with the
+/// hint under it on its own marked row.
+#[test]
+fn a_wrapped_failure_keeps_one_mark_on_its_first_row() {
+    let word = "unbroken-token".repeat(8);
+    let text = failure_text(&word, &word);
+    let marked: Vec<&str> = text
+        .lines()
+        .filter(|row| row.trim_start().starts_with('▲'))
+        .collect();
+    assert_eq!(marked.len(), 1, "{text}");
+    assert!(marked[0].starts_with(" ▲ Error: unbroken-token"), "{text}");
+    assert_eq!(text.matches('▲').count(), 1, "{text}");
+    assert_eq!(text.matches('✦').count(), 1, "{text}");
 }
 
 fn palette() -> &'static Palette {

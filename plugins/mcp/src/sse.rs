@@ -83,7 +83,7 @@ impl fmt::Display for LegacyError {
             Self::Request(error) => write!(f, "the request failed: {error}"),
             Self::NotAStream(Some(kind)) => write!(
                 f,
-                "the stream URL answered with `{kind}`, not an event stream"
+                "the stream URL answered with {kind}, not an event stream"
             ),
             Self::NotAStream(None) => {
                 f.write_str("the stream URL answered with no content type, not an event stream")
@@ -101,7 +101,7 @@ impl fmt::Display for LegacyError {
             Self::BadEndpoint => f.write_str("the server's endpoint event did not hold a URL"),
             Self::CrossOriginEndpoint(host) => write!(
                 f,
-                "the server's endpoint is on another origin (`{host}`) than its stream, so nothing was sent to it"
+                "the server's endpoint is on another origin ({host}) than its stream, so nothing was sent to it"
             ),
             Self::Stream(why) => write!(f, "the stream failed: {why}"),
             Self::Token(why) => write!(f, "no access token: {why}"),

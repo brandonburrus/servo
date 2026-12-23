@@ -168,7 +168,7 @@ impl Plugin for TestPlugin {
             );
         }
         for message in &self.warnings {
-            registry.warning(*message);
+            registry.warning(*message, "test hint");
         }
         for id in &self.statuses {
             registry.status(Arc::new(TestStatus(id)));
@@ -516,7 +516,7 @@ fn a_required_plugin_cannot_be_disabled() {
     ))
     .unwrap_err();
     assert!(
-        error.problem().contains("`core` plugin cannot be disabled"),
+        error.problem().contains("core plugin cannot be disabled"),
         "{error}"
     );
     assert!(error.hint().contains("core.disabled"), "{error}");
@@ -631,7 +631,7 @@ fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
     assert!(
         error
             .problem()
-            .contains("no plugin in this build is named `tui`"),
+            .contains("no plugin in this build is named tui"),
         "{error}"
     );
 
@@ -642,7 +642,7 @@ fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
         &[],
         "servo",
     ))
-    .expect("a build that links `tui` owns the host settings");
+    .expect("a build that links tui owns the host settings");
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn host_sandbox_settings_are_refused_when_the_sandbox_plugin_is_absent() {
     assert!(
         error
             .problem()
-            .contains("no plugin in this build is named `sandbox`"),
+            .contains("no plugin in this build is named sandbox"),
         "{error}"
     );
 
@@ -669,7 +669,7 @@ fn host_sandbox_settings_are_refused_when_the_sandbox_plugin_is_absent() {
         &[],
         "servo",
     ))
-    .expect("a build that links `sandbox` owns the host settings without receiving policy keys");
+    .expect("a build that links sandbox owns the host settings without receiving policy keys");
 }
 
 #[test]
@@ -701,7 +701,7 @@ fn a_malformed_id_is_refused() {
 fn two_plugins_with_one_id_are_refused() {
     let plugins = arced(vec![TestPlugin::new("jobs"), TestPlugin::new("jobs")]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
-    assert!(error.problem().contains("named `jobs`"), "{error}");
+    assert!(error.problem().contains("named jobs"), "{error}");
     assert_eq!(
         error.hint(),
         "a plugin id is how the config and the log name a plugin, so it has to be unique; this is a bug in the build"
@@ -748,10 +748,10 @@ fn a_register_failure_names_the_plugin() {
     let plugins = arced(vec![TestPlugin::new("jobs").failing()]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
-        error.problem().contains("`jobs` plugin could not register"),
+        error.problem().contains("jobs plugin could not register"),
         "{error}"
     );
-    assert!(error.hint().contains("`jobs` entry"), "{error}");
+    assert!(error.hint().contains("jobs entry"), "{error}");
 }
 
 #[test]
@@ -770,7 +770,7 @@ fn two_plugins_cannot_install_one_command_name() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` and `shell` plugins both install a command named `job`"
+        "the jobs and shell plugins both install a command named job"
     );
     assert!(error.hint().contains("has to be unique"), "{error}");
 }
@@ -790,7 +790,7 @@ fn a_command_cannot_take_the_harness_own_name() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` plugin installs a command named `servo`, which the harness answers to \
+        "the jobs plugin installs a command named servo, which the harness answers to \
              itself"
     );
     assert!(
@@ -816,13 +816,13 @@ fn a_command_cannot_take_a_downstream_programs_own_name() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` plugin installs a command named `servo-fixture`, which the harness answers \
+        "the jobs plugin installs a command named servo-fixture, which the harness answers \
              to itself"
     );
     assert!(
         error
             .hint()
-            .contains("harness binary is named `servo-fixture`"),
+            .contains("harness binary is named servo-fixture"),
         "{error}"
     );
     assert!(error.hint().contains("start the CLI"), "{error}");
@@ -843,7 +843,7 @@ fn a_command_cannot_be_named_bash() {
         "servo",
     ))
     .unwrap_err();
-    assert!(error.problem().contains("named `bash`"), "{error}");
+    assert!(error.problem().contains("named bash"), "{error}");
     assert!(error.hint().contains("looked up by name"), "{error}");
 }
 
@@ -866,12 +866,12 @@ fn a_command_named_after_a_shell_keyword_warns() {
     .expect("a warning only");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
-        set.warnings()[0].contains("shell keyword"),
+        set.warnings()[0].message.contains("shell keyword"),
         "{:?}",
         set.warnings()
     );
     assert!(
-        set.warnings()[0].contains("never reaches the shim"),
+        set.warnings()[0].message.contains("never reaches the shim"),
         "{:?}",
         set.warnings()
     );
@@ -892,12 +892,12 @@ fn a_command_named_after_a_shell_builtin_warns() {
     .expect("a warning only");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
-        set.warnings()[0].contains("shell builtin"),
+        set.warnings()[0].message.contains("shell builtin"),
         "{:?}",
         set.warnings()
     );
     assert!(
-        set.warnings()[0].contains("`printf`"),
+        set.warnings()[0].message.contains("printf"),
         "{:?}",
         set.warnings()
     );
@@ -918,7 +918,7 @@ fn a_command_name_path_cannot_hold_fails_the_load() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` plugin installs a command named `Job_List`, which is not a shape `PATH` \
+        "the jobs plugin installs a command named Job_List, which is not a shape PATH \
              can hold"
     );
 }
@@ -938,7 +938,7 @@ fn a_status_id_follows_the_command_shape_and_fails_the_load() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` plugin installs a status identified as `Wait_Now`, which is not a shape a \
+        "the jobs plugin installs a status identified as Wait_Now, which is not a shape a \
              status id can take"
     );
     assert!(
@@ -964,7 +964,7 @@ fn one_plugin_cannot_install_the_same_status_twice() {
     .unwrap_err();
     assert_eq!(
         error.problem(),
-        "the `jobs` plugin installs the `waiting` status twice"
+        "the jobs plugin installs the waiting status twice"
     );
     assert!(
         error.hint().contains("unique id inside the plugin"),
@@ -1007,11 +1007,15 @@ fn a_command_over_the_summary_limit_warns_instead_of_failing() {
         .expect("a warning is not a failure");
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
-        set.warnings()[0].contains("over the 60"),
+        set.warnings()[0].message.contains("over the 60"),
         "{:?}",
         set.warnings()
     );
-    assert!(set.warnings()[0].contains("`job`"), "{:?}", set.warnings());
+    assert!(
+        set.warnings()[0].message.contains("job"),
+        "{:?}",
+        set.warnings()
+    );
 }
 
 #[test]
@@ -1020,7 +1024,9 @@ fn a_command_with_no_summary_warns() {
     let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
     assert!(
-        set.warnings()[0].contains("`job` command has no summary"),
+        set.warnings()[0]
+            .message
+            .contains("job command has no summary"),
         "{:?}",
         set.warnings()
     );
@@ -1117,7 +1123,7 @@ fn a_required_plugin_is_reported_off_before_anything_registers() {
     ))
     .unwrap_err();
     assert!(
-        error.problem().contains("`core` plugin cannot be disabled"),
+        error.problem().contains("core plugin cannot be disabled"),
         "{error}"
     );
 }
@@ -1133,13 +1139,13 @@ fn a_plugin_with_no_settings_refuses_a_table() {
     ))
     .unwrap_err();
     assert!(
-        error.problem().contains("`core` plugin could not register"),
+        error.problem().contains("core plugin could not register"),
         "{error}"
     );
     assert!(
         error
             .problem()
-            .contains("takes none, but was given `disabeld`"),
+            .contains("takes none, but was given disabeld"),
         "{error}"
     );
     drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
@@ -1460,7 +1466,7 @@ fn two_plugins_cannot_install_one_secret_store() {
     assert!(
         error
             .problem()
-            .contains("the `core` and `jobs` plugins both install a secret store"),
+            .contains("the core and jobs plugins both install a secret store"),
         "{error}"
     );
 }
@@ -1475,7 +1481,7 @@ fn two_plugins_cannot_install_one_redactor() {
     assert!(
         error
             .problem()
-            .contains("the `core` and `jobs` plugins both install a redactor"),
+            .contains("the core and jobs plugins both install a redactor"),
         "{error}"
     );
 }
@@ -1918,7 +1924,7 @@ fn two_plugins_cannot_install_one_frontend_id() {
     ]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
-        error.problem().contains("both install a `tui` frontend"),
+        error.problem().contains("both install a tui frontend"),
         "{error}"
     );
 }
@@ -1941,7 +1947,7 @@ fn a_slash_command_and_an_alias_are_one_namespace() {
     ]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
-        error.problem().contains("`/resume` reaches a command"),
+        error.problem().contains("/resume reaches a command"),
         "{error}"
     );
 }
@@ -1976,10 +1982,20 @@ fn a_yielding_command_gives_way_to_a_name_and_says_so() {
     let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo"))
         .expect("a yielded name is not a conflict");
     assert_eq!(slash_names(&set), ["help", "review"]);
-    let said = set.warnings().join("\n");
+    let said: Vec<_> = set
+        .warnings()
+        .iter()
+        .map(|warning| warning.message.as_str())
+        .collect();
     assert!(
-        said.contains("`/help` from the `skills` plugin yields to the `core` plugin"),
-        "{said}"
+        said.iter()
+            .any(|line| line.contains("/help from the skills plugin yields to the core plugin")),
+        "{said:?}"
+    );
+    assert!(
+        set.warnings()
+            .iter()
+            .all(|warning| !warning.hint.is_empty())
     );
 }
 
@@ -1991,7 +2007,11 @@ fn a_yielding_command_gives_way_to_an_alias_too() {
     ]);
     let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(slash_names(&set), ["quit"]);
-    assert!(set.warnings().join("\n").contains("`/q`"));
+    assert!(
+        set.warnings()
+            .iter()
+            .any(|warning| warning.message.contains("/q"))
+    );
 }
 
 #[test]
@@ -2016,7 +2036,7 @@ fn two_commands_that_both_yield_are_still_a_conflict() {
     ]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
-        error.problem().contains("`/review` reaches a command"),
+        error.problem().contains("/review reaches a command"),
         "{error}"
     );
 }
@@ -2029,7 +2049,7 @@ fn two_commands_that_do_not_yield_are_still_a_conflict() {
     ]);
     let error = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap_err();
     assert!(
-        error.problem().contains("`/help` reaches a command"),
+        error.problem().contains("/help reaches a command"),
         "{error}"
     );
 }
@@ -2041,8 +2061,14 @@ fn a_plugin_warning_is_reported_with_its_plugin_named() {
     ]);
     let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(
-        set.warnings(),
-        ["the `skills` plugin: skipped `/tmp/x`: no description"]
+        set.warnings()
+            .iter()
+            .map(|warning| (warning.message.as_str(), warning.hint.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "skills plugin: skipped `/tmp/x`: no description",
+            "test hint"
+        )]
     );
 }
 
@@ -2209,7 +2235,7 @@ fn provider_factories_are_validated_and_selected_by_api() {
     ))
     .unwrap_err();
     assert!(
-        duplicate.problem().contains("`core` and `jobs`")
+        duplicate.problem().contains("core and jobs")
             && duplicate.problem().contains("chat_completions"),
         "{duplicate}"
     );
@@ -2234,10 +2260,10 @@ fn provider_factories_are_validated_and_selected_by_api() {
     ))
     .unwrap_err();
     assert!(
-        duplicate_executor.problem().contains("`core` and `jobs`")
+        duplicate_executor.problem().contains("core and jobs")
             && duplicate_executor
                 .problem()
-                .contains("`none` sandbox executor"),
+                .contains("none sandbox executor"),
         "{duplicate_executor}"
     );
 }
@@ -2262,8 +2288,8 @@ fn configured_selections_are_checked_against_registered_ids() {
         .validate_selection([("x", "messages")], "none")
         .unwrap_err();
     assert!(
-        bad_api.problem().contains("`x`")
-            && bad_api.problem().contains("`messages`")
+        bad_api.problem().contains("x")
+            && bad_api.problem().contains("messages")
             && bad_api.hint().contains("F9 / S23")
             && !bad_api.hint().contains("F13"),
         "{bad_api}"
@@ -2272,7 +2298,7 @@ fn configured_selections_are_checked_against_registered_ids() {
         .validate_selection(std::iter::empty::<(&str, &str)>(), "docker")
         .unwrap_err();
     assert!(
-        bad_executor.problem().contains("`docker`")
+        bad_executor.problem().contains("docker")
             && bad_executor.hint().contains("registered executors: none"),
         "{bad_executor}"
     );
@@ -2294,10 +2320,7 @@ fn configured_selections_are_checked_against_registered_ids() {
     let none_executor = empty
         .validate_selection(std::iter::empty::<(&str, &str)>(), "none")
         .unwrap_err();
-    assert!(
-        none_executor.problem().contains("`none`"),
-        "{none_executor}"
-    );
+    assert!(none_executor.problem().contains("none"), "{none_executor}");
 }
 
 /// A plugin that needs longer than the host's default says so in its manifest;
@@ -2411,7 +2434,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     .unwrap_err();
     assert!(
         conflict.problem().contains("unrelated context policies")
-            && conflict.problem().contains("`first` and `second`"),
+            && conflict.problem().contains("first and second"),
         "{conflict}"
     );
 
@@ -2425,7 +2448,7 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     ))
     .unwrap_err();
     assert!(
-        unknown.problem().contains("unknown policy `missing`"),
+        unknown.problem().contains("unknown policy missing"),
         "{unknown}"
     );
 
@@ -2466,8 +2489,8 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     ))
     .unwrap_err();
     assert!(
-        duplicate.problem().contains("`first` and `second`")
-            && duplicate.problem().contains("context policy `same`"),
+        duplicate.problem().contains("first and second")
+            && duplicate.problem().contains("context policy same"),
         "{duplicate}"
     );
     let empty = drive(PluginSet::load(
@@ -2591,10 +2614,10 @@ fn a_hosted_command_with_an_invalid_allowlist_stops_startup() {
         assert!(
             error
                 .problem()
-                .contains("command `probe-env` has an invalid env allowlist"),
+                .contains("command probe-env has an invalid env allowlist"),
             "{allow:?}: {error}"
         );
-        assert!(error.problem().contains("`hosted`"), "{error}");
+        assert!(error.problem().contains("hosted"), "{error}");
     }
 }
 
@@ -2659,7 +2682,7 @@ fn external_command_names_and_programs_are_validated() {
     ))
     .unwrap_err();
     assert!(
-        duplicate.problem().contains("`one` and `two`") && duplicate.problem().contains("dup-ext"),
+        duplicate.problem().contains("one and two") && duplicate.problem().contains("dup-ext"),
         "{duplicate}"
     );
 
@@ -3017,7 +3040,14 @@ fn diagnosing_a_clean_set_reports_no_issues_and_names_the_secret_store() {
         [("alpha", true, 0), ("beta", true, 0)]
     );
     assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
-    assert_eq!(diagnosis.warnings, ["the `alpha` plugin: heads up"]);
+    assert_eq!(
+        diagnosis
+            .warnings
+            .iter()
+            .map(|warning| warning.message.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha plugin: heads up"]
+    );
     assert_eq!(diagnosis.secret_store_id.as_deref(), Some("test-store"));
 }
 
@@ -3048,14 +3078,14 @@ fn diagnosing_reports_every_bad_manifest_and_still_checks_the_good_one() {
     assert!(by_entry[1].1.contains("reserved core config key"));
     assert_eq!(by_entry[2].1, "");
     assert!(by_entry[3].1.contains("two plugins in this build"));
-    assert!(by_entry[4].1.contains("`ancient`"), "{by_entry:?}");
+    assert!(by_entry[4].1.contains("ancient"), "{by_entry:?}");
     assert_eq!(by_entry[5].1, "", "a later plugin is still validated");
 }
 
 #[test]
 fn diagnosing_names_the_known_plugins_for_an_unknown_settings_key() {
     let diagnosis = diagnose(vec![TestPlugin::new("alpha")], r#"{"ghost":{}}"#, &[]);
-    assert!(messages(&diagnosis.errors).contains("no plugin in this build is named `ghost`"));
+    assert!(messages(&diagnosis.errors).contains("no plugin in this build is named ghost"));
     assert!(diagnosis.errors[0].hint.contains("alpha"));
 
     let empty = diagnose(Vec::new(), r#"{"ghost":{}}"#, &[]);
@@ -3096,10 +3126,7 @@ fn diagnosing_a_register_failure_disables_only_that_plugin() {
 
     assert!(!diagnosis.plugins[0].enabled);
     let issue = messages(&diagnosis.plugins[0].issues);
-    assert!(
-        issue.contains("`alpha` plugin could not register"),
-        "{issue}"
-    );
+    assert!(issue.contains("alpha plugin could not register"), "{issue}");
     assert!(issue.contains("bad settings"), "{issue}");
     assert!(diagnosis.plugins[1].enabled);
     assert!(diagnosis.plugins[1].issues.is_empty());
@@ -3150,7 +3177,9 @@ fn diagnosing_reports_a_yielding_slash_command_as_a_warning_not_an_error() {
 
     assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
     assert!(
-        diagnosis.warnings[0].starts_with("`/wave` from the `beta` plugin yields to the `alpha`"),
+        diagnosis.warnings[0]
+            .message
+            .starts_with("/wave from the beta plugin yields to the alpha"),
         "{:?}",
         diagnosis.warnings
     );
@@ -3296,7 +3325,7 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
     let error = set
         .validate_runtime(&runtime("messages", "vm"))
         .expect_err("no encoder");
-    assert!(error.problem().contains("api `messages`"), "{error}");
+    assert!(error.problem().contains("api messages"), "{error}");
     assert!(error.hint().contains("planned"), "{error}");
 
     let error = set
@@ -3311,7 +3340,7 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         .validate_runtime(&runtime("served-api", "jail"))
         .expect_err("no executor");
     assert!(
-        error.problem().contains("`jail`") && error.hint().contains("registered executors: vm"),
+        error.problem().contains("jail") && error.hint().contains("registered executors: vm"),
         "{error}"
     );
 }

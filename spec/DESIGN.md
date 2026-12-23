@@ -75,12 +75,16 @@ components:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
     marker: "◆ in {colors.alert-red}"
+  warning:
+    marker: "▲ in {colors.warn-amber}"
+    problem: "Warning: … in {colors.warn-amber}"
+    hint: "✦ Hint: … in {colors.dim}"
   failure:
-    marker: "! in {colors.alert-red}"
-    problem: "error: … in {colors.alert-red}"
-    hint: "hint: … in {colors.dim}"
+    marker: "▲ in {colors.alert-red}"
+    problem: "Error: … in {colors.alert-red}"
+    hint: "✦ Hint: … in {colors.dim}"
   resume-line:
-    text: "resume with: … in {colors.dim}"
+    text: "Resume with: … in {colors.dim}"
     command: "servo session resume <id> in {colors.accent-cyan}"
   field:
     textColor: "{colors.prose}"
@@ -101,8 +105,8 @@ components:
     marker: "~ in {colors.dim}"
   note-question:
     marker: "? in {colors.accent-cyan}"
-  note-warning:
-    marker: "! in {colors.warn-amber}"
+  note-compaction:
+    marker: "▰ in {colors.dim}"
   outcome-ok:
     textColor: "{colors.prose}"
   outcome-failed:
@@ -186,8 +190,8 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
-| `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
-| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
+| `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
@@ -408,7 +412,10 @@ is a glyph.
 | Glyph | Meaning |
 |---|---|
 | `◆` | your turn — green sent, orange queued, red when it did not run |
-| `!` | a problem: `ALERT` when it stopped what was asked, `WARN` when the surface carried on |
+| `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
+| `✦` | the hint under a warning or error: `Hint:` in `DIM`, in the same column as `▲` |
+| `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
+| `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
 | `~` | a remark: the machine saying what it did to itself |
 | `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
@@ -522,8 +529,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   carried (`Image · shot.png`): what the model was given, not the files. They
   follow the carried files. The band keeps the words as typed. A path too
   long for the row is cut in the middle so the line count survives, and one line
-  reads `1 line`. A mention that could not be read is a `!` note in `WARN` under
-  the turn, saying it was sent as typed and why.
+  reads `1 line`. A mention that could not be read is a warning under the turn,
+  with `▲ Warning:` in `WARN` saying it was sent as typed and why, and a
+  `✦ Hint:` in `DIM` saying how to fix the mention.
 
 ### Field and send control
 
@@ -694,50 +702,67 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   narrow `◜` and its own clock, because a command's time is the command's and a
   turn's time is the readout's.
 
-### A failure
+### Warnings and failures
 
-- **The run's vocabulary, in the transcript.** A failure is two lines: `!` in
-  `ALERT` in the mark column, `error:` and what went wrong beside it in the same
-  tone, then `hint:` and the next step under the problem in `DIM`, starting in the
-  body's column. One reading of `error:` and `hint:` across both surfaces, so a
-  person learns the shape once.
+- **The run's vocabulary, in the transcript.** A warning or error starts with one
+  `▲` in the mark column and `Warning:` or `Error:` beside it, in `WARN` or
+  `ALERT`. Directly below it, `✦` and `Hint:` start in the same two columns, in
+  `DIM`, followed by the specific next step. A hint is required: every warning and
+  error arrives from the producer that knows the remedy with its own hint, never a
+  generic fallback.
 - **The problem outranks the fix.** The hint steps back in `DIM` rather than
-  matching the error: what failed is the news, what to do about it is the aside.
-- **One mark, two tones.** `!` is the only mark a problem takes: `ALERT` red when
-  what was asked for did not run, `WARN` amber when the surface carried on
-  regardless. A reader learns one shape and reads the colour as how bad.
-- **`!` is ASCII** (U+0021), so a problem is never the block that reflows on a
-  terminal that widens ambiguous characters.
+  matching the warning or error: what happened is the news, what to do about it is
+  the aside. One reading of `Warning:`, `Error:`, and `Hint:` across the
+  transcript and the aside, so a person learns the shape once.
+- **One triangle, two tones.** `▲` (U+25B2) in `WARN` amber is a problem the
+  surface carried on past; `▲` in `ALERT` red is what stopped what was asked. The
+  label and the tone say which kind it is, and both kinds use the same mark.
+- **One mark, then the body column.** The words wrap at `width - MARK`; the mark
+  and label appear once on the first row. Wrapped rows and every hint row continue
+  in the body column without repeating `▲`, `✦`, or a label.
+- **A legacy warning without a hint is a remark.** A replayed `session.warning`
+  written before hints were stored has no honest remedy to show, so it draws as a
+  plain `~` note with its original message rather than as a `Warning:` block missing
+  its hint.
+- **Each mark holds one cell in the default width mode.** `▲` is East Asian
+  Ambiguous, so a terminal that widens ambiguous characters draws it two cells
+  wide and shifts that row's words one column right; the words stay wrapped to the
+  body's width, so only the mark's own row moves.
 
-### A remark and a question
+### Notes
 
 The mark names the kind of note; the tone says how much it matters. Neither is
-inferred from the words, and the two never trade places.
+inferred from the words, and the kinds never trade places.
 
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
-| `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
+| `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped, or a legacy warning with no stored hint. True, and not news. |
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
-| `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
+| `▰` | compaction note | `DIM` | A compaction outcome that needs no action: what was compacted or that there was nothing to do. No label and no hint. |
+| `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
-  else — information the surface carried on past is `DIM`, not amber. A remark
-  that was amber would make the tone a decoration, and the one time it matters
-  would read as another remark.
-- **A note is not a failure.** What stopped what was asked is a failure block,
-  not an amber line. A question takes the accent because an unanswered one is the
-  most actionable thing on the surface — the turn is blocked on it — so it cannot
-  be the quietest thing on screen.
-- **All three are ASCII**, one cell each, so a note cannot be the block that
-  reflows on a terminal that widens ambiguous characters. The `·` they replaced
-  was East Asian Ambiguous and drew two cells on such a terminal.
+  else — information the surface carried on past is `DIM`, not amber. A remark or a
+  compaction outcome that was amber would make the tone a decoration, and the one
+  time it matters would read as another remark.
+- **A note is not a failure.** What stopped what was asked is an `▲ Error:` block
+  with a `✦ Hint:`, not a note. A question takes the accent because an unanswered
+  one is the most actionable thing on the surface — the turn is blocked on it — so
+  it cannot be the quietest thing on screen.
+- **A compaction note has one mark and no label.** `▰` (U+25B0) in `DIM` sits on
+  the first row only; the message wraps in the body column and continuation rows
+  align there without repeating `▰`. It is logged and replayable, not sent to the
+  model, and carries no hint.
+- **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
+  that future surface and emitted by nothing today; no note kind or protocol value
+  carries it yet.
 
 ### The line that names what to type
 
 - **The thing you type is `ACCENT`.** Any line that names a command to run next
   marks that command, and only that command, in `ACCENT`: the parting
-  `resume with: servo session resume <id>` is the shape, and a second line of the
+  `Resume with: servo session resume <id>` is the shape, and a second line of the
   same kind reads the same way. The words around it stay as they were — this is a
   sentence with something to type in it, not a highlighted block.
 - **The id is part of the command.** It sits inside the same span, not dimmer and
@@ -750,14 +775,14 @@ inferred from the words, and the two never trade places.
   command in `ACCENT`. The command line uses the configured theme once a run or
   the surface has read it; before that, and in every other verb, it uses `ansi`,
   the terminal's own 16 colours.
-- **Inline values are cyan, not backticked.** Prose marks a value the reader
+- **Inline values are cyan on stdout, and feedback is plain.** Help, reports,
+  prompts, and values a command prints on stdout mark a value the reader
   identifies or copies — a secret name, a command, a flag, a config key, an
   example — with backticks, and the command line renders each span in `ACCENT`
   without the ticks; a stream that takes no color gets the words with the ticks
-  dropped, never the markup. The rule covers every form the CLI writes in prose:
-  help, `error:` and `hint:` lines, warnings, prompts, and a command's success or
-  not-found lines. An error or hint keeps its outer tone around each cyan span,
-  and JSON or event output is never rewritten.
+  dropped, never the markup. Warnings, `Error:` and `Hint:` lines are feedback,
+  not prose markup: the ticks are dropped and every word keeps the line's own
+  tone, with no cyan spans. JSON or event output is never rewritten.
 
 ### Picker
 
@@ -828,9 +853,9 @@ inferred from the words, and the two never trade places.
   box without moving the box.
 - **Three states, one frame.** Pending shows the spinner glyphs of the readout and
   the question on the top edge; answered shows the reply rendered as markdown the
-  way a reply is; failed shows the failure in the run's vocabulary (`!` in `ALERT`,
-  `error:` and what went wrong, then `hint:` in `DIM`). The box does not resize
-  between them more than its content demands.
+  way a reply is; failed shows the failure in the run's vocabulary (`▲ Error:` in
+  `ALERT`, wrapped at the body column, then `✦ Hint:` in `DIM`). The box does not
+  resize between them more than its content demands.
 - **The top edge carries the keys**, as the picker's does, built from the keymap:
   `Esc close` while it is pending, and `Esc close · ↑↓ scroll` once the answer
   overflows. The question is truncated with `…` before the keys are.
@@ -1477,12 +1502,12 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
   `◜◝◞◟` while a command runs. `--quiet` keeps the block and drops the output and
   the progress lines.
 - **Colour:** the same roles, from the same active theme, per stream. `$` is `ACCENT`, the command, the output
-  and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
-  and a retry is `DIM`. An inline value in a warning, error, or hint takes
-  `ACCENT` without its source backticks, the hint's or error's outer tone
-  resuming after it. The transcript's failure block is these two lines with a
-  `!` in the mark column, so the shape is the same in both surfaces. The parting
-  `resume with: servo session resume <id>` keeps its words plain and puts the
+  and a `Hint:` are `DIM`, `Error:` and `✗` are `ALERT`, `warning:` is `WARN`,
+  and a retry is `DIM`. A warning, error, or hint is plain prose: backticks are
+  dropped and the whole message keeps its line's tone, never inline accent.
+  The transcript's warning and failure blocks are the same roles with
+  `▲ Warning:`/`▲ Error:` and `✦ Hint:` labels. The parting
+  `Resume with: servo session resume <id>` keeps its words plain and puts the
   command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset or empty, so a redirected log gets no

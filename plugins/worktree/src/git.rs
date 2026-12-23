@@ -316,8 +316,8 @@ fn parse_head(head: &str) -> Option<Head> {
 pub fn validate_name(name: &str) -> Result<(), Refusal> {
     let refuse = |why: &str| {
         Err(Refusal::hinted(
-            format!("`{name}` is not a worktree name: {why}"),
-            "use lowercase letters, digits, `.`, `_`, and `-`, starting with a letter or digit",
+            format!("{name} is not a worktree name: {why}"),
+            "use lowercase letters, digits, ., _, and -, starting with a letter or digit",
         ))
     };
     let Some(first) = name.bytes().next() else {
@@ -483,7 +483,7 @@ fn run_git_limited(
         }
         Err(error) => {
             return Err(if error.kind() == std::io::ErrorKind::NotFound {
-                Refusal::hinted("git is not installed", "install git and put it on `PATH`")
+                Refusal::hinted("git is not installed", "install git and put it on PATH")
             } else {
                 Refusal::new(format!("could not run git: {error}"))
             });
@@ -596,8 +596,8 @@ pub fn add(
             // both a leaf and a directory of other refs.
             if !prefix.is_empty() && name == prefix {
                 return Err(Refusal::hinted(
-                    format!("`{name}` is the configured `worktree.default_prefix`"),
-                    "choose a different name, or set `worktree.default_prefix` to \
+                    format!("{name} is the configured worktree.default_prefix"),
+                    "choose a different name, or set worktree.default_prefix to \
                      something else: a name drawn under this prefix would collide \
                      with this branch",
                 ));
@@ -611,7 +611,7 @@ pub fn add(
             }
             if branch_exists(source, &branch)? {
                 return Err(Refusal::hinted(
-                    format!("branch `{branch}` already exists"),
+                    format!("branch {branch} already exists"),
                     "choose another name",
                 ));
             }
@@ -975,7 +975,7 @@ pub struct Switched {
 /// refused.
 pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
     if !git_ok(dir, &["check-ref-format", "--branch", name])? {
-        return Err(Refusal::new(format!("`{name}` is not a valid branch name")));
+        return Err(Refusal::new(format!("{name} is not a valid branch name")));
     }
     let checkout = Checkout::detect(dir)
         .ok_or_else(|| Refusal::new(format!("{} is not in a git checkout", dir.display())))?;
@@ -992,7 +992,7 @@ pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
         .find(|entry| entry.branch.as_deref() == Some(name) && entry.path != checkout.root)
     {
         return Err(Refusal::blocked_worktree(
-            format!("`{name}` is checked out in {}", other.path.display()),
+            format!("{name} is checked out in {}", other.path.display()),
             "a branch can be checked out in one worktree at a time",
             other.path,
         ));

@@ -711,7 +711,7 @@ impl fmt::Display for AddressRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "OAuth request to `{}` refused: address not allowed for this server",
+            "OAuth request to {} refused: address not allowed for this server",
             self.0
         )
     }
@@ -763,7 +763,7 @@ impl Resolve for FilteringResolver {
                 .collect();
             if allowed.is_empty() {
                 return Err(format!(
-                    "OAuth request to `{host}` refused: address not allowed for this server"
+                    "OAuth request to {host} refused: address not allowed for this server"
                 )
                 .into());
             }

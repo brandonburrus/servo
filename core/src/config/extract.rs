@@ -127,7 +127,7 @@ fn extract_providers(
                         origins,
                         &field("headers"),
                         format!(
-                            "provider `{name}` sets the {header} header, which servo sets itself"
+                            "provider {name} sets the {header} header, which servo sets itself"
                         ),
                         format!("remove providers.{name}.headers.{header}; {why}"),
                     ));
@@ -202,7 +202,7 @@ fn extract_caching(
         located(
             origins,
             &mode_path,
-            format!("{owner}.caching.mode is `{text}`, which is not a cache mode"),
+            format!("{owner}.caching.mode is {text}, which is not a cache mode"),
             format!(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
@@ -323,7 +323,7 @@ fn echo_from(
         .map(|(_, echo)| Some(*echo))
         .ok_or_else(|| {
             let problem = match text {
-                Some(text) => format!("{shown} is `{text}`, which is not a reasoning echo"),
+                Some(text) => format!("{shown} is {text}, which is not a reasoning echo"),
                 None => format!("{shown} must be a string"),
             };
             located(
@@ -396,10 +396,10 @@ fn request_params_from(
 /// How a value reads in an error: its text when it is a string, else its kind.
 fn describe(value: &Value) -> String {
     match value {
-        Value::String(text) => format!("`{text}`"),
+        Value::String(text) => text.to_string(),
         Value::Null => "null".to_owned(),
         Value::Bool(_) => "a boolean".to_owned(),
-        Value::Number(number) => format!("`{number}`"),
+        Value::Number(number) => format!("{number}"),
         Value::Array(_) => "an array".to_owned(),
         Value::Object(_) => "an object".to_owned(),
     }
@@ -555,7 +555,7 @@ fn default_effort_from(
                     REASONING_CAPABILITIES_HINT.to_owned()
                 } else {
                     format!(
-                        "use one of: {}, or declare `{effort}` in \
+                        "use one of: {}, or declare {effort} in \
                          providers.{provider}.capabilities.reasoning.efforts",
                         supported
                             .iter()
@@ -568,7 +568,7 @@ fn default_effort_from(
                     origins,
                     &default_path,
                     format!(
-                        "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
+                        "providers.{provider}.models.{id}.default_reasoning_effort is {effort}, \
                          which {provider}/{id} does not support"
                     ),
                     hint,
@@ -744,7 +744,7 @@ fn parts_from(
                 origins,
                 path,
                 format!(
-                    "{} names `{token}`, which is not a kind of input",
+                    "{} names {token}, which is not a kind of input",
                     join_path(path)
                 ),
                 format!(
@@ -834,15 +834,13 @@ fn response_format_from(value: &Value) -> Result<ResponseFormat, (String, String
     match value {
         Value::String(text) if text == "text" => Ok(ResponseFormat::Text),
         Value::String(text) if text == "json_object" => Ok(ResponseFormat::JsonObject),
-        Value::String(text) => Err(wrong(format!(
-            "is `{text}`, which is not a response format"
-        ))),
+        Value::String(text) => Err(wrong(format!("is {text}, which is not a response format"))),
         Value::Object(form) => {
             let Some(Value::Object(schema_form)) =
                 form.get("json_schema").filter(|_| form.len() == 1)
             else {
                 return Err(wrong(
-                    "must be \"text\", \"json_object\", or an object with only `json_schema`"
+                    "must be \"text\", \"json_object\", or an object with only json_schema"
                         .to_owned(),
                 ));
             };
@@ -913,10 +911,10 @@ fn refuse_undeclared_knobs(
                 &append(model_path, &["request", token]),
                 format!(
                     "{model}.request.{token} is set, but {provider}/{id} does not declare \
-                     `{token}` in capabilities.request_params"
+                     {token} in capabilities.request_params"
                 ),
                 format!(
-                    "add `{token}` to {model}.capabilities.request_params (a model's list \
+                    "add {token} to {model}.capabilities.request_params (a model's list \
                      replaces its provider's, so keep the others), or remove \
                      {model}.request.{token}"
                 ),
@@ -1028,7 +1026,7 @@ pub(super) fn extract_sandbox(
                 located(
                     origins,
                     &key("sandbox.network.mode"),
-                    format!("sandbox.network.mode is `{mode}`, which is not a network mode"),
+                    format!("sandbox.network.mode is {mode}, which is not a network mode"),
                     "use one of: off, allowlist, open",
                 )
             })?;
@@ -1043,7 +1041,7 @@ pub(super) fn extract_sandbox(
                     origins,
                     &path,
                     format!("sandbox.network.{field} is not an array"),
-                    "write each rule as a string such as `example.com` or `example.com:443`",
+                    "write each rule as a string such as example.com or example.com:443",
                 ));
             };
             for value in values {
@@ -1052,15 +1050,15 @@ pub(super) fn extract_sandbox(
                         origins,
                         &path,
                         format!("sandbox.network.{field} contains a non-string rule"),
-                        "write each rule as a string such as `example.com` or `example.com:443`",
+                        "write each rule as a string such as example.com or example.com:443",
                     ));
                 };
                 let Some(rule) = HostPort::parse(text) else {
                     return Err(located(
                         origins,
                         &path,
-                        format!("`{text}` is not a host or host:port rule"),
-                        "write `example.com`, `example.com:443`, or `*.example.com`",
+                        format!("{text} is not a host or host:port rule"),
+                        "write example.com, example.com:443, or *.example.com",
                     ));
                 };
                 destination.push(rule);
@@ -1071,8 +1069,8 @@ pub(super) fn extract_sandbox(
         return Err(located(
             origins,
             &key("sandbox.network.deny"),
-            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`",
-            "use `allowlist` mode to enforce deny rules, or remove sandbox.network.deny",
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode open",
+            "use allowlist mode to enforce deny rules, or remove sandbox.network.deny",
         ));
     }
     let read_deny = match sandbox.and_then(|value| value.get("read_deny")) {
@@ -1092,8 +1090,8 @@ pub(super) fn extract_sandbox(
             return Err(located(
                 origins,
                 &key("sandbox.read_deny"),
-                format!("`{entry}` is not a path under the user's home or an absolute path"),
-                "write `~/...` or an absolute path, one entry per path",
+                format!("{entry} is not a path under the user's home or an absolute path"),
+                "write ~/... or an absolute path, one entry per path",
             ));
         }
     }
@@ -1110,8 +1108,8 @@ pub(super) fn extract_sandbox(
             return Err(located(
                 origins,
                 &key("sandbox.env_allow"),
-                format!("`{pattern}` is not an environment variable name or name prefix"),
-                "write names such as `PATH`, or a prefix such as `LC_*`",
+                format!("{pattern} is not an environment variable name or name prefix"),
+                "write names such as PATH, or a prefix such as LC_*",
             ));
         }
     }
@@ -1168,7 +1166,7 @@ fn extract_tui(
             located(
                 origins,
                 &key("tui.bash_verbosity"),
-                format!("tui.bash_verbosity is `{level}`, which is not a command level"),
+                format!("tui.bash_verbosity is {level}, which is not a command level"),
                 format!(
                     "use one of: {}",
                     CommandLevel::ALL
@@ -1192,9 +1190,7 @@ fn extract_tui(
             located(
                 origins,
                 &key("tui.transcript_verbosity"),
-                format!(
-                    "tui.transcript_verbosity is `{level}`, which is not a transcript verbosity"
-                ),
+                format!("tui.transcript_verbosity is {level}, which is not a transcript verbosity"),
                 format!(
                     "use one of: {}",
                     TranscriptVerbosity::ALL
@@ -1218,7 +1214,7 @@ fn extract_tui(
             located(
                 origins,
                 &key("tui.submit_while_running"),
-                format!("tui.submit_while_running is `{mode}`, which is not a submit mode"),
+                format!("tui.submit_while_running is {mode}, which is not a submit mode"),
                 format!(
                     "use one of: {}",
                     SubmitWhileRunning::ALL
@@ -1259,14 +1255,14 @@ fn extract_theme(
         if variable.is_some() {
             ConfigError::env(
                 "SERVO_THEME",
-                format!("is `{name}`, which is not a theme"),
+                format!("is {name}, which is not a theme"),
                 hint,
             )
         } else {
             located(
                 origins,
                 &path,
-                format!("sets theme to `{name}`, which is not a theme"),
+                format!("sets theme to {name}, which is not a theme"),
                 hint,
             )
         }
@@ -1476,7 +1472,7 @@ fn extract_logging(
                 located(
                     origins,
                     &key("logging.level"),
-                    format!("logging.level is `{value}`, which is not a valid log level"),
+                    format!("logging.level is {value}, which is not a valid log level"),
                     format!(
                         "set logging.level to one of: {}",
                         AVAILABLE_LOG_LEVELS.join(", ")
@@ -1561,8 +1557,8 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
             return Err(located(
                 origins,
                 &key("telemetry.otlp.protocol"),
-                "telemetry.otlp.protocol must be `grpc` or `http`",
-                "set telemetry.otlp.protocol to `grpc` or `http`, or remove it to infer from \
+                "telemetry.otlp.protocol must be grpc or http",
+                "set telemetry.otlp.protocol to grpc or http, or remove it to infer from \
                  the endpoint",
             ));
         }
@@ -1579,7 +1575,7 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
             &key("telemetry.otlp.endpoint"),
             "telemetry.otlp.endpoint for gRPC must not carry a path, query, or fragment",
             "use an authority such as http://localhost:4317, or set telemetry.otlp.protocol to \
-             `http` and give the full traces URL",
+             http and give the full traces URL",
         ));
     }
     let include_content = bool_field(
@@ -1667,8 +1663,8 @@ fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, Confi
             return Err(located(
                 origins,
                 &path,
-                format!("trust.deny_behavior is `{other}`, which is not a deny behavior"),
-                "set trust.deny_behavior to `quit` or `no_config`",
+                format!("trust.deny_behavior is {other}, which is not a deny behavior"),
+                "set trust.deny_behavior to quit or no_config",
             ));
         }
     };
@@ -1692,8 +1688,8 @@ fn extract_permissions(
             located(
                 origins,
                 &path,
-                format!("permissions.approval.headless is `{value}`, which is not a policy"),
-                "set permissions.approval.headless to `never` or `always`",
+                format!("permissions.approval.headless is {value}, which is not a policy"),
+                "set permissions.approval.headless to never or always",
             )
         })?,
     };
@@ -1716,9 +1712,9 @@ fn extract_permissions(
                 origins,
                 &roots_path,
                 format!(
-                    "permissions.approval.roots contains `{root}`, which is not an absolute folder"
+                    "permissions.approval.roots contains {root}, which is not an absolute folder"
                 ),
-                "write roots as absolute paths without `..`",
+                "write roots as absolute paths without ..",
             ));
         }
         allowed_roots.push(PathBuf::from(root));
@@ -1734,8 +1730,8 @@ fn extract_permissions(
             located(
                 origins,
                 &hosts_path,
-                format!("permissions.approval.hosts contains `{host}`, which is not a host"),
-                "write hosts as `host`, `host:port`, or `[ipv6]:port`",
+                format!("permissions.approval.hosts contains {host}, which is not a host"),
+                "write hosts as host, host:port, or [ipv6]:port",
             )
         })?;
         allowed_hosts.push(parsed.to_string());
@@ -1871,27 +1867,25 @@ pub(super) fn endpoint_for(
     let missing = |field: &str, env_var: &str, hint_path: &str| match (defined, apply_env_overrides)
     {
         (true, true) => ConfigError::global(
-            format!("provider `{name}` has no {field}"),
+            format!("provider {name} has no {field}"),
             format!("set {hint_path} in ~/.servo/config.json, or set {env_var}"),
         ),
         (true, false) => ConfigError::global(
-            format!("provider `{name}` has no {field}"),
+            format!("provider {name} has no {field}"),
             format!("set {hint_path} in ~/.servo/config.json"),
         ),
         (false, true) => ConfigError::global(
-            format!("provider `{name}` is not defined, and {env_var} is not set"),
+            format!("provider {name} is not defined, and {env_var} is not set"),
             format!("add {hint_path} to ~/.servo/config.json, or set {env_var}"),
         ),
         (false, false) => ConfigError::global(
-            format!("provider `{name}` is not defined"),
+            format!("provider {name} is not defined"),
             format!("add {hint_path} to ~/.servo/config.json"),
         ),
     };
     if provider.api_key_env.is_some() && provider.api_key_secret.is_some() {
         return Err(ConfigError::global(
-            format!(
-                "provider `{name}` sets both api_key_env and api_key_secret, which is ambiguous"
-            ),
+            format!("provider {name} sets both api_key_env and api_key_secret, which is ambiguous"),
             format!("keep one of providers.{name}.api_key_env or providers.{name}.api_key_secret"),
         ));
     }

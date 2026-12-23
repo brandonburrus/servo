@@ -195,7 +195,7 @@ impl Config {
 fn at_least_one(key: &str, value: usize) -> Result<usize> {
     if value == 0 {
         return Err(Error::Invalid(format!(
-            "plugin settings: `{key}` must be at least 1"
+            "plugin settings: {key} must be at least 1"
         )));
     }
     Ok(value)
@@ -213,7 +213,7 @@ fn check_relative(key: &str, value: &str) -> Result<()> {
             .any(|part| matches!(part, Component::ParentDir | Component::Prefix(_)));
     if escapes {
         return Err(Error::Invalid(format!(
-            "plugin settings: `{key}` entry `{value}` must be a path inside the workspace"
+            "plugin settings: {key} entry {value} must be a path inside the workspace"
         )));
     }
     Ok(())

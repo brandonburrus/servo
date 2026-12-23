@@ -73,7 +73,8 @@ there, and later requests are cached again.
 
 - The summarizer fails, answers with nothing, refuses, has its answer ended by
   the endpoint's content filter, is interrupted, or is cut off at its output
-  limit. It prints `compaction failed and changed nothing` with the reason. No
+  limit. It prints `compaction failed and changed nothing` with the reason and a
+  hint for resolving it. No
   message is discarded to make room, so you can retry or switch
   `model.summarizer`.
 

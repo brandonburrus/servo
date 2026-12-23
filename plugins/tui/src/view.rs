@@ -665,23 +665,31 @@ const ACTIVATED: char = '↵';
 /// MARK, U+003F), ASCII and one cell.
 const ASKED: char = '?';
 
-/// The mark a problem takes: `!` (EXCLAMATION MARK, U+0021), the command line's
-/// own glyph, in the same cell every other mark takes.
+/// The mark a warning or an error takes: `▲` (BLACK UP-POINTING TRIANGLE,
+/// U+25B2), in the same cell every other mark takes.
 ///
-/// One glyph, two tones: amber when the surface carried on, red when what was
-/// asked for did not run. A reader learns one shape and reads the colour as how
-/// bad, and it is ASCII, so it is one cell everywhere, in every character-width
-/// mode — a problem may not be the block that reflows on a terminal that widens
-/// ambiguous characters.
-const FAULT: char = '!';
+/// It is East Asian **Ambiguous**, so on a terminal that widens ambiguous
+/// characters it draws two cells and shifts the words one cell right. The words
+/// stay wrapped to the body's width, which is what keeps the row inside the
+/// surface; only the mark's own row moves.
+pub(crate) const FAULT: char = '▲';
+
+/// The mark a warning or error's hint takes: `✦` (BLACK FOUR POINTED STAR,
+/// U+2726), dim, in the same column as `▲`.
+pub(crate) const HINT: char = '✦';
+
+/// The mark a compaction outcome takes: `▰` (BLACK PARALLELOGRAM, U+25B0), dim
+/// and unlabelled, in the same column as every other mark.
+pub(crate) const COMPACTED: char = '▰';
 
 /// The cell every mark on the surface sits in, and the cells a block's words start
 /// after.
 ///
-/// The turn's `◆`, the reply's wedge and disc, a command's `$` and `↳`, and a
-/// note's `~`, `?` or `!` all take the same column, so the transcript has one ragged
-/// edge instead of one per block type. A body starts in the cell after the mark,
-/// which is what makes a wrapped row and its first row line up.
+/// The turn's `◆`, the reply's wedge and disc, a command's `$` and `↳`, the notes'
+/// `~`, `?`, `↵` and `▰`, and a warning or failure's `▲` all take the same
+/// column, so the transcript has one ragged edge instead of one per block type. A
+/// body starts in the cell after the mark, which is what makes a wrapped row and
+/// its first row line up.
 pub(crate) const MARK: usize = 3;
 
 /// The title row: where the session runs, and what the session has cost.
@@ -3434,9 +3442,8 @@ fn block_lines_stream(
         }
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
-        Block::Failure { problem, hint } => {
-            failure_lines(out, problem, hint.as_deref(), width, ink)
-        }
+        Block::Warning { message, hint } => warning_lines(out, message, hint, width, ink),
+        Block::Failure { problem, hint } => failure_lines(out, problem, hint, width, ink),
         Block::Tool(tool) => {
             // A command that loaded a skill is one line saying which, whatever the
             // command level: what it printed is the skill's text, which the model
@@ -3726,67 +3733,101 @@ fn output_lines(
     }
 }
 
-/// A marked note: the machine's own working, a question, or a warning.
+/// Feedback prose drawn as plain text: terminal controls never reach the screen
+/// and Markdown code marks are not shown as punctuation.
+pub(crate) fn plain_feedback(text: &str) -> String {
+    let safe = servo_agent_sdk::display_safe(text);
+    safe.replace('`', "")
+}
+
+/// A marked note: the machine's own working, a question, a compaction outcome,
+/// or a harness wake.
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
+    let text = plain_feedback(text);
+    let body = width.saturating_sub(MARK).max(1);
+    if kind == NoteKind::Compaction {
+        let mut rows = prompt_lines(&text, body).into_iter();
+        if let Some(first) = rows.next() {
+            let mut spans = lead(COMPACTED, ink.dim);
+            spans.push(Span::styled(first, ink.dim));
+            out.push(Line::from(spans));
+        }
+        for row in rows {
+            out.push(Line::from(vec![
+                Span::raw(" ".repeat(MARK)),
+                Span::styled(row, ink.dim),
+            ]));
+        }
+        return;
+    }
     // The mark names the kind and the tone says how much it matters: `~`
     // for the machine's own working, `?` while the surface waits on an
-    // answer, `!` amber for something to look twice at, and `↵` in the
-    // primary cyan accent for the harness waking itself. Only a failure gets the
-    // lighter shape, because only a failure stopped what was asked for.
+    // answer, and `↵` in the primary cyan accent for the harness waking
+    // itself.
     let (mark, mark_style, style) = match kind {
         NoteKind::Remark => (REMARK, ink.dim, ink.dim),
         NoteKind::Question => (ASKED, ink.accent, ink.accent),
-        NoteKind::Warning => (FAULT, ink.warn, ink.warn),
         NoteKind::Wake => (
             ACTIVATED,
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
+        NoteKind::Compaction => unreachable!("handled above"),
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left
     // after the marker. A provider's complaint is usually longer than the
     // terminal is wide, and its end is the part that says what to do.
-    for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
+    for line in prompt_lines(&text, body) {
         let mut spans = lead(mark, mark_style);
         spans.push(Span::styled(line, style));
         out.push(Line::from(spans));
     }
 }
 
-/// A failure and, when there is one, the next step under it.
-fn failure_lines(
+/// A labeled warning or error row: one icon and one `Warning:`/`Error:` label on
+/// the first row, with continuations aligned at the body column.
+fn labeled_lines(
     out: &mut Vec<Line<'static>>,
-    problem: &str,
-    hint: Option<&str>,
+    icon: char,
+    label: &str,
+    text: &str,
+    text_style: Style,
     width: usize,
-    ink: Ink,
 ) {
-    // The command line's failure shape, in the transcript: `Error:` and the
-    // problem at the mark, then `Hint:` and the next step beneath it, dimmer
-    // so the fix steps back behind what went wrong. Both lines start in the
-    // body's column, because the block is one object hanging off one mark.
+    let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
-    let mut rows = prompt_lines(&format!("Error: {problem}"), body).into_iter();
-    let first = rows.next().unwrap_or_default();
-    let mut spans = lead(FAULT, ink.alert);
-    spans.push(Span::styled(first, ink.alert));
-    out.push(Line::from(spans));
+    let label = format!("{label}: ");
+    let first_guard = label.chars().count();
+    let mut rows = wrap_guarded(&format!("{label}{text}"), body, first_guard).into_iter();
+    if let Some(first) = rows.next() {
+        let mut spans = lead(icon, text_style);
+        spans.push(Span::styled(first, text_style));
+        out.push(Line::from(spans));
+    }
     for row in rows {
         out.push(Line::from(vec![
             Span::raw(" ".repeat(MARK)),
-            Span::styled(row, ink.alert),
+            Span::styled(row, text_style),
         ]));
     }
-    let Some(hint) = hint else {
-        return;
-    };
-    for row in prompt_lines(&format!("Hint: {hint}"), body) {
-        out.push(Line::from(vec![
-            Span::raw(" ".repeat(MARK)),
-            Span::styled(row, ink.dim),
-        ]));
-    }
+}
+
+/// A `✦ Hint:` row, dim, sharing `▲`'s icon column and the label column.
+fn hint_lines(out: &mut Vec<Line<'static>>, hint: &str, width: usize, ink: Ink) {
+    labeled_lines(out, HINT, "Hint", hint, ink.dim, width);
+}
+
+/// Something to look twice at and the specific next step under it.
+fn warning_lines(out: &mut Vec<Line<'static>>, message: &str, hint: &str, width: usize, ink: Ink) {
+    labeled_lines(out, FAULT, "Warning", message, ink.warn, width);
+    hint_lines(out, hint, width, ink);
+}
+
+/// A failure and the specific next step under it.
+fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width: usize, ink: Ink) {
+    labeled_lines(out, FAULT, "Error", problem, ink.alert, width);
+    hint_lines(out, hint, width, ink);
 }
 
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
@@ -4323,41 +4364,68 @@ fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Ve
     spans
 }
 
-/// `line` as the display rows it takes at `width`, cut only where a character
-/// would not fit.
+/// `line` as the display rows it takes at `width`, preferring a break after a
+/// space over cutting a word. The first row will not end at a space in its
+/// first `first_guard` characters, so a `Warning:` or `Hint:` label stays with
+/// the start of its message even when the message is one long word.
+pub(crate) fn wrap_guarded(line: &str, width: usize, first_guard: usize) -> Vec<String> {
+    let cells: Vec<(char, ())> = line.chars().map(|ch| (ch, ())).collect();
+    wrap_cells_guarded(&cells, width, first_guard)
+        .into_iter()
+        .map(|row| row.into_iter().map(|(ch, ())| ch).collect())
+        .collect()
+}
+
 fn wrap(line: &str, width: usize) -> Vec<String> {
-    let width = width.max(1);
-    let mut rows = Vec::new();
-    let mut current = String::new();
-    let mut used = 0usize;
-    for ch in line.chars() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + wide > width && used > 0 {
-            rows.push(std::mem::take(&mut current));
-            used = 0;
-        }
-        current.push(ch);
-        used += wide;
-    }
-    rows.push(current);
-    rows
+    wrap_guarded(line, width, 0)
 }
 
 /// `cells` as rows of at most `width` cells each, keeping what each character is
-/// drawn in.
+/// drawn in and breaking at a space when one can end a row. Every cell stays in
+/// order, so the rows join back to the input.
 fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+    wrap_cells_guarded(cells, width, 0)
+}
+
+fn wrap_cells_guarded<T: Copy>(
+    cells: &[(char, T)],
+    width: usize,
+    first_guard: usize,
+) -> Vec<Vec<(char, T)>> {
     let width = width.max(1);
-    let mut rows = Vec::new();
-    let mut current: Vec<(char, Style)> = Vec::new();
+    let mut rows: Vec<Vec<(char, T)>> = Vec::new();
+    let mut current: Vec<(char, T)> = Vec::new();
     let mut used = 0usize;
-    for &(ch, style) in cells {
+    let mut index = 0usize;
+    while let Some(&(ch, style)) = cells.get(index) {
         let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
         if used + wide > width && used > 0 {
+            // If the overflow is a word, start it on the next row when the
+            // current row has a space to end on. A space that overflows stays
+            // where it falls, so consecutive spaces do not start blank rows.
+            let guard = if rows.is_empty() { first_guard } else { 0 };
+            let split = (!ch.is_whitespace())
+                .then(|| current.iter().rposition(|&(c, _)| c.is_whitespace()))
+                .flatten()
+                .map(|at| at + 1)
+                .filter(|&at| at > guard);
+            if let Some(at) = split {
+                let tail = current.split_off(at);
+                used = tail
+                    .iter()
+                    .map(|&(c, _)| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+                    .sum();
+                rows.push(std::mem::take(&mut current));
+                current = tail;
+                continue;
+            }
             rows.push(std::mem::take(&mut current));
             used = 0;
+            continue;
         }
         current.push((ch, style));
         used += wide;
+        index += 1;
     }
     rows.push(current);
     rows
@@ -4404,36 +4472,27 @@ fn runs(cells: &[(char, Style)]) -> Vec<Span<'static>> {
 /// Which row and column the cursor is drawn at, in screen cells.
 fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
     let at = cursor.min(prompt.len());
-    let before = &prompt[..at];
     let mut row = 0usize;
-    let mut column = 0usize;
-    for ch in before.chars() {
-        if ch == '\n' {
-            row += 1;
-            column = 0;
-            continue;
+    let mut line_at = 0usize;
+    for line in prompt.split('\n') {
+        let end = line_at + line.len();
+        if at <= end {
+            let rows = wrap(line, width);
+            let mut start = line_at;
+            for (index, drawn) in rows.iter().enumerate() {
+                let row_end = start + drawn.len();
+                if at < row_end || (index + 1 == rows.len() && at <= row_end) {
+                    return (row, cells(&line[start - line_at..at - line_at]));
+                }
+                row += 1;
+                start = row_end;
+            }
+            return (row, 0);
         }
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if column + wide > width && column > 0 {
-            row += 1;
-            column = 0;
-        }
-        column += wide;
+        row += wrap(line, width).len();
+        line_at = end + 1;
     }
-    // The caret sits where the next character is drawn, so a character that does
-    // not fit on this row moves the caret to the row it starts. Leaving it at the
-    // row's end would point at the character after it, and drawing it there would
-    // put it past the row's last cell.
-    if let Some(ch) = prompt[at..].chars().next()
-        && ch != '\n'
-    {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if column + wide > width && column > 0 {
-            row += 1;
-            column = 0;
-        }
-    }
-    (row, column)
+    (row, 0)
 }
 
 /// How many cells a line occupies, which is what the terminal measures: a

@@ -30,7 +30,7 @@ fn scope_names_parse_to_their_scope() {
 fn a_scope_that_is_neither_is_a_usage_error_naming_both() {
     let error = parse_scope("global").expect_err("not a scope");
     assert_eq!(error.kind(), crate::Kind::Usage);
-    assert!(error.problem().contains("`global`"), "{}", error.problem());
+    assert!(error.problem().contains("global"), "{}", error.problem());
     assert!(error.hint().contains("user") && error.hint().contains("project"));
 }
 
@@ -307,7 +307,7 @@ fn a_port_below_the_unprivileged_range_is_refused_when_the_entry_is_checked() {
 fn a_name_the_command_could_not_take_is_refused_before_anything_is_written() {
     let error = refused("GitHub", &[], &["prog"]);
     assert_eq!(error.kind(), crate::Kind::Config);
-    assert!(error.problem().contains("`GitHub`"), "{}", error.problem());
+    assert!(error.problem().contains("GitHub"), "{}", error.problem());
 }
 
 #[test]

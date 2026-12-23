@@ -19,13 +19,19 @@ use std::path::{Path, PathBuf};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 
+use servo_agent_sdk::Warning;
+
 use crate::keymap::{Context, DEFS, Key, KeyAction, Keymap};
 
 const FILE: &str = "keybinds.json";
 
+fn warn(message: String, hint: &str) -> Warning {
+    Warning::new(message, hint)
+}
+
 /// The keys in `home/keybinds.json`, and what to say about the parts of it that
 /// could not be used. No home and no file are both the defaults, said nowhere.
-pub(crate) fn load(home: Option<&Path>) -> (Keymap, Vec<String>) {
+pub(crate) fn load(home: Option<&Path>) -> (Keymap, Vec<Warning>) {
     let Some(home) = home else {
         return (Keymap::default(), Vec::new());
     };
@@ -35,16 +41,19 @@ pub(crate) fn load(home: Option<&Path>) -> (Keymap, Vec<String>) {
         Err(error) if error.kind() == ErrorKind::NotFound => (Keymap::default(), Vec::new()),
         Err(error) => (
             Keymap::default(),
-            vec![format!(
-                "{FILE}: could not read {}: {error}; using the default keys",
-                path.display()
+            vec![warn(
+                format!(
+                    "{FILE}: could not read {}: {error}; using the default keys",
+                    path.display()
+                ),
+                "check the file's permissions allow reading it, then restart servo",
             )],
         ),
     }
 }
 
 /// The keys a file's text says, with a warning for each thing it got wrong.
-pub(crate) fn from_text(text: &str) -> (Keymap, Vec<String>) {
+pub(crate) fn from_text(text: &str) -> (Keymap, Vec<Warning>) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut warnings = Vec::new();
     let contexts = match parse_to_value(text, &strict()) {
@@ -52,13 +61,17 @@ pub(crate) fn from_text(text: &str) -> (Keymap, Vec<String>) {
         // A file of nothing but comments is a file that sets nothing.
         Ok(None) => return (Keymap::default(), warnings),
         Ok(Some(_)) => {
-            warnings.push(format!(
-                "{FILE}: the file must be an object of contexts; using the default keys"
+            warnings.push(warn(
+                format!("{FILE}: the file must be an object of contexts; using the default keys"),
+                "make the file an object of contexts, or delete it to use the default keys",
             ));
             return (Keymap::default(), warnings);
         }
         Err(error) => {
-            warnings.push(format!("{FILE}: {error}; using the default keys"));
+            warnings.push(warn(
+                format!("{FILE}: {error}; using the default keys"),
+                "fix the JSON syntax error reported here, or delete the file to use the default keys",
+            ));
             return (Keymap::default(), warnings);
         }
     };
@@ -95,25 +108,37 @@ struct Override {
 
 /// The entries of a file that name an action a person may move, in a fixed order
 /// whatever order the file wrote them in.
-fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<String>) -> Vec<Override> {
+fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<Warning>) -> Vec<Override> {
     let mut overrides = Vec::new();
     for (name, value) in sorted(contexts) {
         let Some(context) = Context::from_id(&name) else {
-            warnings.push(format!("{FILE}: `{name}` is not a context; ignored"));
+            warnings.push(warn(
+                format!("{FILE}: {name} is not a context; ignored"),
+                "keep only context names a keybind file supports, or remove the entry",
+            ));
             continue;
         };
         let JsonValue::Object(actions) = value else {
-            warnings.push(format!("{FILE}: `{name}` must be an object of actions"));
+            warnings.push(warn(
+                format!("{FILE}: {name} must be an object of actions"),
+                "make the context an object mapping actions to keys, or remove it",
+            ));
             continue;
         };
         for (id, value) in sorted(actions) {
             let label = format!("{name}.{id}");
             let Some(action) = KeyAction::named(context, &id) else {
-                warnings.push(format!("{FILE}: `{label}` is not an action; ignored"));
+                warnings.push(warn(
+                    format!("{FILE}: {label} is not an action; ignored"),
+                    "use an action name the commands list, or remove the entry",
+                ));
                 continue;
             };
             if action.def().fixed {
-                warnings.push(format!("{FILE}: `{label}` is fixed and cannot be changed"));
+                warnings.push(warn(
+                    format!("{FILE}: {label} is fixed and cannot be changed"),
+                    "remove the entry; fixed actions keep their keys",
+                ));
                 continue;
             }
             let Some((texts, unbinds)) = texts(value, &label, warnings) else {
@@ -124,7 +149,10 @@ fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<String>) -> V
                 match Key::parse(text).and_then(|key| usable(key, context)) {
                     Ok(key) if !keys.contains(&key) => keys.push(key),
                     Ok(_) => {}
-                    Err(why) => warnings.push(format!("{FILE}: `{label}`: {why}")),
+                    Err(why) => warnings.push(warn(
+                        format!("{FILE}: {label}: {why}"),
+                        "give this action a key the file accepts, or remove the entry",
+                    )),
                 }
             }
             // A line whose every key was refused is a typo, not a wish to lose the
@@ -158,7 +186,7 @@ fn sorted<'a>(object: jsonc_parser::JsonObject<'a>) -> BTreeMap<String, JsonValu
 fn texts(
     value: JsonValue<'_>,
     label: &str,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> Option<(Vec<String>, bool)> {
     match value {
         JsonValue::String(text) => Some((vec![text.into_owned()], false)),
@@ -169,15 +197,19 @@ fn texts(
             for item in items {
                 match item {
                     JsonValue::String(text) => texts.push(text.into_owned()),
-                    _ => warnings.push(format!(
-                        "{FILE}: `{label}` lists something that is not a key"
+                    _ => warnings.push(warn(
+                        format!("{FILE}: {label} lists something that is not a key"),
+                        "write every item in the list as a key name, or remove the non-key item",
                     )),
                 }
             }
             Some((texts, unbinds))
         }
         _ => {
-            warnings.push(format!("{FILE}: `{label}` must be a key or a list of keys"));
+            warnings.push(warn(
+                format!("{FILE}: {label} must be a key or a list of keys"),
+                "set the action to a key name or a list of key names",
+            ));
             None
         }
     }
@@ -193,12 +225,12 @@ pub(crate) fn usable(key: Key, context: Context) -> Result<Key, String> {
     let interrupt = Key::parse("ctrl+c").is_ok_and(|held| held == key);
     if key.is_escape() || interrupt {
         return Err(format!(
-            "`{key}` always interrupts or cancels, so it is not for another action"
+            "{key} always interrupts or cancels, so it is not for another action"
         ));
     }
     if key.is_typing() && !context.binds_characters() {
         return Err(format!(
-            "`{key}` types a character here; hold ctrl or alt with it"
+            "{key} types a character here; hold ctrl or alt with it"
         ));
     }
     let holder = DEFS.iter().find(|def| {
@@ -210,10 +242,7 @@ pub(crate) fn usable(key: Key, context: Context) -> Result<Key, String> {
                 .any(|text| Key::parse(text).is_ok_and(|held| held == key))
     });
     match holder {
-        Some(def) => Err(format!(
-            "`{key}` belongs to `{}`, which is fixed",
-            def.action
-        )),
+        Some(def) => Err(format!("{key} belongs to {}, which is fixed", def.action)),
         None => Ok(key),
     }
 }
@@ -224,7 +253,7 @@ pub(crate) fn usable(key: Key, context: Context) -> Result<Key, String> {
 /// When one asks for a key a default holds, the override wins and the action that
 /// held it loses that key alone. Every one of those is a warning that names both
 /// sides, because the person wrote one of them and did not write the other.
-fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<String>) -> Vec<Vec<Key>> {
+fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<Warning>) -> Vec<Vec<Key>> {
     let mut claims: HashMap<(Context, Key), Vec<KeyAction>> = HashMap::new();
     for moved in &overrides {
         for key in &moved.keys {
@@ -237,10 +266,13 @@ fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<String>) -> Vec<Vec<Ke
     let mut contested: Vec<_> = claims.iter().filter(|(_, held)| held.len() > 1).collect();
     contested.sort_by_key(|((set, key), _)| (*set as usize, key.to_string()));
     for ((set, key), held) in contested {
-        let names: Vec<String> = held.iter().map(|action| format!("`{action}`")).collect();
-        warnings.push(format!(
-            "{FILE}: {} all claim `{key}`; none of them gets it",
-            names.join(", ")
+        let names: Vec<String> = held.iter().map(|action| action.to_string()).collect();
+        warnings.push(warn(
+            format!(
+                "{FILE}: {} all claim {key}; none of them gets it",
+                names.join(", ")
+            ),
+            "give each action a different key, or remove one of the claims",
         ));
         for moved in &mut overrides {
             if moved.action.context().set() == *set {
@@ -274,9 +306,17 @@ fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<String>) -> Vec<Vec<Ke
                 } else {
                     ""
                 };
-                warnings.push(format!(
-                    "{FILE}: `{key}` now runs `{}`, so `{}` no longer has it{left}",
-                    moved.action, def.action
+                let hint = if held.is_empty() {
+                    "give the displaced action another key if you still need it, or change the overriding key"
+                } else {
+                    "change the overriding key if you did not mean to move it away from the other action"
+                };
+                warnings.push(warn(
+                    format!(
+                        "{FILE}: {key} now runs {}, so {} no longer has it{left}",
+                        moved.action, def.action
+                    ),
+                    hint,
                 ));
             }
         }
@@ -368,6 +408,7 @@ fn check_reads_back(
                     .first()
                     .map_or("it would not mean what it says".to_owned(), |warning| {
                         warning
+                            .message
                             .trim_start_matches(concat!("keybinds.json", ": "))
                             .to_owned()
                     });
@@ -412,7 +453,7 @@ fn edit_text(text: &str, changes: &[(KeyAction, Vec<Key>)]) -> Result<String, St
         }
         let created = object.get(context).is_none();
         let actions = object.object_value_or_create(context).ok_or_else(|| {
-            format!("`{context}` in {FILE} is not an object, so it was left as it is")
+            format!("{context} in {FILE} is not an object, so it was left as it is")
         })?;
         if created {
             object.ensure_multiline();

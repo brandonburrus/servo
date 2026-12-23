@@ -120,14 +120,17 @@ impl EditContextParams {
 pub struct WarnParams {
     pub session_id: SessionId,
     pub message: String,
+    /// A specific way to resolve the warning.
+    pub hint: String,
 }
 
 impl WarnParams {
     #[must_use]
-    pub fn new(session_id: SessionId, message: impl Into<String>) -> Self {
+    pub fn new(session_id: SessionId, message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self {
             session_id,
             message: message.into(),
+            hint: hint.into(),
         }
     }
 }

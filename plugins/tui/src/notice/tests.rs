@@ -10,6 +10,20 @@ fn sixteen() -> Palette {
 /// The hint starts a line of its own at the margin: an indent here is the
 /// shape this surface stopped saying.
 #[test]
+fn the_exit_feedback_lines_are_plain() {
+    let plain = Palette::none();
+    assert_eq!(
+        error(&plain, "failed on `servo mcp list`"),
+        "Error: failed on servo mcp list"
+    );
+    assert_eq!(hint(&plain, "run `servo help`"), "Hint: run servo help");
+    assert_eq!(
+        error(&plain, "failed\x1b[31m on `one`\x1b[0m"),
+        "Error: failed on one"
+    );
+}
+
+#[test]
 fn a_line_is_the_label_and_the_text() {
     let plain = Palette::none();
     assert_eq!(

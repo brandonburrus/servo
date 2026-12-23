@@ -265,7 +265,7 @@ impl Watcher {
     fn follow(&self) -> Result<Child, String> {
         let program = self.stream.first().ok_or("no log command")?;
         if !std::path::Path::new(program).exists() {
-            return Err(format!("`{program}` is not installed"));
+            return Err(format!("{program} is not installed"));
         }
         let mut command = Command::new("/bin/sh");
         command

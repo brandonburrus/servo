@@ -23,6 +23,8 @@ use crate::protocol::{
     StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
+
+use crate::warning::Warning;
 use futures::stream::BoxStream;
 
 use crate::Result;
@@ -659,6 +661,8 @@ pub struct PromptReport {
     /// What a person is told when the prompt is over that limit, and `None` when it
     /// is not.
     pub warning: Option<String>,
+    /// How to resolve [`Self::warning`], and `None` when there is no warning.
+    pub warning_hint: Option<String>,
 }
 
 /// Facade for callers that hold a session without caring which role it serves.
@@ -686,7 +690,7 @@ pub struct ReloadReport {
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 impl ReloadReport {
@@ -718,7 +722,7 @@ impl ReloadReport {
 
     /// Set what a person should be told about the reloaded session.
     #[must_use]
-    pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+    pub fn with_warnings(mut self, warnings: Vec<Warning>) -> Self {
         self.warnings = warnings;
         self
     }

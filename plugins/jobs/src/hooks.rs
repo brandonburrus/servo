@@ -60,7 +60,10 @@ impl Start {
         match manager::refresh(&host).await {
             Ok(records) => report_unverified(ctx, &records, true, &reported),
             Err(error) => {
-                ctx.warn(&ctx.redact(&format!("background jobs could not be reconciled: {error}")));
+                ctx.warn(
+                    &ctx.redact(&format!("background jobs could not be reconciled: {error}")),
+                    "fix access to the jobs directory, then run /jobs to check the listed records",
+                );
             }
         }
     }
@@ -87,17 +90,23 @@ impl End {
         if let Some(background) = session.background()
             && let Err(error) = background.stop_all().await
         {
-            ctx.warn(&ctx.redact(&format!(
-                "some background jobs could not be stopped: {error}"
-            )));
+            ctx.warn(
+                &ctx.redact(&format!(
+                    "some background jobs could not be stopped: {error}"
+                )),
+                "stop the remaining processes listed by /jobs yourself before closing",
+            );
         }
         let host = Host::from_ctx(ctx);
         match manager::refresh(&host).await {
             Ok(records) => report_unverified(ctx, &records, false, &HashSet::new()),
             Err(error) => {
-                ctx.warn(&ctx.redact(&format!(
-                    "background job records could not be updated: {error}"
-                )));
+                ctx.warn(
+                    &ctx.redact(&format!(
+                        "background job records could not be updated: {error}"
+                    )),
+                    "fix access to the jobs directory, then run /jobs to refresh the records",
+                );
             }
         }
     }
@@ -124,10 +133,13 @@ fn report_unverified(
             }
         }
         let reason = ctx.redact(reason);
-        ctx.warn(&format!(
-            "background job `{}` could not be verified: {reason}",
-            record.id
-        ));
+        ctx.warn(
+            &format!(
+                "background job {} could not be verified: {reason}",
+                record.id
+            ),
+            "run /jobs to inspect it, then check whether its process is still running",
+        );
     }
 }
 

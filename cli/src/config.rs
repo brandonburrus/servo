@@ -48,7 +48,7 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
                 }
             } else if entries.is_empty() {
                 out.line(crate::style::stdout(format_args!(
-                    "`{}` sets nothing",
+                    "{} sets nothing",
                     user_path(&sources)?.display()
                 )))?;
             } else {
@@ -69,8 +69,8 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
         ConfigArgs::Edit => {
             let editor = editor(&sources.env).ok_or_else(|| {
                 Fail::new(
-                    "neither `$VISUAL` nor `$EDITOR` names an editor",
-                    "set one, such as `EDITOR=vi`, or use `servo config set`",
+                    "neither $VISUAL nor $EDITOR names an editor",
+                    "set one, such as EDITOR=vi, or use servo config set",
                 )
             })?;
             out.text(crate::style::stdout(edit(&sources, &editor)?))?;
@@ -117,8 +117,8 @@ pub(crate) fn set(
     if let Some(id) = plugin_switch(&path) {
         let Value::Bool(disabled) = value else {
             return Err(Fail::new(
-                format!("`{id}.disabled` takes `true` or `false`, not {value}"),
-                format!("pass `true` to turn `{id}` off, or `false` to turn it on"),
+                format!("{id}.disabled takes true or false, not {value}"),
+                format!("pass true to turn {id} off, or false to turn it on"),
             ));
         };
         return toggle(&id, !disabled).map(|toggled| switched(&path, toggled));
@@ -172,7 +172,7 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
             }
             Err(error) => {
                 return Err(Fail::new(
-                    format!("`{}` could not be read: {error}", path.display()),
+                    format!("{} could not be read: {error}", path.display()),
                     "check the file's permissions",
                 ));
             }
@@ -187,8 +187,8 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
         Err(error) => {
             let _ = std::fs::remove_file(&draft);
             return Err(Fail::new(
-                format!("the editor `{editor}` could not be started: {error}"),
-                "check `$VISUAL` or `$EDITOR`",
+                format!("the editor {editor} could not be started: {error}"),
+                "check $VISUAL or $EDITOR",
             ));
         }
     };
@@ -196,7 +196,7 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
         let _ = std::fs::remove_file(&draft);
         return Err(Fail::new(
             format!(
-                "the editor exited with {}; `{}` was not changed",
+                "the editor exited with {}; {} was not changed",
                 exit(status),
                 path.display()
             ),
@@ -205,15 +205,15 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
     }
     let edited = std::fs::read_to_string(&draft).map_err(|error| {
         Fail::new(
-            format!("the draft `{}` could not be read: {error}", draft.display()),
-            format!("`{}` was not changed", path.display()),
+            format!("the draft {} could not be read: {error}", draft.display()),
+            format!("{} was not changed", path.display()),
         )
     })?;
     if edited == seed {
         let _ = std::fs::remove_file(&draft);
-        return Ok(format!("No changes to `{}`\n", path.display()));
+        return Ok(format!("No changes to {}\n", path.display()));
     }
-    let kept = format!("; your edit is kept in `{}`", draft.display());
+    let kept = format!("; your edit is kept in {}", draft.display());
     let mut after = Value::Null;
     let written = servo_agent_core::replace_user_config_if(
         sources,
@@ -227,13 +227,13 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
     )
     .map_err(|fail| fail.hint_more(&kept))?;
     let _ = std::fs::remove_file(&draft);
-    let mut text = format!("Wrote `{}`\n", written.path.display());
+    let mut text = format!("Wrote {}\n", written.path.display());
     let mut by_timing: BTreeMap<ConfigApply, Vec<String>> = BTreeMap::new();
     for key in servo_agent_core::changed_config_keys(&earlier, &after) {
         by_timing
             .entry(servo_agent_core::config_applies(&key))
             .or_default()
-            .push(format!("`{}`", servo_agent_core::config_key_text(&key)));
+            .push(servo_agent_core::config_key_text(&key).to_string());
     }
     for (timing, keys) in by_timing {
         text.push_str(&format!(
@@ -288,7 +288,7 @@ fn write_draft(draft: &Path, text: &str) -> Result<(), Fail> {
     let failed = |error: std::io::Error| {
         Fail::new(
             format!(
-                "the draft `{}` could not be written: {error}",
+                "the draft {} could not be written: {error}",
                 draft.display()
             ),
             "check that the config's directory is writable by you",
@@ -331,10 +331,10 @@ fn locate(key: &[String]) -> Result<(), Fail> {
         ConfigKeyOwner::Plugin(id) => {
             let ids: Vec<String> = plugins::builtins()
                 .iter()
-                .map(|plugin| format!("`{}`", plugin.manifest().id))
+                .map(|plugin| plugin.manifest().id.to_string())
                 .collect();
             Err(Fail::new(
-                format!("`{id}` is neither a config key nor a plugin this build has"),
+                format!("{id} is neither a config key nor a plugin this build has"),
                 format!("check its spelling; the plugins are {}", ids.join(", ")),
             ))
         }
@@ -361,7 +361,7 @@ fn user_path(sources: &Sources) -> Result<PathBuf, Fail> {
     sources.user_config.clone().ok_or_else(|| {
         Fail::new(
             "there is no user config file",
-            "set `SERVO_CONFIG` or `SERVO_HOME`, or make sure `HOME` is set",
+            "set SERVO_CONFIG or SERVO_HOME, or make sure HOME is set",
         )
     })
 }
@@ -386,13 +386,13 @@ fn report(change: &ConfigChange, setting: bool) -> String {
     let file = change
         .config_path
         .as_deref()
-        .map(|path| format!(" in `{path}`"))
+        .map(|path| format!(" in {path}"))
         .unwrap_or_default();
     let what = match (setting, change.changed) {
-        (true, true) => format!("Set `{}`{file}", change.key),
-        (true, false) => format!("`{}` already holds that value{file}", change.key),
-        (false, true) => format!("Removed `{}`{file}", change.key),
-        (false, false) => format!("`{}` was not set{file}", change.key),
+        (true, true) => format!("Set {}{file}", change.key),
+        (true, false) => format!("{} already holds that value{file}", change.key),
+        (false, true) => format!("Removed {}{file}", change.key),
+        (false, false) => format!("{} was not set{file}", change.key),
     };
     if change.changed {
         format!("{what}\nApplies: {}\n", change.apply.as_str())

@@ -180,7 +180,7 @@ async fn a_server_that_is_down_is_a_failed_row_and_one_that_wants_a_login_says_s
     assert_eq!(
         rows[1].status,
         RowStatus::Failed(
-            "mcp server `beta` could not be reached: the fixture refused to start".to_owned()
+            "mcp server beta could not be reached: the fixture refused to start".to_owned()
         )
     );
     assert_eq!(rows[2].status, RowStatus::NeedsLogin);
@@ -262,7 +262,7 @@ async fn asking_for_the_tools_of_an_unknown_server_names_the_configured_ones() {
         .expect_err("there is no gamma");
 
     assert_eq!(error.kind(), Kind::Usage);
-    assert_eq!(error.problem(), "there is no mcp server called `gamma`");
+    assert_eq!(error.problem(), "there is no mcp server called gamma");
     assert_eq!(error.hint(), "the configured servers are alpha, beta");
 }
 
@@ -275,7 +275,7 @@ async fn asking_for_the_tools_of_a_server_when_none_is_configured_points_to_add(
     assert_eq!(error.kind(), Kind::Usage);
     assert_eq!(
         error.hint(),
-        "no mcp servers are configured; add one with `servo mcp add`"
+        "no mcp servers are configured; add one with servo mcp add"
     );
 }
 
@@ -308,11 +308,11 @@ fn adding_a_name_that_the_scope_already_defines_is_refused_with_the_way_to_remov
     assert_eq!(error.kind(), Kind::Usage);
     assert_eq!(
         error.problem(),
-        format!("the mcp server `github` is already defined in {USER_FILE}")
+        format!("the mcp server github is already defined in {USER_FILE}")
     );
     assert_eq!(
         error.hint(),
-        "remove it first with `servo mcp rm github --scope user`"
+        "remove it first with servo mcp rm github --scope user"
     );
 }
 
@@ -351,7 +351,7 @@ fn a_duplicate_from_settings_that_came_from_no_file_says_the_config() {
 
     assert_eq!(
         error.problem(),
-        "the mcp server `github` is already defined in the config"
+        "the mcp server github is already defined in the config"
     );
 }
 
@@ -410,11 +410,11 @@ fn removing_from_a_scope_that_does_not_define_it_names_where_it_is_defined() {
     assert_eq!(error.kind(), Kind::Usage);
     assert_eq!(
         error.problem(),
-        "the mcp server `github` is not defined in the project config"
+        "the mcp server github is not defined in the project config"
     );
     assert_eq!(
         error.hint(),
-        format!("it is defined in the user config ({USER_FILE}); use `--scope user`")
+        format!("it is defined in the user config ({USER_FILE}); use --scope user")
     );
 }
 
@@ -426,7 +426,7 @@ fn removing_a_project_definition_from_user_scope_points_at_the_project_file() {
 
     assert_eq!(
         error.hint(),
-        format!("it is defined in the project config ({PROJECT_FILE}); use `--scope project`")
+        format!("it is defined in the project config ({PROJECT_FILE}); use --scope project")
     );
 }
 
@@ -437,11 +437,11 @@ fn removing_a_name_nothing_defines_points_to_the_listing() {
 
     assert_eq!(
         error.problem(),
-        "the mcp server `github` is not defined in the user config"
+        "the mcp server github is not defined in the user config"
     );
     assert_eq!(
         error.hint(),
-        "run `servo mcp ls` to see the configured servers"
+        "run servo mcp ls to see the configured servers"
     );
 }
 
@@ -453,7 +453,7 @@ fn a_definition_that_came_from_no_file_is_named_without_one() {
 
     assert_eq!(
         error.hint(),
-        "it is defined in the user config; use `--scope user`"
+        "it is defined in the user config; use --scope user"
     );
 }
 
@@ -490,7 +490,7 @@ async fn logging_in_to_an_unknown_server_names_the_configured_ones() {
     .expect_err("there is no gamma");
 
     assert_eq!(error.kind(), Kind::Usage);
-    assert_eq!(error.problem(), "there is no mcp server called `gamma`");
+    assert_eq!(error.problem(), "there is no mcp server called gamma");
     assert_eq!(error.hint(), "the configured servers are alpha");
 }
 
@@ -508,9 +508,9 @@ async fn logging_in_to_a_stdio_server_is_refused_and_points_to_env() {
     assert_eq!(error.kind(), Kind::Usage);
     assert_eq!(
         error.problem(),
-        "the mcp server `alpha` is a stdio server, which has no login"
+        "the mcp server alpha is a stdio server, which has no login"
     );
-    assert!(error.hint().contains("`env`"), "{}", error.hint());
+    assert!(error.hint().contains("env"), "{}", error.hint());
 }
 
 #[test]

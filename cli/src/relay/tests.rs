@@ -40,6 +40,7 @@ fn warning(seq: u64) -> Event {
         CommittedPayload::Warning {
             code: "test".to_owned(),
             message: "held".to_owned(),
+            hint: None,
         },
     )
 }

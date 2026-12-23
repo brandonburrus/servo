@@ -109,9 +109,9 @@ pub(crate) async fn start(
 
 fn spawn_problem(program: &str, error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::NotFound => format!("`{program}` was not found on PATH"),
-        std::io::ErrorKind::PermissionDenied => format!("`{program}` is not executable"),
-        _ => format!("`{program}` could not be started: {error}"),
+        std::io::ErrorKind::NotFound => format!("{program} was not found on PATH"),
+        std::io::ErrorKind::PermissionDenied => format!("{program} is not executable"),
+        _ => format!("{program} could not be started: {error}"),
     }
 }
 

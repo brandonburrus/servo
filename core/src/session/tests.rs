@@ -1268,7 +1268,7 @@ async fn a_hook_cannot_smuggle_an_unsupported_effort_into_a_request() {
         .await
         .expect_err("an unsupported effort is refused");
     let said = error.to_string();
-    assert!(said.contains("`max`"), "it names the effort: {said}");
+    assert!(said.contains("max"), "it names the effort: {said}");
     assert!(
         said.contains("supported: low, high"),
         "it names the supported levels: {said}"
@@ -5729,7 +5729,7 @@ async fn a_call_naming_another_tool_is_refused_and_never_runs() {
     };
     assert_eq!(
         output_inline,
-        "unknown tool `delegate`; only `bash` is available"
+        "unknown tool delegate; only bash is available"
     );
     assert!(
         committed(&keeps).iter().all(|event| !matches!(
@@ -5783,7 +5783,7 @@ async fn a_call_that_does_not_say_what_it_does_does_not_run() {
         panic!("one result: {results:?}");
     };
     assert!(
-        output_inline.contains("`description` is required"),
+        output_inline.contains("description is required"),
         "the model is told which argument is missing: {output_inline}"
     );
     assert!(
@@ -6616,11 +6616,19 @@ async fn a_reply_that_hit_the_output_limit_is_recorded_with_a_warning() {
 
     assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
     let warnings = committed_of(&keeps, on_warning);
-    let [servo_agent_sdk::EventPayload::Warning { code, message }] = &warnings[..] else {
+    let [
+        servo_agent_sdk::EventPayload::Warning {
+            code,
+            message,
+            hint,
+        },
+    ] = &warnings[..]
+    else {
         panic!("one warning: {warnings:?}");
     };
     assert_eq!(code, "truncated");
     assert!(message.contains("output token limit"), "{message}");
+    assert!(hint.as_deref().is_some_and(|hint| !hint.is_empty()));
 }
 
 /// The warnings a session committed, as `(code, message)` in order.
@@ -6628,7 +6636,7 @@ fn warnings_in(keeps: &Keeps) -> Vec<(String, String)> {
     committed_of(keeps, on_warning)
         .into_iter()
         .map(|payload| match payload {
-            servo_agent_sdk::EventPayload::Warning { code, message } => (code, message),
+            servo_agent_sdk::EventPayload::Warning { code, message, .. } => (code, message),
             other => panic!("a warning was expected: {other:?}"),
         })
         .collect()
@@ -6752,7 +6760,7 @@ async fn an_ending_servo_does_not_know_is_named_verbatim_in_a_warning() {
         warnings_in(&keeps),
         [(
             "finish_reason".to_owned(),
-            "the reply ended with `insufficient_system_resource`, which servo does not know"
+            "the reply ended with insufficient_system_resource, which servo does not know"
                 .to_owned()
         )]
     );
@@ -6865,8 +6873,8 @@ async fn an_unrelated_served_model_is_named_once_per_distinct_value() {
     assert_eq!(
         messages_of(&warnings, "served_model"),
         [
-            "the endpoint served `some-router-alias` for the requested `gpt-5`",
-            "the endpoint served `another-alias` for the requested `gpt-5`",
+            "the endpoint served some-router-alias for the requested gpt-5",
+            "the endpoint served another-alias for the requested gpt-5",
         ]
     );
 }
@@ -6956,7 +6964,7 @@ async fn a_changed_fingerprint_warns_once_that_the_cached_prefix_may_be_lost() {
     assert_eq!(
         messages_of(&warnings, "prompt_cache"),
         [
-            "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+            "the endpoint's backend changed (fp_a to fp_b), so the cached prefix may \
              not be reused"
         ]
     );
@@ -7007,7 +7015,7 @@ async fn a_reply_without_a_fingerprint_does_not_reset_the_remembered_one() {
     assert_eq!(
         messages_of(&warnings, "prompt_cache"),
         [
-            "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+            "the endpoint's backend changed (fp_a to fp_b), so the cached prefix may \
              not be reused"
         ]
     );
@@ -7027,7 +7035,7 @@ async fn alternating_backends_warn_once_for_each_new_fingerprint() {
 
     let changed = |from: &str, to: &str| {
         format!(
-            "the endpoint's backend changed (`{from}` to `{to}`), so the cached prefix may \
+            "the endpoint's backend changed ({from} to {to}), so the cached prefix may \
              not be reused"
         )
     };
@@ -7081,7 +7089,7 @@ async fn a_model_switch_forgets_the_last_fingerprint() {
     assert_eq!(
         messages_of(&warnings_in(&keeps), "prompt_cache"),
         [
-            "the endpoint's backend changed (`fp_z` to `fp_y`), so the cached prefix may \
+            "the endpoint's backend changed (fp_z to fp_y), so the cached prefix may \
              not be reused"
         ],
         "a change on the new model is still reported"
@@ -8040,7 +8048,7 @@ async fn reload_cache_warnings(
     old_mode: crate::config::CacheMode,
     new: &str,
     new_mode: crate::config::CacheMode,
-) -> Vec<String> {
+) -> Vec<servo_agent_sdk::Warning> {
     let cwd = tempfile::tempdir().expect("temp dir");
     let mut set = settings(cwd.path());
     set.reasoning.caching = old_mode;
@@ -8076,8 +8084,10 @@ async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full(
         panic!("one warning: {warnings:?}");
     };
     assert!(
-        note.starts_with("the system prompt changed, so") && note.contains("invalidated in full"),
-        "{note}"
+        note.message.starts_with("the system prompt changed, so")
+            && note.message.contains("invalidated in full")
+            && !note.hint.is_empty(),
+        "{note:?}"
     );
 }
 
@@ -8093,7 +8103,10 @@ async fn turning_markers_on_or_off_rewrites_every_message_and_the_reload_says_so
     use crate::config::CacheMode::{Markers, None, Prefix};
     let on = reload_cache_warnings("same", Prefix, "same", Markers).await;
     assert!(
-        on.len() == 1 && on[0].starts_with("the cache markers were turned on or off"),
+        on.len() == 1
+            && on[0]
+                .message
+                .starts_with("the cache markers were turned on or off"),
         "{on:?}"
     );
     let off = reload_cache_warnings("same", Markers, "same", None).await;
@@ -8106,7 +8119,10 @@ async fn turning_markers_on_or_off_rewrites_every_message_and_the_reload_says_so
     assert_eq!(off_loud.len(), 1, "{off_loud:?}");
     let both = reload_cache_warnings("a", Prefix, "b", Markers).await;
     assert!(
-        both.len() == 1 && both[0].starts_with("the system prompt changed and the cache markers"),
+        both.len() == 1
+            && both[0]
+                .message
+                .starts_with("the system prompt changed and the cache markers"),
         "{both:?}"
     );
     let between_quiet_modes = reload_cache_warnings("same", Prefix, "same", None).await;
@@ -9092,7 +9108,9 @@ fn attachment_warnings(keeps: &Keeps) -> Vec<String> {
     committed_of(keeps, on_warning)
         .into_iter()
         .filter_map(|payload| match payload {
-            servo_agent_sdk::EventPayload::Warning { code, message } if code == "attachments" => {
+            servo_agent_sdk::EventPayload::Warning { code, message, .. }
+                if code == "attachments" =>
+            {
                 Some(message)
             }
             _ => None,
@@ -9629,7 +9647,7 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     let warnings = attachment_warnings(&keeps);
     assert_eq!(warnings.len(), 1, "once for the turn: {warnings:?}");
     assert!(warnings[0].contains("image"), "{}", warnings[0]);
-    assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+    assert!(warnings[0].contains("test"), "{}", warnings[0]);
 
     // What the record cites is what was sent: the note, not the picture.
     let requests = committed_of(&keeps, |payload| {
@@ -9733,7 +9751,7 @@ async fn a_refusal_of_a_file_the_config_never_declared_points_at_the_declaration
         "{}",
         warnings[0]
     );
-    assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+    assert!(warnings[0].contains("test"), "{}", warnings[0]);
 }
 
 /// An audio file already in a conversation whose model the catalog lists
@@ -10295,7 +10313,11 @@ fn policy(
 
 /// The warnings of a reload that moves a session confined as `before` to
 /// `after`, with the host warning about `host`.
-async fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<String> {
+async fn reload_warnings(
+    before: Posed,
+    after: Posed,
+    host: &[&str],
+) -> Vec<servo_agent_sdk::Warning> {
     let cwd = tempfile::tempdir().expect("temp dir");
     let shell =
         |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
@@ -10307,7 +10329,10 @@ async fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<Stri
         Emitter::new(Arc::new(DiscardEvents)),
     );
     let path = cwd.path().to_path_buf();
-    let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
+    let host: Vec<servo_agent_sdk::Warning> = host
+        .iter()
+        .map(|line| servo_agent_sdk::Warning::new(*line, "a host warning has its own hint"))
+        .collect();
     let (name, network) = (after.0, after.1);
     session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
         // The prompt stays the same: a reload that changes it also warns about
@@ -10336,15 +10361,20 @@ async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
         &["a plugin warned"],
     )
     .await;
+    let shown: Vec<_> = warnings
+        .iter()
+        .map(|warning| warning.message.as_str())
+        .collect();
     assert_eq!(
-        warnings,
+        shown,
         [
             "a plugin warned",
-            "the sandbox executor changed from `tight` to `loose`",
-            "the sandbox network policy changed from `off` to \
-                 `allowlist, allow a.test:443 b.test, deny c.test`",
+            "the sandbox executor changed from tight to loose",
+            "the sandbox network policy changed from off to \
+                 allowlist, allow a.test:443 b.test, deny c.test",
         ]
     );
+    assert!(warnings.iter().all(|warning| !warning.hint.is_empty()));
 }
 
 #[tokio::test]
@@ -10352,7 +10382,7 @@ async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
     let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
     assert_eq!(
         reload_warnings(same(), same(), &[]).await,
-        Vec::<String>::new()
+        Vec::<servo_agent_sdk::Warning>::new()
     );
 }
 
@@ -10447,7 +10477,7 @@ async fn a_reload_reports_a_command_its_shims_shadow() {
     assert!(
         warnings
             .iter()
-            .any(|line| line.starts_with("The `env` command shadows `")),
+            .any(|warning| warning.message.starts_with("the env command shadows ")),
         "{warnings:?}"
     );
 }
@@ -10486,13 +10516,16 @@ async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
         .expect("a declared level");
 
     let report = session.reload().await.expect("the reload succeeds");
-    assert_eq!(
-        report.warnings,
-        [
-            "the reasoning effort `low` was cleared: the reloaded model does not declare it, \
-                 so the model's configured default applies"
-        ]
+    let [warning] = &report.warnings[..] else {
+        panic!("one warning: {:?}", report.warnings);
+    };
+    assert!(
+        warning
+            .message
+            .contains("the reasoning effort low was cleared"),
+        "{warning:?}"
     );
+    assert!(!warning.hint.is_empty(), "{warning:?}");
 
     assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
     // The only `reasoning.changed` is the one `set_reasoning` wrote: the
@@ -10939,6 +10972,10 @@ async fn a_prompt_over_the_warn_limit_publishes_its_warning() {
         warning.contains("budgets.system_prompt_warn_limit"),
         "{warning}"
     );
+    assert_eq!(
+        report.warning_hint.as_deref(),
+        Some(crate::SYSTEM_PROMPT_WARN_HINT)
+    );
     assert_eq!(Some(warning), session.prompt().budget_warning());
 }
 
@@ -11277,6 +11314,7 @@ fn commit_history(emitter: &Emitter) {
     emitter.commit(servo_agent_sdk::CommittedPayload::Warning {
         code: "test".to_owned(),
         message: "something to know".to_owned(),
+        hint: Some("try again".to_owned()),
     });
     emitter.commit(servo_agent_sdk::CommittedPayload::CommandReaped {
         pid: 7,
@@ -12938,7 +12976,7 @@ impl servo_agent_sdk::UserMessageHook for HandleProbe {
             .lock()
             .unwrap()
             .push(ctx.session().map(|session| session.id().to_string()));
-        ctx.warn("the window is unknown");
+        ctx.warn("the window is unknown", "set the model's context_window");
         Ok(servo_agent_sdk::UserMessageAnswer::unchanged())
     }
 }
@@ -13449,7 +13487,7 @@ async fn configured_user_message_blockers_refuse_plain_and_steered_input() {
     assert!(
         matches!(
             warnings.as_slice(),
-            [servo_agent_sdk::EventPayload::Warning { code, message }]
+            [servo_agent_sdk::EventPayload::Warning { code, message, .. }]
                 if code == "user_message_blocked" && message.contains("not this")
         ),
         "the block reason is shown without naming a plugin on the turn: {warnings:?}"
@@ -13486,7 +13524,7 @@ async fn configured_user_message_blockers_refuse_plain_and_steered_input() {
     assert!(
         matches!(
             warnings.as_slice(),
-            [servo_agent_sdk::EventPayload::Warning { code, message }]
+            [servo_agent_sdk::EventPayload::Warning { code, message, .. }]
                 if code == "user_message_blocked" && message.contains("not this")
         ),
         "a refused steer carries its reason too: {warnings:?}"

@@ -542,13 +542,13 @@ impl fmt::Display for ShellError {
         match self {
             Self::NoSuchDirectory(path) => write!(
                 f,
-                "`{}` is not a directory, so the command did not run",
+                "{} is not a directory, so the command did not run",
                 path.display()
             ),
             Self::NoProcessRecord { path, error } => write!(
                 f,
                 "the command was launched and then stopped because its process record \
-                 could not be written to `{}`: {error}. It may already have had \
+                 could not be written to {}: {error}. It may already have had \
                  effects, so check before running it again",
                 path.display()
             ),

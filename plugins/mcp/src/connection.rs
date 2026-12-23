@@ -319,7 +319,7 @@ fn interpret_call_response(
         _ => Err(McpError::request(
             server,
             format!(
-                "calling tool `{tool}` returned a result type this client does not recognize; the call was not sent again"
+                "calling tool {tool} returned a result type this client does not recognize; the call was not sent again"
             ),
         )),
     }
@@ -361,7 +361,7 @@ fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String 
         format!("asking for {listed}")
     };
     format!(
-        "the server requires more input before tool `{tool}` can complete ({asks}); Servo answers only elicitation requests from a tool call, so the call did not complete; retry with an operation that does not need this input"
+        "the server requires more input before tool {tool} can complete ({asks}); Servo answers only elicitation requests from a tool call, so the call did not complete; retry with an operation that does not need this input"
     )
 }
 
@@ -375,7 +375,7 @@ fn incomplete_task_message(tool: &str, task: &Task) -> String {
         _ => "in an unknown state",
     };
     format!(
-        "the server returned an asynchronous task for tool `{tool}` (task `{}`, {status}); Servo does not poll MCP tasks, so the call produced no result here; the task may still be running, do not retry the call automatically, and check it through the server or an operation that returns a result synchronously",
+        "the server returned an asynchronous task for tool {tool} (task {}, {status}); Servo does not poll MCP tasks, so the call produced no result here; the task may still be running, do not retry the call automatically, and check it through the server or an operation that returns a result synchronously",
         task.task_id
     )
 }
@@ -689,7 +689,7 @@ impl Server {
                 let said = stderr_for(&state, generation);
                 drop_generation(&mut state, generation);
                 let detail = format!(
-                    "calling tool `{tool}` took longer than {} seconds; the connection was dropped; run the command again to reconnect",
+                    "calling tool {tool} took longer than {} seconds; the connection was dropped; run the command again to reconnect",
                     self.entry.def.call_timeout().as_secs()
                 );
                 Err(self.request_error(detail, said))

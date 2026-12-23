@@ -11,6 +11,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_core::{LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LoggingConfig};
+use servo_agent_sdk::Warning;
+
+const LOGGING_WARNING_HINT: &str =
+    "check that the session directory is writable and has free space, then restart servo";
 
 #[derive(Clone, Default)]
 pub(crate) struct LoggingCell {
@@ -85,7 +89,8 @@ impl LoggingCell {
         config: &LoggingConfig,
         sensitive_values: &[String],
     ) -> (Option<LocalLogHandle>, Option<String>) {
-        self.resolve_with_boundary(home, config, sensitive_values, None)
+        let (handle, warning) = self.resolve_with_boundary(home, config, sensitive_values, None);
+        (handle, warning.map(|warning| warning.message))
     }
 
     pub(crate) fn resolve_with_boundary(
@@ -94,7 +99,7 @@ impl LoggingCell {
         config: &LoggingConfig,
         sensitive_values: &[String],
         boundary: Option<&servo_agent_core::RedactionBoundary>,
-    ) -> (Option<LocalLogHandle>, Option<String>) {
+    ) -> (Option<LocalLogHandle>, Option<Warning>) {
         if config.level == servo_agent_core::LogLevel::Off {
             return (None, None);
         }
@@ -125,7 +130,10 @@ impl LoggingCell {
                     return (policy(log), None);
                 }
                 return if failed.pending_missing_home {
-                    (None, Some(LOGGING_WARNING_MESSAGE.to_owned()))
+                    (
+                        None,
+                        Some(Warning::new(LOGGING_WARNING_MESSAGE, LOGGING_WARNING_HINT)),
+                    )
                 } else {
                     (None, None)
                 };
@@ -137,7 +145,10 @@ impl LoggingCell {
                 log: None,
                 pending_missing_home: true,
             });
-            return (None, Some(LOGGING_WARNING_MESSAGE.to_owned()));
+            return (
+                None,
+                Some(Warning::new(LOGGING_WARNING_MESSAGE, LOGGING_WARNING_HINT)),
+            );
         };
         let log = LocalLog::at(home);
         if log.initialize() {

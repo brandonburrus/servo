@@ -129,7 +129,7 @@ fn an_untrusted_projects_skills_are_withheld_and_counted() {
     let shown = text(&table.stdout);
     assert!(
         shown.contains(&format!(
-            "not loaded: 3 project skill(s) under {}, which is not trusted; run `servo trust grant`",
+            "not loaded: 3 project skill(s) under {}, which is not trusted; run servo trust grant",
             world.project.display()
         )),
         "{shown}"
@@ -138,8 +138,8 @@ fn an_untrusted_projects_skills_are_withheld_and_counted() {
     let load = world.servo(&["skill", "load", "local"]);
     assert_eq!(load.status.code(), Some(1), "{load:?}");
     let said = text(&load.stderr);
-    assert!(said.contains("error: no skill named `local`"), "{said}");
-    assert!(said.contains("hint: `skill ls` lists the skills"), "{said}");
+    assert!(said.contains("error: no skill named local"), "{said}");
+    assert!(said.contains("hint: skill ls lists the skills"), "{said}");
 }
 
 /// A grant is what makes the project's skills load, and the project then wins a
@@ -435,7 +435,7 @@ fn a_misspelled_invocation_flag_skips_the_skill_and_names_the_field() {
         .filter_map(|entry| entry["problem"].as_str())
         .collect();
     assert!(
-        problems.contains(&"`disable-model-invocation` must be true or false"),
+        problems.contains(&"disable-model-invocation must be true or false"),
         "{problems:?}"
     );
 }

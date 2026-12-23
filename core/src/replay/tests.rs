@@ -1138,13 +1138,13 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
         matches!(&error, ReplayError::NoEncoder { api, .. } if api == "responses"),
         "{error:?}"
     );
-    assert!(error.to_string().contains("`responses`"), "{error}");
+    assert!(error.to_string().contains("responses"), "{error}");
     // A plugin's provider may well have sent it, so the refusal must not
     // claim the build cannot encode that api.
     assert!(
         error
             .to_string()
-            .contains("replay covers only the built-in `chat_completions` encoder"),
+            .contains("replay covers only the built-in chat_completions encoder"),
         "{error}"
     );
 }
@@ -1163,11 +1163,8 @@ fn a_seq_that_names_another_kind_of_event_is_refused() {
         matches!(&error, ReplayError::NotARequest { seq, kind } if *seq == 2 && kind == "user.message"),
         "{error:?}"
     );
-    assert!(error.to_string().contains("`user.message`"), "{error}");
-    assert!(
-        error.to_string().contains("not a `model.request`"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("user.message"), "{error}");
+    assert!(error.to_string().contains("not a model.request"), "{error}");
 }
 
 /// A `seq` the log does not have is refused, rather than read as the last
@@ -1486,7 +1483,7 @@ fn a_session_the_store_cannot_read_is_its_own_refusal() {
         matches!(invalid, ReplayError::Store(StoreError::InvalidId(_))),
         "{invalid:?}"
     );
-    assert_eq!(invalid.hint(), "`servo session ls` shows what is stored");
+    assert_eq!(invalid.hint(), "servo session ls shows what is stored");
 
     // A complete line that does not parse is corruption, not a torn tail, and
     // it is reported without touching the log.

@@ -70,6 +70,7 @@ fn warning(message: &str) -> EventPayload {
     EventPayload::Warning {
         code: "w".to_owned(),
         message: message.to_owned(),
+        hint: Some("try again".to_owned()),
     }
 }
 

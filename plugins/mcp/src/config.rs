@@ -324,7 +324,7 @@ impl Where<'_> {
         } else {
             format!("mcp.servers.{}.{key}", self.server)
         };
-        McpError::config(format!("{place}`{path}` {problem}"), hint)
+        McpError::config(format!("{place}{path} {problem}"), hint)
     }
 }
 
@@ -336,7 +336,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
     if !is_valid_name(name) {
         return Err(McpError::config(
             format!(
-                "{}the mcp server name `{name}` is not usable",
+                "{}the mcp server name {name} is not usable",
                 if file.is_empty() {
                     String::new()
                 } else {
@@ -344,16 +344,12 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                 }
             ),
             format!(
-                "use lower-case words joined by hyphens, at most {MAX_NAME_LEN} characters, such as `github`"
+                "use lower-case words joined by hyphens, at most {MAX_NAME_LEN} characters, such as github"
             ),
         ));
     }
     let Some(entry) = entry.as_object() else {
-        return Err(at.error(
-            "",
-            "must be an object",
-            "write it as `{ \"command\": ... }`",
-        ));
+        return Err(at.error("", "must be an object", "write it as { \"command\": ... }"));
     };
     let kind = match entry.get("type") {
         None => "stdio",
@@ -364,7 +360,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             return Err(at.error(
                 "type",
                 "must be \"stdio\", \"http\", or \"sse\"",
-                "`http` is Streamable HTTP, and `sse` is the older HTTP+SSE transport",
+                "http is Streamable HTTP, and sse is the older HTTP+SSE transport",
             ));
         }
     };
@@ -393,16 +389,16 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
     for key in entry.keys() {
         if !accepted.contains(&key.as_str()) {
             let problem = if is_remote_only(key) && kind == "stdio" {
-                "applies only to `http` and `sse` servers".to_owned()
+                "applies only to http and sse servers".to_owned()
             } else if is_stdio_only(key) {
-                "applies only to `stdio` servers".to_owned()
+                "applies only to stdio servers".to_owned()
             } else {
                 "is not a key an mcp server takes".to_owned()
             };
             return Err(at.error(
                 key,
                 problem,
-                &format!("a `{kind}` server takes {}", accepted.join(", ")),
+                &format!("a {kind} server takes {}", accepted.join(", ")),
             ));
         }
     }
@@ -434,7 +430,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             return Err(at.error(
                 "start",
                 "must be \"lazy\" or \"eager\"",
-                "omit it to start on first use, or write `\"start\": \"eager\"` to warm it when the session begins",
+                "omit it to start on first use, or write \"start\": \"eager\" to warm it when the session begins",
             ));
         }
     };
@@ -446,7 +442,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     at.error(
                         "timeout_s",
                         "must be a whole number of seconds above zero",
-                        "omit it to give a tool call 120 seconds, or write `\"timeout_s\": 600`",
+                        "omit it to give a tool call 120 seconds, or write \"timeout_s\": 600",
                     )
                 },
             )?),
@@ -470,7 +466,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     return Err(at.error(
                         "insecure",
                         "must be true or false",
-                        "write `\"insecure\": true` to allow a plain http URL",
+                        "write \"insecure\": true to allow a plain http URL",
                     ));
                 }
             };
@@ -534,7 +530,7 @@ fn required_string(
     match entry.get(key) {
         Some(Value::String(text)) if !text.trim().is_empty() => Ok(text.clone()),
         Some(_) => Err(at.error(key, "must be a non-empty string", "check its spelling")),
-        None => Err(at.error(key, "is required", &format!("add `{key}` to the entry"))),
+        None => Err(at.error(key, "is required", &format!("add {key} to the entry"))),
     }
 }
 
@@ -548,7 +544,7 @@ fn string_list(
     };
     let items = value
         .as_array()
-        .ok_or_else(|| at.error(key, "must be an array of strings", "write `[\"a\", \"b\"]`"))?;
+        .ok_or_else(|| at.error(key, "must be an array of strings", "write [\"a\", \"b\"]"))?;
     items
         .iter()
         .map(|item| {
@@ -597,7 +593,7 @@ fn sources(
                 return Err(at.error(
                     &entry_key,
                     "must be a string or a secret reference",
-                    "write a string, or `{ \"secret\": \"name\" }`",
+                    "write a string, or { \"secret\": \"name\" }",
                 ));
             }
         };
@@ -616,23 +612,23 @@ fn secret_reference(
         _ => {
             return Err(at.error(
                 key,
-                "must be a string or `{ \"secret\": \"name\" }`",
-                "a secret reference has the one key `secret`",
+                "must be a string or { \"secret\": \"name\" }",
+                "a secret reference has the one key secret",
             ));
         }
     };
     if !is_valid_secret_name(name) {
         return Err(at.error(
             key,
-            format!("names the secret `{name}`, which is not a valid secret name"),
-            "secret names are letters, digits, and `. _ / -`, up to 200 characters",
+            format!("names the secret {name}, which is not a valid secret name"),
+            "secret names are letters, digits, and . _ / -, up to 200 characters",
         ));
     }
     if name.starts_with("mcp/") {
         return Err(at.error(
             key,
-            format!("names the reserved secret `{name}`"),
-            "the `mcp/` prefix is reserved for MCP logins; store the value under another name",
+            format!("names the reserved secret {name}"),
+            "the mcp/ prefix is reserved for MCP logins; store the value under another name",
         ));
     }
     Ok(name.clone())
@@ -658,14 +654,14 @@ fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Res
         return Err(at.error(
             "url",
             "must not carry a user name or password",
-            "put credentials in `headers` as a secret reference",
+            "put credentials in headers as a secret reference",
         ));
     }
     if url.scheme() == "http" && !insecure {
         return Err(at.error(
             "url",
             "is a plain http URL; its headers and tokens would travel in cleartext",
-            "use an https URL, or opt in with `\"insecure\": true` (and `--insecure`) for a trusted local server",
+            "use an https URL, or opt in with \"insecure\": true (and --insecure) for a trusted local server",
         ));
     }
     Ok(url)
@@ -673,19 +669,15 @@ fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Res
 
 fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
     let Some(oauth) = oauth.as_object() else {
-        return Err(at.error(
-            "oauth",
-            "must be an object",
-            "write `{ \"client_id\": ... }`",
-        ));
+        return Err(at.error("oauth", "must be an object", "write { \"client_id\": ... }"));
     };
     const KEYS: &[&str] = &["client_id", "client_secret", "scopes", "callback_port"];
     for key in oauth.keys() {
         if !KEYS.contains(&key.as_str()) {
             return Err(at.error(
                 &format!("oauth.{key}"),
-                "is not a key `oauth` takes",
-                &format!("`oauth` takes {}", KEYS.join(", ")),
+                "is not a key oauth takes",
+                &format!("oauth takes {}", KEYS.join(", ")),
             ));
         }
     }
@@ -709,14 +701,14 @@ fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
             return Err(at.error(
                 "oauth.client_secret",
                 "must be a secret reference",
-                "store the secret with `servo secret set` and write `{ \"secret\": \"name\" }`",
+                "store the secret with servo secret set and write { \"secret\": \"name\" }",
             ));
         }
     };
     if client_secret.is_some() && client_id.is_none() {
         return Err(at.error(
             "oauth.client_secret",
-            "needs `oauth.client_id` beside it",
+            "needs oauth.client_id beside it",
             "add the client id the secret belongs to",
         ));
     }
@@ -842,14 +834,14 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             if key != "servers" {
                 return Err(McpError::config(
                     format!(
-                        "{}`mcp.{key}` is not a key the mcp plugin takes",
+                        "{}mcp.{key} is not a key the mcp plugin takes",
                         if file.is_empty() {
                             String::new()
                         } else {
                             format!("{file}: ")
                         }
                     ),
-                    "the plugin takes `servers`, an object of servers by name",
+                    "the plugin takes servers, an object of servers by name",
                 ));
             }
         }
@@ -859,14 +851,14 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         let Some(servers) = servers.as_object() else {
             return Err(McpError::config(
                 format!(
-                    "{}`mcp.servers` must be an object of servers by name",
+                    "{}mcp.servers must be an object of servers by name",
                     if file.is_empty() {
                         String::new()
                     } else {
                         format!("{file}: ")
                     }
                 ),
-                "write `\"servers\": { \"name\": { ... } }`",
+                "write \"servers\": { \"name\": { ... } }",
             ));
         };
         for (name, entry) in servers {
