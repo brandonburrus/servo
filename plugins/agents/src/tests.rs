@@ -107,6 +107,7 @@ fn the_manifest_is_the_config_key_and_says_what_a_project_may_only_lower() {
             ("limits.tokens", NarrowCheck::Limit, None),
             ("limits.cost", NarrowCheck::Limit, None),
             ("allow_unenforced_read_only", NarrowCheck::UserOnly, None),
+            ("global_dirs", NarrowCheck::UserOnly, None),
         ]
     );
 }

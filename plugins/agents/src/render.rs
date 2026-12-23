@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{AgentInfo, display_safe, read_only_mark};
+use servo_agent_sdk::{AgentInfo, display_safe, format_usd, read_only_mark};
 
 /// What the host scrubs from text before anyone reads it.
 pub(crate) type Redact<'a> = &'a (dyn Fn(&str) -> String + Send + Sync);
@@ -76,7 +76,8 @@ fn cells(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> [String; 6] {
         one_line(&info.label, redact),
         info.state.to_string(),
         info.requests.to_string(),
-        info.cost_micros.map_or_else(|| "-".to_owned(), cost),
+        info.cost_micros
+            .map_or_else(|| "-".to_owned(), |micros| format_usd(usd(micros))),
         elapsed(until.saturating_sub(info.started_at_ms) / 1000),
     ]
 }
@@ -106,14 +107,6 @@ pub(crate) fn one_line(text: &str, redact: Redact<'_>) -> String {
 
 fn usd(micros: u64) -> f64 {
     micros as f64 / 1e6
-}
-
-/// A cost with the places `/budget` and `servo usage` show: four under a dollar,
-/// where two would read as free, and two from there.
-fn cost(micros: u64) -> String {
-    let usd = usd(micros);
-    let places = if usd < 1.0 { 4 } else { 2 };
-    format!("${usd:.places$}")
 }
 
 /// A length of time in its largest whole unit: `12s`, `3m`, `4h`, `2d`.

@@ -44,6 +44,8 @@ const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::limit("limits.tokens"),
     NarrowRule::limit("limits.cost"),
     NarrowRule::user_only("allow_unenforced_read_only"),
+    // Trust in a project covers no folder outside it.
+    NarrowRule::user_only("global_dirs"),
 ];
 
 /// The agents plugin, for the CLI composition root.

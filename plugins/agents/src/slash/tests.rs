@@ -125,6 +125,14 @@ async fn start_obeys_the_same_limits_as_the_command() {
         ("start", "/agents start needs a task"),
         ("start --name x", "/agents start needs a task"),
         ("start --name", "--name needs a value"),
+        (
+            "start --name \"doc check\" t",
+            "--name takes one word here, without quotes",
+        ),
+        (
+            "start --name='doc check' t",
+            "--name takes one word here, without quotes",
+        ),
         ("start --bogus t", "unknown option --bogus"),
         (
             "start --worktree --read-only t",

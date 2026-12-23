@@ -1026,7 +1026,7 @@ may work and how deep, what each may spend, and where definitions are read from.
 | `limits` | object | none | `requests`, `tokens`, and `cost` in US dollars for each agent that sets none itself. |
 | `models` | object | none | Short model names used in definitions, each with a `provider/model`. |
 | `allow_unenforced_read_only` | boolean | `false` | Whether a read-only agent may start where no sandbox enforces it. User-only. |
-| `global_dirs` | array of strings | `agents/` under each supported tool's home directory | Your definition directories: absolute paths, or paths starting with `~/`. |
+| `global_dirs` | array of strings | `agents/` under each supported tool's home directory | Your definition directories: absolute paths, or paths starting with `~/`. User-only. |
 | `project_dirs` | array of strings | `agents/` under each supported tool's project directory | The project's definition directories, relative to its root. |
 
 A trusted project may lower `max_depth`, `caution_at`, and `max_running`, and may

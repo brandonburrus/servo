@@ -184,7 +184,9 @@ fn parse(args: &str) -> std::result::Result<Request, String> {
 }
 
 /// The options up to the first word that is not one. The task is the rest of the line
-/// as it was typed, so it needs no quotes and may name an option itself.
+/// as it was typed, so it needs no quotes and may name an option itself. No shell reads
+/// this line, so a quoted value would end at its first space and the rest of it would
+/// start an agent as the task.
 fn parse_start(args: &str) -> std::result::Result<Request, String> {
     let mut options = Options::default();
     let mut rest = args;
@@ -197,11 +199,18 @@ fn parse_start(args: &str) -> std::result::Result<Request, String> {
         if token == "--" {
             break;
         }
+        let opens = |value: &str| value.starts_with(['"', '\'']);
+        let (name, value) = token.split_once('=').unwrap_or((token, ""));
+        let mut quoted = opens(value);
         options.take(token, || {
             let (value, after) = word(rest);
             rest = after;
+            quoted = opens(value);
             (!value.is_empty()).then(|| value.to_owned())
         })?;
+        if quoted {
+            return Err(format!("{name} takes one word here, without quotes"));
+        }
     }
     options.check()?;
     if rest.is_empty() {

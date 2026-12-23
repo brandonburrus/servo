@@ -199,6 +199,14 @@ fn a_directory_that_cannot_be_placed_is_refused() {
             json!({"project_dirs": ["tools/agents"]}),
             "project_dirs entry tools/agents is not a folder that trusting a project covers",
         ),
+        (
+            json!({"project_dirs": [".git/x/.claude/agents"]}),
+            "project_dirs entry .git/x/.claude/agents is not a folder",
+        ),
+        (
+            json!({"project_dirs": ["Worktrees/a/.claude/agents"]}),
+            "project_dirs entry Worktrees/a/.claude/agents is not a folder",
+        ),
     ] {
         let said = refusal(settings);
         assert!(said.starts_with(&format!("agents.{entry}")), "{said}");

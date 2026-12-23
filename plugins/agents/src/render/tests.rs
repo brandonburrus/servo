@@ -105,13 +105,9 @@ fn free_text_is_scrubbed_wherever_it_is_shown() {
 }
 
 #[test]
-fn a_length_of_time_and_a_cost_keep_only_what_is_worth_reading() {
+fn a_length_of_time_keeps_only_what_is_worth_reading() {
     assert_eq!(
         [59, 60, 3_599, 3_600, 86_399, 86_400].map(elapsed),
         ["59s", "1m", "59m", "1h", "23h", "1d"]
-    );
-    assert_eq!(
-        [0, 999_900, 2_345_678].map(cost),
-        ["$0.0000", "$0.9999", "$2.35"]
     );
 }

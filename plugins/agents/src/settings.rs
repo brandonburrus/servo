@@ -270,13 +270,20 @@ fn project_entry(entry: &str) -> Result<PathBuf> {
     }
     // Trust in a project covers its definitions where these folders are and nowhere
     // else, and one that changed unseen would be instructions nobody agreed to.
-    if !AGENT_DEFINITION_PARENTS
-        .iter()
-        .any(|parent| path.ends_with(Path::new(parent).join(AGENTS_DIR)))
+    let skipped = |component: Component<'_>| {
+        [".git", "worktrees", ".worktrees"]
+            .iter()
+            .any(|name| component.as_os_str().eq_ignore_ascii_case(name))
+    };
+    if path.components().any(skipped)
+        || !AGENT_DEFINITION_PARENTS
+            .iter()
+            .any(|parent| path.ends_with(Path::new(parent).join(AGENTS_DIR)))
     {
         return Err(Error::Invalid(format!(
             "{PLUGIN_ID}.project_dirs entry {entry} is not a folder that trusting a project \
-             covers; use agents/ under {}, anywhere in the project",
+             covers; use agents/ under {}, anywhere in the project but .git, worktrees and \
+             .worktrees",
             AGENT_DEFINITION_PARENTS.join(", ")
         )));
     }
