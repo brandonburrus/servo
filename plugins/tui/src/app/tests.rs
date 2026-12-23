@@ -4903,6 +4903,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5011,6 +5012,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -5055,6 +5057,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5132,6 +5135,7 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5493,6 +5497,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             questions: 0,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         })
     );
     assert!(matches!(
@@ -5571,6 +5576,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             questions: 2,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         }),
         "questions have their own count and the asking call is not a command"
     );
@@ -5705,6 +5711,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             questions: 1,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         })
     );
 }
@@ -7428,9 +7435,17 @@ fn newest_marks(app: &App) -> Vec<std::ops::Range<usize>> {
 fn an_echoed_command_marks_its_name_only_when_the_build_has_it() {
     let mut app = skills();
     app.slashed("/help /okf");
-    assert_eq!(newest_marks(&app), [std::ops::Range { start: 0, end: 5 }], "the name, not its arguments");
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 0, end: 5 }],
+        "the name, not its arguments"
+    );
     app.slashed("/Reference this");
-    assert_eq!(newest_marks(&app), [std::ops::Range { start: 0, end: 10 }], "an alias, in any case");
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 0, end: 10 }],
+        "an alias, in any case"
+    );
     for line in ["/nonesuch", "/"] {
         app.slashed(line);
         assert!(newest_marks(&app).is_empty(), "{line}");
@@ -7446,10 +7461,68 @@ fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
         panic!("a typed skill loads");
     };
     app.slashed_with(&line, Vec::new());
-    assert_eq!(newest_marks(&app), [std::ops::Range { start: 4, end: 8 }], "{line}");
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 4, end: 8 }],
+        "{line}"
+    );
 
     app.input.replace("no skill here");
     pressed(&mut app, KeyCode::Enter);
     app.slashed("other words");
     assert!(newest_marks(&app).is_empty(), "nothing is left over");
+}
+
+/// A hosted command of `name`, as [`command_started`] is one of `job`.
+fn invoked(name: &str, invocation: &str, argv: &[&str]) -> StreamItem {
+    event(CommittedPayload::CommandInvoked {
+        call_id: Some(call("c1")),
+        invocation_id: InvocationId::from(invocation),
+        name: name.to_owned(),
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+    })
+}
+
+/// The rollup of one `bash` call that ran `invocations`, each with its exit code.
+fn rolled_up(invocations: &[(&str, &[&str], i32)]) -> Summary {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(started("c1"));
+    for (at, (name, argv, exit_code)) in invocations.iter().enumerate() {
+        let id = format!("i{at}");
+        app.apply(invoked(name, &id, argv));
+        app.apply(command_finished(&id, *exit_code));
+    }
+    app.apply(finished("c1", Some(0), "ok\n"));
+    app.apply(turn_finished("t1"));
+    summary_stats(&app.blocks).expect("something to say")
+}
+
+#[test]
+fn a_call_that_ran_mcp_tools_counts_them_and_not_itself() {
+    let summary = rolled_up(&[
+        ("mcp-github", &["list_issues", "--repo", "x"], 0),
+        ("mcp-docs", &["search", "--query", "--help"], 0),
+    ]);
+    assert_eq!(summary.mcp_calls, 2);
+    assert_eq!(summary.commands, 0);
+}
+
+#[test]
+fn listing_searching_and_help_call_no_mcp_tool() {
+    let summary = rolled_up(&[
+        ("mcp-github", &[], 0),
+        ("mcp-github", &["--grep", "issue"], 0),
+        ("mcp-github", &["--help"], 0),
+        ("mcp-github", &["list_issues", "--help"], 0),
+        ("mcp-github", &["list_issues", "-h"], 0),
+    ]);
+    assert_eq!(summary.mcp_calls, 0);
+    assert_eq!(summary.commands, 1);
+}
+
+#[test]
+fn a_failed_mcp_call_leaves_its_command_an_ordinary_one() {
+    let summary = rolled_up(&[("mcp-github", &["list_issues"], 1)]);
+    assert_eq!((summary.mcp_calls, summary.commands), (0, 1));
 }

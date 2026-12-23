@@ -1844,6 +1844,9 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
         how_many(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
     parts.extend(how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    parts.extend(
+        how_many(summary.mcp_calls, "MCP tool", "MCP tools").map(|said| format!("called {said}")),
+    );
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
         first.get_mut(..1).map(str::make_ascii_uppercase);

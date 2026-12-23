@@ -233,6 +233,7 @@ fn finished(output: &str) -> Tool {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     }
 }
 
@@ -4283,6 +4284,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -6114,6 +6116,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 skills,
                 background_jobs: 0,
+                mcp_calls: 0,
             },
             false,
         )
@@ -6153,10 +6156,28 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 background_jobs,
                 skills,
+                mcp_calls: 0,
             },
             false,
         )
     };
+    let called = |thought: Option<u64>, skills, mcp_calls| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                skills,
+                mcp_calls,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(
+        called(Some(500), 1, 2),
+        "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
+    );
+    assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+
     assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
     assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
     assert_eq!(

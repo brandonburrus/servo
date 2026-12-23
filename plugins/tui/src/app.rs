@@ -262,6 +262,9 @@ pub(crate) struct Tool {
     /// Counted when the nested `job start` invocation records a zero exit, so a
     /// failed or unclosed start is not rolled up as a job.
     pub(crate) background_jobs: usize,
+    /// How many MCP tools this call ran cleanly, counted as
+    /// [`Tool::background_jobs`] is.
+    pub(crate) mcp_calls: usize,
 }
 
 /// How a command ended.
@@ -598,6 +601,8 @@ pub(crate) struct Summary {
     pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
+    /// How many MCP tools were called cleanly.
+    pub(crate) mcp_calls: usize,
 }
 
 impl Summary {
@@ -608,6 +613,7 @@ impl Summary {
             || self.questions > 0
             || self.background_jobs > 0
             || self.skills > 0
+            || self.mcp_calls > 0
     }
 }
 
@@ -656,6 +662,10 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 }
                 if tool.background_jobs > 0 {
                     summary.background_jobs += tool.background_jobs;
+                    ordinary = false;
+                }
+                if tool.mcp_calls > 0 {
+                    summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
                 if ordinary {

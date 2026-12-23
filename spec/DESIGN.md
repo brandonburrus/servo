@@ -1306,7 +1306,8 @@ at the size of the band, so the two read as one kind of object.
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
-  `asked <N> questions`, and `loaded <N> skills`, each component singular at one.
+  `asked <N> questions`, `loaded <N> skills`, and `called <N> MCP tools`, each
+  component singular at one.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
@@ -1315,14 +1316,17 @@ at the size of the band, so the two read as one kind of object.
   carries the reasoning token count, because `Thought for 1.5s, 420 tokens and
   ran 2 commands` would read as three parts where the row names two: the count
   stays on a thought line the group does not fold and on the title row. Commands
-  counts settled successes that did not load a skill, ask a question, or start a
-  background job, background jobs counts successful `job start` invocations
-  attached to those successes, questions counts the `question.requested` events
-  attached to those successes, and skills counts the ones loaded, by slash
-  command or by the model's `skill load`; when no component is drawable no row
-  is drawn. A failed or unclosed `job start` is not counted as a job, and a call
-  that only started jobs is not also counted as a command. Grouping never
-  crosses a visible block, so the transcript keeps its ordering.
+  counts settled successes that did not load a skill, ask a question, start a
+  background job, or call an MCP tool, background jobs counts successful
+  `job start` invocations attached to those successes, questions counts the
+  `question.requested` events attached to those successes, skills counts the ones
+  loaded, by slash command or by the model's `skill load`, and MCP tools counts
+  the successful tool calls of `mcp-<server>` commands attached to those
+  successes; when no component is drawable no row is drawn. A failed or unclosed
+  `job start` is not counted as a job, and listing a server's tools, `--grep`, and
+  `--help` call no tool. A call that only started jobs or called tools is not also
+  counted as a command. Grouping never crosses a visible block, so the transcript
+  keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
   Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is

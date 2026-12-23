@@ -53,7 +53,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S610** — Draw the line of a `!` command as a turn: a green `$` however it ended, on the turn band, with its output on the page and a blank row around it at every command level.
   - [x] **S611** — Colour the names of real slash commands and skills in a sent message, and nothing pasted or unknown.
   - [ ] **S612** — Say what the harness has to say as feedback messages: the hint diamond in the muted tone, with no label, in place of the `~` remarks and of the short lines commands printed.
-  - [ ] **S613** — Count MCP tool calls in the Transcript Rollup as `called N MCP tools`, apart from commands, leaving out listings and help.
+  - [x] **S613** — Count MCP tool calls in the Transcript Rollup as `called N MCP tools`, apart from commands, leaving out listings and help.
   - [ ] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
   - [ ] **S615** — Make `http`, `https`, and `mailto` links in a reply clickable through OSC 8, keeping the address readable beside the text.
   - [ ] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
