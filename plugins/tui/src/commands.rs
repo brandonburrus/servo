@@ -893,11 +893,11 @@ impl SlashCommand for Resume {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let stored = Stored::of(services, &here()?).await?;
+        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
         let line = args.trim();
         let chosen = match line {
             "" => stored.pick(services, stored.all()).await?,
-            _ => match resume::named(&stored.entries, line, session.id().as_str()) {
+            _ => match resume::named(&stored.entries, line) {
                 Named::Id(id) => Some(id.to_owned()),
                 Named::Several(matched) => stored.pick(services, matched).await?,
                 Named::Nothing => {
@@ -1604,7 +1604,8 @@ struct Stored {
 }
 
 impl Stored {
-    async fn of(services: &dyn FrontendServices, here: &Path) -> Result<Self> {
+    /// `current` is the session on screen, which there is nothing to switch to.
+    async fn of(services: &dyn FrontendServices, here: &Path, current: &str) -> Result<Self> {
         let checkouts = resume::checkouts(here);
         let filter = match checkouts.is_empty() {
             true => ListFilter::in_dir(here),
@@ -1614,6 +1615,7 @@ impl Stored {
         };
         let listed = services.sessions().list(filter).await?;
         let mut entries = listed.entries;
+        entries.retain(|meta| meta.id.as_str() != current);
         if !checkouts.is_empty() {
             entries.retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
         }

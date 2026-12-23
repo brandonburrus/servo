@@ -45,14 +45,13 @@ pub(crate) fn checkouts(cwd: &Path) -> Vec<PathBuf> {
     roots.into_iter().collect()
 }
 
-/// The checkout `dir` is in: the deepest one, since a worktree may sit inside
-/// the main checkout. A directory that is gone is in none.
+/// The checkout `dir` is in: the one its nearest `.git` marks, so a submodule or
+/// another repository cloned inside a checkout is in none. So is a directory
+/// that is gone.
 pub(crate) fn checkout_of<'a>(dir: &Path, checkouts: &'a [PathBuf]) -> Option<&'a PathBuf> {
     let dir = dir.canonicalize().ok()?;
-    checkouts
-        .iter()
-        .filter(|root| dir.starts_with(root))
-        .max_by_key(|root| root.components().count())
+    let own = dir.ancestors().find(|dir| dir.join(".git").exists())?;
+    checkouts.iter().find(|root| *root == own)
 }
 
 /// What a `/resume` line names.
@@ -66,8 +65,8 @@ pub(crate) enum Named<'a> {
 }
 
 /// The session `line` names among `sessions`, by id or by the words of its
-/// title. `current` is the session on screen, which no title search offers.
-pub(crate) fn named<'a>(sessions: &'a [SessionMeta], line: &'a str, current: &str) -> Named<'a> {
+/// title.
+pub(crate) fn named<'a>(sessions: &'a [SessionMeta], line: &'a str) -> Named<'a> {
     // Every id has a digit and is one word, which most titles' words are not.
     let like_an_id =
         line.bytes().all(|b| b.is_ascii_alphanumeric()) && line.bytes().any(|b| b.is_ascii_digit());
@@ -84,7 +83,6 @@ pub(crate) fn named<'a>(sessions: &'a [SessionMeta], line: &'a str, current: &st
     let wanted = line.to_lowercase();
     let ranked: Vec<(u8, &SessionMeta)> = sessions
         .iter()
-        .filter(|session| session.id.as_str() != current)
         .filter_map(|session| Some((rank(session.title.as_deref()?, &wanted)?, session)))
         .collect();
     let best = ranked.iter().map(|(rank, _)| *rank).min();

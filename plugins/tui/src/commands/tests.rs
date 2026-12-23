@@ -2980,6 +2980,33 @@ async fn resume_takes_words_from_a_title() {
     }
 }
 
+/// The session on screen is neither offered nor found by its title: there is
+/// nothing to switch to.
+#[tokio::test]
+async fn resume_leaves_out_the_session_on_screen() {
+    let manager = Arc::new(Manager::listing(
+        vec![meta("fake", Some("fix the sandbox"))],
+        &[],
+    ));
+    let surface = Said::over(manager.clone()).picking(0);
+    let commands = builtins();
+    let command = named(&commands, "resume").expect("`/resume` is a command");
+
+    command
+        .run("sandbox", &surface, Fake::ready())
+        .await
+        .expect("nothing else to resume is not an error");
+
+    assert_eq!(
+        surface.said(),
+        [
+            "No session's title matches `sandbox`",
+            "There is no session in this repository to resume",
+        ]
+    );
+    assert!(surface.asked().is_empty() && manager.resumed().is_empty());
+}
+
 /// Backing out of the list resumes nothing, and a pick that is no longer a row
 /// is the same nothing rather than an error.
 #[tokio::test]

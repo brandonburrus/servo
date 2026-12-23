@@ -46,11 +46,7 @@ fn words_one_title_answers_name_its_session() {
         "fences mermaid",
         "drw mrmd",
     ] {
-        assert_eq!(
-            named(&sessions, line, "none"),
-            Named::Id("01AAA2"),
-            "{line}"
-        );
+        assert_eq!(named(&sessions, line), Named::Id("01AAA2"), "{line}");
     }
 }
 
@@ -58,7 +54,7 @@ fn words_one_title_answers_name_its_session() {
 fn words_several_titles_answer_leave_the_choice_to_the_person() {
     let sessions = stored();
 
-    let matched = named(&sessions, "fix the", "none");
+    let matched = named(&sessions, "fix the");
 
     assert!(matches!(matched, Named::Several(_)), "{matched:?}");
     assert_eq!(ids(matched), ["01AAA1", "01BBB3"]);
@@ -72,9 +68,9 @@ fn a_closer_kind_of_match_outranks_a_looser_one() {
         session("01C", Some("cancel on flag")),
     ];
 
-    assert_eq!(named(&sessions, "config", "none"), Named::Id("01A"));
+    assert_eq!(named(&sessions, "config"), Named::Id("01A"));
     assert_eq!(
-        named(&sessions, "cfg", "none"),
+        named(&sessions, "cfg"),
         Named::Several(sessions[..2].iter().collect())
     );
 }
@@ -83,7 +79,7 @@ fn a_closer_kind_of_match_outranks_a_looser_one() {
 fn words_no_title_answers_name_nothing() {
     let sessions = stored();
     for line in ["kubernetes", "xiF", "ix the sandbx now"] {
-        assert_eq!(named(&sessions, line, "none"), Named::Nothing, "{line}");
+        assert_eq!(named(&sessions, line), Named::Nothing, "{line}");
     }
 }
 
@@ -91,19 +87,11 @@ fn words_no_title_answers_name_nothing() {
 fn an_id_or_its_prefix_is_taken_as_an_id() {
     let sessions = stored();
 
-    assert_eq!(named(&sessions, "01BBB3", "none"), Named::Id("01BBB3"));
-    assert_eq!(named(&sessions, "01B", "none"), Named::Id("01BBB3"));
+    assert_eq!(named(&sessions, "01BBB3"), Named::Id("01BBB3"));
+    assert_eq!(named(&sessions, "01B"), Named::Id("01BBB3"));
     // Two share it, which the store says; one from elsewhere is its to find.
-    assert_eq!(named(&sessions, "01AAA", "none"), Named::Id("01AAA"));
-    assert_eq!(named(&sessions, "09ZZZ", "none"), Named::Id("09ZZZ"));
-}
-
-#[test]
-fn the_session_on_screen_is_not_found_by_its_title() {
-    let sessions = stored();
-
-    assert_eq!(named(&sessions, "mermaid", "01AAA2"), Named::Nothing);
-    assert_eq!(named(&sessions, "01AAA2", "01AAA2"), Named::Id("01AAA2"));
+    assert_eq!(named(&sessions, "01AAA"), Named::Id("01AAA"));
+    assert_eq!(named(&sessions, "09ZZZ"), Named::Id("09ZZZ"));
 }
 
 /// A repository with one linked worktree, laid out as git lays one out.
@@ -149,13 +137,17 @@ fn a_directory_outside_a_repository_or_gone_has_no_checkouts() {
 }
 
 #[test]
-fn a_directory_is_in_the_deepest_checkout_that_holds_it() {
-    let (_dir, main, _) = repository();
+fn a_directory_is_in_the_checkout_whose_git_marks_it_and_in_no_other() {
+    let (_dir, main, linked) = repository();
     let nested = main.join("nested");
-    fs::create_dir(&nested).expect("a nested checkout");
-    let roots = vec![main.clone(), nested.clone()];
+    let cloned = main.join("vendor/lib");
+    fs::create_dir_all(nested.join("src")).expect("a nested checkout");
+    fs::create_dir_all(cloned.join(".git")).expect("a repository of its own");
+    fs::write(nested.join(".git"), "gitdir: elsewhere").expect("its pointer");
+    let roots = vec![main.clone(), nested.clone(), linked];
 
-    assert_eq!(checkout_of(&nested, &roots), Some(&nested));
+    assert_eq!(checkout_of(&nested.join("src"), &roots), Some(&nested));
     assert_eq!(checkout_of(&main.join("src"), &roots), Some(&main));
+    assert_eq!(checkout_of(&cloned, &roots), None);
     assert_eq!(checkout_of(&main.join("gone"), &roots), None);
 }
