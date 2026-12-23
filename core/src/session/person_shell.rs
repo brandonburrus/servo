@@ -5,13 +5,22 @@
 //! committed as `shell.finished`, which folds to a message the person says to the
 //! model. It runs through the same shell manager a `bash` call does, so the
 //! executor's sandbox, the environment rules, the timeout, the saved output and the
-//! escalation on a refusal are all the ones a model's command gets.
+//! escalation on a refusal are all the ones a model's command gets. The one thing
+//! it does not get is the agent marker: a person may run what an agent may not, and
+//! the redaction on the way out is what keeps the model from reading a secret.
+//!
+//! A line that names `servo secret get` under a sandbox is asked about before it
+//! runs. The sandbox would refuse the read, and in a pipeline that refusal is not
+//! the line's status, so the next program would be handed nothing.
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, CommittedPayload, EventPayload, MsgId, Result};
+use servo_agent_sdk::{
+    ApprovalDecision, CallId, CommittedPayload, Escalation, EventPayload, Grant, MsgId, Result,
+};
 use tokio_util::sync::CancellationToken;
 
+use super::escalation::refused_by;
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
 use crate::shell::ShellCall;
@@ -60,11 +69,43 @@ impl Session {
         started();
 
         // A plugin command invoked from inside this one is recorded against it.
-        let _scope = self
+        let scope = self
             .settings
             .dispatcher
             .as_ref()
             .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
+
+        let shell = self
+            .shell
+            .for_person(scope.as_ref().and_then(CallScope::person_token));
+        let mut note = None;
+        let mut grant = None;
+        let mut withheld = None;
+        let reads_a_secret = shell.posture().sandboxed
+            && self
+                .settings
+                .dispatcher
+                .as_ref()
+                .and_then(|dispatcher| dispatcher.program())
+                .is_some_and(|program| names_secret_get(command, program));
+        if reads_a_secret {
+            // Nothing has run, so there is no status and nothing was refused.
+            let ask = Escalation::new(None, Vec::new(), None);
+            let (decision, by) = self.decide(shell_id.as_str(), ask, cancel).await;
+            if decision == ApprovalDecision::AllowUnsandboxed
+                && !cancel.is_cancelled()
+                && self.emitter.failure().is_none()
+            {
+                grant = Some(Grant::Unsandboxed);
+                note = Some("[This line reads a secret, so it ran with no sandbox.]".to_owned());
+            } else {
+                withheld = Some(format!(
+                    "Not run: this line reads a secret, which the sandbox blocks, and running it \
+                     with no sandbox was {}.",
+                    refused_by(by)
+                ));
+            }
+        }
 
         let pass = self.redaction.pass();
         let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
@@ -75,18 +116,28 @@ impl Session {
             timeout_s: None,
             grant: None,
         };
-        let mut outcome = self
-            .shell
-            .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
-            .await;
-        let mut note = None;
+        let mut outcome = match withheld {
+            Some(why) => Err(why),
+            None => {
+                let call = ShellCall {
+                    grant: grant.as_ref(),
+                    ..call
+                };
+                shell
+                    .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        };
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, &tap, None).await;
-            outcome = escalated.outcome;
+            let escalated = self
+                .escalate(&shell, call, refused, cancel, &tap, None)
+                .await;
+            outcome = escalated.outcome.map_err(|error| error.to_string());
             note = Some(escalated.note);
         }
         tap.finish();
@@ -111,8 +162,7 @@ impl Session {
                     output_inline: output.text,
                 }
             }
-            Err(error) => {
-                let mut note = error.to_string();
+            Err(mut note) => {
                 if let Some(pass) = self.redaction.pass() {
                     pass.text(&mut note);
                 }
@@ -120,7 +170,7 @@ impl Session {
                     exit_code: None,
                     signal: None,
                     timed_out: false,
-                    interrupted: false,
+                    interrupted: cancel.is_cancelled(),
                     duration_ms: 0,
                     output_bytes: note.len() as u64,
                     output_lines: 1,
@@ -157,6 +207,30 @@ impl Session {
             None => Ok(()),
         }
     }
+}
+
+/// Whether `command` names `<program> secret get`. It reads words and not shell,
+/// so a call made from a script, a variable, or an alias is missed, and text that
+/// only mentions one is taken for it, which costs a question.
+fn names_secret_get(command: &str, program: &str) -> bool {
+    command
+        .replace("\\\n", " ")
+        .split(['\n', ';', '|', '&', '(', ')', '<', '>', '`'])
+        .any(|part| {
+            let words: Vec<&str> = part
+                .split_whitespace()
+                .map(|word| word.trim_matches(['"', '\'']))
+                .collect();
+            words.iter().enumerate().any(|(at, word)| {
+                word.rsplit('/').next() == Some(program)
+                    && words[at + 1..]
+                        .iter()
+                        // The program's own settings come before its command.
+                        .skip_while(|word| word.starts_with('-') || word.contains('='))
+                        .take(2)
+                        .eq([&"secret", &"get"])
+            })
+        })
 }
 
 /// What a command ended with, as `shell.finished` records it.

@@ -42,9 +42,10 @@ pub use approval::{
 };
 pub use context::{ContextEntry, ContextInfo};
 pub use dispatch::{
-    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
-    OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,
-    VERSION,
+    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED,
+    METHOD_SESSION_RENAME, Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal,
+    RenameParams, RenameResult, Request, Response, RpcError, STDIN_LIMIT, SecretResolvedParams,
+    Stream, VERSION,
 };
 pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,

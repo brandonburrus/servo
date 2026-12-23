@@ -388,6 +388,31 @@ fn arguments_over_the_request_limit_are_refused_before_anything_is_sent() {
     assert_eq!(error.code(), 2, "{}", error.problem);
 }
 
+/// Only a socket that is gone means there is nobody to ask. One that refuses may
+/// be a live session with a full queue, and a secret must not be printed past it.
+#[test]
+fn a_session_request_is_skipped_only_when_the_socket_is_gone() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let asked = |socket: PathBuf| {
+        let client = Client {
+            socket,
+            token: "the session's token".to_owned(),
+        };
+        client.ask::<_, ()>("secret.resolved", ())
+    };
+
+    assert!(matches!(asked(dir.path().join("gone")), Ok(None)));
+
+    let refusing = dir.path().join("refusing");
+    drop(std::os::unix::net::UnixListener::bind(&refusing).expect("a socket"));
+    let error = asked(refusing).expect_err("nothing was told");
+    assert!(
+        error.problem().contains("not reachable"),
+        "{}",
+        error.problem()
+    );
+}
+
 #[test]
 fn output_that_is_not_base64_is_a_write_that_failed() {
     let mut out = Vec::new();

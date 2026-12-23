@@ -64,6 +64,10 @@ A command you run takes no model turn, but the model reads it. What you ran and
 what it printed reach the model with your next message. Commands run between
 turns only. While a turn runs, the line stays in the prompt with a warning.
 
+A command you run is yours, so nothing is refused to it: `!servo secret get` can
+pipe a key into another program. Secrets in the output still show as
+`[redacted]`, on your screen and to the model.
+
 Commands run without a terminal, so interactive programs do not work. To send
 text that begins with `!` to the model, put a space before it.
 

@@ -150,6 +150,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::RenameCurrent { name }) => {
+            match sessions::rename_current(&name) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
@@ -255,7 +261,7 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Err(fail) => return usage(fail),
     };
     let app::Rendered { prompt, plugins } = rendered;
-    let commands = plugins.index();
+    let commands = app::with_program(plugins.index());
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.

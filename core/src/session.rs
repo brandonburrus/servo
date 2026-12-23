@@ -3613,7 +3613,9 @@ impl Session {
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, tap, Some(clock)).await;
+            let escalated = self
+                .escalate(&self.shell, call, refused, cancel, tap, Some(clock))
+                .await;
             return (escalated.outcome, Some(escalated.note));
         }
         (outcome, None)

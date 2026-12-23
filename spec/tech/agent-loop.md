@@ -214,8 +214,8 @@ These rows are two jobs, deliberately. The shell manager owns everything about a
 single call — spawn, the clamp, the process-group kill, the drain, decoding,
 truncation, the header — so no executor can change how a command looks to the model.
 The session supplies what a call inherits: `SESSION`, `SERVO_SESSION_ID`,
-`SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1`, the `bin/` entry on `PATH`, and the `outputs/`
-directory the truncation marker points at. The `shell` parameter and its `shell=` and
+`SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (not for a command a person runs, whose `SERVO_TOKEN` also has a part of its own), the
+`bin/` entry on `PATH`, and the `outputs/` directory the truncation marker points at. The `shell` parameter and its `shell=` and
 `cwd=` result fields are part of the planned named-shell contract (`F34`).
 
 ## Commands and progressive disclosure

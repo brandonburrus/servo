@@ -57,3 +57,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
   - [x] **S326** — Add `/changelog` showing the running version’s changelog or reporting a missing file.
   - [x] **S372** — Print version and build target from `servo --version` and `-V` without resolving config.
+- [x] **F150 — Agent access to Servo** ([`servo docs`](../../../cli/src/docs.rs), [prompt entry](../../../cli/src/app.rs), [person commands](../../../core/src/session/person_shell.rs), [dispatcher](../../../core/src/dispatch.rs), [redaction](../../../core/src/plugins.rs), [ADR-0074](../../adr/0074-person-commands-and-learned-secrets.md), [ADR-0075](../../adr/0075-the-manual-is-built-in.md))
+  - [x] **S670** — Run `!` commands without the `SERVO_BASH` marker, so nothing a person may run is refused to them.
+  - [x] **S671** — Have `servo secret get` inside a session name the secret to it before printing, so the output shows the redaction marker; refuse to print when the session cannot learn it.
+  - [x] **S672** — Name the session a command runs inside with `servo session rename --current <name>`.
+  - [x] **S673** — Put `servo` on the session shell's `PATH` and list it in the system prompt's command index.
+  - [x] **S674** — Read and search the built-in manual with `servo docs`, `servo docs <page>`, and `servo docs --grep <text>`; exit 1 when nothing is found.
+  - [x] **S675** — Publish each current docs page as Markdown beside its address, indexed by `llms.txt`.
+  - [x] **S676** — Tell the model in the `job` summary to prefer a background job over `sleep`.
+  - [x] **S677** — List every MCP tool with `mcp-<server> --all`, and offer close names when `--grep` matches nothing.

@@ -31,13 +31,15 @@ If that path would exceed the 100-byte Unix socket limit, or no UTF-8 servo home
 is available, the socket falls back to `/tmp/servo-<uid>/<ulid>.sock`. `SERVO_SOCKET`
 carries the actual path.
 
-One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
+One connection per request, JSON-RPC 2.0 over newline-delimited UTF-8, one
 message per line. The socket is owner-only (`0600`). At most 64 connections are
 served at once; a connection beyond the cap is closed without a frame, and an
 idle connection is closed if its request line does not arrive within 5 seconds. Closing the session aborts the connections still open.
 Every request carries the session `token`, whose value is in `SERVO_TOKEN`. The
 token is checked before the rest of the request is decoded, and one token covers
-every command the session exposes.
+every command the session exposes. A `!` command receives that token followed by
+`.` and a part made for the command, which marks its requests as yours while it
+runs.
 
 ### `command.invoke` (client → server, request)
 
@@ -72,6 +74,9 @@ invocation is refused before the command is spawned. `stdin_b64` is non-null onl
 when the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both
 cap it at 8 MiB, and the shim refuses larger input locally with exit `2`.
 
+A request that presents the running `!` command's token keeps that token and runs
+without `SERVO_BASH`, unless its caller set the marker.
+
 ### `command.output` (server → client, notification)
 
 ```json
@@ -90,10 +95,10 @@ shim that is not reading.
 
 | Code | Meaning | Shim behavior |
 |---|---|---|
-| `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
+| `-32600` | Not a valid request | stderr message, exit `1` |
 | `-32001` | Token mismatch | `servo: the session token does not match`, exit `126` |
 | `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
-| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted) | stderr message, exit `1` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted), or the session refused a request about itself | stderr message, exit `1` |
 | `-32004` | Session closing | stderr message, exit `75` |
 
 If the socket is missing, the shim prints
@@ -101,6 +106,30 @@ If the socket is missing, the shim prints
 streamed stays streamed; a refusal is not a rollback. A lone `--help` or `-h`
 is answered by the server from the command's `CommandSpec::help` with exit `0`,
 unless the command overrides `Command::help`.
+
+### Requests about the session (client → server)
+
+A `servo` process inside a session also asks these of it. Each is answered with
+one response and no output frames.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "session.rename", "params": { "token": "<hex>", "title": "parser rewrite" } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "title": "parser rewrite" } }
+```
+
+`session.rename` names the session, as `/rename` does, and answers with the name
+as stored. [`servo session rename --current`](/reference/commands/session/) sends
+it.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "secret.resolved", "params": { "token": "<hex>", "name": "provider/openai" } }
+{ "jsonrpc": "2.0", "id": 1, "result": {} }
+```
+
+`secret.resolved` carries a secret's name, never its value. The session reads the
+secret so that it can redact it. Only the running `!` command's token is
+answered. [`servo secret get`](/reference/commands/secret/) sends it before it
+prints.
 
 ## Related
 

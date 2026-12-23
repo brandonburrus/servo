@@ -233,6 +233,10 @@ pub(crate) enum SessionArgs {
         id: String,
         name: String,
     },
+    /// Name the session this command runs inside.
+    RenameCurrent {
+        name: String,
+    },
     Inspect(InspectArgs),
 }
 
@@ -931,9 +935,11 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut words: Vec<String> = Vec::new();
+    let mut current = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
+            Long("current") => current = true,
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
                     Fail::new("a name has to be text", "see servo session rename --help")
@@ -946,6 +952,20 @@ pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             other => return Err(other.unexpected().into()),
         }
+    }
+    if current {
+        // With `--current` there is no id: the first word, wherever the flag sat,
+        // is the start of the name.
+        let words: Vec<String> = id.into_iter().chain(words).collect();
+        if words.is_empty() {
+            return Err(Fail::new(
+                "session rename needs a name",
+                "servo session rename --current <name>",
+            ));
+        }
+        return Ok(Command::Session(SessionArgs::RenameCurrent {
+            name: words.join(" "),
+        }));
     }
     let id = id.ok_or_else(|| {
         Fail::new(
@@ -1807,6 +1827,7 @@ Prints the new session's id and how to resume it.
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\
 Usage: servo session rename <id> <name>
+       servo session rename --current <name>
 
 Give a session a name, which a listing shows as its title in place of the first
 line of its first message. Naming it again replaces the name.
@@ -1817,8 +1838,9 @@ Arguments:
   <name>       The words after the id, joined by single spaces. One line, cut to
                60 characters; a name that starts with a dash follows `--`
 
-A session another servo process is running cannot be renamed from here; use
-`/rename` inside it. Prints the name as it is stored.
+A session another servo process is running cannot be renamed by its id. Inside a
+session, `--current` names that session, as `/rename` does. Prints the name as it
+is stored.
 ";
 
 pub(crate) const SESSION_INSPECT_HELP: &str = "\

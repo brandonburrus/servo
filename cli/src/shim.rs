@@ -113,6 +113,11 @@ impl ShimError {
         self.code
     }
 
+    /// What went wrong, without the program's name in front.
+    pub(crate) fn problem(&self) -> &str {
+        &self.problem
+    }
+
     /// One line, the way a command reports its own failure.
     pub(crate) fn print(&self) {
         eprintln!("{}", style::stderr(format_args!("servo: {}", self.problem)));
@@ -145,6 +150,78 @@ impl Client {
             socket: PathBuf::from(socket),
             token,
         })
+    }
+
+    /// The token a request to this session carries.
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// Ask the session something about itself and wait for its one answer.
+    ///
+    /// `None` is a socket that is gone: the session that set the variables is
+    /// over, so there is nothing to tell. A refused connection is an error,
+    /// because macOS also refuses one when a live session's queue is full.
+    pub(crate) fn ask<P, R>(&self, method: &str, params: P) -> Result<Option<R>, ShimError>
+    where
+        P: serde::Serialize,
+        R: serde::de::DeserializeOwned,
+    {
+        let mut socket = match UnixStream::connect(&self.socket) {
+            Ok(socket) => socket,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(self.unreachable(&error)),
+        };
+        let request = Request {
+            jsonrpc: VERSION.to_owned(),
+            id: 1,
+            method: method.to_owned(),
+            params,
+        };
+        let mut line = serde_json::to_string(&request).map_err(|error| {
+            ShimError::new(format!("the request could not be built: {error}"), 1)
+        })?;
+        line.push('\n');
+        socket
+            .write_all(line.as_bytes())
+            .and_then(|()| socket.flush())
+            .map_err(|error| {
+                ShimError::new(format!("the request was not sent: {error}"), UNREACHABLE)
+            })?;
+        let mut answer = Vec::new();
+        io::BufReader::new(socket)
+            .take(REQUEST_LIMIT as u64)
+            .read_until(b'\n', &mut answer)
+            .map_err(|error| {
+                ShimError::new(
+                    format!("the session stopped answering: {error}"),
+                    UNREACHABLE,
+                )
+            })?;
+        let answer: Response<R> = serde_json::from_slice(&answer).map_err(|error| {
+            ShimError::new(
+                format!("the session sent an unreadable answer: {error}"),
+                UNREACHABLE,
+            )
+        })?;
+        match (answer.error, answer.result) {
+            (Some(error), _) => Err(ShimError::new(error.message, 1)),
+            (None, Some(result)) => Ok(Some(result)),
+            (None, None) => Err(ShimError::new(
+                "the session answered with nothing",
+                UNREACHABLE,
+            )),
+        }
+    }
+
+    fn unreachable(&self, error: &io::Error) -> ShimError {
+        ShimError::new(
+            format!(
+                "session not reachable (SERVO_SOCKET={}, {error})",
+                self.socket.display()
+            ),
+            UNREACHABLE,
+        )
     }
 
     /// Ask the session to run `name`, streaming its output to this process's own.
@@ -180,15 +257,8 @@ impl Client {
         // session is contacted, so a broken socket does not hide the refusal.
         build_request_line(&params)?;
 
-        let mut socket = UnixStream::connect(&self.socket).map_err(|error| {
-            ShimError::new(
-                format!(
-                    "session not reachable (SERVO_SOCKET={}, {error})",
-                    self.socket.display()
-                ),
-                UNREACHABLE,
-            )
-        })?;
+        let mut socket =
+            UnixStream::connect(&self.socket).map_err(|error| self.unreachable(&error))?;
         // Read stdin only once the session is reachable, so a dead session fails
         // immediately instead of waiting on a pipe that may never close.
         let stdin = read_stdin()?;

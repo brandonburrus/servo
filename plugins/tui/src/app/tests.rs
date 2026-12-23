@@ -239,6 +239,28 @@ fn a_short_command_offers_every_choice_at_once() {
 }
 
 #[test]
+fn a_line_asked_about_before_it_runs_says_why_and_offers_no_narrow_grant() {
+    let mut app = app();
+    app.apply(started_with("servo secret get x"));
+    app.apply(event(CommittedPayload::ApprovalRequested {
+        approval_id: ApprovalId::from("apr_1"),
+        call_id: "call_1".into(),
+        detail: Escalation::new(None, Vec::new(), None),
+    }));
+
+    let screen = drawn(&mut app, 80, 24);
+
+    assert!(
+        screen.contains("This line reads a secret, which the sandbox blocks"),
+        "{screen}"
+    );
+    assert!(screen.contains("Run it without the sandbox?"), "{screen}");
+    assert!(screen.contains("Run once without the sandbox"), "{screen}");
+    assert!(!screen.contains("happen twice"), "{screen}");
+    assert_eq!(app.approval.as_ref().expect("a box").shown.get(), 2);
+}
+
+#[test]
 fn an_approval_command_is_drawn_whole_and_without_escapes() {
     let mut app = app();
     app.apply(started_with("\u{1b}[31mecho ok\u{1b}[0m\nline two\ttail"));
