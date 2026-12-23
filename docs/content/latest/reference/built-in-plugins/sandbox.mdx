@@ -74,8 +74,11 @@ A `read_deny` path, anything under it, and the folders above it cannot be moved
 or removed, though a command can still write to it in place where writes are
 allowed. A folder that holds a protected or `read_deny` path cannot be cloned
 with `clonefile`; cloning any other readable file or folder works. Files copied,
-cloned, or linked elsewhere outside the sandbox are not covered. When a listed
-path is a symbolic link, these rules cover what it leads to, not the link.
+cloned, or linked elsewhere outside the sandbox are not covered.
+
+A symbolic link on the way to a protected or `read_deny` path cannot be moved,
+removed, or replaced. A link inside a listed folder is not followed, so what it
+leads to needs its own entry.
 
 Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own

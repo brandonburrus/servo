@@ -4,8 +4,9 @@
 
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
-  read-denied path or a folder above it. [Executors](tech/executors.md) has the rules and the limits
-  that stay, and [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) the rule order.
+  read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in
+  place too. [Executors](tech/executors.md) has the rules and the limits that stay, and
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) the rule order.
 - A refused `/dev/tty` no longer raises the escalation question. `bash` opens it as it starts, so
   since v0.11.0 every command that failed, even `false`, asked to leave the sandbox. It stays
   unwritable. [Executors](tech/executors.md) says which refusals count.

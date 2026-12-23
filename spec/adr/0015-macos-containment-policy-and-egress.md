@@ -62,7 +62,8 @@ through their longest existing prefix and then appended lexically, so a path
 that does not exist yet is still denied. `sandbox.read_deny` adds read denies
 for credentials and shell history (a broad default list, replaceable by the
 user; project layers may only append), and cannot remove a protected path. What
-may not be read cannot be moved, linked, or cloned to another path either.
+may not be read cannot be moved, linked, or cloned to another path either, and a
+symbolic link that leads to it cannot be replaced.
 The inherited command environment is filtered by `sandbox.env_allow` (exact
 names or trailing-`*` prefixes) before Servo injects its own variables, and
 `TMPDIR` points at the session's private `tmp/`.

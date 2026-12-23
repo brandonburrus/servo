@@ -1012,6 +1012,92 @@ async fn a_read_denied_path_cannot_be_moved_or_linked_to_a_readable_name() {
     assert!(ok, "{output}");
 }
 
+/// The rules name what a listed path leads to when the session starts, so a link
+/// on the way must lead to the same place when the next one does.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_link_to_an_unreadable_path_cannot_be_led_elsewhere() {
+    let dir = home_scratch("links");
+    // The home folder is the workspace, so a command can write beside each link.
+    let home = std::fs::canonicalize(dir.path()).expect("canonical");
+    let secrets = [
+        "dotfiles/ssh/id",
+        "dotfiles/aws/credentials",
+        "dotfiles/config/gh/hosts.yml",
+        "dotfiles/token",
+    ];
+    for file in secrets.iter().chain(&["decoy/file", "tools/open"]) {
+        let path = home.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, "secret").expect("file");
+    }
+    for (link, to) in [
+        // A built-in protected path, a chain of two, one in the middle of a
+        // path, and one below a folder that could be moved.
+        (".ssh", PathBuf::from("dotfiles/ssh")),
+        (".aws", home.join("dotfiles/second")),
+        ("dotfiles/second", PathBuf::from("aws")),
+        (".config", PathBuf::from("dotfiles/config")),
+        ("tools/token", PathBuf::from("../dotfiles/token")),
+    ] {
+        std::os::unix::fs::symlink(to, home.join(link)).expect("link");
+    }
+    let session = || {
+        MacosExecutorFactory
+            .create(
+                &ExecutorContext::new(
+                    home.clone(),
+                    Some(home.clone()),
+                    Some(home.join(".servo")),
+                    None,
+                    std::env::temp_dir(),
+                )
+                .with_read_deny(vec![
+                    home.join(".aws"),
+                    home.join(".config/gh"),
+                    home.join("tools/token"),
+                ]),
+            )
+            .expect("executor")
+    };
+
+    let first = session();
+    for (link, above) in [
+        (".ssh", false),
+        (".aws", false),
+        ("dotfiles/second", false),
+        (".config", false),
+        ("tools/token", false),
+        ("tools", true),
+    ] {
+        let mut commands = vec![format!("mv -f {link} moved")];
+        if !above {
+            commands.push(format!("rm -f {link}"));
+            commands.push(format!("ln -sfn {}/decoy {link}", home.display()));
+        }
+        for command in commands {
+            let (status, denials) = run_granted(&first, &home, &command, None).await;
+            assert!(!status.success(), "{command}");
+            assert_eq!(first.grant_for(&denials), None, "{command}");
+        }
+    }
+
+    let next = session();
+    for secret in secrets {
+        let (read, output) = shell(&next, &home, &format!("cat {secret}")).await;
+        assert!(!read, "{secret}: {output}");
+    }
+    // A link on the way does not make what is beside it any less ordinary.
+    let (ok, output) = shell(
+        &next,
+        &home,
+        "ln -s decoy other && ln -sfn tools other && rm -f other && \
+             echo more >> tools/open && mv -f tools/open tools/renamed",
+    )
+    .await;
+    assert!(ok, "{output}");
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {

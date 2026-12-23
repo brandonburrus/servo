@@ -59,7 +59,9 @@ defaults.
 
 A command also cannot move or remove those paths, or clone a folder that holds
 one, because a copy under another name would be readable. A copy that already
-exists elsewhere is an ordinary file, so list its path too.
+exists elsewhere is an ordinary file, so list its path too. If you keep dotfiles
+in a repository and a listed folder holds links into it, list the files those
+links lead to.
 
 Commands also inherit only the environment variables that `sandbox.env_allow`
 names, so anything else in your shell does not reach them. Servo then removes
