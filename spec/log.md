@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+- The config files have a JSON Schema at `getservo.dev/config.json` (`F152`,
+  [ADR-0077](adr/0077-generated-config-schema.md)), generated from core's key tree and from
+  `Plugin::config_schema`. [Configuration](tech/config.md#json-schema) says what it checks.
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in

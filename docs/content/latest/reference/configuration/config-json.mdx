@@ -49,6 +49,34 @@ commas, and non-JSON numbers such as `NaN` are syntax errors that report the
 file and line and column. A comments-only file is an empty object. Session
 records, wire payloads, and plugin payloads remain strict JSON.
 
+## Editor validation
+
+`https://getservo.dev/config.json` is a JSON Schema for `config.json` and
+`.servo.json`. An editor that reads JSON Schema uses it to describe each key and
+to flag a misspelled key, a wrong type, or a value that is not one of a key's
+choices.
+
+```jsonc
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "default": "openai/gpt-5" }
+}
+```
+
+Servo adds that line to a config file it creates. You can add it to a file you
+already have. In `.servo.json` this changes the project's content, so
+[grant trust](/customize/configuration-and-trust/#trust-a-project) again.
+
+The schema reads one file at a time, so it accepts some files Servo refuses:
+
+- A top-level key it does not know is taken as a plugin's block, so a misspelled
+  section name passes.
+- It cannot tell the two files apart, so a user-only key in `.servo.json` passes.
+- A rule that compares settings, such as a project raising a limit, is checked
+  when Servo starts.
+
+The published file describes the latest release.
+
 ## Top-level keys
 
 | Key | User-only | Type | Default |

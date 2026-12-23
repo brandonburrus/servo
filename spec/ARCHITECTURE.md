@@ -163,6 +163,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
 | Jobs as a command | `job` command plugin | `background` tool field | [0036](adr/0036-session-owned-background-jobs.md) |
+| Editor help for config | JSON Schema generated from the key tree and plugin settings types | Hand-written schema; serde types for core's keys | [0077](adr/0077-generated-config-schema.md) |
 
 ## Risks
 

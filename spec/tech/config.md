@@ -423,6 +423,27 @@ Error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```
 
+## JSON Schema
+
+`https://getservo.dev/config.json` is the JSON Schema of `config.json` and
+`.servo.json` (`F152`, [ADR-0077](../adr/0077-generated-config-schema.md)). It is
+committed as `docs/public/config.json` and deploys with the docs site at a release.
+
+- **Generated.** `config_json_schema` in core writes core's keys from the key tree
+  and each plugin's block from [`Plugin::config_schema`](plugin-system.md#core-traits).
+  `task docs:config` rewrites the file, and a CLI test fails while it is stale or a
+  built-in plugin states no schema.
+- **Dialect.** Draft-07, with VS Code's `allowComments` and `allowTrailingCommas`,
+  so JSONC is not reported.
+- **Looser than the loader.** A file is one layer, so the schema flags a misspelled
+  key inside a known block, a wrong type, and a value that is not one of a key's
+  tokens. An unknown top-level key is a plugin's block. `required` is stated only
+  where no other layer can give the key. Ranges that core's tree does not hold,
+  the narrow-only and user-only rules, and every rule between two keys stay with
+  Servo's own checks. `logging.level` is listed in lower case, though any case loads.
+- **`$schema`.** A file Servo creates names the schema first. Servo adds it to no
+  file that exists.
+
 ## Themes
 
 Delivered by `F27` (`S75`, `S353`, `S76`) and decided in
