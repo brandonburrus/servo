@@ -145,8 +145,8 @@ pub struct PermissionReport {
     pub entries: Vec<PermissionEntry>,
     /// What the owner allowed for this session.
     pub answers: Vec<PermissionPattern>,
-    /// The built-in commands that run without a question in `manual`, each with
-    /// what it accepts. Empty when the list is off.
+    /// The built-in commands that run without a question in `manual`, with the
+    /// options that only read. Empty when the list is off.
     pub read_only_commands: Vec<String>,
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.

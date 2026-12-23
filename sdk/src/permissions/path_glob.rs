@@ -139,8 +139,7 @@ impl PathGlob {
     /// Read the glob against real folders, following links in the part of it
     /// that names one, because the sandbox sees only where a link leads.
     pub fn resolve(&self, places: &PathPlaces<'_>) -> Result<PathMatcher> {
-        let wild = |part: &&String| self.base != Base::Literal && part.contains('*');
-        let fixed = self.parts.iter().take_while(|part| !wild(part)).count();
+        let fixed = self.fixed();
         let bases: Vec<PathBuf> = match self.base {
             Base::Root | Base::Literal => vec![PathBuf::from("/")],
             Base::Checkout => vec![places.checkout.to_path_buf()],
@@ -189,6 +188,38 @@ impl PathGlob {
             compiled,
             starts,
         })
+    }
+
+    /// A glob for each level of folders between the named start and the files.
+    /// One left where it is but renamed, or moved elsewhere, would take its files
+    /// to a name this does not match.
+    ///
+    /// `contained` leaves out the folders a leading `**` stands for, which would be
+    /// every folder there is. It is right when nothing can be moved out of reach
+    /// of the glob.
+    #[must_use]
+    pub fn folders_below(&self, contained: bool) -> Vec<Self> {
+        let first = self.fixed();
+        let base = match self.base {
+            Base::Checkout => "./",
+            Base::Home => "~/",
+            Base::Root | Base::Literal => "/",
+            Base::Anywhere => "",
+        };
+        (first + 1..self.parts.len())
+            .filter(|end| !contained || self.parts[first..*end].iter().any(|part| part != "**"))
+            .map(|end| Self {
+                text: format!("{base}{}", self.parts[..end].join("/")),
+                base: self.base,
+                parts: self.parts[..end].to_vec(),
+            })
+            .collect()
+    }
+
+    /// How many parts come before the first wildcard.
+    fn fixed(&self) -> usize {
+        let wild = |part: &&String| self.base != Base::Literal && part.contains('*');
+        self.parts.iter().take_while(|part| !wild(part)).count()
     }
 
     /// The expression for the parts from the first wildcard on, each led by its

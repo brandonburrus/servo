@@ -1359,7 +1359,7 @@
           ]
         },
         "items": {
-          "description": "The commands and files that raised the question. Empty when the line\ncould not be read.",
+          "description": "The commands and files that raised the question. For a line that could\nnot be read, the ones that were found in it, which may be none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PermissionItem"
@@ -1373,7 +1373,7 @@
           "$ref": "#/$defs/PermissionId"
         },
         "rerun": {
-          "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it a second time.",
+          "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it again.",
           "type": "boolean"
         },
         "type": {

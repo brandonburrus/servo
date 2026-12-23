@@ -187,6 +187,29 @@ fn the_named_start_of_a_glob_is_what_must_not_move() {
 }
 
 #[test]
+fn the_folders_on_the_way_to_a_globs_files_are_named_too() {
+    let places = PathPlaces::new(Path::new("/work/app"), None, &[]);
+    let named = |glob: &str, contained: bool, path: &str| {
+        PathGlob::parse(glob)
+            .expect("a glob")
+            .folders_below(contained)
+            .iter()
+            .any(|folder| {
+                folder
+                    .resolve(&places)
+                    .expect("resolves")
+                    .is_match(Path::new(path))
+            })
+    };
+    assert!(named("db/**/*.sql", false, "/work/app/db/a/b"));
+    assert!(!named("db/**/*.sql", true, "/work/app/db/a/b"));
+    assert!(named("**/keys/*", true, "/work/app/x/keys"));
+    assert!(!named("**/keys/*", true, "/work/app/x"));
+    assert!(!named("migrations/**", false, "/work/app/migrations/a"));
+    assert!(!named("a.sql", false, "/work/app/a.sql"));
+}
+
+#[test]
 fn a_file_glob_ignores_case_only_where_file_names_do() {
     let guarded = matcher("Migrations/**", Path::new("/work/app"));
     assert_eq!(

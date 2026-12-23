@@ -1501,8 +1501,8 @@ event_payload! {
         call_id: Option<CallId>,
         /// The whole line, after redaction.
         line: String,
-        /// The commands and files that raised the question. Empty when the line
-        /// could not be read.
+        /// The commands and files that raised the question. For a line that could
+        /// not be read, the ones that were found in it, which may be none.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         items: Vec<PermissionItem>,
         /// Why the line could not be read. It can then only be refused or run
@@ -1510,7 +1510,7 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         unreadable: Option<String>,
         /// The line already ran once and was stopped at a guarded file, so
-        /// allowing it runs the whole of it a second time.
+        /// allowing it runs the whole of it again.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         rerun: bool,
     },
