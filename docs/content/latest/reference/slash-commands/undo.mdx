@@ -32,6 +32,10 @@ nothing.
 Move with `j` and `k` or the arrow keys, take the row with `Enter` or Space, and
 leave with `Esc`. `Esc` changes nothing.
 
+Picking a row does not restore anything yet. Servo asks **Restore the files to
+before this change?** in a list that starts on **Keep**. Pick **Restore** to go
+ahead. **Keep** and `Esc` change nothing.
+
 The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones
 have been dropped and cannot be restored.
 

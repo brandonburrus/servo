@@ -199,6 +199,23 @@ impl SlashCommand for Undo {
             services.print("That restore point is not in the list; nothing was changed");
             return Ok(());
         };
+        // The row that keeps comes first, so the Enter that picked the restore
+        // point cannot also confirm it.
+        let choices = vec![
+            PickItem::new("Keep").with_detail("nothing is changed"),
+            PickItem::new("Restore").with_detail(format!("to just before: {}", row.label)),
+        ];
+        let question = "Restore the files to before this change?";
+        if services.pick(question, choices).await? != Some(1) {
+            services.print("Nothing was changed");
+            return Ok(());
+        }
+        // Asked again: a queued message may have started a turn while a person
+        // was deciding.
+        if running(&*session).await {
+            services.print("This session is running a turn; interrupt it with Esc, then /undo");
+            return Ok(());
+        }
 
         let undone = {
             let (shadow, row) = (shadow.clone(), row.clone());

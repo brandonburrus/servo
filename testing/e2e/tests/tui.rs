@@ -5541,6 +5541,14 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Answer the question `/undo` puts once a restore point is picked, by taking
+/// the row below the one that keeps the files.
+fn confirm_restore(surface: &mut Surface) {
+    surface.wait_for("before this change?");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "before this change?");
+}
+
 /// A turn that edits one file and makes another is taken back with `/undo`: the
 /// files are as they were before it, the surface names what moved, the model is
 /// told at its next message, and the checkout's own git history is untouched.
@@ -5576,10 +5584,23 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     assert!(repo.join("new.txt").is_file());
 
-    // The picker offers the call that made the change; Enter takes the newest.
+    // The picker offers the call that made the change; Enter takes the newest
+    // and asks, in a list that starts on keeping the files as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
     surface.type_at("\r");
+    surface.wait_for("before this change?");
+    surface.press_until_gone("\r", "before this change?");
+    surface.wait_for("Nothing was changed");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "changed\n",
+        "keeping them restores nothing"
+    );
+    surface.type_at("/undo\r");
+    surface.wait_for("Wait for the build");
+    surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Restored");
     surface.wait_for("new.txt");
     surface.wait_for(SETTLED);
@@ -5672,6 +5693,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.wait_for("Changes since the last checkpoint");
     surface.wait_for("Edit the readme");
     surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Removed");
     surface.wait_for(SETTLED);
     assert!(!repo.join("other.txt").exists());
@@ -5686,6 +5708,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
     surface.type_at("\u{1b}[B\u{1b}[B\u{1b}[B\r");
+    confirm_restore(&mut surface);
     // The first undo's report is still on the screen, so wait for words only this
     // one's can hold.
     surface.wait_for("Changed back");
@@ -5710,6 +5733,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
     surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Re-created");
     surface.wait_for(SETTLED);
     assert_eq!(
