@@ -292,7 +292,7 @@ nothing uncommitted, the agent starts at `HEAD`.
   # started at HEAD
   git cherry-pick 4be1c02..agents/parser
   # started from uncommitted changes
-  git -C ~/api diff-tree -p --binary 4be1c02 agents/parser | git -C ~/api apply
+  git -C ~/api diff-tree -p --binary 4be1c02 agents/parser | git -C ~/api apply --whitespace=nowarn
   ```
 
   The second form exists because git refuses to cherry-pick onto the files the parent still
@@ -300,7 +300,8 @@ nothing uncommitted, the agent starts at `HEAD`.
   uncommitted beside the parent's. If the parent has since changed the same lines, git
   refuses it and changes nothing. Both halves run at the root of the parent's checkout,
   because `git apply` silently skips files outside the folder it is run in. `diff-tree` is
-  used because the owner's `diff` settings can break what `git diff` prints.
+  used because the owner's `diff` settings can break what `git diff` prints, and
+  `--whitespace=nowarn` because `apply.whitespace` can change the work or refuse it.
 - With no changes, the worktree and branch are removed.
 - Otherwise both stay for follow-ups. At session end the worktree is removed and the branch
   kept. `agent send` makes the worktree again when it needs one.

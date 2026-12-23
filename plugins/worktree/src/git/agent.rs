@@ -848,7 +848,12 @@ impl<'a> Tree<'a> {
             format!("git cherry-pick {short}..{branch}")
         } else {
             let root = quoted(source);
-            format!("git -C {root} diff-tree -p --binary {short} {branch} | git -C {root} apply")
+            // Without the flag, the owner's `apply.whitespace` can change the work or
+            // refuse it.
+            format!(
+                "git -C {root} diff-tree -p --binary {short} {branch} | git -C {root} apply \
+                 --whitespace=nowarn"
+            )
         };
         left.facts
             .push(format!("To take only its work, run: {take}"));

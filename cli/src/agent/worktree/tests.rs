@@ -521,6 +521,40 @@ fn an_agent_ends_whatever_became_of_the_config() {
     );
 }
 
+/// Few of the owner's variables reach a command, and git has to know in there what they
+/// ignore in every repository. The path is from the checkout, where git runs.
+#[test]
+fn what_the_owner_ignores_everywhere_is_not_copied() {
+    crate::tests::in_throwaway_home(
+        "agent::worktree::tests::what_the_owner_ignores_everywhere_is_not_copied",
+        &[
+            ("WORKTREE_TEST_KEY", "k"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "../home/gitconfig"),
+        ],
+        |root| {
+            let world = World::new(root, "none");
+            put(
+                &world.home,
+                "gitconfig",
+                "[core]\nexcludesFile = ~/ignored\n",
+            );
+            put(&world.home, "ignored", "secret\n");
+            world.write("secret", "s\n");
+            world.write("draft", "d\n");
+            let (_, notes) = world.start("parser");
+            assert!(notes[0].ends_with("with 1 untracked file."), "{notes:?}");
+            assert_eq!(
+                git_in(
+                    &world.project,
+                    &["diff-tree", "-r", "--name-only", "main", "agents/parser"]
+                ),
+                "draft\n"
+            );
+        },
+    );
+}
+
 /// The model can write the filter's script, so what it does counts as what the model
 /// does. The parent works below the top of its checkout, where it could not write.
 #[cfg(target_os = "macos")]

@@ -26,6 +26,17 @@ use crate::sandbox::{self, SandboxPaths};
 use crate::verbs::Load;
 use crate::worktree::{Worktrees, refused};
 
+/// Where git finds the owner's own config. What they ignore and filter everywhere is
+/// said there, and git has to know it in the sandbox as it does out here: what it does
+/// not know to be ignored is committed.
+const GIT_CONFIG: [&str; 5] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+
 /// What working on the worktree of an agent takes.
 struct Ground {
     worktrees: Worktrees,
@@ -122,6 +133,7 @@ impl Ground {
         let executor = app::create_executor(&self.plugins, &self.sandbox.mode, &context)?;
         let mut settings = ShellSettings::new(workspace);
         settings.env_allow.clone_from(&self.sandbox.env_allow);
+        settings.env_allow.extend(GIT_CONFIG.map(str::to_owned));
         settings.temp_dir = Some(tmp.clone());
         let write = more
             .and_then(|more| more.canonicalize().ok())
