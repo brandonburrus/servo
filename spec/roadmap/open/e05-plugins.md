@@ -23,7 +23,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S464** — Load Markdown definitions from Servo's folders and then other tools' folders, the project's only when it is trusted, reporting duplicates, unreadable files, and unused fields.
   - [ ] **S319** — Give each definition its own instructions, model, effort, commands, and limits, and refuse one whose model is missing.
   - [ ] **S542** — Run an agent with no write access to the project, enforced by the sandbox, passed down to what it starts, and refused where nothing enforces it.
-  - [ ] **S545** — Refuse a read-only agent's call to an MCP tool that is tagged as changing or destroying things, or is not tagged, unless the owner allowed an untagged one by name.
+  - [ ] **S545** — Refuse a read-only agent's call to an MCP tool that is tagged as changing or destroying things, or is not tagged.
   - [ ] **S320** — Run a headless session as a definition with `servo run --agent`.
   - [ ] **S543** — Start, watch, message, and stop agents from `/agents`, telling the parent what the owner did.
   - [ ] **S544** — Settle agents as interrupted after a crash, deliver what was not delivered, and continue one only when asked.

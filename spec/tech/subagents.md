@@ -347,12 +347,10 @@ the tool's current tags before it calls:
 |---|---|
 | `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
 | `readOnlyHint: true`, and not tagged destructive | Runs |
-| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. The owner can allow one by name with an `allow` entry in `permissions.commands`, such as `"mcp-github get_issue"`, once `F38` ships |
+| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. Allowing one by name comes with command permissions (`S585`) |
 
 - A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
   the list marks the tools that cannot be called.
-- An `allow` entry never overrides a tag that says a tool changes things. A project cannot
-  add one.
 - A tag is the server's own claim, and the protocol says to trust it only from a trusted
   server. This stops an honest server's write tools. It does not contain a dishonest one.
 - An agent that is not read-only is not affected by tags.
@@ -431,8 +429,9 @@ nothing emits it today and no log or protocol value carries it yet.
 noted at the parent's next request. The note does not start a turn.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
-background agents alone. **Quitting** with agents queued or running
-asks first ([detached sessions](detached-sessions.md#quit)).
+background agents alone. **Quitting** with agents or jobs still going
+asks first, naming how many of each, and offers to stop them or to stay. Leaving them running
+comes with [detached sessions](detached-sessions.md#quit).
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
@@ -445,14 +444,18 @@ command line win. An unknown name exits `2` and lists the known ones.
 - **The child's log** is an ordinary session log and is the only record of what it did.
 - **The parent's log is the only record of its agents.** `agent.queued` is written at the
   start with the ID, label, and full setup: task, definition name and text hash, model,
-  commands, limits, `read_only`, fork, and the worktree's branch and starting commit.
-  `child.spawned` follows when the session exists. It keeps the kind `child`, so crash
+  commands, limits, `read_only`, fork, and the worktree's branch and starting commit. It is
+  written again when an ended agent is continued, with what it was told.
+  `agent.ended` says how each stretch of work ended, and whether anything is still owed to the
+  parent about it: nothing is when `agent run` printed the answer or the parent stopped the
+  agent itself. `child.spawned` follows when the session exists. It keeps the kind `child`, so crash
   settlement finds agents as it finds other children, and gains the agent's ID. Opening an
   agent again reads its restrictions from here, so editing a definition later cannot widen a
   stored agent.
-- **Delivery is read from the log too.** The message that carries a result names each agent
-  and which of its turns ended. A result is delivered exactly when such a message is in the
-  parent's log, so a crash can neither lose nor repeat one.
+- **Delivery is read from the log too.** `agent.report`, the message that carries results,
+  names each agent and which of its turns ended. A result that is owed is delivered exactly
+  when such a message follows its `agent.ended` in the parent's log, so a crash can neither
+  lose nor repeat one.
 - These are new event kinds, so the log's schema version goes up. An older Servo refuses
   such a log and says to upgrade, as it does today.
 - **After a crash**, resuming the parent settles everything below it as ADR-0027 defines.

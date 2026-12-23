@@ -26,7 +26,7 @@ command available in your build, including commands added by plugins.
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs, read one's log, or kill one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
 | `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
