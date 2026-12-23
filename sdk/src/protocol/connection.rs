@@ -249,7 +249,8 @@ pub struct Open {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
     /// The [`Moment::position`] or last `seq` of a client that was here before: it
-    /// gets every committed event since, instead of a page.
+    /// gets the committed events since, instead of a page. Where those are more than
+    /// one message holds it gets the newest, and asks for the others with [`History`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<u64>,
 }
@@ -904,12 +905,12 @@ pub struct TurnEnd {
     pub stopped_by: Option<StoppedBy>,
 }
 
-impl From<TurnOutcome> for TurnEnd {
-    fn from(outcome: TurnOutcome) -> Self {
+impl From<&TurnOutcome> for TurnEnd {
+    fn from(outcome: &TurnOutcome) -> Self {
         Self {
-            turn_id: outcome.turn_id,
+            turn_id: outcome.turn_id.clone(),
             reason: outcome.reason,
-            stopped_by: outcome.stopped_by,
+            stopped_by: outcome.stopped_by.clone(),
         }
     }
 }

@@ -20,18 +20,18 @@ use servo_agent_sdk::{ContentPart, Input, QueueId, Result, TurnId};
 
 use crate::queue::Board;
 
-/// Input accepted for the running turn.
+/// Input the session has accepted, for the running turn or for one of its own.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Steered {
-    /// As it was sent, which is what a turn of its own would be queued with.
+pub(crate) struct Accepted {
+    /// As it was sent, which is what taking it back gives.
     pub(crate) input: Input,
     /// The parts citing its files, checked and stored before it was accepted.
     pub(crate) files: Vec<ContentPart>,
-    /// What a surface is told it waits as, once it is in the inbox.
+    /// What a surface is told it waits as, once it does.
     pub(crate) listed: Option<QueueId>,
 }
 
-impl Steered {
+impl Accepted {
     /// Input with nothing attached, which there is nothing to check in.
     pub(crate) fn plain(input: Input) -> Self {
         Self {
@@ -71,7 +71,7 @@ enum Inbox {
     /// A turn is running and will read what is waiting here.
     Open {
         turn: TurnId,
-        pending: VecDeque<Steered>,
+        pending: VecDeque<Accepted>,
     },
 }
 
@@ -87,24 +87,27 @@ impl Steering {
         let _ = self.board.set(board);
     }
 
-    /// The running turn has read `listed`, or refused it, so it waits no longer.
-    pub(crate) fn settled(&self, listed: Option<&QueueId>) {
-        if let (Some(board), Some(id)) = (self.board.get(), listed) {
-            board.settled(id);
-        }
+    /// Take back the input listed as `id`, when the turn has not read it.
+    pub(crate) fn take(&self, id: &QueueId) -> Option<Accepted> {
+        self.remove(|pending| {
+            pending
+                .iter()
+                .position(|input| input.listed.as_ref() == Some(id))
+        })
     }
 
-    /// Take back the input listed as `id`, when the turn has not read it.
-    pub(crate) fn take(&self, id: &QueueId) -> Option<Steered> {
-        match &mut *self.inbox() {
-            Inbox::Open { pending, .. } => {
-                let at = pending
-                    .iter()
-                    .position(|steered| steered.listed.as_ref() == Some(id))?;
-                pending.remove(at)
-            }
-            Inbox::Closed => None,
+    /// Take an input out of the inbox and off the list, so that what is listed can
+    /// always be taken back.
+    fn remove(&self, find: impl FnOnce(&VecDeque<Accepted>) -> Option<usize>) -> Option<Accepted> {
+        let mut inbox = self.inbox();
+        let Inbox::Open { pending, .. } = &mut *inbox else {
+            return None;
+        };
+        let taken = find(pending).and_then(|at| pending.remove(at))?;
+        if let (Some(board), Some(id)) = (self.board.get(), &taken.listed) {
+            board.settled(id);
         }
+        Some(taken)
     }
 
     /// Check an accepted input once more, in the task that owns the session: its
@@ -135,7 +138,7 @@ impl Steering {
     ///
     /// A shut inbox hands the input back, so the caller can queue it as a turn of
     /// its own without having kept a copy.
-    pub(crate) fn offer(&self, input: Steered) -> Result<TurnId, Steered> {
+    pub(crate) fn offer(&self, input: Accepted) -> Result<TurnId, Accepted> {
         match &mut *self.inbox() {
             Inbox::Open { turn, pending } => {
                 pending.push_back(input);
@@ -145,24 +148,24 @@ impl Steering {
         }
     }
 
-    /// The oldest input still waiting, if there is one.
-    pub(crate) fn pop(&self) -> Option<Steered> {
-        match &mut *self.inbox() {
-            Inbox::Open { pending, .. } => pending.pop_front(),
+    /// The words of the oldest input still waiting, and what it is listed as. It goes
+    /// on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<(String, Option<QueueId>)> {
+        match &*self.inbox() {
+            Inbox::Open { pending, .. } => pending
+                .front()
+                .map(|input| (input.input.text.clone(), input.listed.clone())),
             Inbox::Closed => None,
         }
     }
 
-    /// Put an input that was popped and not committed back at the front, so it is
-    /// the next one read or, when the turn ends first, the first one requeued.
-    ///
-    /// Only the turn that popped it calls this, between the pop and the commit,
-    /// and nothing shuts the inbox then: the turn closes it itself, and the task
-    /// that drives the session closes it after the turn has returned.
-    pub(crate) fn restore(&self, input: Steered) {
-        if let Inbox::Open { pending, .. } = &mut *self.inbox() {
-            pending.push_front(input);
-        }
+    /// Take the oldest input for the turn, if it is still the one listed as `id`: a
+    /// person may have taken that one back since [`next`](Self::next) named it.
+    pub(crate) fn read(&self, id: Option<&QueueId>) -> Option<Accepted> {
+        self.remove(|pending| {
+            let input = pending.front()?;
+            (input.listed.as_ref() == id).then_some(0)
+        })
     }
 
     /// Shut the inbox only if nothing is waiting, and say whether it was shut.
@@ -184,7 +187,7 @@ impl Steering {
     ///
     /// Safe to call more than once: a turn that closed its inbox on a final reply
     /// leaves nothing for the actor's close to find.
-    pub(crate) fn close(&self) -> Vec<Steered> {
+    pub(crate) fn close(&self) -> Vec<Accepted> {
         match std::mem::take(&mut *self.inbox()) {
             Inbox::Open { pending, .. } => pending.into(),
             Inbox::Closed => Vec::new(),

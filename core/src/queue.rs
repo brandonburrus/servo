@@ -7,7 +7,9 @@
 //! up to date, and the board tells the session's stream each time it changes.
 //!
 //! The board only describes. What a message is taken back from is still the queue or
-//! the inbox, so the answer to "has the model read it" has one owner.
+//! the inbox, so the answer to "has the model read it" has one owner. Each of them
+//! takes a message off the board in the same hold of its own lock that removes it, so
+//! what is listed can be taken back.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -83,20 +85,23 @@ impl Board {
 
     /// The message waits as `turn`, behind every other.
     pub(crate) fn queued(&self, message: Described, turn: TurnId) {
-        self.change(|lists| lists.queued.push(message.reading_in(turn, false)));
+        self.change(|lists| {
+            lists.queued.push(message.reading_in(turn, false));
+            true
+        });
     }
 
     /// The message waits in the inbox of the running `turn`.
     pub(crate) fn steered(&self, message: Described, turn: TurnId) {
-        self.change(|lists| lists.steered.push(message.reading_in(turn, true)));
+        self.change(|lists| {
+            lists.steered.push(message.reading_in(turn, true));
+            true
+        });
     }
 
     /// The running turn ended without reading these, so each is a turn of its own
     /// now, ahead of what was queued and in the order given.
     pub(crate) fn requeued(&self, messages: Vec<(QueueId, TurnId)>) {
-        if messages.is_empty() {
-            return;
-        }
         self.change(|lists| {
             let mut ahead: Vec<QueuedInput> = Vec::new();
             for (id, turn) in messages {
@@ -107,46 +112,41 @@ impl Board {
                     ahead.push(waits);
                 }
             }
+            let moved = !ahead.is_empty();
             lists.queued.splice(0..0, ahead);
+            moved
         });
     }
 
     /// The message was read, refused, or taken back. One that is not listed changes
     /// nothing.
     pub(crate) fn settled(&self, id: &QueueId) {
-        let waits = {
-            let lists = self.lists();
-            lists
-                .steered
-                .iter()
-                .chain(&lists.queued)
-                .any(|w| w.id == *id)
-        };
-        if waits {
-            self.change(|lists| {
-                lists.steered.retain(|waits| waits.id != *id);
-                lists.queued.retain(|waits| waits.id != *id);
-            });
-        }
+        self.change(|lists| {
+            let waited = lists.len();
+            lists.steered.retain(|waits| waits.id != *id);
+            lists.queued.retain(|waits| waits.id != *id);
+            lists.len() != waited
+        });
     }
 
     /// The session ended, and nothing will be read.
     pub(crate) fn clear(&self) {
-        if self.lists().is_empty() {
-            return;
-        }
         self.change(|lists| {
+            let waited = lists.len();
             lists.steered.clear();
             lists.queued.clear();
+            waited > 0
         });
     }
 
-    fn change(&self, make: impl FnOnce(&mut Lists)) {
+    /// Make a change, and tell of it if `make` says there was one.
+    fn change(&self, make: impl FnOnce(&mut Lists) -> bool) {
         // Told under the lock: two changes that raced would otherwise reach the
         // stream in the other order, and a surface keeps the last list it was given.
         let mut lists = self.lists();
-        make(&mut lists);
-        if let Some((emitter, _)) = &self.told {
+        if make(&mut lists)
+            && let Some((emitter, _)) = &self.told
+        {
             emitter.transient(TransientPayload::QueueChanged { queue: lists.all() });
         }
     }
@@ -157,8 +157,8 @@ impl Board {
 }
 
 impl Lists {
-    fn is_empty(&self) -> bool {
-        self.steered.is_empty() && self.queued.is_empty()
+    fn len(&self) -> usize {
+        self.steered.len() + self.queued.len()
     }
 
     fn all(&self) -> Vec<QueuedInput> {

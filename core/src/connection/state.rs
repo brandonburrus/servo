@@ -158,7 +158,7 @@ impl Surfaces {
             ))
             .with_activity(Some(ActivityState::new(
                 phase,
-                activity.last.map(TurnEnd::from),
+                activity.last.as_deref().map(TurnEnd::from),
             )))
             .with_guard(Some(GuardState::new(sandbox, session.approval_report())))
             .with_model(Some(model))

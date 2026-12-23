@@ -142,8 +142,9 @@ pub struct Activity {
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
-    /// The turn that ended last, when one has.
-    pub last: Option<TurnOutcome>,
+    /// The turn that ended last, when one has. Shared, because its text can be long and
+    /// this is read often.
+    pub last: Option<Arc<TurnOutcome>>,
 }
 
 impl Activity {
@@ -151,7 +152,7 @@ impl Activity {
         with_busy => busy: bool,
         with_ended => ended: bool,
         with_turn_ms => turn_ms: Option<u64>,
-        with_last => last: Option<TurnOutcome>,
+        with_last => last: Option<Arc<TurnOutcome>>,
     );
 }
 
@@ -383,6 +384,9 @@ pub trait SessionDriver: SessionOps {
     /// press twice. The answer arrives
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
+    ///
+    /// Attached files are checked and kept before this answers, so a file the session
+    /// cannot take is an error and no turn, also for a send that queues.
     async fn send(&self, input: crate::Input) -> Result<TurnId>;
     /// Deliver input to the turn that is running, or queue it when none can take it.
     ///
@@ -844,7 +848,10 @@ pub enum StreamItem {
 pub enum WatchFrom {
     /// The newest page, of about this many events.
     Newest(usize),
-    /// Every committed event after this `seq`, for a surface that was here before.
+    /// The committed events after this `seq`, for a surface that was here before. After a
+    /// long absence they can be more than one page holds, and it is then the newest of
+    /// them: a first event past the next `seq` says so, and
+    /// [`history`](SessionDriver::history) has those between.
     After(u64),
 }
 

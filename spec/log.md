@@ -13,6 +13,8 @@
   [ADR-0052](adr/0052-sdk-contract-shape.md) had left to the terminal (`ARCH-14`). `queue.changed` is a
   new broadcast event, and the session handle gains `watch`, `history`, `take_queued`, `activity`, and
   `title`.
+- A message sent while a turn runs has its files checked and stored before it is acknowledged, as a
+  steered one does. They were checked when its turn came up, and a refused file then lost the message.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

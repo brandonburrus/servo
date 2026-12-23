@@ -2903,7 +2903,7 @@
       "description": "Join the session: the answer is one moment of it, and [`StreamItem`]s follow\nfrom exactly there.",
       "properties": {
         "after": {
-          "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets every committed event since, instead of a page.",
+          "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
           "format": "uint64",
           "minimum": 0,
           "type": [
