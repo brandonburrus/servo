@@ -29,7 +29,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M18) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
-- [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0057](../../adr/0057-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
+- [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0063](../../adr/0063-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
   - [ ] **S23** — Run a session through an Anthropic Messages provider plugin (`messages`).
   - [ ] **S24** — Run a session through an OpenAI Responses provider plugin (`responses`), sending the whole conversation each time and storing nothing on the server.
   - [ ] **S553** — Run a session through a Google Interactions provider plugin (`interactions`), storing nothing on the server.

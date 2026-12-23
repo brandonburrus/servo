@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Provider setup and backup models
 
 **Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0057](../adr/0057-provider-apis-and-thinking.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
 
 Anyone should be able to use a model without editing a config file, and keep working when its
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a

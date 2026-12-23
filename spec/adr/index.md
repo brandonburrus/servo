@@ -13,14 +13,14 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0001 | [Single bash tool with progressive command disclosure](0001-single-bash-tool-progressive-disclosure.md) | Proposed | 2026-12-08 |
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Proposed | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Proposed, amended by 0030 | 2026-12-08 |
-| 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed, amended by 0057 | 2026-12-08 |
+| 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed, amended by 0063 | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed, amended by 0062 | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed, amended by 0027, 0036 | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed, amended by 0027 | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
-| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0054, 0057, 0061 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0054, 0063, 0061 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Proposed, amended by 0016, 0024, 0029 | 2026-12-17 |
@@ -43,7 +43,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Proposed, amends 0011, 0029 | 2026-12-19 |
 | 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Proposed, amends 0013, 0029, amended by 0034 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Proposed, amends 0011 | 2026-12-18 |
-| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032, amended by 0058, 0061 | 2026-12-19 |
+| 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Proposed, amends 0013, 0015, 0024, 0029, 0032, amended by 0064, 0061 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Proposed | 2026-12-19 |
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027, amended by 0056, 0062 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Proposed, builds on 0036 | 2026-12-21 |
@@ -52,12 +52,12 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Proposed, amends 0013, 0017, 0038 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Proposed, amends 0011, amended by 0053 | 2026-12-18 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
-| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018, amended by 0058 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Proposed, amends 0011, 0018, amended by 0064 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Proposed | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Proposed, amends 0029, 0036 | 2026-12-22 |
-| 0057 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0057-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, amended by 0058 | 2026-12-22 |
-| 0058 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0058-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0057 | 2026-12-22 |
 | 0059 | [A fork gets its own worktree, and its work comes back as uncommitted changes](0059-forks-get-a-worktree.md) | Proposed, amends 0028 | 2026-12-22 |
 | 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036 | 2026-12-22 |
+| 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, amended by 0064 | 2026-12-22 |
+| 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063 | 2026-12-22 |

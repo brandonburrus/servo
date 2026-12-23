@@ -1,18 +1,18 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0058: In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model"
+title: "ADR-0064: In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model"
 description: "A command the reviewer flags goes back to the working model with the reason, and the owner is asked only if it is flagged again; the reviewing role takes an ordinary model or a decision model such as Jev, and plain project edits are not reviewed."
 tags: [spec, adr, permissions, security, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
-# ADR-0058: In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model
+# ADR-0064: In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model
 
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0034](0034-checkpoints-plugin.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0057](0057-provider-apis-and-thinking.md)
+**Amends**: [ADR-0034](0034-checkpoints-plugin.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md)
 
 ## Context
 
