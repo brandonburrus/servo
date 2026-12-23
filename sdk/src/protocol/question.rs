@@ -41,7 +41,9 @@ impl QuestionOutcome {
 ///
 /// Cancellation and unavailability are errors to the waiting command, not an
 /// owner reply.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum QuestionReply {
     /// The owner's non-blank free-form answer, preserved exactly.
@@ -155,7 +157,7 @@ impl QuestionRequest {
 }
 
 /// One question as the log tells it. The answer is never stored here.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct QuestionRecord {
     pub question_id: QuestionId,

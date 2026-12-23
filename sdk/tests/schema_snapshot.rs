@@ -13,10 +13,13 @@ use schemars::JsonSchema;
 use servo_agent_sdk::{ContentPart, Event, Logged, Message, ToolDefinition};
 
 fn check<T: JsonSchema>(name: &str) {
-    let schema = schemars::schema_for!(T);
+    check_rendered(name, &schemars::schema_for!(T));
+}
+
+fn check_rendered(name: &str, schema: &impl serde::Serialize) {
     let rendered = format!(
         "{}\n",
-        serde_json::to_string_pretty(&schema).expect("a schema serializes")
+        serde_json::to_string_pretty(schema).expect("a schema serializes")
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/snapshots/schema")
@@ -40,4 +43,13 @@ fn wire_schema_matches_its_committed_snapshot() {
     check::<Message>("message");
     check::<ToolDefinition>("tool-definition");
     check::<ContentPart>("content-part");
+}
+
+#[test]
+#[cfg(feature = "plugin")]
+fn the_connections_methods_match_their_committed_snapshot() {
+    check_rendered(
+        "connection",
+        &servo_agent_sdk::protocol::connection::schemas(),
+    );
 }

@@ -31,6 +31,7 @@ use crate::warning::Warning;
 /// It names the session rather than carrying one, so a command asks the same way
 /// whether the sessions are opened in its own process or by another.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SwitchTo {
@@ -42,6 +43,7 @@ pub enum SwitchTo {
 
 /// Which stored session a command asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StoredSession {
     /// Its id, or a prefix long enough to name it alone, resolved where the
@@ -59,6 +61,7 @@ impl StoredSession {
 
 /// What a command wants a session it asks for to be.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct NewSession {
     /// The directory it works in; `None` is the manager's own.
@@ -94,6 +97,7 @@ impl NewSession {
 
 /// The session [`FrontendServices::switch_to`] opened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Switched {
     pub id: SessionId,
@@ -149,7 +153,9 @@ impl FrontendStart {
 /// The surface's one setting for it. `Steer` is the default because a person who
 /// types over a running turn is usually correcting it, and the words are worth
 /// more to the model before the turn is over than after.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SubmitWhileRunning {
     /// Deliver it to the running turn ([`SessionHandle::steer`]).
@@ -199,7 +205,9 @@ impl fmt::Display for SubmitWhileRunning {
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure
 /// thinking and running commands into one summary row, leaving the newest
 /// action on screen until the next one arrives.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum TranscriptVerbosity {
     /// Every block is drawn on its own, as it always has been.
@@ -241,7 +249,9 @@ impl fmt::Display for TranscriptVerbosity {
 /// it actually ran — and a third a reader opts into: what came back. The level is
 /// one setting for every surface, so the terminal and the streamed log agree about
 /// how much of the transcript is the record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CommandLevel {
     /// What the agent said it was doing, and nothing under it.
@@ -288,7 +298,9 @@ impl fmt::Display for CommandLevel {
 /// [`order`](PromptAdornment::order) draws to the left of higher orders, and a
 /// right-edge group is aligned against its edge. A frontend may shed right-edge
 /// adornments on a narrow terminal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum PromptAdornmentSlot {
     /// Above the prompt, against the left edge, after any activity readout.
@@ -332,7 +344,8 @@ impl fmt::Display for PromptAdornmentSlot {
 ///
 /// Text is a single line of printable characters. A surface may flatten control
 /// characters to spaces so an adornment cannot draw outside the row it was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PromptAdornmentSpan {
     /// What the span says.
@@ -1161,22 +1174,28 @@ pub trait FrontendServices: Send + Sync {
 /// A frontend builds one with [`CommandDoc::new`] and the `with_*` methods, not as
 /// a struct literal: the struct is `#[non_exhaustive]` so that a field added later,
 /// as `kind` was, does not stop a frontend from compiling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct CommandDoc {
     /// The name, without the slash.
     pub name: String,
     /// The arguments it takes, without the name: `[session-id]`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub usage: String,
     /// What kind of command it is, when it is not an ordinary one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// One line, for the listing.
     pub summary: String,
     /// What it does in full, for `/help <name>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub details: String,
     /// The other spellings it answers to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     /// The subcommands it takes, each documented like a command of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<CommandDoc>,
 }
 

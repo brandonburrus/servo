@@ -2022,6 +2022,40 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Whoever reaches a session's connection can approve commands, so a command must not,
+/// although the socket is in the same folder as the one it runs hosted commands over.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn sandbox_exec_never_reaches_a_sessions_connection_in_any_network_mode() {
+    use std::os::unix::net::UnixListener;
+    for mode in [NetworkMode::Off, NetworkMode::Allowlist, NetworkMode::Open] {
+        let root = scratch(&format!("connection-{}", mode.as_str()));
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let dispatcher = root.join("d.sock");
+        let _dispatcher = UnixListener::bind(&dispatcher).expect("dispatcher socket");
+        let connection = root.join("c.sock");
+        let host = UnixListener::bind(&connection).expect("connection socket");
+        host.set_nonblocking(true).expect("nonblocking");
+        let executor = MacosExecutorFactory
+            .create(
+                &ExecutorContext::new(workspace.clone(), None, None, None, root.clone())
+                    .with_read_deny(Vec::new())
+                    .with_policy(NetworkPolicy::default().with_mode(mode)),
+            )
+            .expect("executor");
+        let env = vec![(
+            "SERVO_SOCKET".to_owned(),
+            dispatcher.to_string_lossy().into_owned(),
+        )];
+        let reach = format!("printf hi | /usr/bin/nc -w 2 -U '{}'", connection.display());
+        let (status, output) = run(&executor, &workspace, "/bin/sh", &["-c", &reach], env).await;
+        assert!(!status.success(), "{mode:?} let it connect: {output}");
+        assert!(host.accept().is_err(), "{mode:?}: nobody arrived");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_denials() {

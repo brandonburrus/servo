@@ -15,15 +15,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::stream;
 use servo_agent_sdk::{
-    CommittedPayload, Event, EventPayload, SessionId, SessionSnapshot, TransientPayload,
+    CommittedPayload, Error, Event, EventPayload, SessionId, SessionSnapshot, TransientPayload,
 };
-use servo_agent_sdk::{EventStream, StreamItem};
+use servo_agent_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
 use tokio::sync::{broadcast, watch};
+
+mod live;
 
 use crate::clock::utc_now;
 use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
+use crate::title::retitle;
 
 pub use servo_agent_sdk::{DiscardEvents, EventSink};
 
@@ -563,12 +566,20 @@ impl HookSpan {
 }
 
 /// Now on the wall clock, which is how a stream item says when it was queued: a
-/// reader in another process can compare it with its own.
-fn unix_us() -> u64 {
-    SystemTime::now()
+/// reader in another process can compare it with its own. It never goes back in this
+/// process, whatever the clock does, so that items can be told apart by it too.
+pub(crate) fn unix_us() -> u64 {
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    no_earlier(&LATEST, now)
+}
+
+/// `now`, or the latest there has been if that is later.
+fn no_earlier(latest: &AtomicU64, now: u64) -> u64 {
+    latest.fetch_max(now, Ordering::Relaxed).max(now)
 }
 
 fn is_logging_warning(payload: &EventPayload) -> bool {
@@ -595,6 +606,10 @@ fn is_history_committed(payload: &CommittedPayload) -> bool {
             | CommittedPayload::QuestionResolved { .. }
     )
 }
+
+/// The most the events of a page hold, as JSON, unless one turn alone is longer. A page
+/// is one message to a surface in another process, which takes no more than so much.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// How many events a subscriber may fall behind before it is told it lagged.
 ///
@@ -675,9 +690,73 @@ struct Record {
     /// The transcript the committed events fold to, kept up to date as they
     /// land so a snapshot does not refold the log on every call.
     transcript: servo_agent_sdk::Transcript,
+    /// What is under way and not in `committed` yet, for a watcher that joins late.
+    live: live::Live,
+    /// The slot the list of waiting messages was last broadcast in.
+    queue_told: u64,
+    title: Title,
+}
+
+/// What a listing calls the session, kept as its events land.
+#[derive(Default)]
+struct Title {
+    text: Option<String>,
+    named: bool,
+}
+
+impl Title {
+    fn apply(&mut self, payload: &EventPayload) {
+        retitle(&mut self.text, &mut self.named, payload);
+    }
+
+    fn of<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
+        let mut title = Self::default();
+        for event in events {
+            title.apply(&event.payload);
+        }
+        title
+    }
 }
 
 impl Record {
+    /// The `seq` of the last committed event, or 0 before there is one.
+    fn position(&self) -> u64 {
+        self.committed
+            .last()
+            .and_then(|recorded| recorded.event.seq())
+            .unwrap_or(0)
+    }
+
+    /// How many committed events have a `seq` of at most `seq`.
+    fn up_to(&self, seq: u64) -> usize {
+        // Committed sequences only grow, so this is a search rather than a walk
+        // through a long session's history.
+        self.committed
+            .partition_point(|recorded| recorded.event.seq().is_some_and(|at| at <= seq))
+    }
+
+    /// Where a page of about `limit` events that ends at index `end` starts.
+    ///
+    /// A page is folded on its own, so it may not start inside a call. It starts at a
+    /// turn or a person's command where one is near enough, and otherwise, in a turn
+    /// longer than a page, at one of its requests: by then every call before it has its
+    /// result.
+    fn page_start(&self, end: usize, limit: usize) -> usize {
+        let target = end.saturating_sub(limit.max(1));
+        let far = target.saturating_sub(limit);
+        let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
+            (from..=target)
+                .rev()
+                .find(|at| starts(&self.committed[*at].event.payload))
+        };
+        if target == 0 {
+            return 0;
+        }
+        nearest(far, opens_work)
+            .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
+            .unwrap_or(0)
+    }
+
     /// The committed events in the slots `(first, last]`, which are the ones a
     /// lag can supply from the log instead of losing.
     fn committed_between(&self, first: u64, last: u64) -> Vec<Event> {
@@ -696,6 +775,85 @@ impl Record {
             .map(|recorded| (*recorded.event).clone())
             .collect()
     }
+}
+
+/// Whether this event opens a turn or a person's command, so nothing before it is
+/// still open. A turn's message is recorded just ahead of its `turn.started`.
+fn opens_work(payload: &EventPayload) -> bool {
+    matches!(
+        payload,
+        EventPayload::UserMessage { steered: false, .. }
+            | EventPayload::DeveloperMessage { .. }
+            | EventPayload::ShellStarted { .. }
+    )
+}
+
+/// Whether this is the first request of a round.
+fn asks_anew(payload: &EventPayload) -> bool {
+    matches!(payload, EventPayload::ModelRequest { attempt: 1, .. })
+}
+
+/// A page of the newest of `events` that fit in one, with `more` before them or not.
+/// Made after the lock on the record is let go, since it copies them.
+fn page_of(events: &[Arc<Event>], more: bool) -> HistoryPage {
+    let start = fitting(events);
+    HistoryPage::new(
+        events[start..]
+            .iter()
+            .map(|event| (**event).clone())
+            .collect(),
+        more || start > 0,
+    )
+}
+
+/// Where the newest of `events` that fit in a page start: at a turn if one does, else at
+/// a round. The newest round is given whole, however long it is.
+fn fitting(events: &[Arc<Event>]) -> usize {
+    let mut size = 0;
+    let (mut turn, mut round) = (None, None);
+    for (at, event) in events.iter().enumerate().rev() {
+        size += written(event);
+        if size > PAGE_BYTES
+            && let Some(start) = turn.or(round)
+        {
+            return start;
+        }
+        if opens_work(&event.payload) {
+            turn = Some(at);
+        } else if asks_anew(&event.payload) {
+            round = Some(at);
+        }
+    }
+    0
+}
+
+/// How many bytes `event` is as JSON.
+fn written(event: &Event) -> usize {
+    /// Counts what is written to it.
+    struct Count(usize);
+
+    impl io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut count = Count(0);
+    // What cannot be written is not sent either.
+    let _ = serde_json::to_writer(&mut count, event);
+    count.0
+}
+
+fn shared(recorded: &[Recorded]) -> Vec<Arc<Event>> {
+    recorded
+        .iter()
+        .map(|recorded| Arc::clone(&recorded.event))
+        .collect()
 }
 
 impl fmt::Debug for Fanout {
@@ -726,6 +884,7 @@ impl Fanout {
         let (live, _) = broadcast::channel(capacity.max(1));
         let (ended, _) = watch::channel(false);
         let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
+        let title = Title::of(&history);
         let committed = history.into_iter().map(Recorded::stored).collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
@@ -736,6 +895,9 @@ impl Fanout {
                 sent: 0,
                 committed,
                 transcript,
+                live: live::Live::default(),
+                queue_told: 0,
+                title,
             }),
             log: OnceLock::new(),
         })
@@ -745,11 +907,14 @@ impl Fanout {
     /// it was built, moving the events in rather than holding a second copy.
     pub fn restore_history(&self, history: Vec<Event>) {
         let mut transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
+        let mut title = Title::of(&history);
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         for recorded in &record.committed {
             transcript.apply(&recorded.event.payload);
+            title.apply(&recorded.event.payload);
         }
         record.transcript = transcript;
+        record.title = title;
         let since = std::mem::take(&mut record.committed);
         record.committed = history
             .into_iter()
@@ -763,6 +928,26 @@ impl Fanout {
     pub fn snapshot(&self) -> SessionSnapshot {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.transcript.snapshot()
+    }
+
+    /// Whether the session has let go of its log, which is the last thing it does.
+    #[must_use]
+    pub fn released(&self) -> bool {
+        *self.ended.borrow()
+    }
+
+    /// How long the current turn has been running, when one is.
+    #[must_use]
+    pub fn turn_ms(&self) -> Option<u64> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.live.turn_ms()
+    }
+
+    /// What a listing calls the session, once something has given it a title.
+    #[must_use]
+    pub fn title(&self) -> Option<String> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.title.text.clone()
     }
 
     /// Say where the log this fanout records for is kept, so a surface that shows
@@ -804,6 +989,68 @@ impl Fanout {
             .filter(|recorded| recorded.event.seq().is_some_and(|seq| seq > after))
             .map(|recorded| (*recorded.event).clone())
             .collect()
+    }
+
+    /// The session at one moment, and its events from exactly there.
+    pub fn watch(self: &Arc<Self>, from: WatchFrom) -> Result<Watched, Error> {
+        let ended = self.ended.subscribe();
+        let (page, more, moment, watching) = {
+            // One hold for the page, what is under way, and the receiver, so no event
+            // falls between what the watcher is told now and what it is told next.
+            let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            let position = record.position();
+            let start = match from {
+                WatchFrom::Newest(limit) => record.page_start(record.committed.len(), limit),
+                WatchFrom::After(seq) if seq > position => {
+                    return Err(Error::Invalid(format!(
+                        "the session's last event is {position}, which is before {seq}"
+                    )));
+                }
+                WatchFrom::After(seq) => record.up_to(seq),
+                _ => {
+                    return Err(Error::Invalid(
+                        "a session cannot be watched from there".to_owned(),
+                    ));
+                }
+            };
+            let moment = Moment::new(HistoryPage::default(), position)
+                .with_live(record.live.events())
+                .with_waiting(record.live.waiting())
+                .with_queue(record.live.queue());
+            let watching = Watching {
+                fanout: Arc::clone(self),
+                live: self.live.subscribe(),
+                ended,
+                watermark: Some(position),
+                seen: record.sent,
+                pending: VecDeque::new(),
+            };
+            (
+                shared(&record.committed[start..]),
+                start > 0,
+                moment,
+                watching,
+            )
+        };
+        let mut moment = moment;
+        moment.page = page_of(&page, more);
+        Ok(Watched::new(
+            moment,
+            stream::unfold(watching, next_watched).boxed(),
+        ))
+    }
+
+    /// The page of about `limit` committed events, or fewer that are long, that ends just
+    /// before `before`.
+    #[must_use]
+    pub fn history(&self, before: u64, limit: usize) -> HistoryPage {
+        let (events, more) = {
+            let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            let end = record.up_to(before.saturating_sub(1));
+            let start = record.page_start(end, limit);
+            (shared(&record.committed[start..end]), start > 0)
+        };
+        page_of(&events, more)
     }
 
     /// Let go of the log, and end every watcher's stream.
@@ -925,8 +1172,16 @@ impl EventSink for Fanout {
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.sent += 1;
         let at = record.sent;
+        record.live.apply(&shared);
+        if matches!(
+            shared.payload,
+            EventPayload::Transient(TransientPayload::QueueChanged { .. })
+        ) {
+            record.queue_told = at;
+        }
         if shared.seq().is_some() {
             record.transcript.apply(&shared.payload);
+            record.title.apply(&shared.payload);
             record.committed.push(Recorded {
                 at,
                 event: Arc::clone(&shared),
@@ -1014,15 +1269,23 @@ impl Watching {
         let first = self.seen;
         let last = first.saturating_add(dropped);
         self.seen = last;
-        let replayed = {
+        let (replayed, queue) = {
             let record = self
                 .fanout
                 .record
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            record.committed_between(first, last)
+            // Broadcast only, but not a piece of anything later: a reader that missed
+            // the last list would go on showing the one before it.
+            let lost_queue = first < record.queue_told && record.queue_told <= last;
+            (
+                record.committed_between(first, last),
+                lost_queue.then(|| record.live.queue()),
+            )
         };
-        let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
+        let count = u64::try_from(replayed.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(u64::from(queue.is_some()));
         for event in replayed {
             if let Some(seq) = event.seq() {
                 // A subscriber that started from a cursor already has these: the
@@ -1041,6 +1304,12 @@ impl Watching {
         if dropped > count {
             self.pending.push_back(StreamItem::Lagged {
                 dropped: dropped - count,
+            });
+        }
+        if let Some(queue) = queue {
+            self.pending.push_back(StreamItem::Event {
+                event: Box::new(Event::transient(TransientPayload::QueueChanged { queue })),
+                queued_at_unix_us: None,
             });
         }
     }

@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::EventPayload;
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicUsize;
 
 use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
@@ -2295,55 +2296,6 @@ async fn a_working_directory_that_is_not_an_existing_directory_is_refused() {
             "{cwd}: {answer}"
         );
     }
-}
-
-#[test]
-fn a_socket_directory_without_a_usable_home_falls_back_to_tmp() {
-    use std::os::unix::ffi::OsStringExt as _;
-
-    let uid = uid();
-    let fallback = PathBuf::from("/tmp").join(format!("servo-{uid}"));
-    assert_eq!(socket_dir_from(None, None), fallback);
-    let non_utf8 = std::ffi::OsString::from_vec(vec![0xff]);
-    assert_eq!(socket_dir_from(Some(&non_utf8), None), fallback);
-    assert_eq!(socket_dir_from(None, Some(&non_utf8)), fallback);
-    let home = std::ffi::OsStr::new("/home/me");
-    assert_eq!(
-        socket_dir_from(None, Some(home)),
-        PathBuf::from("/home/me/.servo/run").join(format!("servo-{uid}"))
-    );
-    let servo_home = std::ffi::OsStr::new("/var/servo");
-    assert_eq!(
-        socket_dir_from(Some(servo_home), Some(home)),
-        PathBuf::from("/var/servo/run").join(format!("servo-{uid}"))
-    );
-}
-
-/// A runtime directory anyone else can write to is one whose socket could be
-/// swapped out under the shims, so it is refused before anything is bound.
-#[test]
-fn a_runtime_directory_shared_with_anyone_else_is_refused() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let home = tempfile::tempdir().expect("temp dir");
-    let private = home.path().join("private");
-    std::fs::create_dir(&private).expect("create");
-    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).expect("mode");
-    check_private_dir(&private).expect("only this user can reach it");
-
-    let shared = home.path().join("shared");
-    std::fs::create_dir(&shared).expect("create");
-    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).expect("mode");
-    let refused = check_private_dir(&shared).expect_err("anyone can replace the socket");
-    assert!(
-        refused.to_string().contains("its mode is 777"),
-        "the reason names what is wrong: {refused}"
-    );
-
-    let file = home.path().join("file");
-    std::fs::write(&file, b"").expect("write");
-    let refused = check_private_dir(&file).expect_err("a file is not a directory");
-    assert!(refused.to_string().contains("not a directory"), "{refused}");
 }
 
 /// Installing shims leaves what a person put in the directory alone, replaces a

@@ -11402,8 +11402,8 @@ struct Steered {
 }
 
 /// Input as a person types it into a running turn.
-fn typed(text: &str) -> crate::steer::Steered {
-    crate::steer::Steered::plain(servo_agent_sdk::Input::new(text))
+fn typed(text: &str) -> crate::steer::Accepted {
+    crate::steer::Accepted::plain(servo_agent_sdk::Input::new(text))
 }
 
 /// Close the session's inbox and give the words of what no turn read.
