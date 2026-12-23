@@ -355,9 +355,16 @@ impl SessionRef for Driven {
 
     fn activity(&self) -> Activity {
         let state = self.idle.state();
+        // No more turns run from the moment an ending is asked for, and what ends with
+        // it can take as long as a hook does. It is over when the log is let go of.
+        let ended = match &self.fanout {
+            Some(fanout) => fanout.released(),
+            None => state.ended,
+        };
         Activity::default()
-            .with_busy(state.busy > 0)
-            .with_ended(state.ended)
+            .with_busy(!ended && (state.busy > 0 || state.ended))
+            .with_ended(ended)
+            .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
             .with_last(state.last.clone())
     }
 }

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use servo_agent_sdk::{
     ApprovalId, CallId, Event, EventPayload, QuestionId, QueuedInput, TransientPayload,
 };
+use tokio::time::Instant;
 
 /// How much of a running command's output is kept, in bytes. A surface shows the end
 /// of it, and the whole is in the log or a file once the command has ended.
@@ -30,6 +31,8 @@ pub(super) struct Live {
     waiting: Vec<(Request, Arc<Event>)>,
     /// Messages nobody has read.
     queue: Vec<QueuedInput>,
+    /// When the turn that is running started.
+    turn_since: Option<Instant>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -58,7 +61,9 @@ impl Live {
             EventPayload::ToolFinished { call_id, .. }
             | EventPayload::ToolVetoed { call_id, .. } => self.ended(call_id),
             EventPayload::ShellFinished { shell_id, .. } => self.ended(shell_id),
+            EventPayload::TurnStarted { .. } => self.turn_since = Some(Instant::now()),
             EventPayload::TurnFinished { .. } => {
+                self.turn_since = None;
                 self.reply.clear();
                 self.output.clear();
             }
@@ -155,6 +160,12 @@ impl Live {
             .iter()
             .map(|(_, event)| (**event).clone())
             .collect()
+    }
+
+    /// How long the current turn has been running, when one is.
+    pub(super) fn turn_ms(&self) -> Option<u64> {
+        let ran = self.turn_since?.elapsed();
+        Some(u64::try_from(ran.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// The messages nobody has read.

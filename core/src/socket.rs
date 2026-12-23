@@ -56,10 +56,6 @@ pub(crate) fn bind_private(socket: &Path) -> Result<UnixListener, BindError> {
 ///
 /// The socket's mode already keeps others out. This is the check that does not
 /// depend on the folder still being what it was when the socket was bound.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the session connection's host")
-)]
 pub(crate) fn same_user(stream: &UnixStream) -> io::Result<bool> {
     Ok(stream.peer_cred()?.uid() == uid())
 }

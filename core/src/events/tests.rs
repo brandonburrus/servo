@@ -1352,3 +1352,55 @@ fn a_restored_history_brings_its_title() {
     resumed.restore_history(stored.committed());
     assert_eq!(resumed.title().as_deref(), Some("the old question"));
 }
+
+/// The list of what waits is broadcast only, so a reader that lost the last one would
+/// go on showing the one before it.
+#[tokio::test]
+async fn a_reader_that_lost_the_last_queue_is_given_it_again() {
+    let fanout = fanout(2);
+    let emitter = emitter_over(&fanout);
+    let queue = |texts: &[&str]| TransientPayload::QueueChanged {
+        queue: texts
+            .iter()
+            .map(|text| servo_agent_sdk::QueuedInput::new("queue_1".into(), "turn_2".into(), *text))
+            .collect(),
+    };
+    let mut events = fanout.subscribe(None);
+    emitter.transient(queue(&["waits"]));
+    emitter.transient(queue(&[]));
+    for _ in 0..3 {
+        emitter.transient(transient_payload());
+    }
+    let mut seen = Vec::new();
+    while let Some(Some(item)) = futures::FutureExt::now_or_never(events.next()) {
+        seen.push(item);
+    }
+    let StreamItem::Lagged { dropped } = seen[0] else {
+        panic!("it lagged first: {seen:?}");
+    };
+    let StreamItem::Event { event, .. } = &seen[1] else {
+        panic!("then the queue as it is: {seen:?}");
+    };
+    assert_eq!(event.payload, EventPayload::Transient(queue(&[])));
+    assert_eq!(dropped, 2, "the list it was given again is not lost");
+    assert_eq!(seen.len(), 4, "and what the buffer still held");
+
+    // One that is still in the buffer arrives in its place, and only there.
+    let mut events = fanout.subscribe(None);
+    for _ in 0..3 {
+        emitter.transient(transient_payload());
+    }
+    emitter.transient(queue(&["waits"]));
+    let mut lists = 0;
+    while let Some(Some(item)) = futures::FutureExt::now_or_never(events.next()) {
+        if let StreamItem::Event { event, .. } = item
+            && matches!(
+                event.payload,
+                EventPayload::Transient(TransientPayload::QueueChanged { .. })
+            )
+        {
+            lists += 1;
+        }
+    }
+    assert_eq!(lists, 1);
+}

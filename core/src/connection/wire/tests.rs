@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use servo_agent_sdk::protocol::connection::{
     ClientKind, Hello, INVALID_REQUEST, Interrupt, LINE_LIMIT, Leave, PIECE_SIZE, Piece, RunSlash,
 };
+use servo_agent_sdk::{NewSession, SwitchTo, Switched};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
@@ -32,6 +33,32 @@ async fn read_one(line: &str) -> Incoming {
         .expect("the connection goes on");
     assert_eq!(messages.len(), 1, "{messages:?}");
     messages.remove(0)
+}
+
+fn encode_call<C: Call>(id: u64, params: &C) -> String {
+    super::encode_call(id, params).expect("it holds no path")
+}
+
+fn encode_tell<T: Tell>(params: &T) -> String {
+    super::encode_tell(params).expect("it holds no path")
+}
+
+#[test]
+fn what_cannot_be_written_is_an_error_and_not_a_panic() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![0xff]));
+    let switched = Switched::new("s".into()).with_cwd(Some(path.clone()));
+    let line = encode_reply(3, &switched);
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["id"], 3);
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("written")
+    );
+    let new = SwitchTo::New(NewSession::default().with_cwd(path));
+    assert!(super::encode_call(4, &new).is_err());
 }
 
 #[test]

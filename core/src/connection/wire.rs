@@ -15,7 +15,7 @@ use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_REQUEST, LINE_LIMIT, PIECE_SIZE, Piece, Tell,
 };
-use servo_agent_sdk::{Notification, Request, Response, RpcError, VERSION};
+use servo_agent_sdk::{Error, Notification, Request, Response, RpcError, VERSION};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::Notify;
 
@@ -399,7 +399,7 @@ impl Outbound {
             };
             let mut text = match line {
                 Some(Line::Message(json)) => json,
-                Some(Line::Piece(piece)) => encode_tell(&piece),
+                Some(Line::Piece(piece)) => encode_tell(&piece).expect("a piece is text"),
                 None => {
                     writer.flush().await?;
                     if closed {
@@ -423,9 +423,12 @@ impl Outbound {
     }
 }
 
-/// The line that makes call `id`.
-pub(crate) fn encode_call<C: Call>(id: u64, params: &C) -> String {
-    encode(&Request {
+/// The line that makes call `id`, unless something in it cannot be written.
+///
+/// That is a path that is not UTF-8, which is the one thing the protocol's types can
+/// hold and JSON cannot.
+pub(crate) fn encode_call<C: Call>(id: u64, params: &C) -> serde_json::Result<String> {
+    serde_json::to_string(&Request {
         jsonrpc: VERSION.to_owned(),
         id,
         method: C::METHOD.to_owned(),
@@ -433,22 +436,26 @@ pub(crate) fn encode_call<C: Call>(id: u64, params: &C) -> String {
     })
 }
 
-/// The line that says `params` and asks for no answer.
-pub(crate) fn encode_tell<T: Tell>(params: &T) -> String {
-    encode(&Notification {
+/// The line that says `params` and asks for no answer, unless it cannot be written.
+pub(crate) fn encode_tell<T: Tell>(params: &T) -> serde_json::Result<String> {
+    serde_json::to_string(&Notification {
         jsonrpc: VERSION.to_owned(),
         method: T::METHOD.to_owned(),
         params,
     })
 }
 
-/// The line that answers call `id`.
+/// The line that answers call `id`. An answer that cannot be written says so.
 pub(crate) fn encode_reply(id: u64, result: &impl Serialize) -> String {
-    encode(&Response {
+    serde_json::to_string(&Response {
         jsonrpc: VERSION.to_owned(),
         id,
         result: Some(result),
         error: None,
+    })
+    .unwrap_or_else(|error| {
+        let error = Error::Other(format!("the answer could not be written: {error}"));
+        encode_refusal(Some(id), &RpcError::failed(&error))
     })
 }
 
@@ -461,17 +468,12 @@ pub(crate) fn encode_refusal(id: Option<u64>, error: &RpcError) -> String {
         id: Option<u64>,
         error: &'a RpcError,
     }
-    encode(&Refused {
+    serde_json::to_string(&Refused {
         jsonrpc: VERSION,
         id,
         error,
     })
-}
-
-/// Everything the protocol defines can be written but a path that is not UTF-8,
-/// which whoever builds the message has to leave out.
-fn encode(message: &impl Serialize) -> String {
-    serde_json::to_string(message).expect("a message of the connection is written as JSON")
+    .expect("an error is text and numbers")
 }
 
 #[cfg(test)]

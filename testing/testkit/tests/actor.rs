@@ -16,12 +16,14 @@ use servo_agent_core::{
     render,
 };
 use servo_agent_sdk::{
-    Attachment, BlobRef, BoxStream, ContentPart, Delivery, EndReason, Error, Input, Message,
-    ModelDelta, ModelRequest, Provider, QueueId, SessionHandle, SessionRef, StreamItem, TextDelta,
-    WatchFrom, WireRequest,
+    Attachment, BoxStream, ContentPart, Delivery, EndReason, Error, Input, Message, ModelDelta,
+    ModelRequest, Provider, QueueId, SessionHandle, SessionRef, StreamItem, TextDelta, WatchFrom,
+    WireRequest,
 };
 use servo_agent_sdk::{EventPayload, PromptEnv, TransientPayload, TurnReason};
-use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
+use servo_agent_testkit::{
+    FakeSession, MemoryBlobs, RecordingSink, Script, ScriptedProvider, text_reply,
+};
 
 fn settings(cwd: &Path) -> SessionSettings {
     SessionSettings {
@@ -837,31 +839,6 @@ fn picture() -> Attachment {
     Attachment::new("shot.png", PNG.to_vec())
 }
 
-/// A blob store in memory, addressed the way the session store addresses one.
-#[derive(Debug, Default)]
-struct Keeps(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
-
-impl BlobStore for Keeps {
-    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<BlobRef> {
-        let hash = servo_agent_core::sha256_hex(bytes);
-        let blob = BlobRef::new(format!("sha256:{}", hash.as_str()));
-        self.0
-            .lock()
-            .expect("no test poisons the lock")
-            .insert(blob.as_str().to_owned(), bytes.to_vec());
-        Ok(blob)
-    }
-
-    fn read(&self, blob: &BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
-        self.0
-            .lock()
-            .expect("no test poisons the lock")
-            .get(blob.as_str())
-            .cloned()
-            .ok_or_else(|| Error::Other(format!("no blob {blob}")))
-    }
-}
-
 fn with_picture(text: &str) -> Input {
     Input::new(text).with_attachments(vec![picture()])
 }
@@ -886,7 +863,7 @@ fn text_part(text: &str) -> ContentPart {
 }
 
 fn picture_part() -> ContentPart {
-    let blob = Keeps::default().write(PNG).expect("memory has room");
+    let blob = MemoryBlobs::default().write(PNG).expect("memory has room");
     ContentPart::Image {
         media_type: "image/png".to_owned(),
         blob,
@@ -905,7 +882,7 @@ async fn held_turn(
             Script::Gated(call("true"), Arc::clone(&gate)),
             Script::Deltas(text_reply("done")),
         ],
-        Some(Arc::new(Keeps::default())),
+        Some(Arc::new(MemoryBlobs::default())),
         None,
         reasoning,
     )
@@ -1017,7 +994,7 @@ async fn a_file_steered_into_an_interrupted_turn_runs_with_the_next_turn() {
             Script::Deltas(call("sleep 60")),
             Script::Deltas(text_reply("handled")),
         ],
-        Some(Arc::new(Keeps::default())),
+        Some(Arc::new(MemoryBlobs::default())),
     )
     .await;
     driven

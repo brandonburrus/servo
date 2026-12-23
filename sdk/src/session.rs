@@ -135,10 +135,13 @@ impl ChildSpec {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Activity {
-    /// Whether a turn or a person's command is running, or a turn is queued.
+    /// Whether a turn or a person's command is running, a turn is queued, or the
+    /// session is ending.
     pub busy: bool,
-    /// Whether the session has ended and will run nothing more.
+    /// Whether the session has ended: its hooks have run and its log is closed.
     pub ended: bool,
+    /// How long the current turn has been running, when one is.
+    pub turn_ms: Option<u64>,
     /// The turn that ended last, when one has.
     pub last: Option<TurnOutcome>,
 }
@@ -147,6 +150,7 @@ impl Activity {
     with_fields!(
         with_busy => busy: bool,
         with_ended => ended: bool,
+        with_turn_ms => turn_ms: Option<u64>,
         with_last => last: Option<TurnOutcome>,
     );
 }
