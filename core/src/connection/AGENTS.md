@@ -1,0 +1,40 @@
+# AGENTS.md
+
+Both ends of the session connection: how a surface in another process drives a
+session. The contract is `spec/tech/protocols.md#session-connection`, the reasons are
+`spec/tech/detached-sessions.md`, and the types are
+`sdk/src/protocol/connection.rs`. Nothing that ships opens a socket until sessions run
+in a host of their own (`F136`), so the tests are the only clients.
+
+## How it fits
+
+- `wire.rs` frames messages over any stream: `Reader` joins pieces, `Outbound` holds
+  two lanes and is written by one `write_to`. `server.rs` has `Server` (one session, any
+  number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
+  client as a running slash command reaches it, `services.rs` the `FrontendServices` over
+  it, and `state.rs` what surrounds the conversation. `client.rs` is a surface's end.
+- The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
+  makes the moment `open` answers with, and `core/src/queue.rs` keeps the queue's list.
+
+## Gotchas
+
+- **A method is one row in the SDK's `methods!` table** and one arm in `Served::call`.
+  The table gives both ends its name and answer type, and the schema snapshot
+  (`task schema:check`) covers it. If its answer has to keep its place among the events,
+  add it to `keeps_place` too.
+- **`hello` and `stop` never change.** Two versions that agree on nothing else still
+  use them.
+- **Calls are polled once in arrival order, then concurrently.** That first poll is what
+  keeps them in order, so nothing may be awaited before the session is asked. `send`
+  and `steer` do have to, to keep a file, so they queue at `Served::turnstile` first.
+- **A slash command runs in a task of its own** and outlives its client. It reaches the
+  client only through `Link`, which answers "nobody" once the client has left. `reload`
+  has a task of its own too, since it changes what every client is told. Other calls are
+  dropped with the client.
+- **Never answer `Malformed { id: None }`.** The other end's own refusal of an unreadable
+  line arrives as that, and two ends that answered it would never stop.
+- **A stream that ends without `activity.phase = ended` is a lost host.** `Served::ended`
+  is the one place that says it, after the events have been given. A session is over when
+  its log is let go of, not when it is asked to end: a hook can take minutes in between.
+- **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
+  error for one rather than panicking.

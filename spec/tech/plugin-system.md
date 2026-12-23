@@ -800,6 +800,11 @@ pub trait SessionRef: Send + Sync {
     fn approval_report(&self) -> Option<ApprovalReport>;   // default: None
     /// The reasoning effort the next turn asks for and the levels the model supports.
     fn reasoning(&self) -> ReasoningInfo;
+    /// What a listing calls the session. Default: `None`.
+    fn title(&self) -> Option<String>;
+    /// Whether it is working and for how long, whether its ending is over, and how its
+    /// last turn ended, without waiting. Default: idle, with nothing finished.
+    fn activity(&self) -> Activity;
 }
 
 /// What a command or hook runs on a session; nothing here drives it.
@@ -834,6 +839,13 @@ pub trait SessionDriver: SessionOps {
     /// Attached files are checked before it answers, however it is delivered.
     async fn steer(&self, input: Input) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    /// The session at one moment (a page of the log, what is under way, what waits for
+    /// an answer, and the queue) and every event after it. Defaults to an error.
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;     // Newest(limit) | After(seq)
+    /// The page that ends just before `before`. Defaults to an error.
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
+    /// Take back a message nobody has read. Refused once it is. Defaults to an error.
+    async fn take_queued(&self, id: &QueueId) -> Result<Input>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;

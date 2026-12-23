@@ -16,10 +16,10 @@ A session is a directory and its event log is the truth. `meta.json` is a cache 
 
 ## Session API
 
-The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; the planned `serve` frontend uses the same boundary ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
+The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; a surface in another process uses the same boundary through the [session connection](protocols.md#session-connection) ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
 
 The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
-frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
+frontend drives with (`send`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `activity`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
@@ -77,7 +77,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
-| Desktop | `serve` frontend: JSON-RPC over stdio mapped to `Sessions` and `SessionHandle` |
+| Desktop | A client of the [session connection](protocols.md#session-connection), which maps JSON-RPC over a private Unix socket to `SessionHandle` |
 | Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
@@ -91,7 +91,8 @@ How later features map onto the API (validation of "zero loop changes"):
   logs/servo.log                  # local diagnostic log (F104): daily rotation,
   logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
-                                  # commands; dir 0700, socket 0600
+                                  # commands, or a session connection's; dir 0700,
+                                  # socket 0600
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version
