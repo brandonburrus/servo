@@ -1,0 +1,56 @@
+---
+title: /theme
+description: "Switch the terminal interface's theme and save the choice, or pick one from a list that previews each theme."
+order: 50
+---
+
+`/theme` changes the colours of the terminal interface while it is running and
+saves the choice as the top-level `theme` key in your user config. It is a
+convenience over [`/config set theme <name>`](/reference/slash-commands/config/);
+from a shell the same change is
+[`servo config set theme <name>`](/reference/commands/config/).
+
+```text
+/theme
+/theme <name>
+```
+
+## `/theme <name>`
+
+With a name, `/theme` switches to that theme, redraws the whole screen, and writes
+the `theme` key like any other config write. The name is a built-in theme
+(`dark`, `light`, `dark-high-contrast`, `light-high-contrast`, or `ansi`) or the
+name of a file in your [themes directory](/reference/themes/#write-a-theme).
+
+A name that no built-in theme or file carries, or a theme file that cannot be
+read, is refused with the themes that are available, and nothing changes.
+
+## `/theme` with no name
+
+With no argument, `/theme` opens a picker listing the built-in themes and then
+your own. It opens on the theme you are using. As the cursor moves, the whole
+screen is restyled in the theme under it, so you see a theme before you choose it.
+
+| Key | Action |
+|---|---|
+| `Up` / `k`, `Down` / `j` | Move the cursor, and preview the theme under it. |
+| `Enter` / `Space` | Keep the theme under the cursor and save it. |
+| `Esc` / `Ctrl+C` | Put the original theme back and write nothing. |
+
+A theme file that cannot be read shows its error on its row, and choosing it is
+refused. A file named like a built-in theme is listed as shadowed.
+
+## When the saved theme is not the one that starts
+
+If a `SERVO_THEME` variable or a `-c theme=...` option is in effect, it overrides
+the saved value at the next start. The confirmation `/theme` prints says so. If the
+config write fails, the previous theme is restored and the failure is reported.
+
+The `theme` key is user-only and `/theme` never touches a project `.servo.json`.
+
+## See also
+
+- [Themes](/reference/themes/)
+- [Slash commands](/reference/slash-commands/)
+- [/config](/reference/slash-commands/config/)
+- [config.json](/reference/configuration/config-json/#theme)

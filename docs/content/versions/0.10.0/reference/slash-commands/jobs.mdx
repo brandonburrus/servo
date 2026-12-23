@@ -1,0 +1,73 @@
+---
+title: /jobs
+description: "List this session's background jobs, read one's log, or kill one."
+order: 36
+---
+
+`/jobs` shows the background jobs the current session has started, reads one
+job's log, or kills a job. It comes from the
+[jobs plugin](/reference/built-in-plugins/jobs/) and exists only while that
+plugin is enabled. It never starts a job: the model starts jobs with the `job`
+command.
+
+```text
+/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]
+```
+
+With no arguments, `/jobs` lists the session's jobs.
+
+## Listing jobs
+
+`/jobs list` prints a Markdown table with one row per job:
+
+| ID | Name | Status | Age | Log | Notes |
+|---|---|---|---|---|---|
+
+- **ID** is the job's session-local id.
+- **Name** is the optional label given at start, or `-` when unnamed.
+- **Status** is `running`, `exited N`, or `killed`.
+- **Age** is how long ago the job started, as the largest whole unit: `0s`,
+  `12s`, `3m`, `4h`, or `2d`.
+- **Log** is the log size in bytes.
+- **Notes** lists `truncated` when output passed the log cap, and
+  `unverified: <reason>` when the job's process group cannot be confirmed; `-`
+  when neither applies.
+
+With no jobs, it prints `No background jobs`.
+
+## Reading a log
+
+`/jobs logs <id>` prints the job's log, the last 200 lines by default.
+
+- `--tail N` prints the last `N` lines; `--tail 0` prints nothing.
+- `--from BYTE` prints from that byte offset onwards. An offset past the end of
+  the log is refused with both the requested offset and the actual size.
+- `--tail` and `--from` cannot be combined.
+
+What is displayed has terminal control sequences stripped and the session's
+secrets redacted. The log file on disk keeps the raw output. A job with no log
+yet prints nothing.
+
+## Killing a job
+
+`/jobs kill <id>` sends `TERM` to the job's process group, waits two seconds,
+then sends `KILL` if it is still running, and prints the resulting status. A job
+that already ended is left alone and its status is printed unchanged.
+
+A job marked unverified is first asked to check its guard again through the
+executor. If the guard still cannot be confirmed, the command reports that and
+changes nothing; an unverified job is never reported as stopped when it might
+still be running.
+
+## Refusals
+
+`/jobs` never starts a job. `/jobs start ...` is refused with a message pointing
+to `job start`; any other unknown subcommand or malformed argument prints what
+`/jobs` accepts and changes nothing. An unknown job id is an ordinary error.
+Errors and displayed text are redacted before they are printed.
+
+## Related
+
+- [Background jobs](/docs/concepts/background-jobs/) explains the lifecycle.
+- [Jobs plugin](/reference/built-in-plugins/jobs/)
+- [Slash commands](/reference/slash-commands/)

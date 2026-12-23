@@ -1,0 +1,91 @@
+---
+title: Servo Protocol
+description: "The JSON-RPC protocol that session command shims use to reach their host session."
+order: 100
+---
+
+A session hosts the plugin commands it exposes. The shim a command runs through talks to its host session over a local socket using newline-delimited JSON-RPC.
+
+## Dispatcher protocol
+
+A session hosts the plugin commands it exposes. Each is a symlink in
+`<session>/bin/` pointing at the `servo` binary, and the directory is prepended
+to `PATH` in session shells. `argv[0]`'s basename names the command. The shim
+connects to the host session over a Unix domain socket at `SERVO_SOCKET`.
+A session without an owner, such as headless and child sessions, omits
+owner-only commands (`Command::requires_owner`) from its shims and dispatcher
+catalog, so a direct invocation of one is an unknown command (`-32002`).
+
+```text
+$XDG_RUNTIME_DIR/servo-<uid>/<ulid>.sock   (falls back to $TMPDIR or /tmp)
+```
+
+One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
+message per line. Every request carries the session `token`, whose value is in
+`SERVO_TOKEN`.
+
+### `command.invoke` (client → server, request)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "command.invoke",
+  "params": {
+    "token": "<hex>",
+    "name": "hello",
+    "argv": ["world"],
+    "cwd": "/Users/you/proj",
+    "env": { "SERVO_SESSION_ID": "01J…" },
+    "stdin_b64": null
+  }
+}
+```
+
+`env` carries the caller environment the shim inherited, including the
+`SERVO_*` variables the host added. The host filters it to `SERVO_*` names plus
+the command spec's `env_allowlist`, and the external-command runner applies the
+same allowlist again. A plugin registers an allowlist with
+`CommandSpec::with_env_allowlist`; entries must be valid variable names, unique,
+and not start with `SERVO_`. Values never appear in filter errors or logs.
+The host sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
+`SERVO_BASH=1` itself on every invocation, over whatever the caller sent.
+`stdin_b64` is non-null only when
+the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both cap
+it at 8 MiB, and the shim refuses larger input locally with exit `2`.
+
+### `command.output` (server → client, notification)
+
+```json
+{ "jsonrpc": "2.0", "method": "command.output", "params": { "stream": "stdout", "data_b64": "aGVsbG8K" } }
+```
+
+`stream` is `stdout` or `stderr`; the shim writes each decoded frame to its own
+file descriptor. Frames are at most 64 KiB, and at most 4 MiB is queued for a
+shim that is not reading.
+
+### Response (server → client)
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "result": { "exit_code": 0 } }
+```
+
+| Code | Meaning | Shim behavior |
+|---|---|---|
+| `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
+| `-32001` | Token mismatch | `servo: the session token does not match`, exit `126` |
+| `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted) | stderr message, exit `1` |
+| `-32004` | Session closing | stderr message, exit `75` |
+
+If the socket is missing, the shim prints
+`servo: session not reachable (SERVO_SOCKET=…)` and exits `69`. Output already
+streamed stays streamed; a refusal is not a rollback. `--help` and `-h` never
+reach the plugin: the server answers from the command's `CommandSpec::help` and
+exits `0`.
+
+## Related
+
+- [Servo Events](/reference/servo-events/)
+- [Session Files](/reference/session-files/)
+- [Plugin SDK](/reference/plugin-sdk/)

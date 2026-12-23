@@ -1,0 +1,99 @@
+---
+title: Compaction
+description: "The compaction built-in plugin: /compact, the compaction context policy, and optional automatic summarizing."
+order: 27
+---
+
+`compaction` keeps a long session inside the model's context window. A child
+session on the `summarizer` model writes one summary of the older conversation and
+replaces that part with it. The last turn and every pinned message stay as they
+were. Nothing is deleted: the session log keeps every message, and an edit changes
+only what the model is sent from the next request on. The default build links the
+plugin. Setting `compaction.disabled: true` in user config removes it, and a build
+without it never compacts.
+
+## Contributions
+
+- The `/compact` slash command.
+- The `compaction` context policy. It applies the session's `context.edit` records
+  the way the [`context` plugin](/reference/built-in-plugins/context/)'s policy
+  does. The host selects the registered policy with the highest plugin priority, so
+  this one is used when both are installed.
+- With `compaction.auto` on, a hook at `model_response` that remembers the input
+  tokens each reply reported, and a hook at `turn_start` that compacts.
+
+## `/compact`
+
+The [`/compact` page](/reference/slash-commands/compact/) covers the command on its
+own. It takes no arguments. It reads everything before the last turn that is not
+pinned and not already out of the model's view, has the summarizer write one
+summary of it, and replaces those messages with the summary.
+
+```text
+compacted 4 messages into one summary, freeing roughly 900 tokens. The last
+request used 7000 tokens. The last turn and pinned messages are kept as they were.
+The provider's prompt cache is invalidated from the first replaced message on, so
+the next request is a cache miss from there.
+```
+
+The cache sentence is left out for a model whose
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
+
+- The tokens freed are an estimate (four bytes a token). The next reply's
+  `input_tokens` is the real figure.
+- With nothing older to replace, it says `nothing to compact` and asks no model.
+- `Esc` or `Ctrl+C` cancels it while the summarizer is working; nothing is changed and the
+  summarizer is stopped.
+- If the summarizer fails, answers with nothing, is interrupted, or is cut off, nothing
+  is changed and the command says so, so no turn is discarded to make room.
+- `context usage` lists the edits it commits.
+
+The summarizer is a child session offered no tool, with a system prompt asking for a
+faithful plain-text summary. Its model is `model.summarizer` from your config, or
+the default model when you have not set one, on its own provider's endpoint and key.
+A second compaction folds the earlier summary into the new one: the summarizer reads
+it with what came after, and the new summary replaces it, so there is one summary of
+everything before the last turn. A reply that was cut off at the output limit, or
+interrupted, is refused like a failure.
+
+## Automatic compaction
+
+```jsonc
+{
+  "compaction": { "auto": true, "auto_threshold_percent": 80 }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auto` | `false` | Compact before a turn when the context is near the window. |
+| `auto_threshold_percent` | `80` | A whole number from 1 to 100: how full the window may get, as a percentage, before compacting. Read only when `auto` is true. |
+| `hook_timeout_s` | `120` | Host-owned. How long the compaction hooks may run before the plugin is switched off for the session. |
+
+At the start of a turn the plugin compares the input tokens the last reply reported
+with that percentage of the model's context window, and compacts when the last
+reply reached it. It needs both numbers:
+
+- With no reply yet, it has no reading and skips the turn without a word. This
+  covers the first turn of a session and the first turn after a resume.
+- With an unknown window, it warns once that it cannot tell when to compact and
+  skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
+  [models.dev catalog](/reference/configuration/config-json/#context-window) lists.
+
+A compaction is reported as a warning in the session. If the summarizer fails or
+the hook runs out of time, the turn still runs on the context it had. Automatic
+compaction does not run inside a child session.
+
+## Settings
+
+`auto` and `auto_threshold_percent` belong to the plugin. Unknown keys and values
+out of range stop startup and name the key. The host-owned `compaction.disabled`
+and `compaction.hook_timeout_s` apply.
+
+## Related
+
+- [Compaction concept](/docs/concepts/compaction/)
+- [`/compact`](/reference/slash-commands/compact/)
+- [Context plugin](/reference/built-in-plugins/context/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/)
