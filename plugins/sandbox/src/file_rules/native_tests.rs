@@ -910,7 +910,10 @@ async fn a_rule_about_everything_leaves_commands_their_temporary_files() {
             let ran = project.run(&executor, temporary).await;
             let name = format!("{access:?} {everything}");
             assert!(ran.ok, "{name}: {}", ran.output);
-            assert!(ran.output.ends_with("kept\n"), "{name}: {}", ran.output);
+            // A rule about reading everything can keep bash from naming its folder,
+            // which it then complains about around what the command prints.
+            let kept = ran.output.lines().any(|line| line == "kept");
+            assert!(kept, "{name}: {}", ran.output);
 
             // Nothing guarded gets there to be used.
             for escape in [

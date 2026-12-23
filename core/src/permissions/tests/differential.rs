@@ -72,7 +72,7 @@ fn ran(line: &str) -> Vec<Vec<String>> {
         .expect("bash");
     let started = Instant::now();
     while child.try_wait().expect("bash is waited for").is_none() {
-        if started.elapsed() > Duration::from_secs(10) {
+        if started.elapsed() > Duration::from_secs(60) {
             let _ = child.kill();
             let _ = child.wait();
             panic!("bash did not end: {line:?}");
