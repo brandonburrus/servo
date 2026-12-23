@@ -14,7 +14,7 @@ reply:
   - assert:
       # The list is computed from the connected server, so it is its thirteen tools
       # and not a fixed text, and the usage block follows it.
-      last_tool_result: '(?s)^exit=0 .*fixture: stdio server, 13 tools\n\nadd +Add two integers\.\n.*\nstructured +Return structured content and no text\.\n\nUsage:\n  mcp-fixture --grep <pattern> +list tools whose name or description matches\n  mcp-fixture <tool> --help +show a tool.s description and input schema\n  mcp-fixture <tool> --json .<object>. +call a tool with a JSON object\n'
+      last_tool_result: '(?s)^exit=0 .*fixture: stdio server, 13 tools\n\nadd +Add two integers\.\n.*\nstructured +Return structured content and no text\.\n\nUsage:\n  mcp-fixture --all +list every tool\n  mcp-fixture --grep <pattern> +list tools whose name or description matches\n  mcp-fixture <tool> --help +show a tool.s description and input schema\n  mcp-fixture <tool> --json .<object>. +call a tool with a JSON object\n'
     tool_calls:
       - name: bash
         arguments:
