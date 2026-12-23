@@ -92,6 +92,7 @@ class RoadmapTests(unittest.TestCase):
 
     def test_an_epic_with_nothing_open_shows_zero(self) -> None:
         (self.spec_dir / "roadmap/open/e01-core.md").unlink()
+        self.write("milestones.md", MILESTONES.replace("`F1`, `F2`", "`F1`"))
         self.assertEqual(self.run_script()[0], 0)
         self.assertIn("| E1 | Core | 0 | [1]", self.index.read_text(encoding="utf-8"))
 
@@ -108,6 +109,24 @@ class RoadmapTests(unittest.TestCase):
 
     def test_prints_the_next_free_ids(self) -> None:
         self.assertIn("F5, S4", self.run_script()[1])
+
+    def test_never_offers_an_id_the_index_lists_as_retired(self) -> None:
+        self.index.write_text(f"{INDEX}\nRetired: `F9` and `S20` to `S22`.\n", encoding="utf-8")
+        self.assertIn("F10, S23", self.run_script()[1])
+
+    def test_refuses_a_milestone_that_requires_an_undefined_feature(self) -> None:
+        self.write("milestones.md", MILESTONES.replace("`F1`, `F2`", "`F1`, `F999`"))
+        self.assert_refused("roadmap/milestones.md:4: F999 is not defined")
+
+    def test_refuses_a_feature_that_waits_for_an_undefined_item(self) -> None:
+        self.write("open/e01-core.md", OPEN.replace("`F1`, `S1`", "`F1`, `S999`"))
+        self.assert_refused("roadmap/open/e01-core.md:3: S999 is not defined")
+
+    def test_refuses_an_epic_with_two_files_in_one_state(self) -> None:
+        self.write("delivered/e01-more.md", "# E1 — Core: delivered\n\n- [x] **F7 — Other** (M1)\n")
+        self.assert_refused(
+            "roadmap/delivered/e01-more.md: E1 already has roadmap/delivered/e01-core.md"
+        )
 
     def test_refuses_an_id_defined_in_two_files(self) -> None:
         self.write("delivered/e01-core.md", DELIVERED.replace("S1", "S3"))

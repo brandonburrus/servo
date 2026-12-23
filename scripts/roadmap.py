@@ -10,6 +10,8 @@ hand. ``--check`` writes nothing and fails when the tables are stale.
 
 Both modes also refuse a roadmap that would mislead the reader of one file:
 - an M, F, or S ID that is defined twice, in any two files;
+- a **Requires** or ``after`` list that names an ID defined nowhere;
+- an epic with two files in ``open/``, or two in ``delivered/``;
 - a checked feature in ``open/``, or anything unchecked in ``delivered/``;
 - a feature line the index cannot read;
 - a relative link that does not resolve.
@@ -28,6 +30,7 @@ MILESTONE = re.compile(r"^- \[([ x])\] \*\*(M\d+) — (.+?)\.\*\*.*?\*\*Requires
 EPIC = re.compile(r"^# (E\d+) — (.+): (?:open|delivered)$", re.MULTILINE)
 AFTER = re.compile(r"after (`[FS]\d+`(?:, `[FS]\d+`)*)")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
+REFERENCE = re.compile(r"`([MFS]\d+)`")
 NO_PRIORITY = 9
 
 
@@ -81,10 +84,18 @@ def load_features(spec_dir: Path) -> list[Feature]:
 def problems(spec_dir: Path) -> list[str]:
     errors: list[str] = []
     seen: dict[str, str] = {}
+    references: list[tuple[str, str]] = []
+    epics: dict[tuple[str, str], Path] = {}
     milestones = spec_dir / "roadmap" / "milestones.md"
     for path in [milestones, *epic_files(spec_dir)]:
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            where = f"{path.relative_to(spec_dir)}:{number}"
+        text = path.read_text(encoding="utf-8")
+        relative = path.relative_to(spec_dir)
+        if epic := EPIC.search(text):
+            first = epics.setdefault((epic[1], path.parent.name), relative)
+            if first != relative:
+                errors.append(f"{relative}: {epic[1]} already has {first}")
+        for number, line in enumerate(text.splitlines(), 1):
+            where = f"{relative}:{number}"
             for target in LINK.findall(line):
                 target = target.split("#", 1)[0]
                 if target and "://" not in target and not (path.parent / target).exists():
@@ -104,8 +115,16 @@ def problems(spec_dir: Path) -> list[str]:
                 errors.append(f"{where}: {item_id} is complete; move it to delivered/")
             if kind == "F" and not FEATURE.match(line):
                 errors.append(f"{where}: {item_id} is not written as '- [ ] **F1 — Name**'")
-            if kind == "M" and not MILESTONE.match(line):
+            milestone = MILESTONE.match(line) if kind == "M" else None
+            if kind == "M" and not milestone:
                 errors.append(f"{where}: {item_id} has no '**Requires:**' list on its line")
+            after = AFTER.search(line)
+            named = milestone[4] if milestone else after[1] if after else ""
+            references += [(where, needed) for needed in REFERENCE.findall(named)]
+    # Checked last, because an ID can be defined in a file read after the one that names it.
+    errors += [
+        f"{where}: {needed} is not defined" for where, needed in references if needed not in seen
+    ]
     return errors
 
 
@@ -179,7 +198,12 @@ def render(spec_dir: Path, text: str) -> str:
 
 
 def next_ids(spec_dir: Path) -> str:
+    """The first free IDs, counting the retired ones that only the index still names."""
     highest = {"F": 0, "S": 0}
+    index = (spec_dir / "ROADMAP.md").read_text(encoding="utf-8")
+    for named in REFERENCE.findall(index):
+        if named[0] in highest:
+            highest[named[0]] = max(highest[named[0]], int(named[1:]))
     for path in epic_files(spec_dir):
         for line in path.read_text(encoding="utf-8").splitlines():
             if (item := ITEM.match(line)) and item[2] in highest:
