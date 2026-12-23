@@ -6,6 +6,12 @@
   `turn.started`, which a locked keychain holds back, so the wait froze the surface and
   `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
   [plugin system](tech/plugin-system.md) now say so.
+- Subagents (`F54`) are built, and [subagents](tech/subagents.md) describes what ships.
+  [ADR-0056](adr/0056-subagents-are-background-jobs.md) is accepted and amends ADR-0015 too, for the
+  read-only form of the `macos` executor. By owner decision an answer is a message kind of its own,
+  each ending is recorded as `agent.ended`, `/quit` asks before it stops work, and allowing an
+  untagged MCP tool by name moved to `F38` as `S585`. `agents.project_dirs` takes only folders that
+  trust covers.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md)
 
 ## Context
 

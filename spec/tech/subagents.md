@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Subagents
-description: "The planned agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page."
+description: "The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page."
 tags: [spec, tech, plugins, agents]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Subagents
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Built, except for approval questions, which come with `F38` · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
@@ -215,7 +215,7 @@ model needs the command because the sandbox hides session files from it.
   "limits": {},            // defaults for every agent: requests, tokens, cost
   "models": {},            // names used in definitions, such as "sonnet"
   "allow_unenforced_read_only": false,
-  "global_dirs": [], "project_dirs": []   // replace the default folders
+  "global_dirs": [], "project_dirs": []   // when set, replace the default folders
 }
 ```
 
@@ -263,7 +263,8 @@ A limit on a session covers that session and everything below it.
 its own branch, made by the same host path as every other Servo worktree. It inherits the
 source's trust when the files that trust covers are the same in both
 ([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)), which they are in a copy of
-the parent's checkout.
+the parent's checkout. A file that trust covers and git ignores is not in the copy. Such an agent
+runs as if the project were not trusted, and `agent start` says which file is missing.
 
 **No repository hook runs.** The model can now cause host-side git commands, and a hook
 folder inside the project, such as `.husky`, is something it can write. Every git command
@@ -386,7 +387,8 @@ Read the diff first. Report only problems you can explain with a failing case.
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
 `.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot` in the project, then under the
 same names in the home directory. Project folders are read only when the project is trusted.
-A name found twice is reported with both paths. A file that cannot be read is a warning
+A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
+folder under one of these names, anywhere in the project, because trust covers only those. A file that cannot be read is a warning
 naming it, and never stops a session.
 
 **Files written for other tools** use the same shape but not the same fields. No shared
@@ -435,7 +437,10 @@ comes with [detached sessions](detached-sessions.md#quit).
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
-command line win. An unknown name exits `2` and lists the known ones.
+command line win. An unknown name exits `2` and lists the known ones. The session is a top one
+and not an agent, so `agents.limits` does not apply and it is not told that it is an agent. Its
+log does not name the definition, so a resume passes `--agent` again. A `bash` tool call cannot
+use a definition with `worktree: true` without `--no-worktree`, as it cannot pass `--worktree`.
 
 `agent` and `/agents start` obey the same limits. `servo` has no `agent` verb.
 
@@ -475,7 +480,7 @@ command line win. An unknown name exits `2` and lists the known ones.
 | Background service | Hands out IDs, lists entries with their kind and label through a new type, and filters a wake by kind |
 | `agent.queued`, `agent.report`, `WakeTrigger::Agents` | The start, the answers, and the notice that carries them |
 | Invocation | A guard that pauses the call's timeout while a command waits. Only asking a question can do that today |
-| Tree totals | Reserve, commit, and release spending against every limit above a session, for `budgeting` |
+| Tree totals | Reserve spending against every limit above a session, for `budgeting`. Core commits a reservation once the request is in the log, and gives back one that is never sent |
 | Executor context | `read_only`, and a way for an executor to say it can enforce it |
 | `Command`, `Invocation` | A command says that it honors read-only, and is told when its session is |
 
@@ -490,11 +495,12 @@ Each is additive. A plugin built against today's contract still compiles.
   model that follows a report anyway; its own sandbox and permissions still apply.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust
   covers their content the way it covers skills. The digest that trust is bound to has to include them,
-  which amends [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md). Today it
-  covers `.servo.json` and `SKILL.md`.
+  which amends [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md): it covers
+  the Markdown files directly in `agents/` under the folders [definitions](#definition-files) are
+  read from, wherever in the project those are.
 - **A copied working tree stays local.** It is a commit in the owner's own repository.
   Untracked files that are not ignored are in it, so pushing the agent's branch would push
-  them. The start message says how many were copied.
+  them. `agent start` says how many were copied, apart from the ID on standard output.
 
 ## Performance targets
 
