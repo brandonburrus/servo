@@ -11,22 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e05-plugins.md](../delivered/e05-plugins.md)
 
-- [ ] **F54 — Subagents** (M7) (P1) (after `F5`, `F6`) ([ADR-0056](../../adr/0056-subagents-are-background-jobs.md), [spec](../../tech/subagents.md))
-  - [ ] **S146** — Add the `agent` command with `run`, which starts a child session no broader than its parent, waits with the shell timeout paused, and prints its answer.
-  - [ ] **S147** — Deliver each ended agent's last message to its parent, during a turn or as a new one, as a report that never carries developer authority, exactly once across a crash.
-  - [ ] **S539** — Hold child sessions in the background service with `agent start`, `list`, and `stop`, sharing job IDs, wakes, and cleanup, with `--only` on `job list` and `job wake`.
-  - [ ] **S540** — Send a message to a running agent or continue one that ended with `agent send`, and read its conversation with `agent transcript`.
-  - [ ] **S541** — Start an agent with a copy of the parent's conversation with `--fork`.
-  - [ ] **S511** — Run several agents at once, with a caution past `agents.caution_at`, a queue past `agents.max_running`, and a depth limit, where an agent waiting on its own agents holds no slot.
-  - [ ] **S512** — Give an agent its own worktree with `--worktree`, starting from the parent's files with uncommitted changes, and return a branch with the command that takes only its work, running no repository hook (after `F101`).
-  - [ ] **S513** — Count what an agent spends against every session above it, with a smaller limit for one agent and a default for all (after `F12`).
-  - [ ] **S464** — Load Markdown definitions from Servo's folders and then other tools' folders, the project's only when it is trusted, reporting duplicates, unreadable files, and unused fields.
-  - [ ] **S319** — Give each definition its own instructions, model, effort, commands, and limits, and refuse one whose model is missing.
-  - [ ] **S542** — Run an agent with no write access to the project, enforced by the sandbox, passed down to what it starts, and refused where nothing enforces it.
-  - [ ] **S545** — Refuse a read-only agent's call to an MCP tool that is tagged as changing or destroying things, or is not tagged.
-  - [ ] **S320** — Run a headless session as a definition with `servo run --agent`.
-  - [ ] **S543** — Start, watch, message, and stop agents from `/agents`, telling the parent what the owner did.
-  - [ ] **S544** — Settle agents as interrupted after a crash, deliver what was not delivered, and continue one only when asked.
 - [ ] **F98 — Local model provider plugin (proposed)** (M11) (P2)
   - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
   - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
