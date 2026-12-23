@@ -2,6 +2,15 @@
 
 ## 2026-12-23
 
+- `/system-prompt` and `servo session inspect --system-prompt` show the real prompt between two
+  lines and name each contribution's block at the right. The page dims everything that is not the
+  prompt and keeps the name at the top while a block is scrolled through. The prompt report and
+  `--json` gain `sections`, and a page can be text in parts ([surfaces](tech/surfaces.md)). The
+  page did not show where one contribution ended and the next began.
+- The system prompt no longer states the date or the shell, and `PromptEnv` has no `date`
+  field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
+  can ask for both, and a session resumed on a later day sent a different prefix for the date
+  alone.
 - The config files have a JSON Schema at `getservo.dev/config.json` (`F152`,
   [ADR-0077](adr/0077-generated-config-schema.md)), generated from core's key tree and from
   `Plugin::config_schema`. [Configuration](tech/config.md#json-schema) says what it checks.

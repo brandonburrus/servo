@@ -265,6 +265,13 @@ fn a_page_is_built_from_its_title_and_what_it_holds() {
         PageContent::Text("line one\nline two".to_owned())
     );
 
+    let parts = Page::parts("System prompt", vec![crate::PagePart::Rule]);
+    assert_eq!(parts.title, "System prompt");
+    assert_eq!(
+        parts.content,
+        PageContent::Parts(vec![crate::PagePart::Rule])
+    );
+
     let table = Page::table(
         "Messages",
         ["Id", "Role"],

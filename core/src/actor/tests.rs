@@ -390,7 +390,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             reasoning_effort: None,
         },
         crate::prompt::render(
-            &servo_agent_sdk::PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::PromptEnv::new("linux", "x86_64", "."),
             &servo_agent_sdk::Contributions::default(),
             &[],
             SYSTEM_PROMPT_WARN_LIMIT,
@@ -1623,7 +1623,7 @@ mod through_a_driver {
         let mut session = Session::start(
             session_settings,
             futures::FutureExt::now_or_never(crate::prompt::render(
-                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &PromptEnv::new("linux", "x86_64", "."),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
                 SYSTEM_PROMPT_WARN_LIMIT,

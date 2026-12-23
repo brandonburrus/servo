@@ -2,7 +2,7 @@
 # then: the same prompt resumes silently, a prompt that is not the one the last
 # request sent is reported once, and an endpoint declared `none` is never told
 # about a cache it does not have. Turning a plugin off is the change that makes
-# the prompt differ, the way a new day or a config edit would.
+# the prompt differ, the way a config edit would.
 reply:
   - text: "first"
   - text: "same prompt"

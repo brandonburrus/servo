@@ -1306,14 +1306,11 @@ impl RedactionBoundary {
     /// model equal.
     #[must_use]
     pub fn redact_prompt(&self, prompt: &crate::prompt::Prompt) -> crate::prompt::Prompt {
-        if !self.is_active() {
-            return prompt.clone();
-        }
-        let redacted = self.redact_text(prompt.text());
-        if redacted == prompt.text() {
-            prompt.clone()
-        } else {
-            prompt.with_text(redacted)
+        match self.pass() {
+            Some(pass) => prompt.rewritten(|text| {
+                pass.text(text);
+            }),
+            None => prompt.clone(),
         }
     }
 

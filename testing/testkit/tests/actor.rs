@@ -54,7 +54,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 
 fn prompt(cwd: &Path) -> Prompt {
     futures::FutureExt::now_or_never(render(
-        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string()),
         &servo_agent_sdk::Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,

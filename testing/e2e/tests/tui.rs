@@ -2239,7 +2239,10 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     // base contribution to the closing line.
     surface.wait_for("core.base");
     surface.wait_for("The prompt, exactly as the model reads it");
+    // The prompt stands under a line across the page, its first block named.
+    surface.wait_for("──────────");
     surface.wait_for("You are servo, a helpful coding agent.");
+    surface.wait_for("[core.base]");
     surface.wait_for("Esc Close");
     assert!(
         !surface.screen.text().contains(SETTLED),
@@ -2248,8 +2251,11 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     );
 
     // The page is longer than a 24-row screen, so it scrolls to the closing line.
+    // The command index is longer than the screen too, so its name holds the top
+    // row while the view is inside it.
     surface.type_at("\u{1b}[F");
     surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.wait_for("[core.index]");
 
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);

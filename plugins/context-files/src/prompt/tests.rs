@@ -3,7 +3,7 @@ use crate::Settings;
 use std::fs;
 
 fn env(root: &Path) -> PromptEnv {
-    PromptEnv::new("linux", "x86_64", root.to_string_lossy(), "2026-12-17")
+    PromptEnv::new("linux", "x86_64", root.to_string_lossy())
 }
 
 fn config(settings: serde_json::Value) -> Arc<Config> {

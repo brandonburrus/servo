@@ -7,6 +7,11 @@ use servo_agent_sdk::{
 
 use crate::plugins;
 
+/// What a pipe gets: no colour.
+fn plain() -> Ink {
+    Ink::new(&servo_agent_sdk::palette::Theme::dark(), false)
+}
+
 /// The plugins a build with no optional ones has, which is what `inspect` runs.
 fn plugins() -> PluginSet {
     crate::blocking::block_on(PluginSet::load(
@@ -20,7 +25,7 @@ fn plugins() -> PluginSet {
 
 fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
     let plugins = plugins();
-    let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
+    let env = PromptEnv::new("macos", "aarch64", "/repo");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
     (prompt, vec![bash_tool_schema()], commands)
@@ -48,8 +53,8 @@ fn the_json_report_carries_the_budget_numbers_the_check_reads() {
 #[test]
 fn the_human_report_prints_the_prompt_then_its_sizes() {
     let (prompt, tools, _) = sample();
-    let text = human(&prompt, &tools);
-    assert!(text.starts_with("You are servo"), "{text}");
+    let text = human(&prompt, &tools, 80, &plain());
+    assert!(text.contains("You are servo"), "{text}");
     assert!(text.contains("tools:"));
     assert!(text.contains("bash"));
     assert!(text.contains("contributions:"));
@@ -61,11 +66,11 @@ fn the_human_report_prints_the_prompt_then_its_sizes() {
 #[test]
 fn the_human_report_spells_bidi_controls_in_the_prompt() {
     let plugins = plugins();
-    let env = PromptEnv::new("macos", "aarch64", "/re\u{202e}po", "2026-12-09");
+    let env = PromptEnv::new("macos", "aarch64", "/re\u{202e}po");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
 
-    let text = human(&prompt, &[bash_tool_schema()]);
+    let text = human(&prompt, &[bash_tool_schema()], 80, &plain());
 
     assert!(!text.contains('\u{202e}'), "{text}");
     assert!(text.contains(r"/re\u{202e}po"), "{text}");
@@ -258,10 +263,10 @@ fn a_refused_replay_becomes_a_two_line_failure() {
 #[test]
 fn a_command_index_shows_up_as_its_own_contribution() {
     let plugins = plugins();
-    let env = PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09");
+    let env = PromptEnv::new("linux", "x86_64", "/repo");
     let entries = [IndexEntry::new("job", "Background jobs")];
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &entries, 2000));
-    let text = human(&prompt, &[]);
+    let text = human(&prompt, &[], 80, &plain());
     assert!(text.contains("job"), "{text}");
     let report = report(&prompt, &[], &entries);
     let ids: Vec<&str> = report["contributions"]
@@ -492,5 +497,67 @@ fn a_response_refusal_escapes_the_record_value_it_quotes() {
             "(the record cites a malformed blob reference, so its reply cannot be verified)"
         ),
         "{message}"
+    );
+}
+
+#[test]
+fn the_human_report_names_each_block_between_two_lines() {
+    let (prompt, tools, _) = sample();
+    let text = human(&prompt, &tools, 80, &plain());
+    let lines: Vec<&str> = text.lines().collect();
+    let rule = "─".repeat(80);
+
+    assert_eq!(lines[0], rule);
+    let first = "You are servo, a helpful coding agent.";
+    assert_eq!(
+        lines[1],
+        format!("{first}{}[core.base]", " ".repeat(80 - first.len() - 11))
+    );
+    assert_eq!(text.matches(&rule).count(), 2, "{text}");
+    assert_eq!(text.matches("[core.base]").count(), 2, "{text}");
+    assert_eq!(text.matches("[core.index]").count(), 1, "{text}");
+    let close = lines
+        .iter()
+        .rposition(|line| *line == rule)
+        .expect("a rule");
+    assert!(lines[close - 1].starts_with("When the task is complete"));
+}
+
+/// A first line with no room for the name is left as it is, and the name takes
+/// the line above it.
+#[test]
+fn a_first_line_with_no_room_gets_its_name_on_a_line_above() {
+    let (prompt, tools, _) = sample();
+    let text = human(&prompt, &tools, 40, &plain());
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1], format!("{}[core.base]", " ".repeat(29)));
+    assert_eq!(lines[2], "You are servo, a helpful coding agent.");
+}
+
+#[test]
+fn sections_that_do_not_begin_a_line_name_nothing() {
+    let text = "one\n\ntwo";
+    let at = |start| PromptSection::new("core.base", start, text.len());
+    assert_eq!(
+        pieces(text, &[at(0), at(5)]),
+        [(Some("core.base"), "one\n"), (Some("core.base"), "two")]
+    );
+    for bad in [vec![at(2)], vec![at(5), at(0)], vec![at(99)]] {
+        assert_eq!(pieces(text, &bad), [(None, text)], "{bad:?}");
+    }
+    assert_eq!(pieces(text, &[]), [(None, text)]);
+}
+
+#[test]
+fn the_json_report_says_where_each_block_stands() {
+    let (prompt, tools, commands) = sample();
+    let report = report(&prompt, &tools, &commands);
+    let sections = report["sections"].as_array().expect("sections");
+    assert_eq!(sections.len(), prompt.sections().len());
+    assert_eq!(sections[0]["id"], "core.base");
+    assert_eq!(sections[0]["start"], 0);
+    assert_eq!(
+        sections.last().expect("the closing line")["end"],
+        prompt.text().len()
     );
 }

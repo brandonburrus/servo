@@ -84,7 +84,7 @@ every workspace the surface opens (`Theme::dark()` by default).
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
@@ -616,6 +616,12 @@ values (`id`, `bytes`, estimated `tokens`), the total and the base in tokens, th
 budget, the `system_prompt_warn_limit`, and the `warning` startup would give when the
 prompt is over it. The session publishes it when it starts and again after a reload, so
 it answers while a turn runs and never reflects a hook that rewrote one request's prompt.
+
+Its `sections` say where each contribution's block stands in `text`, in order, as a
+`PromptSection` of `id`, `start`, and `end`: byte offsets, `end` not included. The blank
+line that joins two blocks belongs to neither. A contribution that renders two blocks
+appears twice, as `core.base` does. When a redacted secret straddles two blocks, no range
+can be trusted and `sections` is empty.
 
 `inspect` returns an `Inspection` of every committed message, including a developer
 message and a person's finished shell command: its `id`, `role`, size in `bytes` and

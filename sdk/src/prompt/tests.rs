@@ -24,7 +24,7 @@ impl PromptContribution for Fixed {
 }
 
 fn env() -> PromptEnv {
-    PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09")
+    PromptEnv::new("linux", "x86_64", "/repo")
 }
 
 /// Contributions are handed out behind a trait object, so both the borrowed

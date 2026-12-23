@@ -57,6 +57,11 @@ pub(crate) fn stderr(text: impl Display) -> String {
     words(color_on()).plain(None, text)
 }
 
+/// The roles stdout is written in, for a report that paints its own lines.
+pub(crate) fn stdout_ink() -> Ink {
+    words(stdout_color_on())
+}
+
 fn words(colour: bool) -> Ink {
     Ink::new(&theme_of_words(THEME.get()), colour)
 }
