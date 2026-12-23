@@ -2187,6 +2187,11 @@ impl MarkdownState {
             self.scan_offset = end;
             rest = &rest[pos + 1..];
         }
+        // A definition need not end in a newline, and it still changes how the
+        // text above it is drawn.
+        if !self.unsafe_doc && self.scan_fence.is_none() && is_unsafe_block(rest) {
+            self.drop_prefix();
+        }
         if self.unsafe_doc {
             self.scan_pending.clear();
             self.scan_offset = text.len();
@@ -2207,12 +2212,7 @@ impl MarkdownState {
             return;
         }
         if is_unsafe_block(line) {
-            self.unsafe_doc = true;
-            self.prefix.clear();
-            self.prefix_end = 0;
-            self.boundary = None;
-            self.open = None;
-            self.open_blocked = None;
+            self.drop_prefix();
             return;
         }
         if let Some((marker, len, _)) = fence_open_line(line) {
@@ -2231,6 +2231,17 @@ impl MarkdownState {
         } else {
             self.boundary = None;
         }
+    }
+
+    /// Parse the whole reply from here on: what arrived can change how any
+    /// earlier line reads, so none of it can be kept.
+    fn drop_prefix(&mut self) {
+        self.unsafe_doc = true;
+        self.prefix.clear();
+        self.prefix_end = 0;
+        self.boundary = None;
+        self.open = None;
+        self.open_blocked = None;
     }
 
     fn promote(&mut self, text: &str, boundary: usize) {

@@ -1199,3 +1199,17 @@ fn a_streamed_footnote_ends_up_drawn_as_the_whole_reply_is() {
     assert_eq!(last, text(&render(reply, 40)));
     assert!(last.contains(&"Third.".to_owned()), "{last:?}");
 }
+
+/// A reply that ends on its definition has no newline to finish that line, and
+/// the reference above it is drawn all the same.
+#[test]
+fn a_streamed_definition_with_no_newline_after_it_still_marks_its_reference() {
+    let reply = "Claim.[^1]\n\nMore.\n\n[^1]: Source.";
+    let mut cache = MarkdownCache::default();
+    let mut last = Vec::new();
+    for end in 1..=reply.len() {
+        last = text(cache.render(&reply[..end], 40, chrome(), Style::new(), 0));
+    }
+    assert_eq!(last, text(&render(reply, 40)));
+    assert_eq!(last[0], "Claim.[1]", "{last:?}");
+}
