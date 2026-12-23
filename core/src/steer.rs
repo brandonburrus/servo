@@ -13,9 +13,10 @@
 //! window in which a steered input is accepted and then never read.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{ContentPart, Input, TurnId};
+use servo_agent_sdk::{ContentPart, Input, Result, TurnId};
 
 /// Input accepted for the running turn.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,9 +38,21 @@ impl Steered {
 }
 
 /// The hand-off point shared by the session and the task that drives it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Steering {
     inbox: Arc<Mutex<Inbox>>,
+    check: Option<Check>,
+}
+
+/// Whether the session's model, as it is now, takes an input's files.
+type Check = Arc<dyn Fn(&Input) -> Result<()> + Send + Sync>;
+
+impl fmt::Debug for Steering {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Steering")
+            .field("inbox", &self.inbox)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -56,6 +69,18 @@ enum Inbox {
 }
 
 impl Steering {
+    /// The same inbox, refusing an input `check` does not admit.
+    pub(crate) fn checking(mut self, check: Check) -> Self {
+        self.check = Some(check);
+        self
+    }
+
+    /// Check an accepted input once more, in the task that owns the session: its
+    /// files were stored while the session was free to change model.
+    pub(crate) fn admit(&self, input: &Input) -> Result<()> {
+        self.check.as_ref().map_or(Ok(()), |check| check(input))
+    }
+
     /// Start taking input for `turn`, dropping anything a turn before it left.
     ///
     /// Opening for the turn that is already open changes nothing, because both

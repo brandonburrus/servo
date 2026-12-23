@@ -2707,3 +2707,35 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         "{answer:?}"
     );
 }
+
+/// A model switch can land while a steer's files are being stored, so the task
+/// that owns the session checks them again before it answers.
+#[test]
+fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
+    let steering = Steering::default().checking(Arc::new(|_: &Input| {
+        Err(Error::Invalid("no image input".to_owned()))
+    }));
+    let idle = Idle::default();
+    idle.begin();
+    idle.begin();
+    let mut queue = std::collections::VecDeque::new();
+    let (reply, mut answered) = oneshot::channel();
+    let held = serve_while_running(
+        Call::Steer {
+            input: said("look"),
+            reply,
+        },
+        &CancellationToken::new(),
+        &std::sync::atomic::AtomicU8::new(0),
+        &Ids::new(),
+        &mut queue,
+        &steering,
+        &idle,
+    );
+
+    assert!(held.is_none(), "a steer is answered at once");
+    assert!(queue.is_empty());
+    let refused = answered.try_recv().expect("answered at once");
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(idle.busy(), 1, "the refused steer is not left counted");
+}

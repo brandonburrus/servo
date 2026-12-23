@@ -14444,3 +14444,90 @@ fn a_request_redacts_a_secret_split_across_a_messages_blocks() {
     assert!(pass.message(&mut message));
     assert_eq!(message.text(), "[redacted]");
 }
+
+fn pattern_pass() -> crate::plugins::RedactionPass {
+    crate::plugins::RedactionBoundary::new(
+        Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+        None,
+    )
+    .pass()
+    .expect("a redactor is installed")
+}
+
+fn redacted_blocks(blocks: &[&str]) -> Vec<String> {
+    let mut blocks: Vec<String> = blocks.iter().map(|block| (*block).to_owned()).collect();
+    pattern_pass().run_together(blocks.iter_mut().collect());
+    blocks
+}
+
+/// Run together, two blocks can hide a match that either shows alone: a token
+/// that starts a block has a word boundary there and none in the joined text.
+#[test]
+fn a_match_that_joining_would_hide_is_still_redacted() {
+    let blocks = redacted_blocks(&["prefix", "sk-abcdefghijklmnop sk-zyxwvutsrqponmlk "]);
+
+    let all = blocks.concat();
+    assert!(!all.contains("sk-abcdefghijklmnop"), "{all}");
+    assert!(!all.contains("sk-zyxwvutsrqponmlk"), "{all}");
+}
+
+#[test]
+fn a_secret_inside_one_block_leaves_the_other_blocks_their_words() {
+    let blocks = redacted_blocks(&["before ", "sk-abcdefghijklmnop after"]);
+
+    assert_eq!(blocks[0], "before ");
+    assert!(blocks[1].contains("after"), "{blocks:?}");
+    assert!(!blocks[1].contains("sk-abcdefghijklmnop"), "{blocks:?}");
+}
+
+#[test]
+fn a_secret_in_the_first_of_two_blocks_keeps_both_in_place() {
+    let blocks = redacted_blocks(&["sk-abcdefghijklmnop ", "after"]);
+
+    assert_eq!(blocks[1], "after", "{blocks:?}");
+    assert!(!blocks[0].contains("sk-abcdefghijklmnop"), "{blocks:?}");
+}
+
+/// A consumer joins live pieces by their number, so a provider that returns to
+/// an earlier block would have it put together words the redactor never saw
+/// side by side. The rest of that block is left to the committed record.
+#[tokio::test]
+async fn a_returned_to_block_is_not_streamed_again_while_redaction_is_active() {
+    for (piece, thought) in [
+        (
+            thinking_piece as fn(u32, &str) -> super::Result<ModelDelta>,
+            true,
+        ),
+        (answering, false),
+    ] {
+        let (keeps, _) = replied(
+            vec![
+                piece(0, "hello "),
+                piece(1, "secret"),
+                piece(0, "session-"),
+                piece(1, " ok"),
+                finishing(FinishReason::STOP),
+            ],
+            Some(streaming_test_redaction()),
+        )
+        .await;
+
+        let shown: Vec<_> = shown(&keeps)
+            .into_iter()
+            .filter(|(_, kind, ..)| *kind == thought)
+            .map(|(block, _, words, _)| (block, words))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Some(0), "hello ".to_owned()),
+                (Some(1), "secret".to_owned()),
+                (Some(1), " ok".to_owned()),
+            ]
+        );
+    }
+}
+
+fn thinking_piece(block: u32, text: &str) -> super::Result<ModelDelta> {
+    thinking(block, text, None)
+}

@@ -153,11 +153,18 @@ the `developer` wire role, not folded into the system prompt or a user turn. The
 
 A provider that numbers its blocks sends the number with each fragment, and pieces of one kind
 with the same number join into one block even when they are not adjacent. An unnumbered fragment
-joins the newest block when it is of the same kind. Host redaction reads all of one kind's blocks
-as one string, since that is how they are read back: the live stream redacts them through one
-buffer, so words held at the end of a block are shown under the next one's number, and a match in
-the run-together text of a reply leaves it, redacted, in the first block of that kind with the
-others empty.
+joins the newest block when it is of the same kind.
+
+Host redaction treats all of one kind's blocks as one string as well as block by block, since
+that is how they are read back.
+
+- **Live.** The blocks of a kind share one redaction buffer, so words held at the end of a block
+  are shown under the next one's number. A fragment for an earlier block is not streamed: a
+  reader joins live pieces by number, and would put together words the redactor never saw side
+  by side.
+- **Recorded.** Each block keeps its own redacted words when they agree with the redacted run. A
+  secret found only in the run leaves it, redacted, in the first block of that kind with the
+  others empty. When the two passes find different secrets, the run is replaced by the marker.
 
 A `model.delta` carries exactly one kind — `text`, `reasoning`, or
 `tool_call_delta` — so a reader never guesses whether a fragment is a thought or

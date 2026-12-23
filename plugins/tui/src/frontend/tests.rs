@@ -911,6 +911,8 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
 /// surface makes can be read back without a store behind it.
 #[derive(Default)]
 struct Where {
+    /// Held by a create until the test lets it go, when there is one.
+    gate: Option<Arc<tokio::sync::Notify>>,
     created: std::sync::Mutex<Vec<CreateOpts>>,
     resumed: std::sync::Mutex<Vec<ResumeOpts>>,
     presentation: std::sync::Mutex<Option<servo_agent_sdk::Presentation>>,
@@ -972,6 +974,9 @@ impl Sessions for Where {
             .lock()
             .expect("the record is not poisoned")
             .push(opts);
+        if let Some(gate) = &self.gate {
+            gate.notified().await;
+        }
         Ok(Opened::new(Arc::new(Finished::quiet())))
     }
 
@@ -2749,5 +2754,65 @@ async fn cancelling_a_command_closes_the_session_it_opened() {
     assert!(
         shared.take_switch().is_none(),
         "the next command must not move to it"
+    );
+}
+
+/// A manager that creates a worktree off the async thread cannot be stopped
+/// half way, so a cancel key is not taken while a session is being opened.
+#[tokio::test]
+async fn a_surface_says_it_is_opening_a_session_until_the_manager_answers() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let manager = Arc::new(Where {
+        gate: Some(Arc::clone(&gate)),
+        ..Where::default()
+    });
+    let shared = surface(&manager, None);
+    assert!(!shared.opening());
+
+    let open = shared.switch_to(SwitchTo::New(NewSession::default()));
+    let watch = async {
+        tokio::task::yield_now().await;
+        let during = shared.opening();
+        gate.notify_one();
+        during
+    };
+    let (opened, during) = tokio::join!(open, watch);
+
+    opened.expect("it opens");
+    assert!(during);
+    assert!(!shared.opening());
+}
+
+/// A session that is already open may hold a new worktree, which closing it
+/// would leave behind with nothing pointing at it. It is shown instead.
+#[tokio::test]
+async fn a_command_cancelled_after_it_opened_a_session_shows_that_session() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    let before = shared.app().blocks.len();
+    let switched = shared
+        .switch_to(SwitchTo::New(NewSession::default()))
+        .await
+        .expect("it opens");
+
+    let (next, said) = cancelled(&shared, "stall", before, false)
+        .await
+        .expect("the session is shown");
+
+    assert_eq!(next.id(), switched.id);
+    assert!(
+        said.iter().any(|block| matches!(
+            block,
+            Block::Output(text) | Block::Note { text, .. }
+                if text.contains("cancelled")
+        )),
+        "the move says why"
+    );
+    assert!(
+        manager
+            .closed
+            .lock()
+            .expect("the record is not poisoned")
+            .is_empty()
     );
 }

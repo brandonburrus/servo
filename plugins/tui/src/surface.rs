@@ -69,6 +69,23 @@ fn first_status(statuses: &[Arc<dyn StatusContribution>]) -> Option<String> {
         .find_map(|contribution| contribution.status().as_deref().and_then(single_line))
 }
 
+/// Marks the surface as opening a session until it is dropped, however the wait
+/// ends.
+struct Opening<'a>(&'a AtomicBool);
+
+impl<'a> Opening<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The termination signals the process was sent, shared by every wait the surface
 /// owns.
 ///
@@ -154,6 +171,8 @@ pub(crate) struct Shared {
     level: CommandLevel,
     host: FrontendHost,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Set while `switch_to` waits for the manager.
+    opening: AtomicBool,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
@@ -191,6 +210,7 @@ impl Shared {
             level,
             host,
             switched: Mutex::new(None),
+            opening: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
@@ -453,6 +473,13 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
+    }
+
+    /// Whether a session is being opened for a command. The manager may be
+    /// creating a worktree off this thread, which dropping the command would not
+    /// stop, so nothing cancels it until the manager answers.
+    pub(crate) fn opening(&self) -> bool {
+        self.opening.load(Ordering::Acquire)
     }
 
     /// Close a session a command opened that will never be shown.
@@ -988,6 +1015,7 @@ impl FrontendServices for Shared {
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let sessions = self.host.sessions();
+        let opening = Opening::new(&self.opening);
         let opened = match to {
             SwitchTo::Stored(stored) => {
                 sessions
@@ -1006,6 +1034,7 @@ impl FrontendServices for Shared {
                 ));
             }
         };
+        drop(opening);
         for warning in &opened.warnings {
             self.warn(warning);
         }

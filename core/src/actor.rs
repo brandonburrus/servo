@@ -32,7 +32,7 @@ use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::session::Approvals;
-use crate::session::{Ids, Session, keep_attachments};
+use crate::session::{Ids, Session, check_attachments, keep_attachments};
 use crate::steer::{Steered, Steering};
 
 /// What a frontend asks the task that owns the session.
@@ -921,7 +921,13 @@ async fn drive(
         background: session.background(),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
-    let steering = session.steering();
+    let seed = session.aside_seed();
+    let steering = session
+        .steering()
+        .checking(Arc::new(move |input: &Input| match seed.get() {
+            Some(seed) => check_attachments(&seed.settings, &input.attachments).map(drop),
+            None => Ok(()),
+        }));
     // The calls a running turn has to answer after it, held here rather than in
     // the turn: a turn that unwinds would take its own queue with it, and a close
     // waiting in it would be dropped before `end` could answer it. Its caller
@@ -1436,6 +1442,11 @@ fn serve_while_running(
             None
         }
         Call::Steer { input, reply } => {
+            if let Err(error) = steering.admit(&input.input) {
+                idle.finish(None);
+                let _ = reply.send(Err(error));
+                return None;
+            }
             match steering.offer(input) {
                 // The running turn will read it, and it already holds the count that
                 // keeps the session busy, so the one `steer` took is released: a
@@ -1603,6 +1614,14 @@ async fn serve_idle(
             );
             finish_idle(mailbox, session, ids, queue, idle, steering, left, false).await
         }
+        Call::Steer { input, reply } => match steering.admit(&input.input) {
+            Ok(()) => serve(Call::Steer { input, reply }, session, ids, queue).await,
+            Err(error) => {
+                idle.finish(None);
+                let _ = reply.send(Err(error));
+                Served::Continue
+            }
+        },
         call => serve(call, session, ids, queue).await,
     }
 }

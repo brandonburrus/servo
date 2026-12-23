@@ -62,6 +62,7 @@ use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::steer::Steering;
+use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
@@ -127,6 +128,29 @@ impl BlobStore for crate::OpenSession {
     }
 }
 
+/// The kind of each attachment, refusing one that is not a file a model can be
+/// sent or that the model `settings` names does not take.
+pub(crate) fn check_attachments(
+    settings: &SessionSettings,
+    attachments: &[Attachment],
+) -> Result<Vec<AttachmentKind>> {
+    let mut kinds = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let kind = attachment
+            .kind()
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        if !settings.reasoning.accepts(crate::attachment::part(kind)) {
+            return Err(Error::Invalid(settings.reasoning.part_refusal(
+                &settings.provider,
+                &settings.model,
+                crate::attachment::part(kind),
+            )));
+        }
+        kinds.push(kind);
+    }
+    Ok(kinds)
+}
+
 /// Check each attachment against the model `settings` names, then write it to
 /// `blobs`, and hand back each one's part, address, and bytes.
 ///
@@ -140,20 +164,7 @@ pub(crate) async fn keep_attachments(
     if attachments.is_empty() {
         return Ok(Vec::new());
     }
-    let mut kinds = Vec::with_capacity(attachments.len());
-    for attachment in &attachments {
-        let kind = attachment
-            .kind()
-            .map_err(|error| Error::Invalid(error.to_string()))?;
-        if !settings.reasoning.accepts(crate::attachment::part(kind)) {
-            return Err(Error::Invalid(settings.reasoning.part_refusal(
-                &settings.provider,
-                &settings.model,
-                crate::attachment::part(kind),
-            )));
-        }
-        kinds.push(kind);
-    }
+    let kinds = check_attachments(settings, &attachments)?;
     let Some(store) = blobs else {
         return Err(Error::Invalid(
             "this session has no blob store, so it cannot keep an attachment".to_owned(),
@@ -4432,6 +4443,8 @@ struct StreamedProse {
     block: Option<u32>,
     /// Provider data waiting to leave with the next words of that block.
     opaque: Option<ProviderOpaque>,
+    /// The numbered blocks shown so far.
+    numbered: BTreeSet<u32>,
 }
 
 /// Words and provider data ready to be shown.
@@ -4440,12 +4453,22 @@ type Shown = Option<(String, Option<ProviderOpaque>)>;
 impl StreamedProse {
     /// Move to `block`, giving the provider data still waiting for the one being
     /// left: a signature shown under another block's number would be joined to it.
+    /// Whether `block` is one the stream has already moved past.
+    ///
+    /// A consumer joins live pieces by their number, so showing more of an
+    /// earlier block would put together words the redactor never saw side by
+    /// side. The committed record has the rest of it, redacted whole.
+    fn returns(&self, block: Option<u32>) -> bool {
+        block != self.block && block.is_some_and(|number| self.numbered.contains(&number))
+    }
+
     fn turn_to(&mut self, block: Option<u32>) -> Option<(Option<u32>, ProviderOpaque)> {
         if block == self.block {
             return None;
         }
         let left = self.opaque.take().map(|opaque| (self.block, opaque));
         self.block = block;
+        self.numbered.extend(block);
         left
     }
 
@@ -4525,11 +4548,17 @@ impl StreamedReply {
                 opaque,
                 ..
             }) => {
-                if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
-                    show_thought(req_id, left, (String::new(), Some(opaque)), &mut events);
-                }
-                if let Some(shown) = self.reasoning.push(text, opaque.as_ref(), pass) {
-                    show_thought(req_id, self.reasoning.block, shown, &mut events);
+                if self.reasoning.returns(*block) {
+                    if let Some(opaque) = opaque.clone() {
+                        show_thought(req_id, *block, (String::new(), Some(opaque)), &mut events);
+                    }
+                } else {
+                    if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
+                        show_thought(req_id, left, (String::new(), Some(opaque)), &mut events);
+                    }
+                    if let Some(shown) = self.reasoning.push(text, opaque.as_ref(), pass) {
+                        show_thought(req_id, self.reasoning.block, shown, &mut events);
+                    }
                 }
                 self.release_deferred_text(req_id, pass, &mut events);
             }
@@ -4562,6 +4591,12 @@ impl StreamedReply {
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
     ) {
+        if self.text.returns(delta.block) {
+            if let Some(opaque) = delta.opaque.clone() {
+                show_text(req_id, delta.block, (String::new(), Some(opaque)), events);
+            }
+            return;
+        }
         if let Some((left, opaque)) = self.text.turn_to(delta.block) {
             show_text(req_id, left, (String::new(), Some(opaque)), events);
         }
@@ -4590,6 +4625,9 @@ impl StreamedReply {
             show_thought(req_id, self.reasoning.block, shown, &mut events);
         }
         for delta in std::mem::take(&mut self.deferred_text) {
+            if self.text.returns(delta.block) {
+                continue;
+            }
             if let Some((left, opaque)) = self.text.turn_to(delta.block) {
                 show_text(req_id, left, (String::new(), Some(opaque)), &mut events);
             }

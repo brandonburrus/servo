@@ -97,7 +97,9 @@ Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 splits a reply into numbered blocks passes the number with `with_block`: pieces of
 one kind with the same number join into one block, even when they are not
 adjacent, and a new number starts a block. An unnumbered piece joins the newest
-block when it is of the same kind. `with_opaque` carries provider data, such as a
+block when it is of the same kind.
+
+`with_opaque` carries provider data, such as a
 signature, which stays with its block as `TextBlock::opaque` or
 `ReasoningBlock::opaque` and comes back on the next request.
 
