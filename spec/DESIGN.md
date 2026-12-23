@@ -1462,6 +1462,11 @@ at the size of the band, so the two read as one kind of object.
   not fit, the rules are dropped and columns are separated by spaces; when
   those do not fit either, cells stack, one per row, with a blank row between
   table rows.
+- **Diffs:** a `diff` or `patch` fence is coloured a line at a time, foreground
+  only, and no word on a line is read as code. An added line takes the `Variable`
+  group's green and a removed one the `Error` group's red. File headers (`diff`,
+  `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
+  `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
   space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
@@ -1485,7 +1490,7 @@ at the size of the band, so the two read as one kind of object.
   (constructors after `new`, imported versus type names, decorators, embedded
   expressions and template/regex delimiters). Each of the fourteen resulting
   `Code` groups is painted in the active theme's tone for it
-  (`Palette::code`), from the tables in `sdk/src/palette/themes.rs`. These are
+  (`Palette::code`), from the tables in `sdk/src/theme/themes.rs`. These are
   the `dark` theme's:
 
 | Group | Colour | | Group | Colour |
