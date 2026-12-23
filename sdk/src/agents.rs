@@ -118,7 +118,6 @@ impl AgentInfo {
     }
 
     with_fields!(
-        with_id => id: String,
         with_reason => reason: Option<String>,
         with_definition => definition: Option<String>,
         with_session_id => session_id: Option<SessionId>,

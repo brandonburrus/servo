@@ -1728,6 +1728,10 @@ pub struct ChildSpawnSpec {
     pub limits: crate::protocol::SpendLimits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::protocol::AgentWorktree>,
+    /// How many agents could work at once below the top session, when that is who
+    /// started this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_running: Option<usize>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1755,6 +1759,7 @@ impl ChildSpawnSpec {
             unenforced: false,
             limits: crate::protocol::SpendLimits::default(),
             worktree: None,
+            max_running: None,
         }
     }
 

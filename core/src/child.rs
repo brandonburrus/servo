@@ -71,6 +71,8 @@ pub struct Place {
     pub agents: AgentTable,
     /// Whether it has no write access to its project.
     pub read_only: bool,
+    /// The depth it was itself held to when it was started. `None` for a top session.
+    pub max_depth: Option<u8>,
 }
 
 /// An agent's session to open, for the first time or again.
@@ -1577,6 +1579,22 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
     // them, and this one would be driven after it had returned.
     let building = lineage.children.begin_build()?;
+    // What only an agent is given is refused rather than dropped: the log would say
+    // that this one is held to it.
+    if spec.fork || spec.worktree || spec.read_only || spec.effort.is_some() {
+        return Err(Error::Invalid(
+            "only an agent can be a copy, have a worktree, be read-only, or have an effort of \
+             its own; start one with start_child"
+                .to_owned(),
+        ));
+    }
+    if spec.instructions.is_some() {
+        return Err(Error::Invalid(
+            "only an agent takes instructions beside the base prompt; start one with start_child, \
+             or give the child a system_prompt"
+                .to_owned(),
+        ));
+    }
     let depth = child_depth(&lineage.hosting, &spec)?;
 
     // A session that has never been used still has to be named before anything is
@@ -1601,6 +1619,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         seat: None,
         agents: AgentTable::default(),
         read_only: above.read_only,
+        max_depth: above.max_depth,
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;
     above

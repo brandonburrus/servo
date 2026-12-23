@@ -23,6 +23,16 @@ pub(crate) struct Recorded {
     pub(crate) ended_at_ms: Option<u64>,
 }
 
+impl Recorded {
+    /// Whether it ended because its worktree could not be made. Its branch holds what
+    /// it was to start from, so it stays.
+    pub(crate) fn unmade(&self) -> bool {
+        self.state == Some(AgentState::Failed)
+            && self.session.is_none()
+            && self.spec.worktree.is_some()
+    }
+}
+
 /// The agents `events` started, by number.
 ///
 /// Records a fork copied are its source's history: the agents they name are the
