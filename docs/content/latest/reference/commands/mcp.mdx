@@ -196,7 +196,9 @@ changing the command, arguments, environment, working directory, URL, insecure f
 headers, OAuth settings, or description invalidates it and the server must be approved
 again. Approval covers one server, not every server in the project, and it is consulted
 only while the project is trusted for its current content. It prints that the server
-starts with the next session or after `/reload`.
+starts with the next session or after `/reload`. A linked worktree that
+[inherits the checkout's trust](/reference/commands/trust/#worktrees) has the
+checkout's approvals too.
 
 The command exits 2, writing nothing, when the project is not trusted (with the
 `servo trust grant` hint), when no server has that name, or when the server is defined

@@ -24,8 +24,13 @@ Files only the main checkout has, such as a skill inside an ignored dependency,
 do not matter. Settings that exist only there do not apply in the worktree.
 
 The worktree takes the answer from the main checkout every time, so revoking or
-changing the checkout ends it. MCP server approvals are not shared: approve a
-project server again in the worktree.
+changing the checkout ends it.
+
+Such a worktree also has the main checkout's MCP server approvals, so a server you
+approved there starts in the worktree too. An approval covers the server's
+definition, not the files it runs: a worktree made from someone else's branch
+runs that branch's copy of any script in the repository that an approved server
+points to, as long as the trust files match.
 
 ## Synopsis
 

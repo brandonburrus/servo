@@ -1178,3 +1178,69 @@ fn approving_in_an_inheriting_worktree_grants_it_for_itself() {
         1
     );
 }
+
+fn approved(checkouts: &Checkouts, root: &std::path::Path) -> Vec<String> {
+    let mut entries: Vec<String> = checkouts
+        .store
+        .approvals(&content(root))
+        .expect("approvals")
+        .iter()
+        .map(|approval| approval.entry().to_owned())
+        .collect();
+    entries.sort();
+    entries
+}
+
+fn approve(checkouts: &Checkouts, root: &std::path::Path, entry: &str) {
+    checkouts
+        .store
+        .approve(
+            &content(root),
+            "mcp",
+            entry,
+            &Sha256Hex::new("a".repeat(64)),
+        )
+        .expect("approve");
+}
+
+#[test]
+fn a_worktree_that_inherits_has_the_main_checkouts_approvals_and_its_own() {
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "from-main");
+    assert_eq!(approved(&checkouts, &checkouts.worktree()), ["from-main"]);
+
+    // Approving one more in the worktree grants it for itself, which must not
+    // cost it the ones it was inheriting.
+    approve(&checkouts, &checkouts.worktree(), "its-own");
+    assert_eq!(
+        approved(&checkouts, &checkouts.worktree()),
+        ["from-main", "its-own"]
+    );
+    assert_eq!(
+        approved(&checkouts, checkouts.main.path()),
+        ["from-main"],
+        "nothing travels back to the checkout"
+    );
+}
+
+#[test]
+fn a_worktree_whose_trust_files_differ_has_none_of_the_checkouts_approvals() {
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "from-main");
+    fs::write(checkouts.worktree().join("SKILL.md"), "another skill").expect("write");
+    assert!(approved(&checkouts, &checkouts.worktree()).is_empty());
+
+    checkouts.grant(&checkouts.worktree());
+    assert!(
+        approved(&checkouts, &checkouts.worktree()).is_empty(),
+        "a grant of its own is not inheritance"
+    );
+}
+
+#[test]
+fn a_main_checkout_that_changed_lends_no_approval() {
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "from-main");
+    fs::write(checkouts.main.path().join("SKILL.md"), "edited").expect("write");
+    assert!(approved(&checkouts, &checkouts.worktree()).is_empty());
+}

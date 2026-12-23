@@ -53,9 +53,12 @@ trusted worktree of an untrusted checkout.
 Restrictions that exist only in the main checkout do not apply in a worktree that
 lacks the file. A worktree holds what its branch holds, and that is accepted.
 
-Whether an inheriting worktree also uses the checkout's approvals of project MCP
-servers is not decided. Until it is, approvals stay with the root they were given
-for, and approving in an inheriting worktree grants it for itself.
+A worktree that qualifies also has the checkout's approvals of project MCP
+servers, so an approved server starts there without being approved again. A
+relative `command` or `cwd` is matched as it anchors in the checkout, and runs as
+it anchors in the worktree. Approving a server in such a worktree grants the
+worktree for itself and records the approval there, and it keeps the checkout's
+approvals for as long as it qualifies. Nothing travels back to the checkout.
 
 ## Alternatives Considered
 
@@ -80,6 +83,10 @@ for, and approving in an inheriting worktree grants it for itself.
   checkout too.
 - A script that a project file names, such as a hook, runs as the worktree's
   branch has it, as it does after a branch switch in the main checkout.
+- An approval covers a server's definition, not the files it runs. A worktree
+  made from someone else's branch runs that branch's copy of any in-repository
+  script an approved server names, as long as the trust files match. The owner
+  accepted this.
 
 ## Related
 

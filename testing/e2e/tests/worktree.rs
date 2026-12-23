@@ -350,11 +350,17 @@ fn a_worktree_takes_the_trust_decision_of_its_source() {
 
 /// A worktree the person made with git takes the trust of the checkout while
 /// every trust file it has is that checkout's, a skill only the checkout has
-/// notwithstanding, and says which file differs once one does.
+/// notwithstanding, with the checkout's MCP server approvals, and says which file
+/// differs once one does.
 #[test]
 fn a_linked_worktree_inherits_trust_while_its_trust_files_match() {
     let tree = Tree::new();
-    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    // A relative command, which anchors to a different path in each checkout.
+    std::fs::write(
+        tree.repo.join(".servo.json"),
+        r#"{"secrets": {}, "mcp": {"servers": {"local": {"command": "./server"}}}}"#,
+    )
+    .expect("a config");
     git(&tree.repo, &["add", ".servo.json"]);
     git(&tree.repo, &["commit", "--quiet", "-m", "config"]);
     let ignored = tree.repo.join("node_modules/dependency");
@@ -363,6 +369,8 @@ fn a_linked_worktree_inherits_trust_while_its_trust_files_match() {
     let mock = Mock::start(Vec::new());
     let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
     assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+    let approve = tree.servo(&tree.repo, &mock, &["mcp", "approve", "local"]);
+    assert_eq!(approve.status.code(), Some(0), "{approve:?}");
 
     let by_hand = tree.repo.parent().expect("a parent").join("by-hand");
     let target = by_hand.to_string_lossy();
@@ -379,6 +387,11 @@ fn a_linked_worktree_inherits_trust_while_its_trust_files_match() {
     assert!(
         status(&["trust", "status"]).contains(&inherited),
         "{inherited}"
+    );
+    let servers = status(&["mcp", "ls", "--json"]);
+    assert!(
+        servers.contains("local") && !servers.contains("needs_approval"),
+        "approved in the checkout: {servers}"
     );
     assert!(
         status(&["trust", "revoke"]).contains("is still trusted"),

@@ -471,6 +471,27 @@ impl StoreState {
             .get(content.root.as_path())
             .is_some_and(|digest| digest == content.digest.as_str())
     }
+
+    /// Whether `content` takes the trust of its repository's main checkout,
+    /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
+    fn inheritance(&self, content: &ProjectContent) -> Result<Standing, TrustError> {
+        let Some(main) =
+            main_checkout(content.root.as_path()).filter(|main| self.grants.contains_key(main))
+        else {
+            return Ok(Standing::Untrusted(None));
+        };
+        let checkout = ProjectContent::resolve(&main)?;
+        let worktree = format!("it is a worktree of {}", checkout.root);
+        if !self.granted(&checkout) {
+            return Ok(Standing::Untrusted(Some(format!(
+                "{worktree}, which has changed since it was trusted"
+            ))));
+        }
+        Ok(match difference(content, &checkout)? {
+            None => Standing::Inherited(checkout.root),
+            Some(why) => Standing::Untrusted(Some(format!("{worktree}, but {why}"))),
+        })
+    }
 }
 
 /// The on-disk trust store. Reads are lock-free because writes replace the file
@@ -527,22 +548,7 @@ impl TrustStore {
         if state.granted(content) {
             return Ok(Standing::Granted);
         }
-        let Some(main) =
-            main_checkout(content.root.as_path()).filter(|main| state.grants.contains_key(main))
-        else {
-            return Ok(Standing::Untrusted(None));
-        };
-        let checkout = ProjectContent::resolve(&main)?;
-        let worktree = format!("it is a worktree of {}", checkout.root);
-        if !state.granted(&checkout) {
-            return Ok(Standing::Untrusted(Some(format!(
-                "{worktree}, which has changed since it was trusted"
-            ))));
-        }
-        Ok(match difference(content, &checkout)? {
-            None => Standing::Inherited(checkout.root),
-            Some(why) => Standing::Untrusted(Some(format!("{worktree}, but {why}"))),
-        })
+        state.inheritance(content)
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
@@ -640,18 +646,30 @@ impl TrustStore {
     /// Approved project-scoped entries for this project's current content.
     ///
     /// Returns an empty list when this exact content is not trusted, so a changed
-    /// `.servo.json` cannot carry an old approval into new project behavior.
+    /// `.servo.json` cannot carry an old approval into new project behavior. A
+    /// linked worktree that qualifies to inherit its checkout's trust has the
+    /// checkout's approvals too, beside any it was given itself. They cover
+    /// definitions, not the files those run, so a script they name runs as the
+    /// worktree's branch has it.
     pub fn approvals(&self, content: &ProjectContent) -> Result<Vec<ProjectApproval>, TrustError> {
         let state = self.read_state()?;
-        if state.grants.get(content.root.as_path()).map(String::as_str)
-            != Some(content.digest.as_str())
-        {
-            return Ok(Vec::new());
-        }
+        let own = state.granted(content);
+        // A checkout that cannot be read lends a granted worktree nothing.
+        let checkout = match state.inheritance(content) {
+            Ok(Standing::Inherited(checkout)) => Some(checkout),
+            Ok(_) => None,
+            Err(_) if own => None,
+            Err(error) => return Err(error),
+        };
         Ok(state
             .approvals
             .into_iter()
-            .filter(|((root, _, _), _)| root == content.root.as_path())
+            .filter(|((root, _, _), _)| {
+                (own && root == content.root.as_path())
+                    || checkout
+                        .as_ref()
+                        .is_some_and(|checkout| root == checkout.as_path())
+            })
             .map(|((_, plugin, entry), definition)| ProjectApproval {
                 root: content.root.clone(),
                 plugin,
