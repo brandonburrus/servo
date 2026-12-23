@@ -17,6 +17,17 @@ contribution to the prompt in the order they render (`core.base` is the base,
 definition sent beside it. Then comes the prompt itself, exactly as the model
 reads it, command index included.
 
+## Find the prompt and its parts
+
+The prompt stands between two lines, and everything that is not the prompt is
+dimmed. The first row of each block names the contribution that wrote it at the
+right, such as `[core.index]`, or the name takes a row of its own when that row
+is full. While you scroll through a long block, its name stays at the top.
+`core.base` names both the first block and the closing line.
+
+If a redacted secret runs from one block into the next, the page shows the
+prompt without names.
+
 ## Read the page
 
 The text is shown as it is, wrapped to the page and never cut. A character a

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use servo_agent_sdk::Redactor as _;
 use servo_agent_sdk::{PromptBlock, Registry};
 
 use super::*;
@@ -437,4 +438,131 @@ async fn a_replaced_base_reports_no_files_from_the_block_it_replaced() {
 
     assert!(prompt.text().starts_with("chosen"), "{}", prompt.text());
     assert!(prompt.sources().is_empty());
+}
+
+/// Each section's text, under the id that names it.
+fn blocks(prompt: &Prompt) -> Vec<(&str, &str)> {
+    prompt
+        .sections()
+        .iter()
+        .map(|section| {
+            (
+                section.id.as_str(),
+                &prompt.text()[section.start..section.end],
+            )
+        })
+        .collect()
+}
+
+/// The sections name each block where it stands, in order, leaving out the blank
+/// lines that join them. The closing line is the base's second block.
+#[tokio::test]
+async fn sections_say_where_each_block_stands() {
+    let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
+    let prompt = render(
+        &env(),
+        &contributions,
+        &commands(),
+        SYSTEM_PROMPT_WARN_LIMIT,
+    )
+    .await;
+
+    let blocks = blocks(&prompt);
+    let ids: Vec<&str> = blocks.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [CORE_BASE, "jobs.status", CORE_INDEX, CORE_BASE]);
+    let joined: Vec<&str> = blocks.iter().map(|(_, block)| *block).collect();
+    assert_eq!(joined.join("\n\n"), prompt.text());
+}
+
+/// A block with nothing in it has no line to name, so it has no section.
+#[tokio::test]
+async fn a_block_with_no_text_has_no_section() {
+    let prompt = render_with(
+        &env(),
+        &Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some(""),
+    )
+    .await;
+    assert_eq!(blocks(&prompt), [(CORE_BASE, CLOSING)]);
+}
+
+/// A rewrite that changes a block's length moves the ranges after it with the
+/// text, and leaves the measured sizes alone.
+#[tokio::test]
+async fn a_rewrite_inside_a_block_keeps_every_range_true() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let rewritten = prompt.rewritten(|text| *text = text.replace("aarch64", "[redacted]"));
+
+    assert!(rewritten.text().contains("- arch: [redacted]"));
+    let after = blocks(&rewritten);
+    assert_eq!(after.len(), prompt.sections().len());
+    let joined: Vec<&str> = after.iter().map(|(_, block)| *block).collect();
+    assert_eq!(joined.join("\n\n"), rewritten.text());
+    assert_eq!(rewritten.sizes(), prompt.sizes());
+}
+
+/// A match that runs from one block into the next is still taken out of the
+/// text, and no range is reported for what is left.
+#[tokio::test]
+async fn a_rewrite_across_two_blocks_leaves_no_range_to_trust() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let rewritten =
+        prompt.rewritten(|text| *text = text.replace("repo\n\nThe commands", "[redacted]"));
+
+    assert!(
+        rewritten.text().contains("[redacted]"),
+        "{}",
+        rewritten.text()
+    );
+    assert!(
+        rewritten.sections().is_empty(),
+        "{:?}",
+        rewritten.sections()
+    );
+}
+
+#[tokio::test]
+async fn a_rewrite_that_changes_nothing_keeps_the_prompt() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    assert_eq!(prompt.rewritten(|_| {}), prompt);
+}
+
+/// The pattern redactor ends a string it changed with a line saying so. That line
+/// belongs to no block, and it is not a match across two of them.
+#[tokio::test]
+async fn the_redactors_notice_does_not_cost_the_sections() {
+    let prompt = render_with(
+        &env(),
+        &Contributions::default(),
+        &commands(),
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("deploy with key-12345-abcde please"),
+    )
+    .await;
+    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    let known = ["key-12345-abcde".to_owned()];
+    let rewrite = |text: &mut String| {
+        let redaction = redactor.redact(text, &known);
+        if redaction.count > 0 {
+            *text = redaction.text;
+        }
+    };
+
+    let rewritten = prompt.rewritten(rewrite);
+
+    assert!(
+        rewritten.text().ends_with("\n[redacted 1 secret(s)]"),
+        "{}",
+        rewritten.text()
+    );
+    assert!(!rewritten.text().contains("key-12345-abcde"));
+    let after = blocks(&rewritten);
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert_eq!(after[0].0, CORE_BASE);
+    assert!(!after[0].1.contains("secret(s)"), "{after:?}");
+    assert_eq!(after[2], (CORE_BASE, CLOSING));
+    // Publishing redacts the stored prompt again, notice and all.
+    assert_eq!(rewritten.rewritten(rewrite), rewritten);
 }

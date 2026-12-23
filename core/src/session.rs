@@ -1477,11 +1477,14 @@ impl Session {
         // A request redacts its system prompt with the values the boundary knows when it
         // is sent, so the report is redacted the same way as it is published: what it
         // shows is what a request sent now would carry.
-        let mut text = self.prompt.text().to_owned();
-        if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut text);
-        }
-        report.text = text;
+        let shown = match self.redaction.pass() {
+            Some(pass) => self.prompt.rewritten(|text| {
+                pass.text(text);
+            }),
+            None => self.prompt.clone(),
+        };
+        report.text = shown.text().to_owned();
+        report.sections = shown.sections().to_vec();
         report.contributions = self
             .prompt
             .sizes()

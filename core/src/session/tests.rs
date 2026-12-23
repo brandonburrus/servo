@@ -10839,6 +10839,50 @@ async fn a_known_secret_is_redacted_from_the_published_prompt() {
     assert_eq!(report.text, "deploy with [redacted] please");
 }
 
+/// The published ranges are found in the text as redacted, so a secret that
+/// changed a block's length does not shift the names under it.
+#[tokio::test]
+async fn the_published_sections_follow_the_redacted_text() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let prompt = crate::prompt::render_with(
+        &PromptEnv::new("linux", "x86_64", "."),
+        &servo_agent_sdk::Contributions::default(),
+        &[],
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Some("deploy with key-12345-abcde please"),
+    )
+    .await;
+    let mut session = Session::start(
+        settings(cwd.path()),
+        prompt,
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    session.set_redaction(
+        crate::plugins::RedactionBoundary::new(
+            Some(Arc::new(servo_agent_sdk::redaction::PatternRedactor::new())),
+            None,
+        )
+        .with_seeds(["key-12345-abcde"]),
+    );
+    let shared = super::SharedContext::default();
+    session.share_context(&shared);
+
+    let report = shared.prompt().expect("published");
+    let [base, closing] = report.sections.as_slice() else {
+        panic!("a base and a closing line: {:?}", report.sections);
+    };
+    assert_eq!(
+        &report.text[base.start..base.end],
+        "deploy with [redacted] please"
+    );
+    assert_eq!(&report.text[closing.end..], "\n[redacted 1 secret(s)]");
+}
+
 /// Nothing is published until a cell is shared, and the cell reports that it has
 /// nothing rather than a prompt of no text.
 #[tokio::test]
