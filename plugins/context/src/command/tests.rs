@@ -578,3 +578,27 @@ async fn a_command_with_no_session_says_so() {
     assert_eq!(ran.code, 1);
     assert!(ran.err.contains("session"), "{}", ran.err);
 }
+
+#[tokio::test]
+async fn every_verb_only_touches_the_session() {
+    for argv in [
+        vec![],
+        vec!["usage"],
+        vec!["drop", "msg_1"],
+        vec!["summarize", "msg_1", "--text", "read"],
+        vec!["pin", "msg_1"],
+        vec!["unpin", "msg_1"],
+        vec!["--help"],
+        // Refused when it runs, which prints the usage and changes nothing.
+        vec!["drop"],
+        vec!["bogus"],
+    ] {
+        let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(
+            ContextCommand.effect(&words).await,
+            CommandEffect::Session,
+            "{argv:?}"
+        );
+        assert_eq!(ContextCommand.starts(&words), None, "{argv:?}");
+    }
+}

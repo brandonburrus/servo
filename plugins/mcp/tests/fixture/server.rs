@@ -21,6 +21,10 @@
 //! | `cwd`, `pid` | where, and in which process, the server runs |
 //! | `elicit` | a form or URL question asked through MRTR, answered back as JSON |
 //!
+//! Some carry tags about what a call changes: `env`, `cwd`, and `pid` say they only
+//! read, `die` that it is destructive, `fail` both at once, and `grow` that it does
+//! not only read. The rest say nothing.
+//!
 //! `ask` and `many` are callable without being listed: they exercise protocol
 //! responses and a hundred-tool listing without changing the server tools the
 //! user-facing help scenarios count.
@@ -36,6 +40,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
     ElicitRequestParams, Implementation, InputRequest, InputRequests, InputRequiredResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
@@ -103,7 +108,8 @@ impl Fixture {
                 }),
             )
             .with_title("Integer addition"),
-            tool("fail", "Report a tool-level error.", no_arguments()),
+            tool("fail", "Report a tool-level error.", no_arguments())
+                .with_annotations(ToolAnnotations::new().read_only(true).destructive(true)),
             tool(
                 "structured",
                 "Return structured content and no text.",
@@ -118,7 +124,8 @@ impl Fixture {
                     "properties": { "name": { "type": "string" } },
                     "required": ["name"]
                 }),
-            ),
+            )
+            .with_annotations(ToolAnnotations::new().read_only(true)),
             tool(
                 "slow",
                 "Take `ms` milliseconds to answer.",
@@ -132,8 +139,10 @@ impl Fixture {
                 "grow",
                 "Add the tool `grown` and announce that the tool list changed.",
                 no_arguments(),
-            ),
-            tool("die", "Go away without answering.", no_arguments()),
+            )
+            .with_annotations(ToolAnnotations::new().read_only(false)),
+            tool("die", "Go away without answering.", no_arguments())
+                .with_annotations(ToolAnnotations::new().destructive(true)),
             tool(
                 "sleeper",
                 "Start a `sleep 300` in this server's process group and return its pid.",
@@ -143,8 +152,10 @@ impl Fixture {
                 "cwd",
                 "Return the server's working directory.",
                 no_arguments(),
-            ),
-            tool("pid", "Return the server's process id.", no_arguments()),
+            )
+            .with_annotations(ToolAnnotations::new().read_only(true)),
+            tool("pid", "Return the server's process id.", no_arguments())
+                .with_annotations(ToolAnnotations::new().read_only(true).destructive(false)),
             tool(
                 "elicit",
                 "Ask a form, URL, or empty question and return the answer as JSON.",

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use servo_agent_sdk::{Command, CommandIo, CommandSpec, Error, Invocation, Result};
+use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result};
 use tokio::io::AsyncWriteExt;
 
 use crate::catalog::{Catalog, Shadowed, Skill};
@@ -253,6 +253,12 @@ impl Failure {
 impl Command for SkillCommand {
     fn spec(&self) -> CommandSpec {
         CommandSpec::new(NAME, SUMMARY, HELP)
+    }
+
+    /// Both verbs print what is on disk. Loading a skill runs none of the scripts
+    /// it carries: the model runs those itself, as commands that are checked.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

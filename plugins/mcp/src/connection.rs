@@ -968,6 +968,17 @@ impl Connections {
         let _ = self.cwd.set(cwd.to_path_buf());
     }
 
+    /// The directory servers start in, once something has settled it. A check that
+    /// is not told where its call would run must not settle it with a guess.
+    pub(crate) fn known_cwd(&self) -> Option<PathBuf> {
+        self.cwd.get().cloned().or_else(|| {
+            self.fallback
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        })
+    }
+
     /// The session's directory, or the caller's when no session announced one.
     pub(crate) fn cwd_or(&self, caller: &Path) -> PathBuf {
         if let Some(cwd) = self.cwd.get() {

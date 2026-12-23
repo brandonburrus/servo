@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, ContextEdit, ContextInfo, ContextOp, Invocation, MsgId,
-    Result, pinned_ids, removed_ids,
+    Command, CommandEffect, CommandIo, CommandSpec, ContextEdit, ContextInfo, ContextOp,
+    Invocation, MsgId, Result, pinned_ids, removed_ids,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -52,6 +52,12 @@ pub(crate) struct ContextCommand;
 impl Command for ContextCommand {
     fn spec(&self) -> CommandSpec {
         CommandSpec::new("context", SUMMARY, HELP)
+    }
+
+    /// Every verb reads or edits what this session's model is shown, and one it
+    /// does not have prints the usage.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

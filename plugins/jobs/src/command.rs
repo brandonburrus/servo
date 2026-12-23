@@ -1,7 +1,9 @@
 //! The `job` command and the argument parser `/jobs` shares with it.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{BackgroundWake, Command, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_sdk::{
+    BackgroundWake, Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result,
+};
 use tokio::io::AsyncWriteExt;
 
 use crate::manager::{self, Host, LogSelection};
@@ -68,6 +70,27 @@ impl Command for JobCommand {
         CommandSpec::new("job", SUMMARY, HELP)
     }
 
+    /// Read with the parser that runs the job, so an entry about the inner
+    /// command holds for the words that would really start.
+    fn starts(&self, argv: &[String]) -> Option<usize> {
+        match parse_command(argv) {
+            // The inner command is always the end of the line.
+            Ok(Request::Start { argv: inner, .. }) => Some(argv.len() - inner.len()),
+            _ => None,
+        }
+    }
+
+    /// Only `start` runs something. The other verbs read or stop the session's
+    /// own jobs, and a line that is refused prints how the command is used.
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match argv.first().map(String::as_str) {
+            None | Some("--help" | "-h" | "list" | "logs" | "wake" | "kill") => {
+                CommandEffect::Session
+            }
+            _ => CommandEffect::Acts,
+        }
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let request = match parse_command(&invocation.argv) {
             Ok(request) => request,
@@ -92,6 +115,7 @@ impl Command for JobCommand {
                     &argv,
                     name.as_deref(),
                     &invocation.cwd,
+                    invocation.call_id.clone(),
                     self.settings.max_log_bytes,
                 )
                 .await

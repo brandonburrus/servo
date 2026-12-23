@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{BackgroundWakeEvent, BackgroundWakeListener};
+use servo_agent_sdk::{BackgroundStart, BackgroundWakeEvent, BackgroundWakeListener};
 use std::time::Duration;
 
 fn selected_bytes(content: &[u8], selection: LogSelection) -> Option<Vec<u8>> {
@@ -263,6 +263,7 @@ fn host_status_wins_and_clears_a_stale_unverified_marker() {
 pub(crate) struct FakeBackground {
     pub(crate) jobs: std::sync::Mutex<std::collections::BTreeMap<String, BackgroundStatus>>,
     pub(crate) killed: std::sync::Mutex<Vec<String>>,
+    pub(crate) started_for: std::sync::Mutex<Vec<BackgroundStart>>,
     start_failure: std::sync::Mutex<Option<(bool, bool)>>,
     kill_fails: std::sync::atomic::AtomicBool,
     pub(crate) guard_dir: PathBuf,
@@ -282,6 +283,7 @@ impl FakeBackground {
         Self {
             jobs: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             killed: std::sync::Mutex::new(Vec::new()),
+            started_for: std::sync::Mutex::new(Vec::new()),
             start_failure: std::sync::Mutex::new(None),
             kill_fails: std::sync::atomic::AtomicBool::new(false),
             guard_dir: session.join("jobs").join("run"),
@@ -324,6 +326,11 @@ impl BackgroundProcesses for FakeBackground {
             .unwrap()
             .insert(id.to_owned(), status.clone());
         Ok(status)
+    }
+
+    async fn start_for(&self, job: &BackgroundStart) -> Result<BackgroundStatus> {
+        self.started_for.lock().unwrap().push(job.clone());
+        self.start(&job.id, &job.argv, &job.cwd).await
     }
 
     async fn status(&self, id: &str) -> Option<BackgroundStatus> {
@@ -532,13 +539,14 @@ async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
         &words(&["echo", "hi"]),
         Some("build"),
         &work,
+        None,
         1 << 20,
     )
     .await
     .unwrap();
     assert_eq!(first.id, "1");
     assert_eq!(first.status, JobStatus::Running);
-    let second = start(&host, &words(&["sleep", "1"]), None, &work, 1 << 20)
+    let second = start(&host, &words(&["sleep", "1"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(second.id, "2");
@@ -636,11 +644,11 @@ async fn ids_continue_after_the_highest_existing_number() {
     record.id = "7".to_owned();
     write_record_atomic(dir, &record).unwrap();
 
-    let next = start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    let next = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(next.id, "8");
-    let after = start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    let after = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(after.id, "9");
@@ -652,7 +660,7 @@ async fn a_failed_start_leaves_an_unsettled_guard_and_reports_cleanup() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     *fake.start_failure.lock().unwrap() = Some((true, true));
-    let error = start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    let error = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap_err();
     let message = error.to_string();
@@ -667,7 +675,7 @@ async fn wake_and_kill_refuse_unverified_jobs_without_claiming_they_stopped() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     let mut unverified = fake.status("1").await.unwrap();
@@ -692,10 +700,10 @@ async fn wake_reports_unverified_jobs_alongside_armed_ones() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     let mut second = fake.status("2").await.unwrap();
@@ -731,10 +739,10 @@ async fn wake_reports_jobs_that_settle_while_the_host_selects_instead_of_arming(
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     fake.settle_on_wake.lock().unwrap().push("1".to_owned());
@@ -763,7 +771,7 @@ async fn wake_reports_jobs_that_settle_while_the_host_selects_instead_of_arming(
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     fake.settle_on_wake.lock().unwrap().push("1".to_owned());
@@ -781,7 +789,7 @@ async fn wake_reports_jobs_that_settle_while_the_host_selects_instead_of_arming(
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     fake.settle_on_wake.lock().unwrap().push("1".to_owned());
@@ -803,7 +811,7 @@ async fn wake_refuses_when_a_running_job_was_not_reported_as_armed() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     fake.omit_wake_report
@@ -821,7 +829,7 @@ async fn logs_read_only_the_selected_tail_and_redact_across_the_selection_bounda
     let (temp, host, _fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, 1 << 20)
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
         .await
         .unwrap();
     let (_record, log) = {
@@ -876,7 +884,7 @@ async fn unavailable_host_and_unknown_ids_are_reported() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     assert!(
-        start(&host, &words(&["echo"]), None, &work, 10)
+        start(&host, &words(&["echo"]), None, &work, None, 10)
             .await
             .is_err()
     );

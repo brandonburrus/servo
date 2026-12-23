@@ -406,3 +406,36 @@ async fn the_listing_carries_the_argument_hint() {
     let value: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["skills"][0]["argument_hint"], "[issue-number]");
 }
+
+#[tokio::test]
+async fn every_verb_only_touches_the_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let command = SkillCommand::new(
+        Arc::new(catalog_of(vec![skill_on_disk(
+            tmp.path(),
+            "deploy",
+            Scope::Project,
+        )])),
+        Audience::Model,
+    );
+    for argv in [
+        vec![],
+        vec!["ls"],
+        vec!["ls", "--json"],
+        vec!["--json"],
+        vec!["load", "deploy"],
+        vec!["--help"],
+        // Refused when it runs, which prints an error and changes nothing.
+        vec!["load"],
+        vec!["load", "nothing"],
+        vec!["bogus"],
+    ] {
+        let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(
+            command.effect(&words).await,
+            CommandEffect::Session,
+            "{argv:?}"
+        );
+        assert_eq!(command.starts(&words), None, "{argv:?}");
+    }
+}
