@@ -8,8 +8,8 @@ use std::process::{Child, Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, after, kinds, messages, never, runs, runs_within, says, text, to, told, tool_result,
-    wait_until,
+    Workspace, after, kinds, messages, never, offers, runs, runs_within, says, stderr, text, to,
+    told, tool_result, wait_until,
 };
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -192,6 +192,27 @@ fn the_plugin_is_listed_with_what_it_adds() {
     assert_eq!(agents["enabled"], true);
     assert_eq!(agents["commands"], json!(["agent"]));
     assert_eq!(agents["slash_commands"], json!(["agents"]));
+}
+
+#[test]
+fn a_session_with_the_plugin_disabled_has_no_agents_and_reads_no_definitions() {
+    let workspace = helped("");
+    workspace.configure(&json!({"agents": {"disabled": true}}));
+    let mock = Mock::start(vec![says("done")]);
+    workspace.succeeds(&mock, &["run", "greet me"]);
+    let request = &mock.requests()[0];
+    assert!(!offers(request, "agent"), "{request}");
+    assert!(offers(request, "job"), "{request}");
+    let prompt = text(&messages(request)[0]);
+    assert!(!prompt.contains("The helper definition."), "{prompt}");
+
+    let output = workspace.servo(&mock, &["run", "--agent", "helper", "greet me"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        stderr(&output).contains("the agents plugin is disabled"),
+        "{output:?}"
+    );
+    assert_eq!(mock.requests().len(), 1);
 }
 
 /// What Servo itself last said to the session that sent `request`.

@@ -67,8 +67,9 @@ jobs, stops a session's jobs at session end, and reconciles their guards on
 resume.
 
 `agents` is optional: setting `agents.disabled` to `true` removes the `agent`
-command and `/agents`, and no definition files are read, so no agent can be
-started and `servo run --agent` is refused.
+command and the text form of `/agents`, and no definition files are read, so no
+agent can be started and `servo run --agent` is refused. The terminal's `/agents`
+screen still lists the agents a session has.
 
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
 else changes.

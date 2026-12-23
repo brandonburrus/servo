@@ -1984,6 +1984,15 @@
           "maximum": 255,
           "minimum": 0
         },
+        "max_running": {
+          "description": "How many agents could work at once below the top session, when that is who\nstarted this one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "model": {
           "type": [
             "string",
