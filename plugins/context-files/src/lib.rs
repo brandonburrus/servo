@@ -20,6 +20,7 @@ use crate::files::Limits;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use servo_agent_sdk::{Error, Manifest, Plugin, PluginConfig, Registry, Result};
 
@@ -87,22 +88,33 @@ impl Plugin for ContextFiles {
 }
 
 /// The `context_files` block as written. Every key is optional.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
+    /// Root context files, relative to the workspace root. Replaces the default list.
     files: Option<Vec<String>>,
+    /// Read a subdirectory's context files when a command works there. Default: true.
     read_nested: Option<bool>,
+    /// The most of one file that is read, in estimated tokens. Default: 1500.
+    #[schemars(range(min = 1))]
     max_context_read_tokens: Option<usize>,
+    /// The most lines of one file that are read. Default: 300.
+    #[schemars(range(min = 1))]
     max_context_read_lines: Option<usize>,
+    /// Cursor-style rule files. Their folders default to `.cursor/rules`.
     rule_files: Directories,
+    /// Copilot-style instruction files. Their folders default to
+    /// `.github/instructions`.
     instruction_files: Directories,
 }
 
 /// A `{ enabled, directories }` block.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Directories {
+    /// Whether these files are read. Default: true.
     enabled: bool,
+    /// Folders inside the workspace to read them from. Replaces the default.
     directories: Option<Vec<String>>,
 }
 

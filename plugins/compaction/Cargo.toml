@@ -12,6 +12,7 @@ license = "FSL-1.1-MIT"
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
+schemars.workspace = true
 serde.workspace = true
 servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }

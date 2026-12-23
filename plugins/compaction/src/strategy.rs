@@ -1,12 +1,13 @@
 //! Which way a compaction goes: what it may replace, and when the gentler way
 //! cannot free enough.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::view::View;
 
 /// How much a compaction may take from the conversation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Strategy {
     /// Summarize the work the model did between messages, one summary for each

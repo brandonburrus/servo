@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use servo_agent_sdk::{Error, PluginConfig, Result};
 
@@ -18,10 +19,14 @@ const SKILLS_DIR: &str = "skills";
 
 /// What `skills` may say in config. A list that is present replaces the default,
 /// and an empty one turns that scope off.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
+    /// Folders of skills for every project, absolute or under `~/`, searched in
+    /// order. Replaces the default list; `[]` turns the scope off.
     global_dirs: Option<Vec<String>>,
+    /// Folders of skills within a project, relative to its root. Replaces the
+    /// default list; `[]` turns the scope off.
     project_dirs: Option<Vec<String>>,
 }
 

@@ -3309,6 +3309,7 @@ version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3322,6 +3323,7 @@ version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3335,6 +3337,7 @@ version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3360,6 +3363,7 @@ dependencies = [
  "futures",
  "globset",
  "proptest",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3376,6 +3380,7 @@ dependencies = [
  "nix 0.32.0",
  "regex",
  "reqwest 0.12.28",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3390,6 +3395,7 @@ version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3409,6 +3415,7 @@ dependencies = [
  "nix 0.32.0",
  "reqwest 0.12.28",
  "rmcp",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",
@@ -3459,6 +3466,7 @@ version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
+ "schemars",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -3474,6 +3482,7 @@ dependencies = [
  "async-trait",
  "futures",
  "getrandom 0.4.4",
+ "schemars",
  "serde",
  "serde_json",
  "servo-agent-sdk",

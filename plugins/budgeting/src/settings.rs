@@ -1,5 +1,6 @@
 //! What `budgeting` is configured with.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::{Error, PluginConfig, Result};
@@ -56,21 +57,32 @@ impl Default for Settings {
 
 /// The block as written. Limits stay raw JSON until they are checked, so the
 /// error names the key and the value the owner wrote rather than a serde type.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Raw {
+    /// Caps on the whole session. A key left out is unbounded.
     limits: RawLimits,
-    /// `null` is the default, as it is for a limit: core lets a trusted project set
-    /// it over a user's `true` on that footing, since the default is on.
+    // `null` is the default, as it is for a limit: core lets a trusted project set
+    // it over a user's `true` on that footing, since the default is on.
+    /// Refuse a request whose own input would cross `tokens` or `cost`, instead of
+    /// stopping after it. Default: true.
     predictive_stopping: Option<bool>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct RawLimits {
+    /// Turns that sent at least one model request.
+    #[schemars(with = "Option<u64>", range(min = 1))]
     turns: Option<Value>,
+    /// Model requests, one per round.
+    #[schemars(with = "Option<u64>", range(min = 1))]
     requests: Option<Value>,
+    /// Input plus output tokens, as the providers report them.
+    #[schemars(with = "Option<u64>", range(min = 1))]
     tokens: Option<Value>,
+    /// Spend in USD.
+    #[schemars(with = "Option<f64>", extend("exclusiveMinimum" = 0))]
     cost: Option<Value>,
 }
 

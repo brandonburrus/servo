@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use regex::Regex;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use servo_agent_sdk::{
@@ -14,6 +15,28 @@ use url::Url;
 
 const DEFAULT_TIMEOUT_S: u64 = 30;
 const MAX_TIMEOUT_S: u64 = 600;
+
+/// The events a handler may name, as config spells them.
+const EVENTS: [(&str, HookPoint); 18] = [
+    ("headless", HookPoint::Headless),
+    ("instructions_loaded", HookPoint::InstructionsLoaded),
+    ("session_start", HookPoint::SessionStart),
+    ("session_end", HookPoint::SessionEnd),
+    ("user_message", HookPoint::UserMessage),
+    ("turn_end", HookPoint::TurnEnd),
+    ("interrupt", HookPoint::Interrupt),
+    ("tool_before", HookPoint::ToolBefore),
+    ("tool_after", HookPoint::ToolAfter),
+    ("pre_compaction", HookPoint::PreCompaction),
+    ("post_compaction", HookPoint::PostCompaction),
+    ("permission_request", HookPoint::PermissionRequest),
+    ("worktree_create", HookPoint::WorktreeCreate),
+    ("worktree_remove", HookPoint::WorktreeRemove),
+    ("pre_model_switch", HookPoint::PreModelSwitch),
+    ("post_model_switch", HookPoint::PostModelSwitch),
+    ("mcp_elicitation", HookPoint::McpElicitation),
+    ("mcp_elicitation_result", HookPoint::McpElicitationResult),
+];
 
 /// One active handler entry.
 #[derive(Clone, Debug)]
@@ -43,34 +66,79 @@ pub(crate) enum HeaderSource {
 }
 
 /// The `hooks` block as one file writes it.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct BlockKeys {
+    /// Commands and HTTP requests run at points of a session's life.
     #[serde(deserialize_with = "written")]
+    #[schemars(with = "Vec<HandlerKeys>")]
     handlers: Option<Value>,
 }
 
-/// One `handlers` entry as written. A value stays raw JSON until it is checked, so a
-/// refusal names the file and key in the plugin's own words.
-#[derive(Default, Deserialize)]
+// A value stays raw JSON until it is checked, so a refusal names the file and key in
+// the plugin's own words.
+/// One handler: a command or an HTTP request run when its event happens.
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(extend("required" = ["event", "type"]))]
 struct HandlerKeys {
+    /// The point of a session's life the handler runs at.
     #[serde(deserialize_with = "written")]
+    #[schemars(schema_with = "event_schema")]
     event: Option<Value>,
+    /// Whether the handler runs a program or sends a request.
     #[serde(rename = "type", deserialize_with = "written")]
+    #[schemars(with = "String", extend("enum" = ["command", "http"]))]
     kind: Option<Value>,
+    /// The program a `command` handler runs, as an absolute path. No shell reads it.
     #[serde(deserialize_with = "written")]
+    #[schemars(with = "String")]
     command: Option<Value>,
+    /// The arguments of a `command` handler's program.
     #[serde(deserialize_with = "written")]
+    #[schemars(with = "Vec<String>")]
     args: Option<Value>,
+    /// Where an `http` handler posts: an `https` URL, or `http` to this machine.
     #[serde(deserialize_with = "written")]
+    #[schemars(with = "String")]
     url: Option<Value>,
+    /// Headers of an `http` handler: each a string, or a stored secret by name.
     #[serde(deserialize_with = "written")]
+    #[schemars(schema_with = "headers_schema")]
     headers: Option<Value>,
+    /// A regular expression the event's subject has to match.
     #[serde(deserialize_with = "written")]
+    #[schemars(with = "String")]
     matcher: Option<Value>,
+    /// Seconds the handler may take.
     #[serde(deserialize_with = "written")]
+    #[schemars(
+        with = "u64",
+        range(min = 1, max = MAX_TIMEOUT_S),
+        extend("default" = DEFAULT_TIMEOUT_S)
+    )]
     timeout_s: Option<Value>,
+}
+
+fn event_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "string", "enum": EVENTS.map(|(name, _)| name) })
+}
+
+fn headers_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "additionalProperties": {
+            "anyOf": [
+                { "type": "string" },
+                {
+                    "type": "object",
+                    "properties": { "secret": { "type": "string" } },
+                    "required": ["secret"],
+                    "additionalProperties": false,
+                },
+            ],
+        },
+    })
 }
 
 /// A key written as `null` holds a wrong value; only a key left out is missing.
@@ -371,25 +439,8 @@ fn is_valid_secret_name(name: &str) -> bool {
 }
 
 fn parse_event(name: &str) -> Option<HookPoint> {
-    Some(match name {
-        "headless" => HookPoint::Headless,
-        "instructions_loaded" => HookPoint::InstructionsLoaded,
-        "session_start" => HookPoint::SessionStart,
-        "session_end" => HookPoint::SessionEnd,
-        "user_message" => HookPoint::UserMessage,
-        "turn_end" => HookPoint::TurnEnd,
-        "interrupt" => HookPoint::Interrupt,
-        "tool_before" => HookPoint::ToolBefore,
-        "tool_after" => HookPoint::ToolAfter,
-        "pre_compaction" => HookPoint::PreCompaction,
-        "post_compaction" => HookPoint::PostCompaction,
-        "permission_request" => HookPoint::PermissionRequest,
-        "worktree_create" => HookPoint::WorktreeCreate,
-        "worktree_remove" => HookPoint::WorktreeRemove,
-        "pre_model_switch" => HookPoint::PreModelSwitch,
-        "post_model_switch" => HookPoint::PostModelSwitch,
-        "mcp_elicitation" => HookPoint::McpElicitation,
-        "mcp_elicitation_result" => HookPoint::McpElicitationResult,
-        _ => return None,
-    })
+    EVENTS
+        .iter()
+        .find(|(event, _)| *event == name)
+        .map(|(_, point)| *point)
 }
