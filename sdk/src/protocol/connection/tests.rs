@@ -6,7 +6,7 @@ use super::*;
 use crate::protocol::{
     CommittedPayload, Event, PickItem, QueuedInput, ToolDefinition, TransientPayload,
 };
-use crate::{PageRow, Role, StoredSession};
+use crate::{PagePart, PageRow, Role, StoredSession};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -208,6 +208,30 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
         "ui.page",
         json!({"page_id": 5, "title": "Prompt", "content": {"type": "text", "text": "words"}}),
     );
+    let parts = vec![
+        PagePart::Note {
+            text: "about".into(),
+        },
+        PagePart::Rule,
+        PagePart::Text {
+            text: "words".into(),
+            marker: Some("[core.base]".into()),
+        },
+        PagePart::Text {
+            text: "more".into(),
+            marker: None,
+        },
+    ];
+    called(
+        &ShowPage::new(6, &Page::parts("Prompt", parts)),
+        "ui.page",
+        json!({"page_id": 6, "title": "Prompt", "content": {"type": "parts", "parts": [
+            {"type": "note", "text": "about"},
+            {"type": "rule"},
+            {"type": "text", "text": "words", "marker": "[core.base]"},
+            {"type": "text", "text": "more"},
+        ]}}),
+    );
 }
 
 #[test]
@@ -228,9 +252,14 @@ fn data_is_asked_and_answered_by_its_source() {
     );
     let report = PromptReport {
         definitions: ToolDefinition::bash(),
+        sections: vec![crate::PromptSection::new("core.base", 0, 4)],
         ..PromptReport::default()
     };
     let wire = serde_json::to_value(Data::Prompt { report }).unwrap();
+    assert_eq!(
+        wire["report"]["sections"],
+        json!([{"id": "core.base", "start": 0, "end": 4}])
+    );
     assert_eq!(
         wire["report"]["definitions"][0]["function"]["name"],
         json!("bash")

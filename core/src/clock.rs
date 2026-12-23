@@ -1,6 +1,6 @@
-//! The two clock readings servo needs: a log timestamp and today's date.
+//! The clock reading servo needs: a log timestamp.
 //!
-//! Both come from `jiff` rather than from arithmetic on `SystemTime`, because a
+//! It comes from `jiff` rather than from arithmetic on `SystemTime`, because a
 //! calendar is not something to hand-roll: leap days, leap seconds, and the
 //! difference between a date and an instant are exactly where a hand-written
 //! formatter stops being right.
@@ -45,15 +45,6 @@ pub(crate) fn next_local_midnight() -> String {
             |midnight| midnight.timestamp(),
         );
     format!("{}", next.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))
-}
-
-/// Today's date in the local zone, as the prompt states it: `2026-12-09`.
-///
-/// The model is told the date so it can reason about "today" in a task; the
-/// person running servo reads it in their own zone, not in UTC.
-#[must_use]
-pub fn today() -> String {
-    format!("{}", jiff::ZonedDateTime::now().strftime("%Y-%m-%d"))
 }
 
 #[cfg(test)]

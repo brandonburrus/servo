@@ -28,11 +28,14 @@ Build a block with `PromptBlock::new(text)`. A block loaded from instruction
 files names them with `with_instructions`, which is how the `InstructionsLoaded`
 hooks learn what was loaded.
 
-`PromptEnv` carries `os`, `arch`, `workspace_root`, and `date`, fixed while a
-process holds the session. The prompt renders at session start, on resume, and
-on `/reload`, and `date` is the day of the latest render. It is hashed into
-`session.created`, `session.resumed`, or `session.reloaded`. A `None` return
-omits the block silently.
+`PromptEnv` carries `os`, `arch`, and `workspace_root`, fixed while a process
+holds the session. The prompt renders at session start, on resume, and on
+`/reload`, and is hashed into `session.created`, `session.resumed`, or
+`session.reloaded`. A `None` return omits the block silently.
+
+The prompt states no date, so a session resumed on a later day keeps the
+provider's prompt cache. Keep anything that changes by itself, such as the time,
+out of your block for the same reason.
 
 Ordering: core base is `0`, the command index is `100`. A block's budget
 attribution in `servo session inspect --system-prompt` is

@@ -278,7 +278,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol) |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
-| `ui.page` | asked | `page_id`, `title`, `content`: text, or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
+| `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
 | `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened |
 
 **One moment.** `open` is answered from one hold of the lock every event is recorded under. `live` is the reply and
