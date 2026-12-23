@@ -207,3 +207,46 @@ fn the_factory_builds_a_provider_that_names_its_api_and_version() {
         MessagesFactory.known_encoder_version()
     );
 }
+
+/// The key is in a header that an HTTP client does not know to be secret.
+#[tokio::test]
+async fn a_redirect_to_another_origin_is_never_followed() {
+    let other = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let elsewhere = format!("http://{}/v1/messages", other.local_addr().expect("bound"));
+    for status in ["307 Temporary Redirect", "302 Found"] {
+        let head = format!("{status}\r\nlocation: {elsewhere}");
+        let (base_url, server) = serve_once(&head, "text/plain", String::new()).await;
+        let error = send(&subject(&base_url)).await.expect_err("refused");
+        assert!(error.to_string().contains(&status[..3]), "{error}");
+        server.await.expect("served");
+    }
+    let asked = tokio::time::timeout(std::time::Duration::from_millis(50), other.accept()).await;
+    assert!(asked.is_err(), "the other origin was sent a request");
+}
+
+#[tokio::test]
+async fn a_redirect_on_the_same_origin_is_followed_with_the_key_and_the_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let origin = format!("http://{}", listener.local_addr().expect("bound"));
+    let server = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        for response in [
+            "HTTP/1.1 308 Permanent Redirect\r\nlocation: /moved\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ] {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            let mut request = Vec::new();
+            while !request.ends_with(b"}") {
+                assert_ne!(socket.read_buf(&mut request).await.expect("reads"), 0);
+            }
+            socket.write_all(response.as_bytes()).await.expect("writes");
+            asked.push(String::from_utf8_lossy(&request).into_owned());
+        }
+        asked
+    });
+    let error = send(&subject(&format!("{origin}/v1"))).await.err();
+    assert!(error.expect("refused").to_string().contains("401"));
+    let asked = server.await.expect("served");
+    assert!(asked[1].starts_with("POST /moved "), "{}", asked[1]);
+    assert!(asked[1].contains("x-api-key: sk-test"), "{}", asked[1]);
+}

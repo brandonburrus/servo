@@ -1395,7 +1395,14 @@ async fn refresh_bounded(
     .await
     .map_err(|error| format!("the catalog cache did not finish: {error}"))?;
 
-    let client = crate::provider::shared_http_client()?;
+    // Not the providers' client, which follows no redirect to another origin. This
+    // request carries no key, and a catalog may move.
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(
+            crate::provider::CONNECT_TIMEOUT_S,
+        ))
+        .build()
+        .map_err(|error| error.to_string())?;
     let mut response = client
         .get(url)
         .timeout(FETCH_TIMEOUT)

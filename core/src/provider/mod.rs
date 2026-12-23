@@ -57,8 +57,8 @@ pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
     std::sync::OnceLock::new();
 
-/// The process's one HTTP client, sharing connection pools and TLS sessions across
-/// provider rebuilds, model switches, and background requests.
+/// The one HTTP client of every provider, sharing connection pools and TLS sessions
+/// across rebuilds, model switches, and background requests.
 ///
 /// Only construction is shared; the connect timeout is fixed here and each
 /// request keeps its own response deadlines.
@@ -67,10 +67,36 @@ pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
+                .redirect(same_origin_redirects())
                 .build()
                 .map_err(|error| error.to_string())
         })
         .clone()
+}
+
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 10;
+
+/// Follow only a 307 or 308 that stays on the origin the config names.
+///
+/// On a change of host reqwest removes `authorization` but not `x-api-key` or a
+/// configured header, so another origin would be sent the key and the conversation.
+/// The other statuses would turn the request into a GET with no body.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let keeps_the_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|original| original.origin() == attempt.url().origin());
+        if !keeps_the_body || !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error(format!("followed more than {MAX_REDIRECTS} redirects"))
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
