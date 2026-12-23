@@ -517,3 +517,17 @@ fn a_long_filter_gives_up_its_front_and_keeps_what_the_caret_is_after() {
         );
     }
 }
+
+#[test]
+fn the_wheel_moves_the_cursor_while_browsing_only() {
+    let home = temporary();
+    let mut open = editor(&home);
+    open.wheel(false);
+    assert_eq!(open.window.picked, 0, "no wrap to the last row");
+    open.wheel(true);
+    assert_eq!(open.window.picked, 1);
+    open.key(&press(KeyCode::Enter));
+    assert_ne!(open.mode(), Mode::Browse, "waiting for a key");
+    open.wheel(true);
+    assert_eq!(open.window.picked, 1, "the row asked about stays");
+}

@@ -2272,6 +2272,39 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The wheel moves whatever box is up: a page scrolls, and a picker's cursor moves.
+#[test]
+fn the_wheel_moves_a_page_and_a_picker() {
+    // An SGR mouse report of a wheel notch towards the bottom, mid-screen.
+    const NOTCH_DOWN: &str = "\x1b[<65;40;12M";
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    // Enough to reach the end, in fewer than the 1024 bytes crossterm reads at
+    // once: what is left over a read waits for the next byte to arrive.
+    surface.type_at(&NOTCH_DOWN.repeat(60));
+    surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("reply with an overview summary");
+
+    // The list opens on the theme in use, `dark`, and one notch is one row.
+    surface.type_at("/theme\r");
+    surface.wait_for("Enter Choose");
+    surface.type_at(NOTCH_DOWN);
+    surface.type_at("\r");
+    surface.wait_for("The theme is now light");
+    let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
+        .expect("the theme was saved");
+    assert!(config.contains("\"light\""), "{config}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/inspect` lists every message the session committed, opens the records behind one
 /// exactly as the log stores them, and backs out a step at a time. Like any page it
 /// spends no turn, and it answers a session that has not said anything yet.

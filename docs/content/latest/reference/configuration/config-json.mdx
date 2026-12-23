@@ -53,6 +53,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 | Key | User-only | Type | Default |
 |---|---|---|---|
+| `$schema` | No | string | none |
 | `model` | No | object of roles | `default` required after overrides |
 | `providers` | Partly; see below | object keyed by provider name | none built in |
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
@@ -76,6 +77,9 @@ error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
 and `hooks`.
+
+`$schema` names the JSON Schema an editor checks the file against. Servo does not
+read it, and a project `.servo.json` that sets it needs no trust for it.
 
 ## `model`
 

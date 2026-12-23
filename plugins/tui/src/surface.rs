@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
 
-use crate::app::{App, Block, Compactor};
+use crate::app::{App, Block, Compactor, WHEEL, notch};
 use crate::editor::{self, Edited};
 use crate::frontend::{TICK, here};
 use crate::history;
@@ -602,8 +602,13 @@ impl Shared {
                         _ => {}
                     }
                 }
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse) {
+                        self.app().startup_wheel(down);
+                    }
+                }
                 Input::Resize(_, _) => {}
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -695,7 +700,19 @@ impl Shared {
                         open.resize(height);
                     }
                 }
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse) {
+                        let more = self
+                            .app()
+                            .picker
+                            .as_ref()
+                            .is_some_and(|open| open.has_row(down));
+                        if more {
+                            self.moved(down, preview);
+                        }
+                    }
+                }
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -760,7 +777,14 @@ impl Shared {
                         editor.resize(height);
                     }
                 }
-                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse)
+                        && let Some(editor) = self.app().keybinds.as_mut()
+                    {
+                        editor.wheel(down);
+                    }
+                }
+                Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -791,11 +815,14 @@ impl Shared {
                         return Ok(());
                     }
                 }
-                Input::Resize(_, _)
-                | Input::Paste(_)
-                | Input::FocusGained
-                | Input::FocusLost
-                | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse)
+                        && let Some(page) = self.app().page.as_mut()
+                    {
+                        page.wheel(down, WHEEL);
+                    }
+                }
+                Input::Resize(_, _) | Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -935,7 +962,12 @@ impl FrontendServices for Shared {
                     self.draw()?;
                 }
                 Input::Resize(_, _) => self.draw()?,
-                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if self.app().wheel(&mouse) {
+                        self.draw()?;
+                    }
+                }
+                Input::FocusGained | Input::FocusLost => {}
             }
         }
     }

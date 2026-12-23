@@ -1023,6 +1023,7 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
         "Use [a link][ref].\n\n[ref]: https://example.com\n\nAfter.\n",
         "Some text\n\n<div>\nhtml\n</div>\n\nAfter html.\n",
         "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter table.\n",
+        "Claimed[^1].\n\n[^1]: Source.\n\nAfter the note.\n",
     ];
     let chrome = chrome();
     let base = Style::new().add_modifier(Modifier::ITALIC);
@@ -1145,4 +1146,70 @@ fn shortcut_keys_are_coloured_by_what_they_do() {
     assert_eq!(style_of("+").fg, chrome.prose.fg);
     assert_eq!(style_of("Up").fg, chrome.key.fg);
     assert_eq!(style_of("Down").fg, chrome.key.fg);
+}
+
+/// A definition is drawn under its mark, and the text after it is still there: a
+/// parser that stopped at the definition's end would cut the reply short.
+#[test]
+fn footnotes_keep_the_reply_after_their_definitions() {
+    let said = text(&render(
+        "A claim[^1] and another[^note].\n\n\
+         [^1]: The first source.\n\
+         [^note]: A second, with a list:\n\n    - one\n\n\
+         The reply goes on.\n",
+        60,
+    ));
+    assert_eq!(
+        said,
+        [
+            "A claim[1] and another[note].",
+            "",
+            "[1] The first source.",
+            "[note] A second, with a list:",
+            "       • one",
+            "",
+            "The reply goes on.",
+        ]
+    );
+}
+
+/// A quote's parser has to end at the quote, not at a definition inside it.
+#[test]
+fn a_footnote_inside_a_quote_stays_inside_it() {
+    let said = text(&render("> quoted[^1]\n>\n> [^1]: inside\n\nafter", 40));
+    assert_eq!(said, ["│ quoted[1]", "│", "│ [1] inside", "", "after"]);
+}
+
+/// A reference with no definition is what was written.
+#[test]
+fn a_footnote_reference_with_no_definition_stays_as_typed() {
+    assert_eq!(text(&render("see[^9] here", 40)), ["see[^9] here"]);
+}
+
+/// A reply still arriving draws what the whole reply draws, whatever byte the
+/// definition has reached.
+#[test]
+fn a_streamed_footnote_ends_up_drawn_as_the_whole_reply_is() {
+    let reply = "First[^a].\n\nSecond.\n\n[^a]: Note.\n\nThird.\n";
+    let mut cache = MarkdownCache::default();
+    let mut last = Vec::new();
+    for end in 1..=reply.len() {
+        last = text(cache.render(&reply[..end], 40, chrome(), Style::new(), 0));
+    }
+    assert_eq!(last, text(&render(reply, 40)));
+    assert!(last.contains(&"Third.".to_owned()), "{last:?}");
+}
+
+/// A reply that ends on its definition has no newline to finish that line, and
+/// the reference above it is drawn all the same.
+#[test]
+fn a_streamed_definition_with_no_newline_after_it_still_marks_its_reference() {
+    let reply = "Claim.[^1]\n\nMore.\n\n[^1]: Source.";
+    let mut cache = MarkdownCache::default();
+    let mut last = Vec::new();
+    for end in 1..=reply.len() {
+        last = text(cache.render(&reply[..end], 40, chrome(), Style::new(), 0));
+    }
+    assert_eq!(last, text(&render(reply, 40)));
+    assert_eq!(last[0], "Claim.[1]", "{last:?}");
 }

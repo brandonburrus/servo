@@ -135,3 +135,15 @@ fn the_trailing_column_gives_way_before_the_label() {
     assert!(drawn.contains("fix the flaky retry b…"), "{drawn}");
     assert!(drawn.contains("01JQ7Z…0F4GH"), "{drawn}");
 }
+
+/// The wheel stops at the ends a key would wrap past.
+#[test]
+fn a_list_has_no_row_past_either_end() {
+    let open = Picker::new("Pick", sessions(3), 5);
+    assert!(!open.has_row(false));
+    assert!(open.has_row(true));
+    let last = Picker::new("Pick", sessions(3), 5).at(2);
+    assert!(last.has_row(false));
+    assert!(!last.has_row(true));
+    assert!(!Picker::new("Pick", Vec::new(), 5).has_row(true));
+}

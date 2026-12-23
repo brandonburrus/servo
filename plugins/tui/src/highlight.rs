@@ -33,6 +33,7 @@ enum Lang {
     Rust,
     CSharp,
     Toml,
+    Diff,
     Plain,
     Other,
 }
@@ -48,6 +49,7 @@ impl Lang {
             "Rust" => Lang::Rust,
             "C#" => Lang::CSharp,
             "TOML" => Lang::Toml,
+            "Diff" => Lang::Diff,
             "Plain Text" => Lang::Plain,
             _ => Lang::Other,
         }
@@ -76,6 +78,9 @@ pub(crate) struct Highlighter {
     lang: Lang,
     state: ParseState,
     stack: ScopeStack,
+    /// Whether a diff is past a `@@` line, after which `---` and `+++` open a
+    /// removed or an added line and no longer name a file.
+    in_hunk: bool,
 }
 
 impl Highlighter {
@@ -97,6 +102,7 @@ impl Highlighter {
             lang: Lang::of(&syntax.name),
             state: ParseState::new(syntax),
             stack: ScopeStack::new(),
+            in_hunk: false,
         }
     }
 
@@ -105,6 +111,9 @@ impl Highlighter {
     pub(crate) fn line(&mut self, line: &str, syntaxes: &SyntaxSet) -> Option<Vec<Styled>> {
         #[cfg(test)]
         HIGHLIGHTED.with(|lines| lines.set(lines.get() + 1));
+        if self.lang == Lang::Diff {
+            return Some(self.diff_line(line));
+        }
         let ops = match self.state.parse_line(line, syntaxes) {
             Ok(ops) => ops,
             Err(_) => return None,
@@ -123,6 +132,37 @@ impl Highlighter {
             push_chunk(&mut styled, &self.stack, line, at, line.len(), self.lang);
         }
         Some(styled)
+    }
+
+    /// A diff is coloured a line at a time. What matters about a line is whether it
+    /// was added or removed, so no word on it is read as code.
+    fn diff_line(&mut self, line: &str) -> Vec<Styled> {
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let names_file = !self.in_hunk
+            && ["+++", "---", "index "]
+                .iter()
+                .any(|start| line.starts_with(start));
+        let group = if line.starts_with("diff ") {
+            self.in_hunk = false;
+            Group::PreProc
+        } else if line.starts_with("@@") {
+            self.in_hunk = true;
+            Group::Type
+        } else if names_file {
+            Group::PreProc
+        } else if line.starts_with('+') {
+            Group::Variable
+        } else if line.starts_with('-') {
+            Group::Error
+        } else {
+            Group::Normal
+        };
+        vec![Styled {
+            text: line.to_owned(),
+            group,
+        }]
     }
 }
 
@@ -305,7 +345,7 @@ fn classify(
         Lang::CSharp => classify_csharp(token, stack, line, end),
         Lang::Json => classify_json(token, stack),
         Lang::Toml => classify_toml(token, stack),
-        Lang::Plain | Lang::Other => classify_other(token, stack),
+        Lang::Diff | Lang::Plain | Lang::Other => classify_other(token, stack),
     };
 
     // `new Map()` makes a constructor of a builtin that is otherwise a type or

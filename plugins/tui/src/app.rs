@@ -60,7 +60,7 @@ const EXPAND: u64 = 64 * 1024;
 /// Two, not the scrollback's three: a transcript row is a wrapped line of a
 /// conversation rather than a line of output, so a notch is worth less of it and
 /// a reader who over-scrolls has further to walk back.
-const WHEEL: usize = 2;
+pub(crate) const WHEEL: usize = 2;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -1019,6 +1019,28 @@ impl Question {
     pub(crate) fn is_choice(&self) -> bool {
         !self.choices.is_empty()
     }
+
+    /// Move to the next choice, or the next line of a written answer, stopping at
+    /// the ends. `None` when there is nothing here for the wheel to move.
+    fn wheel(&mut self, down: bool) -> Option<bool> {
+        if self.is_choice() {
+            let last = self.choices.len() - 1;
+            let next = match down {
+                true => (self.pick + 1).min(last),
+                false => self.pick.saturating_sub(1),
+            };
+            let moved = next != self.pick;
+            self.pick = next;
+            return (last > 0).then_some(moved);
+        }
+        if !self.answer.text().contains('\n') {
+            return None;
+        }
+        Some(match down {
+            true => self.answer.down_line(),
+            false => self.answer.up_line(),
+        })
+    }
 }
 
 /// A live question that is waiting for the one on screen to close.
@@ -1029,6 +1051,16 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+}
+
+/// Which way a notch of the wheel turns, `true` for down, or `None` for any other
+/// mouse report.
+pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
+    match event.kind {
+        MouseEventKind::ScrollUp => Some(false),
+        MouseEventKind::ScrollDown => Some(true),
+        _ => None,
+    }
 }
 
 /// A surface's state for one session.
@@ -1153,6 +1185,8 @@ pub(crate) struct App {
     /// Whether the last draw actually showed the force-stop question, so Enter
     /// cannot confirm a prompt the reader has not seen.
     pub(crate) force_stop_shown: bool,
+    /// Where the box that took the field's place started on the last draw.
+    answer_top: Option<u16>,
 }
 
 /// The transcript's words for what activated the harness.
@@ -1229,6 +1263,7 @@ impl App {
             adornment_ticks: 0,
             force_stop: false,
             force_stop_shown: false,
+            answer_top: None,
         }
     }
 
@@ -1291,6 +1326,18 @@ impl App {
             (self.startup_pick + 1) % count
         } else {
             (self.startup_pick + count - 1) % count
+        };
+    }
+
+    /// Move the startup choice one notch of the wheel, stopping at either end.
+    pub(crate) fn startup_wheel(&mut self, down: bool) {
+        let last = self
+            .startup
+            .as_ref()
+            .map_or(0, |question| question.choices.len().saturating_sub(1));
+        self.startup_pick = match down {
+            true => (self.startup_pick + 1).min(last),
+            false => self.startup_pick.saturating_sub(1),
         };
     }
 
@@ -1455,6 +1502,7 @@ impl App {
             self.unseen = settled.unseen;
         }
         self.force_stop_shown = self.force_stop && settled.force_stop_shown;
+        self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
     }
@@ -1497,18 +1545,44 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
-    /// What the wheel does: two rows a notch, the same way the arrows' page keys
-    /// count from the row the reader is on. Says whether the scroll moved, so a
-    /// notch that changed nothing draws no frame.
+    /// What the wheel does. A box that has something to move takes it; otherwise
+    /// it moves the transcript two rows a notch, counted from the row the reader is
+    /// on. Says whether anything moved, so a notch that changed nothing draws no
+    /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        let up = match event.kind {
-            MouseEventKind::ScrollUp => true,
-            MouseEventKind::ScrollDown => false,
-            _ => return false,
+        let Some(down) = notch(event) else {
+            return false;
         };
+        if let Some(moved) = self.wheel_box(event.row, down) {
+            return moved;
+        }
         let before = (self.scroll, self.follow);
-        self.scroll_by(up, WHEEL);
+        self.scroll_by(!down, WHEEL);
         (self.scroll, self.follow) != before
+    }
+
+    /// Give a notch to the box that is up, or `None` when it is the transcript's.
+    ///
+    /// A box in the field's place takes it only over its own rows, since the
+    /// transcript above is what a person reads to answer it. The wheel never moves
+    /// an approval's choice: a scroll nobody meant must not change what `Enter`
+    /// grants.
+    fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
+        let over_answer = self.answer_top.is_some_and(|top| row >= top);
+        if let Some(approval) = &self.approval {
+            let scrolls = over_answer && approval.max_scroll() > 0;
+            return scrolls.then(|| {
+                let before = approval.scroll();
+                approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
+                approval.scroll() != before
+            });
+        }
+        if let Some(question) = &mut self.question {
+            return over_answer.then(|| question.wheel(down)).flatten();
+        }
+        self.aside
+            .as_mut()
+            .and_then(|aside| aside.wheel(down, WHEEL))
     }
 
     /// Fold one stream item in.

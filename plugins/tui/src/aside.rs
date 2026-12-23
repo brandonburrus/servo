@@ -133,6 +133,17 @@ impl Aside {
         };
     }
 
+    /// Scroll `rows` for a notch of the wheel and say whether the box moved, or
+    /// `None` when the whole answer is in view and the wheel is the transcript's.
+    pub(crate) fn wheel(&mut self, down: bool, rows: usize) -> Option<bool> {
+        if self.last_top() == 0 {
+            return None;
+        }
+        let before = self.top();
+        self.scroll(!down, rows);
+        Some(self.top() != before)
+    }
+
     /// What a key does to the box, and whether it closes it.
     ///
     /// The box is modal: a key it has no row for is dropped rather than passed to
