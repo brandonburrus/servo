@@ -101,6 +101,7 @@ task check            # fast type-check
 task verify:changed   # fmt + clippy + nextest for the crates the diff touches
 task verify           # local gate: fmt, audits, invariants, spec, lint, tests (CI also runs coverage floors, macOS, docs)
 task run -- ...       # run the binary
+task clean:stale      # delete idle worktrees' target/ (-- --dry-run to list them)
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
 task spec:check       # every spec check, as the Spec CI job runs them (needs uv)
@@ -145,6 +146,16 @@ a floor: it is installed only by tests. A change that touches only `spec/` runs
 `task docs:check` and no Rust gate; if it also moves the spec, run
 `task spec:check` too. Frozen editions under `docs/content/versions/` are
 never edited after archiving.
+
+Cargo never collects `target/`, and every worktree builds its own, tens of
+gigabytes each. A `SessionStart` hook (`.claude/settings.json`) runs
+`scripts/prune-targets.py`, which deletes `target/` from any linked worktree not
+built in for 24 hours. It spares the main checkout, the session's own worktree,
+and a build holding Cargo's lock; a resumed worktree rebuilds from nothing. The
+hook runs the main checkout's copy of the script. The same settings file sets
+`CARGO_INCREMENTAL=0` for Claude sessions: a fresh workspace build drops from 7.5
+GB to 3.1 GB, and rebuilding after an SDK edit slows from about 16s to 42s. Your
+own shell keeps incremental builds.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target

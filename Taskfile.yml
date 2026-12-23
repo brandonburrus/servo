@@ -349,6 +349,11 @@ tasks:
     cmds:
       - python3 scripts/verify-changed.py {{.CLI_ARGS}}
 
+  clean:stale:
+    desc: 'Delete idle linked worktrees'' target/ (task clean:stale -- --dry-run)'
+    cmds:
+      - python3 scripts/prune-targets.py {{.CLI_ARGS}}
+
   run:
     desc: 'Run the servo binary (task run -- --help)'
     cmds:
