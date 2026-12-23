@@ -7178,6 +7178,30 @@ fn reports(app: &App) -> Vec<(String, String)> {
         .collect()
 }
 
+/// An agent is named as `/agents` names it. Any other child has only its session.
+#[test]
+fn the_start_of_an_agent_names_it_and_not_its_session() {
+    let mut app = app();
+    app.apply(queued("1", "reviewer"));
+    for agent_id in [Some("1".to_owned()), None] {
+        app.apply(event(CommittedPayload::ChildSpawned {
+            child_id: SessionId::from("01JQ"),
+            kind: servo_agent_sdk::ChildKind::Child,
+            spec: serde_json::from_value(serde_json::json!({"task": "review"})).expect("a spec"),
+            agent_id,
+        }));
+    }
+    let said: Vec<&str> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Note { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, ["started agent 1 (reviewer)", "started session 01JQ"]);
+}
+
 /// Each agent's words are a block of their own under its name, and none of them is a
 /// turn the person typed.
 #[test]

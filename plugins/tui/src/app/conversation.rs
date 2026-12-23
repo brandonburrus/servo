@@ -733,8 +733,16 @@ impl Conversation {
                 );
                 true
             }
-            EventPayload::ChildSpawned { child_id, .. } => {
-                self.remark(format!("started session {child_id}"));
+            EventPayload::ChildSpawned {
+                child_id, agent_id, ..
+            } => {
+                // A person finds an agent by its number, in `/agents`, and by nothing
+                // else.
+                let what = match agent_id {
+                    Some(id) => self.agent_name("agent", &id),
+                    None => format!("session {child_id}"),
+                };
+                self.remark(format!("started {what}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -841,10 +849,7 @@ impl Conversation {
             vec![(ids.join(", "), content)]
         });
         for (id, words) in answers {
-            let who = match self.agent_labels.get(&id) {
-                Some(label) => format!("Agent {id} ({label})"),
-                None => format!("Agent {id}"),
-            };
+            let who = self.agent_name("Agent", &id);
             self.push_block(Block::Report {
                 who,
                 words: words.to_owned(),
@@ -853,6 +858,14 @@ impl Conversation {
         }
         self.reply = None;
         true
+    }
+
+    /// Agent `id` with its label, which is known once its start was seen.
+    fn agent_name(&self, noun: &str, id: &str) -> String {
+        match self.agent_labels.get(id) {
+            Some(label) => format!("{noun} {id} ({label})"),
+            None => format!("{noun} {id}"),
+        }
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
