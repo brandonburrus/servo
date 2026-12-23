@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-23
+
+### Fixed
+
+- Changing the user config with `servo config set`, `servo config unset`,
+  `/config set`, or `/config unset` now refuses an edit whose result the config
+  parser cannot read, such as a number out of range like `1e999`, and leaves the
+  file as it was. Before, the edit could write a file Servo then failed to load.
+- A sent turn that has not started yet no longer freezes the terminal. While the
+  turn waits, for example for a locked OS keychain to be unlocked, the surface
+  keeps drawing and answering keys, shows the wait, and lets Ctrl+C stop the turn
+  before the model is asked. A turn that cannot start is now reported above the
+  prompt.
+
 ## [0.11.1] - 2026-12-23
 
 ### Fixed
@@ -807,7 +821,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/brandonburrus/servo/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/brandonburrus/servo/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/brandonburrus/servo/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brandonburrus/servo/compare/v0.9.0...v0.10.0
