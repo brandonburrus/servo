@@ -15,6 +15,10 @@
   `title`.
 - A message sent while a turn runs has its files checked and stored before it is acknowledged, as a
   steered one does. They were checked when its turn came up, and a refused file then lost the message.
+- The terminal surface no longer waits in its loop for a sent turn to start. A send is answered at
+  `turn.started`, which a locked keychain holds back, so the wait froze the surface and
+  `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
+  [plugin system](tech/plugin-system.md) now say so.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or
