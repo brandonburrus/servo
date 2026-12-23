@@ -782,8 +782,11 @@ impl SlashCommand for New {
             }
             _ => None,
         };
+        // Where the session works, which a worktree or a resume can move away from
+        // where the surface was started.
+        let dir = session.cwd().map_or_else(here, Ok)?;
         services
-            .switch_to(SwitchTo::New(NewSession::default().with_cwd(here()?)))
+            .switch_to(SwitchTo::New(NewSession::default().with_cwd(dir)))
             .await?;
         if let Some(id) = previous {
             services.print(&format!(

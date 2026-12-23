@@ -41,6 +41,8 @@ struct Fake {
     prompt: Option<PromptReport>,
     /// What the session says it has committed.
     inspection: Option<Inspection>,
+    /// The directory the session says it works in.
+    cwd: Option<std::path::PathBuf>,
 }
 
 impl Fake {
@@ -59,6 +61,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -79,6 +82,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -98,6 +102,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -116,6 +121,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -136,6 +142,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
         })
     }
 
@@ -172,6 +179,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            cwd: None,
             reload_error: false,
         })
     }
@@ -181,6 +189,14 @@ impl Fake {
         let mut fake = Self::ready();
         let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
         this.prompt = Some(report);
+        fake
+    }
+
+    /// A session that works in `dir`.
+    fn working_in(dir: &str) -> Arc<Self> {
+        let mut fake = Self::ready();
+        let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+        this.cwd = Some(dir.into());
         fake
     }
 
@@ -234,6 +250,10 @@ impl SessionRef for Fake {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.posture.clone()
+    }
+
+    fn cwd(&self) -> Option<std::path::PathBuf> {
+        self.cwd.clone()
     }
 
     // A session that will not take a model is one whose log will not take a
@@ -2482,6 +2502,26 @@ async fn a_new_session_starts_here_and_is_shown() {
         surface.said().is_empty(),
         "a warning is not printed as the Markdown of a command's output: {:?}",
         surface.said()
+    );
+}
+
+/// A session moved into a worktree, or resumed from another project, is not
+/// where the surface was started, and `/new` follows the session.
+#[tokio::test]
+async fn a_new_session_starts_where_the_session_works() {
+    let manager = Arc::new(Manager::opening(&[]));
+    let surface = Said::over(manager.clone());
+    let commands = builtins();
+    let command = named(&commands, "new").expect("`/new` is a command");
+
+    command
+        .run("", &surface, Fake::working_in("/elsewhere/worktree"))
+        .await
+        .expect("a new session is not an error");
+
+    assert_eq!(
+        manager.created()[0].cwd.as_deref(),
+        Some(std::path::Path::new("/elsewhere/worktree"))
     );
 }
 
