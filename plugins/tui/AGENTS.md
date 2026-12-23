@@ -44,6 +44,9 @@ gotcha there unless it spans files.
   belongs in its `Key`.
 - **The session runs on other threads.** A finished reply is on screen before
   its turn is over, and the session goes idle later still.
+- **Never await `session.send` in the loop.** Send through `Monitor::send`: the
+  answer waits for the turn to start, which a locked keychain holds back, and
+  awaiting it freezes the frame and the keys.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).

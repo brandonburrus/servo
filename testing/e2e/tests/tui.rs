@@ -2129,6 +2129,104 @@ fn the_surface_refuses_to_disable_the_store_holding_the_provider_key() {
     );
 }
 
+/// A home whose provider key is in a keychain that is locked: the backend is a named
+/// pipe, so a read blocks until [`unlock`] answers it, the way an unlock prompt does.
+/// Gives back the pipe.
+fn locked_keychain(home: &Path, mock: &Mock) -> std::path::PathBuf {
+    let config = home.join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"providers":{{"mock":{{"api":"chat_completions","base_url":"{}"}}}}}}"#,
+            mock.base_url()
+        ),
+    )
+    .expect("a config");
+    let backend = home.join("secrets-backend.json");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&backend)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    backend
+}
+
+/// Answer the read a [`locked_keychain`] is holding, and every one after it: the pipe
+/// is replaced by a plain file before the read it holds is let go, so a later read,
+/// such as the title generator's, finds the keychain open.
+fn unlock(backend: &Path) {
+    let entries = r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#;
+    let mut held = std::fs::OpenOptions::new()
+        .write(true)
+        .open(backend)
+        .expect("the held read opens the pipe");
+    let open = backend.with_extension("open");
+    std::fs::write(&open, entries).expect("the open keychain");
+    std::fs::rename(&open, backend).expect("it replaces the pipe");
+    held.write_all(entries.as_bytes())
+        .expect("the keychain answers");
+}
+
+/// A surface whose provider key is in `backend`, the keychain [`locked_keychain`] made.
+fn start_locked(home: &Path, mock: &Mock, backend: &Path) -> Surface {
+    Surface::start_env("servo-fixture", home, home, &[], mock, |command| {
+        command.env("SERVO_SECRETS_TEST_BACKEND", backend);
+        command.env_remove("SERVO_API_KEY_ENV");
+    })
+}
+
+const KEYCHAIN_WAIT: &str = "Waiting for OS Keychain...";
+
+/// A turn whose key is behind a locked keychain says so above the field, and goes on
+/// once the keychain answers.
+#[test]
+fn a_turn_blocked_on_the_keychain_says_it_is_waiting() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![Reply {
+        text: Some("unlocked now".to_owned()),
+        ..Reply::default()
+    }]);
+    let backend = locked_keychain(scratch.path(), &mock);
+    let mut surface = start_locked(scratch.path(), &mock, &backend);
+    surface.wait_for(SETTLED);
+    surface.type_at("hello\r");
+    surface.wait_for(KEYCHAIN_WAIT);
+
+    unlock(&backend);
+    surface.wait_for("unlocked now");
+    surface.wait_until_gone(KEYCHAIN_WAIT);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The surface still reads keys while the keychain is locked: what is typed shows in
+/// the field, and Ctrl-C stops the turn without a request being made.
+#[test]
+fn a_turn_blocked_on_the_keychain_can_be_stopped() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let backend = locked_keychain(scratch.path(), &mock);
+    let mut surface = start_locked(scratch.path(), &mock, &backend);
+    surface.wait_for(SETTLED);
+    surface.type_at("hello\r");
+    surface.wait_for(KEYCHAIN_WAIT);
+
+    surface.type_at("/qu");
+    surface.wait_for("/qu");
+    // Keys are answered in order, so the turn has been told to stop once what was
+    // typed after the Ctrl-C is on screen.
+    surface.type_at("\u{3}it");
+    surface.wait_for("/quit");
+
+    unlock(&backend);
+    surface.wait_until_gone(KEYCHAIN_WAIT);
+    surface.type_at("\r");
+    surface.wait_for_exit();
+    assert_eq!(mock.received(), 0, "a stopped turn asks nothing");
+}
+
 /// `/system-prompt` opens the prompt the model reads as a page over the surface, with
 /// what each part costs, and closing it gives the surface back. A page is looked at:
 /// it spends no turn and the conversation is as it was.
