@@ -122,6 +122,7 @@ pub use admin::{
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
+    read_only_mark,
 };
 #[cfg(feature = "plugin")]
 pub use attachment::{

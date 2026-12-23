@@ -171,6 +171,8 @@ pub struct BackgroundEntry {
     pub started_at_ms: u64,
     /// When it ended, in milliseconds since the Unix epoch, when it has.
     pub ended_at_ms: Option<u64>,
+    /// What a list says about it besides, such as that an agent is read-only.
+    pub note: Option<String>,
 }
 
 impl BackgroundEntry {
@@ -184,6 +186,7 @@ impl BackgroundEntry {
             started_at_ms: status.started_at_ms,
             ended_at_ms: status.ended_at_ms,
             state: BackgroundEntryState::Command(status),
+            note: None,
         }
     }
 
@@ -203,7 +206,14 @@ impl BackgroundEntry {
             state: BackgroundEntryState::Agent(state),
             started_at_ms,
             ended_at_ms,
+            note: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_note(mut self, note: Option<String>) -> Self {
+        self.note = note;
+        self
     }
 
     /// Whether it has yet to end.

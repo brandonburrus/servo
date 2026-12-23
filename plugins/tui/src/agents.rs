@@ -24,7 +24,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, CommandLevel, Error, Event, EventPayload, Result, StreamItem,
-    TranscriptVerbosity,
+    TranscriptVerbosity, read_only_mark,
 };
 
 use crate::app::{App, plain};
@@ -575,11 +575,7 @@ fn cost(micros: u64) -> String {
 
 /// What an agent may not do, when it is held to less than its parent.
 fn mark(agent: &AgentInfo) -> Option<&'static str> {
-    match (agent.read_only, agent.enforced) {
-        (false, _) => None,
-        (true, true) => Some("read-only"),
-        (true, false) => Some("read-only (not enforced)"),
-    }
+    read_only_mark(agent.read_only, agent.enforced)
 }
 
 /// What there is to know about an agent besides its numbers: its marks, its branch,

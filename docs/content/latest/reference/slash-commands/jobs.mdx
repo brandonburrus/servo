@@ -35,8 +35,8 @@ With no arguments, `/jobs` lists the session's jobs.
   `12s`, `3m`, `4h`, or `2d`.
 - **Log** is the log size in bytes, or `-` for an agent, which has none.
 - **Notes** lists `truncated` when output passed the log cap, and
-  `unverified: <reason>` when the job's process group cannot be confirmed; `-`
-  when neither applies.
+  `unverified: <reason>` when the job's process group cannot be confirmed. For an
+  agent it says when it is read-only. `-` when nothing applies.
 
 With no jobs, it prints `No background jobs`.
 

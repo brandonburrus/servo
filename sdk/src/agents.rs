@@ -27,6 +27,17 @@ pub const AGENT_DEFINITION_PARENTS: [&str; 7] = [
     ".copilot",
 ];
 
+/// How a list marks an agent that may not write to its project, and one that is only
+/// asked not to.
+#[must_use]
+pub fn read_only_mark(read_only: bool, enforced: bool) -> Option<&'static str> {
+    match (read_only, enforced) {
+        (false, _) => None,
+        (true, true) => Some("read-only"),
+        (true, false) => Some("read-only (not enforced)"),
+    }
+}
+
 /// What an agent is and how far it has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

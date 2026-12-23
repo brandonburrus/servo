@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
     ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, Message, ReportedAgent,
-    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd,
+    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -254,6 +254,9 @@ impl AgentTable {
                     cell.state,
                     agent.started_at_ms,
                     cell.ended_at_ms,
+                )
+                .with_note(
+                    read_only_mark(cell.spec.read_only, !cell.spec.unenforced).map(str::to_owned),
                 )
             })
             .collect()

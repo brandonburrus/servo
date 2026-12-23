@@ -210,7 +210,7 @@ session starts and on `/reload`.
 | `maxTurns`, `max_turns`, `steps` | `limits.requests` |
 | `model: inherit` | The model of the session that starts it. |
 | `model` with a short name, such as `sonnet` | Looked up in `agents.models`. Starting it is refused when the name is missing there. |
-| Anything else, such as `tools` | Not used. A warning at startup names these fields, and `/agents` says which file has them. |
+| Anything else, such as `tools` | Not used. A warning at startup names these fields, and `/agents list` says which file has them. |
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.

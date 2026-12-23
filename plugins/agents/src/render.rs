@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{AgentInfo, display_safe};
+use servo_agent_sdk::{AgentInfo, display_safe, read_only_mark};
 
 /// What the host scrubs from text before anyone reads it.
 pub(crate) type Redact<'a> = &'a (dyn Fn(&str) -> String + Send + Sync);
@@ -83,13 +83,7 @@ fn cells(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> [String; 6] {
 
 /// What sets an agent apart, and what it is doing or why it ended.
 fn notes(info: &AgentInfo, redact: Redact<'_>) -> Vec<String> {
-    let read_only = info.read_only.then(|| {
-        if info.enforced {
-            "read-only".to_owned()
-        } else {
-            "read-only (not enforced)".to_owned()
-        }
-    });
+    let read_only = read_only_mark(info.read_only, info.enforced).map(str::to_owned);
     let now = if info.state.is_live() {
         &info.activity
     } else {

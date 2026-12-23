@@ -17,6 +17,7 @@ pub(crate) struct Row {
     /// Absent for an agent, which has no log.
     log_bytes: Option<u64>,
     truncated: bool,
+    note: Option<String>,
 }
 
 impl Row {
@@ -34,6 +35,7 @@ impl Row {
             age: format_age(now.saturating_sub(record.started_at_ms) / 1000),
             log_bytes: Some(listed.log_bytes),
             truncated: record.truncated,
+            note: None,
         }
     }
 
@@ -51,6 +53,7 @@ impl Row {
             age: format_age(now.saturating_sub(agent.started_at_ms) / 1000),
             log_bytes: None,
             truncated: false,
+            note: agent.note.as_deref().map(|note| cell(note, redact)),
         }
     }
 
@@ -69,6 +72,7 @@ impl Row {
         if self.truncated {
             fields.push("truncated".to_owned());
         }
+        fields.extend(self.note.clone());
         fields.join("\t")
     }
 
@@ -81,6 +85,7 @@ impl Row {
         if self.truncated {
             notes.push("truncated".to_owned());
         }
+        notes.extend(self.note.clone());
         let notes = if notes.is_empty() {
             "-".to_owned()
         } else {

@@ -135,6 +135,17 @@ fn an_agent_row_has_its_label_kind_and_state_and_no_log() {
         row.markdown_row(),
         "| `3` | parser | running | agent | 12s | - | - |"
     );
+
+    let marked = agent.with_note(Some("read-only (not enforced)".to_owned()));
+    let row = Row::from_agent(&marked, AgentState::Running, 22_000, &|s| s.to_owned());
+    assert_eq!(
+        row.plain_line(),
+        "3\tparser\trunning\tagent\t12s\tread-only (not enforced)"
+    );
+    assert!(
+        row.markdown_row()
+            .ends_with("| - | read-only (not enforced) |")
+    );
 }
 
 #[test]

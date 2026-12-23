@@ -149,7 +149,7 @@ fn report(registry: &mut Registry, dirs: &[String], catalog: &Catalog) {
     if !unused.is_empty() {
         registry.warning(
             format!(
-                "agent definitions have fields Servo does not use: {}; /agents says which files",
+                "agent definitions have fields Servo does not use: {}; /agents list says which files",
                 unused.join(", ")
             ),
             "an agent has the commands and permissions of the session that starts it; narrow one \

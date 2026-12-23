@@ -404,7 +404,8 @@ standard exists, so Servo translates what it can and says what it did not use:
 
 Tool lists are not translated. They name another harness's tools, and Servo has one. What an
 agent may run comes from the owner's command permissions, which it inherits, and from
-`read_only` when the file sets it. `/agents` marks a file whose restrictions were not used.
+`read_only` when the file sets it. `/agents list` names the fields of each file that were not
+used, so a restriction that does nothing is seen.
 
 **In the prompt**, the `agent` line is followed by each definition's name and description,
 shortened to 60 words. The block is left out when the session has no `agent` command or
