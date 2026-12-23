@@ -56,6 +56,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S366** — `/compact` summarizes on demand through the `S29` policy, refusing on failure without discarding turns. ([plugin](../../../plugins/compaction/src/lib.rs), [spec](../../tech/plugin-system.md))
   - [x] **S30** — Preserve pinned context and expose the resulting edits for inspection through `context usage`.
   - [x] **S456** — Fall back to the cached models.dev catalog for context windows, refreshed daily in the background.
+- [x] **F140 — Per-message compaction** (M12) (after `F11`) ([ADR-0066](../../adr/0066-compaction-keeps-the-conversation.md), [plugin](../../../plugins/compaction/src/lib.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S585** — Summarize the work between messages by default, keep the messages and final replies, and fold them in only when needed or asked. ([strategy](../../../plugins/compaction/src/strategy.rs))
+  - [x] **S586** — Ask the summarizer through the session without a child, and count its usage in `servo usage` and budgets. ([request](../../../core/src/side_request.rs), [ledger](../../../plugins/budgeting/src/ledger.rs))
+  - [x] **S587** — Show a compaction as one line that changes from running to its outcome, with a `Compacting` status and an `Esc Cancel` hint. ([TUI](../../../plugins/tui/src/app/conversation.rs))
+  - [x] **S588** — `/compact full` and `/compact messages` pick a strategy once; `/compact auto` saves automatic compaction for the project or the person. ([command](../../../plugins/compaction/src/command.rs))
+  - [x] **S589** — Warn the model at 85% of its window, before automatic compaction starts at 90%. ([meter](../../../plugins/context/src/meter.rs))
 - [x] **F10 — Model-managed context** (M4) (after `S129`) ([ADR-0019](../../adr/0019-model-managed-context-by-edits-and-priority-selection.md), [plugin](../../../plugins/context/src/lib.rs), [policy](../../../sdk/src/context.rs), [E2E](../../../testing/e2e/scenarios/context.yaml))
   - [x] **S26** — Report context use and model limit via `context usage` and bounded tool-result meters.
   - [x] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
@@ -68,7 +74,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S348** — Configure caching per endpoint and model profile as `prefix`, `markers`, or `none`. ([config](../../../core/src/config/types.rs), [E2E](../../../testing/e2e/scenarios/cache-modes.yaml))
   - [x] **S349** — Record cache-read and cache-write token counts on usage events, with surfaces following the ease rule. ([decode](../../../core/src/provider/chat_completions.rs), [inspect](../../../cli/src/inspect.rs), [E2E](../../../testing/e2e/scenarios/cache-usage.yaml))
   - [x] **S350** — Ensure cache hits affect only cost and latency, never model-visible content or behavior. ([session](../../../core/src/session.rs))
-  - [x] **S351** — Warn when a prefix rewrite or resume invalidates prompt caching, unless caching is `none`. ([session](../../../core/src/session.rs), [context](../../../plugins/context/src/command.rs), [compaction](../../../plugins/compaction/src/compact.rs), [E2E](../../../testing/e2e/scenarios/cache-resume.yaml))
+  - [x] **S351** — Warn when a prefix rewrite or resume invalidates prompt caching, unless caching is `none`. ([session](../../../core/src/session.rs), [context](../../../plugins/context/src/command.rs), [E2E](../../../testing/e2e/scenarios/cache-resume.yaml))
 - [x] **F88 — Turn steering** (M5) (P2) (after `S10`) ([inbox](../../../core/src/steer.rs), [loop](../../../core/src/session.rs), [actor](../../../core/src/actor.rs), [actor tests](../../../testing/testkit/tests/actor.rs), [resume test](../../../testing/testkit/tests/resume.rs))
   - [x] **S281** — Add steering that delivers input to a running turn and persists it as a steered user message.
   - [x] **S282** — Reject steering after a reply commits and answer whether input was steered or queued.

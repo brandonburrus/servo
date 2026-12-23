@@ -75,7 +75,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | `/btw` (`F55`) | slash command → `ephemeral_fork()` → `ask(framed question)` inside a future handed to `FrontendServices::aside` → the surface shows the answer in a box and drops the future, and with it the fork ([ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)) |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
-| Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
+| Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook ask the summarizer through the session's handle and commit a `context.edit` for each summary; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `Sessions` and `SessionHandle` |
 | Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
