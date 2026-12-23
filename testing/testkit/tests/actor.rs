@@ -1304,6 +1304,36 @@ async fn a_file_the_model_does_not_take_is_refused_before_it_is_queued() {
     driven.close().await;
 }
 
+/// A store that takes nothing until the test lets it.
+#[derive(Debug)]
+struct Slow(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl BlobStore for Slow {
+    fn write(&self, bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
+        let _ = self.0.lock().unwrap().recv();
+        MemoryBlobs::default().write(bytes)
+    }
+
+    fn read(&self, _: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+        Err(Error::Other("nothing was kept".to_owned()))
+    }
+}
+
+/// A surface that sends and then waits for idle is waiting for that turn, also while
+/// the session is still putting its file away. One that lets go of the send has none.
+#[tokio::test]
+async fn a_message_counts_from_the_moment_it_is_sent() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let driven = Driven::stored(Vec::new(), Some(Arc::new(Slow(Mutex::new(wait))))).await;
+    let mut sending = driven.session.send(with_picture("look"));
+    assert!(sending.as_mut().now_or_never().is_none());
+    assert!(driven.session.activity().busy);
+    drop(sending);
+    assert!(!driven.session.activity().busy, "nothing was sent");
+    go.send(()).expect("the store waits");
+    driven.close().await;
+}
+
 /// Every model is the one the session has, and takes no file.
 #[derive(Debug)]
 struct Blind(Arc<ScriptedProvider>);

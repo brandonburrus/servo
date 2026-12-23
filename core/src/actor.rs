@@ -484,15 +484,16 @@ impl SessionDriver for Driven {
         // session it runs inside would otherwise queue a second turn behind the
         // one waiting for it, and leave the count saying a turn it never started.
         reached_itself(&self.hosted.id())?;
+        // Counted before the message is sent, and before its files are stored: a
+        // frontend that sends twice and then waits for idle is waiting for both turns,
+        // not just the one that started.
+        let counted = Counted::by(&self.idle);
         let message = self.accept(input).await?;
-        // Counted before the message is sent: a frontend that sends twice and then
-        // waits for idle is waiting for both turns, not just the one that started.
-        self.idle.begin();
         let (reply, answer) = oneshot::channel();
         if self.calls.send(Call::Send { message, reply }).is_err() {
-            self.idle.finish(None);
             return Err(gone(&"the session"));
         }
+        counted.hand_over();
         match answer.await {
             Ok(answered) => answered,
             Err(_) => {
@@ -1056,6 +1057,28 @@ impl Idle {
 
     fn state(&self) -> MutexGuard<'_, IdleState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The count of a turn the session's task has not been given yet. Dropped before that,
+/// as by a caller that goes away, it is released.
+struct Counted<'a>(&'a Idle);
+
+impl<'a> Counted<'a> {
+    fn by(idle: &'a Idle) -> Self {
+        idle.begin();
+        Self(idle)
+    }
+
+    /// The session's task has the turn, and releases its count.
+    fn hand_over(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.finish(None);
     }
 }
 
