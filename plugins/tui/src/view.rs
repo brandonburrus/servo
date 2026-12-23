@@ -15,6 +15,7 @@
 //! block happened to be drawn last.
 
 mod cache;
+pub(crate) mod permission;
 mod scroll;
 
 use std::borrow::Cow;
@@ -89,6 +90,8 @@ pub(crate) struct View<'a> {
     pub(crate) model: &'a str,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
+    /// The permission mode, when the status row has something to say about it.
+    pub(crate) mode: Option<String>,
     /// Where the session runs, as the title row shows it.
     pub(crate) cwd: &'a str,
     /// The branch the working tree is on, when it is a checkout at all.
@@ -159,6 +162,11 @@ pub(crate) struct View<'a> {
     /// The owner question from the model, while one is waiting for an answer.
     /// Approval and startup take precedence and hide it without discarding its draft.
     pub(crate) question: Option<&'a Question>,
+    /// The permission question on screen. Approval and startup hide it, and it hides
+    /// an owner question.
+    pub(crate) permission: Option<&'a crate::app::permission::Ask>,
+    /// How many permission questions wait, the one on screen among them.
+    pub(crate) permissions: usize,
     /// Whether live turn and duration clocks are withheld for the visible question.
     pub(crate) hide_timers: bool,
     /// Where an approval request is told how many of its choices were drawn.
@@ -244,6 +252,12 @@ impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
+        let free = app.approval.is_none() && app.startup.is_none();
+        let permission = app.permissions.front().filter(|_| free);
+        let question = app
+            .question
+            .as_ref()
+            .filter(|_| free && permission.is_none());
         Self {
             blocks: &app.blocks,
             prompt,
@@ -252,6 +266,7 @@ impl<'a> From<&'a App> for View<'a> {
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
+            mode: app.mode_label(),
             cwd: &app.cwd,
             branch: app.branch.as_deref(),
             usage: app.usage,
@@ -286,12 +301,10 @@ impl<'a> From<&'a App> for View<'a> {
                 .as_ref()
                 .map_or(app.startup_pick, |approval| approval.pick),
             approving: app.approval.is_some(),
-            question: app
-                .question
-                .as_ref()
-                .filter(|_| app.approval.is_none() && app.startup.is_none()),
-            hide_timers: app.plugin_status.is_some()
-                || (app.question.is_some() && app.approval.is_none() && app.startup.is_none()),
+            question,
+            permission,
+            permissions: app.permissions.len(),
+            hide_timers: app.plugin_status.is_some() || question.is_some(),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
             approval: app.approval.as_ref(),
             ticks: app.ticks,
@@ -374,7 +387,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     let questioning = !asking && view.question.is_some();
-    let modal = asking || questioning;
+    let modal = asking || questioning || view.permission.is_some();
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
     let menu = if modal {
@@ -383,8 +396,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
     let dock = dock_rows(&view.steering, view.queued) as usize;
-    // A startup or owner question is the only thing to answer, so it may take the
-    // room the transcript would keep: a short terminal still has to show the
+    // A startup, permission, or owner question is the only thing to answer, so it may
+    // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
     let most = match modal {
         true => (area.height as usize).saturating_sub(6 + dock),
@@ -395,6 +408,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // field cannot take it scrolls, so the caret's row is always drawn.
     let rows = if asking {
         startup_rows(view, area.width as usize, most)
+    } else if let Some(ask) = view.permission {
+        permission::rows(view, ask, area.width as usize, most)
     } else if questioning {
         question_rows(view, area.width as usize, most)
     } else {
@@ -424,6 +439,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if asking {
         draw_startup(frame, layout[5], view, rows);
+    } else if let Some(ask) = view.permission {
+        permission::draw(frame, layout[5], view, ask, rows, view.keybinds.is_none());
     } else if questioning {
         draw_question(frame, layout[5], view, rows, view.keybinds.is_none());
     } else {
@@ -757,6 +774,12 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         });
         left.push(vec![Span::styled(label, palette.style(Role::Dim))]);
     }
+    // What happens to a command nobody wrote an entry for, which changes what the
+    // reader has to watch for. Left out while everything runs, as it did before there
+    // was a mode.
+    if let Some(mode) = &view.mode {
+        left.push(vec![Span::styled(mode.clone(), palette.style(Role::Dim))]);
+    }
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -873,6 +896,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    if let Some(ask) = view.permission {
+        return permission::hints(view, ask);
     }
     if let Some(question) = view.question
         && view.startup.is_none()
@@ -1550,12 +1576,18 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// of room.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let plugin = view.plugin_status;
-    let waiting = plugin.is_none() && view.question.is_some();
+    let waiting = if plugin.is_some() {
+        None
+    } else if view.permission.is_some() {
+        Some("Waiting for permission...")
+    } else {
+        view.question.map(|_| "Waiting for user input...")
+    };
     let activity = view.status.activity();
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if plugin.is_none()
-        && !waiting
+        && waiting.is_none()
         && activity.is_none()
         && above_left.is_empty()
         && above_right.is_empty()
@@ -1565,15 +1597,13 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let palette = view.palette;
     let mut left = Vec::new();
-    if plugin.is_some() || waiting || activity.is_some() {
-        let word = if let Some(label) = plugin {
+    if plugin.is_some() || waiting.is_some() || activity.is_some() {
+        let word = if let Some(label) = plugin.or(waiting) {
             label.to_owned()
-        } else if waiting {
-            "Waiting for user input...".to_owned()
         } else {
             activity.unwrap_or_default()
         };
-        let tone = if plugin.is_some() || waiting {
+        let tone = if plugin.is_some() || waiting.is_some() {
             Role::Dim
         } else {
             match view.status {
@@ -2162,12 +2192,11 @@ fn approval_startup(
         0 => 0,
         _ => total.min((rows / 2).max(1)),
     };
-    let base = approval_footer(view, question, inner, approval.viewed(), None).fit(rows, reserve);
+    let open = approval.viewed() || !approval.offers_unsandboxed();
+    let base = approval_footer(view, question, inner, open, None).fit(rows, reserve);
     let overflow = total > rows.saturating_sub(base.lines.len());
     let mut footer = match overflow {
-        true => {
-            approval_footer(view, question, inner, approval.viewed(), Some("")).fit(rows, reserve)
-        }
+        true => approval_footer(view, question, inner, open, Some("")).fit(rows, reserve),
         false => base,
     };
     let viewport = match total {

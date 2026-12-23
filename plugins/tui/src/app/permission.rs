@@ -1,0 +1,657 @@
+//! The question whether a line may run, from its arrival to the owner's answer.
+//!
+//! What is asked is an [`Ask`] in the conversation's queue, and the first in the
+//! queue is the box in the prompt field's place. Three boxes can want that place at
+//! once, and they take it in this order:
+//!
+//! 1. A sandbox approval. There is at most one, and the running call is held on it,
+//!    so nothing waits behind it for long.
+//! 2. Permission questions, oldest first. A line that may not run yet is as good as
+//!    not written, so it comes before what a command that does run wants to know.
+//! 3. An owner question from `ask-user`.
+//!
+//! Whatever is behind keeps what was typed into it, and has to stand on its own for
+//! [`SETTLE`] when it comes forward: the `Enter` that closed the box in front must
+//! not answer it too.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use servo_agent_sdk::{
+    ApprovalBy, CallId, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
+    PermissionReport, ToolCallDelta,
+};
+
+use super::{Action, App, Conversation, PATH_CELLS, SETTLE, cut, holds_through_approval, shorten};
+use crate::input::Input;
+use crate::keymap::{KeyAction, Keymap};
+use crate::view::permission::Row;
+use glob::Field;
+use spell::hidden;
+
+/// One question, waiting in the prompt slot.
+pub(crate) struct Ask {
+    id: PermissionId,
+    /// The call the line belongs to. A job, or a command a script reached after its
+    /// call ended, has none, and outlives the turn.
+    call_id: Option<CallId>,
+    pub(crate) line: String,
+    pub(crate) items: Vec<PermissionItem>,
+    pub(crate) unreadable: Option<String>,
+    /// The line already ran once, and allowing it runs the whole of it again.
+    pub(crate) rerun: bool,
+    /// What can be answered, in the order it is drawn. Refusing comes first, so a
+    /// stray `Enter` allows nothing.
+    pub(crate) answers: Vec<PermissionDecision>,
+    pub(crate) pick: usize,
+    pub(crate) stage: Stage,
+    /// Why not, in the owner's words, for the model.
+    pub(crate) reason: Input,
+    /// The globs an answer that outlasts the line remembers, once one was picked.
+    pub(crate) fields: Vec<Field>,
+    /// Which of them has the keyboard.
+    pub(crate) at: usize,
+    pub(super) opened: Instant,
+    /// Said back by the draw, which is the only thing that knows how tall the text is.
+    read: Cell<Read>,
+    /// The text of the box as it was last laid out, and the width it was laid out at.
+    pub(crate) laid: RefCell<Option<(usize, Arc<Vec<Row>>)>>,
+}
+
+/// What the keyboard is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// Picking an answer.
+    Answering,
+    /// Typing the reason for a refusal.
+    Reasoning,
+    /// Settling on what this session remembers.
+    Remembering,
+    /// Settling on what the user config allows from now on.
+    Allowing,
+}
+
+/// How much of the box's text the reader has been through, as the last draw
+/// measured it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Read {
+    pub(crate) scroll: usize,
+    pub(crate) viewport: usize,
+    pub(crate) max_scroll: usize,
+    /// Whether the end has been on screen, which every answer that runs the line
+    /// waits for.
+    pub(crate) whole: bool,
+}
+
+impl Ask {
+    pub(super) fn new(
+        id: PermissionId,
+        call_id: Option<CallId>,
+        line: String,
+        items: Vec<PermissionItem>,
+        unreadable: Option<String>,
+        rerun: bool,
+    ) -> Self {
+        let mut answers = vec![PermissionDecision::Deny, PermissionDecision::Once];
+        // An answer that outlasts the line needs a glob for every part of it.
+        if unreadable.is_none()
+            && !items.is_empty()
+            && items.iter().all(|item| item.suggested.is_some())
+        {
+            answers.push(PermissionDecision::Session);
+            if items.iter().all(PermissionItem::can_be_always) {
+                answers.push(PermissionDecision::Always);
+            }
+        }
+        Self {
+            id,
+            call_id,
+            line,
+            items,
+            unreadable,
+            rerun,
+            answers,
+            pick: 0,
+            stage: Stage::Answering,
+            reason: Input::default(),
+            fields: Vec::new(),
+            at: 0,
+            opened: Instant::now(),
+            read: Cell::default(),
+            laid: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn read(&self) -> Read {
+        self.read.get()
+    }
+
+    /// Take what a draw measured.
+    pub(crate) fn record(&self, read: Read) {
+        self.read.set(read);
+    }
+
+    /// Each part that raised the question, with what asked about it.
+    pub(crate) fn said(&self) -> Vec<Said> {
+        let alone = self.items.len() == 1;
+        self.items
+            .iter()
+            .map(|item| {
+                let marked = alone && item.kind == PermissionKind::Command && item.start.is_some();
+                let mut cause = because(&item.cause);
+                if marked && let Some(first) = cause.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                Said {
+                    name: (!marked).then(|| self.named(item)),
+                    cause,
+                }
+            })
+            .collect()
+    }
+
+    /// `item` as the box names it: a command as the line writes it, or by its words
+    /// when it is not in the line as written.
+    fn named(&self, item: &PermissionItem) -> String {
+        if item.kind == PermissionKind::File {
+            return used(item.path.as_deref().unwrap_or("a file"), item.access);
+        }
+        let written = item
+            .start
+            .zip(item.end)
+            .and_then(|(start, end)| self.line.get(start..end))
+            .filter(|text| !text.contains('\n'));
+        written.map_or_else(|| words(item), str::to_owned)
+    }
+
+    /// How many answers can be taken: until the whole line has been read, only the
+    /// first, which refuses.
+    fn offered(&self) -> usize {
+        if self.read().whole {
+            self.answers.len()
+        } else {
+            1
+        }
+    }
+
+    /// Move the pick, going round.
+    fn step(&mut self, down: bool) {
+        let count = self.offered();
+        self.pick = (self.pick + if down { 1 } else { count - 1 }) % count;
+    }
+
+    fn scroll(&self, down: bool) {
+        let mut read = self.read();
+        let page = read.viewport.saturating_sub(1).max(1);
+        read.scroll = if down {
+            (read.scroll + page).min(read.max_scroll)
+        } else {
+            read.scroll.saturating_sub(page)
+        };
+        self.record(read);
+    }
+
+    /// Move the keyboard between the answers and what is typed: the reason for a
+    /// refusal from the answers, and back to them from any field.
+    fn turn(&mut self) {
+        self.stage = match self.stage {
+            Stage::Answering => {
+                self.pick = 0;
+                Stage::Reasoning
+            }
+            _ => Stage::Answering,
+        };
+    }
+
+    /// The field that has the keyboard, when one does.
+    fn typing(&mut self) -> Option<&mut Input> {
+        match self.stage {
+            Stage::Answering => None,
+            Stage::Reasoning => Some(&mut self.reason),
+            Stage::Remembering | Stage::Allowing => {
+                self.fields.get_mut(self.at).map(|field| &mut field.input)
+            }
+        }
+    }
+
+    /// Move the keyboard to the next glob or the one before.
+    fn step_field(&mut self, down: bool) {
+        let last = self.fields.len().saturating_sub(1);
+        self.at = if down {
+            (self.at + 1).min(last)
+        } else {
+            self.at.saturating_sub(1)
+        };
+    }
+
+    /// Hold the glob being typed against the line again.
+    fn check(&mut self, workspace: &Path) {
+        if let Some(field) = self.fields.get_mut(self.at) {
+            field.check(workspace);
+        }
+    }
+
+    fn refusal(&self) -> PermissionAnswer {
+        let reason = self.reason.text().trim();
+        PermissionAnswer::deny((!reason.is_empty()).then(|| reason.to_owned()))
+    }
+
+    /// Take the answer the reader is on. Nothing while the box has not stood long
+    /// enough, and nothing while an answer that outlasts the line has globs to
+    /// settle on.
+    fn choose(&mut self, workspace: &Path) -> Option<PermissionAnswer> {
+        if self.opened.elapsed() < SETTLE {
+            return None;
+        }
+        match self.stage {
+            Stage::Reasoning => Some(self.refusal()),
+            Stage::Remembering => self.globs().map(PermissionAnswer::Session),
+            Stage::Allowing => self.globs().map(PermissionAnswer::Always),
+            Stage::Answering => match self.answers[self.pick.min(self.offered() - 1)] {
+                PermissionDecision::Once => Some(PermissionAnswer::Once),
+                PermissionDecision::Session => self.settle_on(Stage::Remembering, workspace),
+                PermissionDecision::Always => self.settle_on(Stage::Allowing, workspace),
+                _ => Some(self.refusal()),
+            },
+        }
+    }
+
+    /// Ask for the globs. The box is a different one from here, so it has to stand
+    /// again: the `Enter` that picked the answer must not accept a glob unread.
+    fn settle_on(&mut self, stage: Stage, workspace: &Path) -> Option<PermissionAnswer> {
+        if self.fields.is_empty() {
+            let parts = self
+                .items
+                .iter()
+                .map(|item| (self.named(item), item.clone()))
+                .collect();
+            self.fields = Field::all(parts, workspace);
+        }
+        self.at = 0;
+        self.stage = stage;
+        self.opened = Instant::now();
+        None
+    }
+
+    /// The globs settled on, once each has had the keyboard and all of them can be
+    /// read. Until then the keyboard goes to the next one, or to one that cannot.
+    fn globs(&mut self) -> Option<Vec<PermissionPattern>> {
+        if self.at + 1 < self.fields.len() {
+            self.at += 1;
+            return None;
+        }
+        if let Some(bad) = self
+            .fields
+            .iter()
+            .position(|field| field.pattern().is_none())
+        {
+            self.at = bad;
+            return None;
+        }
+        let mut patterns = Vec::new();
+        for pattern in self.fields.iter().filter_map(Field::pattern) {
+            if !patterns.contains(&pattern) {
+                patterns.push(pattern);
+            }
+        }
+        Some(patterns)
+    }
+}
+
+/// A command's words, with one that is only known when the line runs left open.
+fn words(item: &PermissionItem) -> String {
+    let words: Vec<String> = item
+        .words
+        .iter()
+        .map(|word| match word {
+            None => "\u{2026}".to_owned(),
+            Some(word) if word.is_empty() || word.contains(' ') => format!("'{word}'"),
+            Some(word) => word.clone(),
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// What asked, as a sentence without its subject.
+fn because(cause: &PermissionCause) -> String {
+    let from = |source: &Option<String>| match source.as_deref() {
+        None => String::new(),
+        Some("-c") => " from -c".to_owned(),
+        Some(file) => format!(" in {}", shorten(Path::new(file))),
+    };
+    match cause {
+        PermissionCause::Entry { entry, source, .. } => {
+            format!("asked by the entry \"{entry}\"{}", from(source))
+        }
+        PermissionCause::Mode { mode, source, .. } => {
+            format!("asked by permission mode {}{}", mode.as_str(), from(source))
+        }
+        PermissionCause::Guard { reason, .. } => reason.clone(),
+        _ => "asked by a permission rule".to_owned(),
+    }
+}
+
+/// Type `text` into a field of one line: a line break is a space, and nothing goes
+/// in that the field could not show.
+fn type_line(input: &mut Input, text: &str) {
+    let line = text.replace("\r\n", " ");
+    let line: String = line
+        .chars()
+        .map(|character| match character {
+            space if space.is_whitespace() => ' ',
+            other => other,
+        })
+        .filter(|character| !hidden(*character))
+        .collect();
+    input.insert(&line);
+}
+
+/// Edit a field the way the prompt is edited.
+fn edit(input: &mut Input, action: KeyAction) {
+    match action {
+        KeyAction::CursorLeft => input.left(),
+        KeyAction::CursorRight => input.right(),
+        KeyAction::LineStart => input.line_start(),
+        KeyAction::LineEnd => input.line_end(),
+        KeyAction::DeleteBackward => input.backspace(),
+        KeyAction::DeleteForward => input.delete(),
+        KeyAction::DeleteWord => input.delete_word(),
+        _ => false,
+    };
+}
+
+/// What a question was about, kept until its answer is known.
+pub(crate) struct Asked {
+    line: String,
+    /// Whether the call has not started, so that a refusal is followed by the
+    /// `tool.vetoed` that says it.
+    vetoed: bool,
+    rerun: bool,
+}
+
+impl Asked {
+    /// The line the answer leaves in the transcript, unless something else says it.
+    fn note(
+        &self,
+        answer: PermissionDecision,
+        by: ApprovalBy,
+        reason: Option<&str>,
+    ) -> Option<String> {
+        let who = match by {
+            ApprovalBy::User => "You",
+            ApprovalBy::Hook => "A hook",
+            _ => "Servo",
+        };
+        let did = match answer {
+            PermissionDecision::Once => "allowed this once",
+            PermissionDecision::Always => "allowed this from now on",
+            // Said by the glob the session remembers, which is recorded next.
+            PermissionDecision::Session => return None,
+            _ if self.vetoed => return None,
+            _ if self.rerun => "refused to run this again",
+            _ => "refused this",
+        };
+        let why = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
+        Some(format!("{who} {did}: {}{why}", self.line))
+    }
+}
+
+/// `what` with how it is used, when it is a file.
+pub(super) fn used(what: &str, access: Option<PermissionAccess>) -> String {
+    match access {
+        None => what.to_owned(),
+        Some(PermissionAccess::Read) => format!("reading {what}"),
+        Some(_) => format!("writing {what}"),
+    }
+}
+
+/// One part of the line that raised the question, in words.
+pub(crate) struct Said {
+    /// What it is. Absent when the line is the one thing asked about and marks it.
+    pub(crate) name: Option<String>,
+    /// What asked about it.
+    pub(crate) cause: String,
+}
+
+impl Conversation {
+    /// Take what decides this session's commands from the session itself.
+    pub(crate) fn permitted(&mut self, report: &PermissionReport) {
+        self.mode = report.mode;
+        self.project_mode = report.project_mode.as_ref().map(|(mode, _)| *mode);
+    }
+
+    /// Take a mode the log records. The project's is known only while it is another
+    /// one, so the session is asked again for what this cannot say.
+    pub(super) fn mode_changed(&mut self, mode: PermissionMode) -> bool {
+        self.mode = mode;
+        self.project_mode.take_if(|project| *project == mode);
+        true
+    }
+
+    /// The mode as the status row names it: nothing while everything runs and the
+    /// project asks for nothing else.
+    pub(crate) fn mode_label(&self) -> Option<String> {
+        let mode = self.mode.as_str();
+        let mode = format!("{}{}", mode[..1].to_uppercase(), &mode[1..]);
+        match self.project_mode {
+            Some(project) => Some(format!(
+                "{mode} permissions (project: {})",
+                project.as_str()
+            )),
+            None if self.mode == PermissionMode::All => None,
+            None => Some(format!("{mode} permissions")),
+        }
+    }
+
+    /// Put a question behind the ones already waiting.
+    pub(super) fn permission_requested(&mut self, ask: Ask) -> bool {
+        let mut vetoed = false;
+        if let Some(call_id) = &ask.call_id {
+            // One that runs already asks about a Servo command inside it, or about
+            // running the whole of it again.
+            vetoed = self.tool(call_id).is_none();
+            if vetoed {
+                self.show_call(call_id);
+            }
+        }
+        let row = ask.line.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.asked.insert(
+            ask.id.clone(),
+            Asked {
+                line: cut(row, PATH_CELLS),
+                vetoed,
+                rerun: ask.rerun,
+            },
+        );
+        self.permissions.push_back(ask);
+        true
+    }
+
+    /// Give a call that waits a row, when the provider sent no fragment to write one
+    /// from: `tool.started` is only recorded once it may run.
+    fn show_call(&mut self, call_id: &CallId) {
+        let written = self.composing.iter().any(|call| {
+            call.block.is_some() && call.call_id.as_ref().is_none_or(|id| id == call_id)
+        });
+        if written {
+            return;
+        }
+        let calls = self.canonical.last_reply_calls();
+        if let Some(call) = calls.into_iter().find(|call| call.call_id == *call_id) {
+            let index = self.composing.iter().map(|call| call.index + 1).max();
+            self.compose(&ToolCallDelta::new(
+                index.unwrap_or_default(),
+                Some(call.call_id),
+                Some(call.name),
+                Some(call.arguments_raw),
+            ));
+        }
+    }
+
+    /// Take down a question somebody answered, wherever it was waiting, and leave
+    /// the answer in the transcript.
+    pub(super) fn permission_resolved(
+        &mut self,
+        id: &PermissionId,
+        answer: PermissionDecision,
+        by: ApprovalBy,
+        reason: Option<&str>,
+    ) -> bool {
+        let asked = self.asked.remove(id);
+        let note = asked.and_then(|asked| asked.note(answer, by, reason));
+        let said = note.is_some();
+        if let Some(note) = note {
+            self.remark(note);
+        }
+        self.drop_permissions(|ask| ask.id == *id) || said
+    }
+
+    /// Drop the questions about calls that are over. One with no call is a job's.
+    pub(super) fn drop_call_permissions(&mut self) {
+        self.drop_permissions(|ask| ask.call_id.is_some());
+    }
+
+    fn drop_permissions(&mut self, gone: impl Fn(&Ask) -> bool) -> bool {
+        let front = self.permissions.front().is_some_and(&gone);
+        let before = self.permissions.len();
+        self.permissions.retain(|ask| !gone(ask));
+        if front {
+            self.stand_permission();
+        }
+        self.permissions.len() != before
+    }
+
+    /// Start the wait of the question that is on screen from now on.
+    pub(super) fn stand_permission(&mut self) {
+        if let Some(ask) = self.permissions.front_mut() {
+            ask.opened = Instant::now();
+        }
+    }
+}
+
+impl App {
+    /// A key while a permission question is on screen.
+    pub(super) fn permission_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let Some(ask) = self.conversation.permissions.front_mut() else {
+            return Action::None;
+        };
+        let boxed = keymap.approval(key);
+        match boxed {
+            Some(KeyAction::ApprovalDeny) => {
+                return self.answer_permission(PermissionAnswer::deny(None));
+            }
+            Some(action @ (KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown))
+                if ask.read().max_scroll > 0 =>
+            {
+                ask.scroll(action == KeyAction::ApprovalPageDown);
+                return Action::None;
+            }
+            _ => {}
+        }
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            ask.turn();
+            return Action::None;
+        }
+        if ask.stage != Stage::Answering {
+            return self.permission_typed(boxed.or_else(|| keymap.question(key)), key);
+        }
+        match boxed {
+            Some(KeyAction::ApprovalPrevious) => ask.step(false),
+            Some(KeyAction::ApprovalNext) => ask.step(true),
+            Some(KeyAction::ApprovalChoose) => return self.choose_permission(),
+            // What is not an answer is the field's or the transcript's, and only the
+            // keys that interrupt or move the view still do what they always do.
+            _ => match keymap.focus(key) {
+                Some(KeyAction::Interrupt) => return self.interrupt_permission(),
+                Some(action) if holds_through_approval(action) => return self.perform(action),
+                _ => {}
+            },
+        }
+        Action::None
+    }
+
+    /// A key while a field of the box has the keyboard: it is edited as the prompt
+    /// is, on one line.
+    fn permission_typed(&mut self, action: Option<KeyAction>, key: &KeyEvent) -> Action {
+        let Some(ask) = self.conversation.permissions.front_mut() else {
+            return Action::None;
+        };
+        match action {
+            Some(
+                KeyAction::ApprovalChoose | KeyAction::QuestionSubmit | KeyAction::SubmitAlternate,
+            ) => return self.choose_permission(),
+            Some(KeyAction::Interrupt) => return self.interrupt_permission(),
+            Some(KeyAction::ApprovalPrevious | KeyAction::CursorUp) => ask.step_field(false),
+            Some(KeyAction::ApprovalNext | KeyAction::CursorDown) => ask.step_field(true),
+            Some(action) => {
+                if let Some(input) = ask.typing() {
+                    edit(input, action);
+                }
+            }
+            None => {
+                if let KeyCode::Char(character) = key.code
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && let Some(input) = ask.typing()
+                {
+                    type_line(input, &character.to_string());
+                }
+            }
+        }
+        ask.check(&self.workspace);
+        Action::None
+    }
+
+    /// A paste goes to the field of the box that has the keyboard, and nowhere when
+    /// none does.
+    pub(super) fn permission_paste(&mut self, text: &str) {
+        let Some(ask) = self.conversation.permissions.front_mut() else {
+            return;
+        };
+        if let Some(input) = ask.typing() {
+            type_line(input, text);
+            ask.check(&self.workspace);
+        }
+    }
+
+    fn choose_permission(&mut self) -> Action {
+        let front = self.conversation.permissions.front_mut();
+        match front.and_then(|ask| ask.choose(&self.workspace)) {
+            Some(answer) => self.answer_permission(answer),
+            None => Action::None,
+        }
+    }
+
+    /// Stop the turn, which refuses the question with it. With nothing running, as
+    /// when a job asks, there is only the question to stop: the prompt in the field
+    /// is not on screen to be thrown away, and leaving is not what was meant.
+    fn interrupt_permission(&mut self) -> Action {
+        if self.status.busy() {
+            self.interrupt()
+        } else {
+            self.answer_permission(PermissionAnswer::deny(None))
+        }
+    }
+
+    /// Close the box on `answer` and bring the next one forward.
+    fn answer_permission(&mut self, answer: PermissionAnswer) -> Action {
+        let Some(ask) = self.permissions.pop_front() else {
+            return Action::None;
+        };
+        self.show_next_question();
+        Action::ResolvePermission(ask.id, answer)
+    }
+}
+
+pub(crate) mod glob;
+pub(super) mod spell;
+
+#[cfg(test)]
+pub(crate) mod tests;

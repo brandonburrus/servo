@@ -22,6 +22,12 @@ in `spec/roadmap/`.
 - The composer: `input.rs` (text, cursor, paste ranges), `menu.rs` (the completion
   list), `files.rs` (the workspace index), `mention.rs` (`@` expansion),
   `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- **Permissions have a module in each layer**: `app/permission.rs` (the question, its
+  queue, and its keys), `app/permission/glob.rs` (a glob being settled on),
+  `app/permission/spell.rs` (writing out what cannot be seen), `view/permission.rs`
+  (the box), `frontend/permission.rs` (answers, config writes, the mode), and
+  `commands/permissions.rs` (`/permissions`). The contract is
+  `spec/tech/permissions.md`.
 - **Keys are data.** Every key the surface answers is a row of `DEFS` in
   `keymap.rs`: the action, the place that takes it (`Context`), its `keybinds.json`
   id, its `/keybinds` label, its default keys, and whether a person may move it
@@ -66,6 +72,28 @@ in `spec/roadmap/`.
   letter is text.
   Loosening either risks a surface with no key that interrupts a turn or denies
   an escalation.
+- **Three boxes can want the field's place, in a fixed order**: the sandbox approval,
+  then permission questions oldest first, then the owner question. `App::handle`,
+  `App::paste`, and `View::from` each encode that order and must agree. A box that
+  comes forward has to stand for `SETTLE` before `Enter` answers it.
+  `stand_permission` starts that wait, mostly by way of `show_next_question`, so every
+  path that takes a box down must reach it: without it the `Enter` that closed one
+  box answers the next.
+- **A permission question is answered on what it shows.** Everything in a
+  `permission.requested` is spelled out by `spell_question` in `Conversation::sanitize`
+  instead of stripped as the rest of the transcript is, and item positions move with
+  the text. Until the draw has had the end of the text on screen (`Read::whole`),
+  `No` is the only answer there is. `Read` is said back by the draw through a `Cell`,
+  as the approval box does.
+- **A permission question outlives the turn when it names no call.** A job asks while
+  nothing runs, so `turn_finished` and `abandoned` drop only questions with a
+  `call_id`, `Ctrl+C` on an idle surface refuses instead of leaving, and the box
+  closes the force-stop pop-up, which would take its `Enter`.
+- **"Always" is written before it is answered**, on a task in `Attended::saving`,
+  because the config write is synced to disk. The box is gone by then, so the task
+  answers whatever happens: a failed write answers for the session with a warning,
+  and an answer the session does not take becomes a refusal. A question left open
+  with no box would hold its call for good.
 - **The answer box is modal and its close keys are two actions.** A command's
   `FrontendServices::aside` floats `aside.rs` over the transcript band: `Shared::aside`
   puts the box in `App.aside` and parks the reply on `Shared`, the loop takes it into

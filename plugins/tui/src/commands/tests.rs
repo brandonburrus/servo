@@ -13,7 +13,6 @@ use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReaso
 
 use super::*;
 use crate::surface::named;
-use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
 /// A session that is either mid-turn forever or idle the moment it is asked,
@@ -1272,6 +1271,7 @@ fn help_lists_common_shortcuts_between_commands_and_skills() {
             "`!` for shell commands",
             "`/` for commands and skills",
             "`Ctrl+E` to edit the prompt in your editor",
+            "`Ctrl+P` to change the permission mode",
             "`Shift+Enter` to add a line",
             "`Tab` to complete commands and file mentions",
             "`Ctrl+Enter` to queue a message while a turn runs",
@@ -2084,114 +2084,6 @@ async fn sandbox_reports_the_sessions_posture() {
         "{:?}",
         said[0]
     );
-}
-
-fn record(
-    decision: ApprovalDecision,
-    by: ApprovalBy,
-    grant: Option<Capabilities>,
-) -> ApprovalRecord {
-    ApprovalRecord::new(
-        "apr_1".into(),
-        "call_1".into(),
-        Escalation::new(Some(1), Vec::new(), grant),
-        Some((decision, by)),
-    )
-}
-
-#[test]
-fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
-    use std::path::PathBuf;
-
-    let report = ApprovalReport::new(ApprovalPolicy::Never)
-        .with_asks(true)
-        .with_roots(vec![PathBuf::from("/opt/out")])
-        .with_hosts(vec!["example.test".to_owned()]);
-    let grant = Some(Capabilities::new(
-        vec!["/opt/out".to_owned()],
-        Some(NetworkGrant::Open),
-    ));
-
-    let said = permissions_markdown(
-        report,
-        &[
-            record(ApprovalDecision::AllowOnce, ApprovalBy::User, grant.clone()),
-            record(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User, None),
-            record(ApprovalDecision::Deny, ApprovalBy::Policy, grant),
-        ],
-    );
-
-    assert!(said.contains("| A refused command asks | you |"), "{said}");
-    assert!(said.contains("| Headless policy | `never` |"), "{said}");
-    assert!(
-        said.contains("| Headless write roots | `/opt/out` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Headless hosts | `example.test` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | write /opt/out, network access |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | no sandbox |"),
-        "{said}"
-    );
-    assert_eq!(said.matches("Granted by").count(), 2, "{said}");
-}
-
-#[test]
-fn permissions_name_a_hook_as_the_granter() {
-    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
-
-    let said = permissions_markdown(
-        report,
-        &[record(
-            ApprovalDecision::AllowOnce,
-            ApprovalBy::Hook,
-            Some(Capabilities::new(vec!["/opt/out".to_owned()], None)),
-        )],
-    );
-
-    assert!(
-        said.contains("| Granted by hook, one run | write /opt/out |"),
-        "{said}"
-    );
-}
-
-#[test]
-fn permissions_with_nothing_granted_says_so() {
-    let report = ApprovalReport::new(ApprovalPolicy::Always);
-
-    let said = permissions_markdown(report, &[]);
-
-    assert!(said.contains("the headless policy"), "{said}");
-    assert!(said.contains("| Headless write roots | none |"), "{said}");
-    assert!(said.contains("| Headless hosts | none |"), "{said}");
-    assert!(
-        said.contains("| Granted this session | nothing |"),
-        "{said}"
-    );
-}
-
-#[tokio::test]
-async fn permissions_takes_only_ls_or_list_and_says_when_there_is_no_policy() {
-    let commands = builtins();
-    let command = named(&commands, "permissions").expect("`/permissions` is a command");
-    for (args, expected) in [
-        ("grant", "takes nothing, ls, or list"),
-        ("ls", "no approval policy"),
-        ("list", "no approval policy"),
-    ] {
-        let surface = Said::new();
-        command
-            .run(args, &surface, Fake::ready())
-            .await
-            .expect("not an error");
-        assert!(surface.said()[0].contains(expected), "{args}");
-    }
 }
 
 #[test]
@@ -4849,4 +4741,25 @@ async fn theme_list_that_cannot_save_restores_the_original() {
         surface.said(),
         ["The theme could not be saved: the file is read-only"]
     );
+}
+
+#[test]
+fn a_config_key_ends_at_a_space_outside_its_quotes() {
+    for (text, key, rest) in [
+        ("tui.theme dark", "tui.theme", "dark"),
+        (
+            "permissions.commands.\"git push\"  ask ",
+            "permissions.commands.\"git push\"",
+            "ask",
+        ),
+        (
+            r#"permissions.commands."say \"a b\" c" deny"#,
+            r#"permissions.commands."say \"a b\" c""#,
+            "deny",
+        ),
+        ("a.\"unclosed b", "a.\"unclosed b", ""),
+        ("", "", ""),
+    ] {
+        assert_eq!(super::first_key(text), (key, rest), "{text}");
+    }
 }
