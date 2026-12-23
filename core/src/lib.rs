@@ -45,6 +45,7 @@ mod response;
 mod retry;
 mod session;
 mod shell;
+mod socket;
 mod steer;
 mod store;
 mod supervisor;
