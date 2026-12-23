@@ -1617,9 +1617,10 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
 
     // A command is not the first line: the warning is still there to be read
     // after one, which is what a person looking into it would type. The command
-    // is a short one so the warning stays on a 24-row screen until it is cleared.
-    surface.type_at("/permissions\r");
-    surface.wait_for("A refused command asks");
+    // answers in one line so the warning stays on a 24-row screen until it is
+    // cleared.
+    surface.type_at("/permissions nope\r");
+    surface.wait_for("takes nothing, ls, or list");
     assert!(
         surface.screen.text().contains("share a name"),
         "a command does not clear it:\n{}",
