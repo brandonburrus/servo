@@ -125,7 +125,8 @@ struct Registered {
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
-/// decides when its first prompt is about to be sent.
+/// decides when its first prompt is about to be sent. It is kept with the
+/// setting off too, since the person can turn it on before sending.
 #[derive(Clone, Debug)]
 struct Deferred {
     /// The directory the session works in, which a worktree would branch from.
@@ -895,6 +896,10 @@ impl Manager {
         let Some(deferred) = self.take_deferred(session).map_err(Unopened::Manager)? else {
             return Ok(Move::Kept { note: None });
         };
+        // With the setting off nothing is being decided, so no hook is asked.
+        if !deferred.worktrees.auto() {
+            return Ok(Move::Kept { note: None });
+        }
         let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
         payload.source = Some("auto".to_owned());
         payload.cwd = Some(deferred.source.display().to_string());
@@ -1244,9 +1249,11 @@ impl ConfigAdmin for Manager {
         key: &str,
         value: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
+        let change = self.write_config(Some(session), |sources, toggle| {
             config::set(sources, key, value, toggle)
-        })
+        })?;
+        self.resettle(session, &change.key)?;
+        Ok(change)
     }
 
     async fn config_unset_for_session(
@@ -1254,9 +1261,11 @@ impl ConfigAdmin for Manager {
         session: &Arc<dyn SessionHandle>,
         key: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
+        let change = self.write_config(Some(session), |sources, toggle| {
             config::unset(sources, key, toggle)
-        })
+        })?;
+        self.resettle(session, &change.key)?;
+        Ok(change)
     }
 }
 
@@ -1326,6 +1335,22 @@ impl Manager {
             .filter(|(_, registered)| registered.session.upgrade().is_some())
             .map(|(id, registered)| (id.clone(), PathBuf::from(&registered.workspace)))
             .collect())
+    }
+
+    /// A `worktree` setting written through a session that has sent nothing yet
+    /// decides where that session goes, so its deferral reads the settings again.
+    fn resettle(&self, session: &Arc<dyn SessionHandle>, key: &str) -> Result<()> {
+        if key != "worktree" && !key.starts_with("worktree.") {
+            return Ok(());
+        }
+        let Some(mut deferred) = self.take_deferred(session)? else {
+            return Ok(());
+        };
+        let read = self
+            .worktrees(&deferred.source)
+            .map(|worktrees| deferred.worktrees = worktrees);
+        self.restore_deferred(session, deferred)?;
+        read.map_err(failed)
     }
 
     /// The deferral recorded for `session`, taken so only one send can act on it.
@@ -1432,9 +1457,7 @@ fn arranged(
         WorktreeChoice::Auto => {
             let worktrees = Worktrees::of(&prepared)?;
             if !at_once {
-                // With the setting off nothing is going to be decided, so no hook
-                // is asked about it on the first send.
-                let deferred = worktrees.auto().then(|| Deferred {
+                let deferred = Some(Deferred {
                     source: prepared.cwd.clone(),
                     worktrees,
                     open: open.clone(),

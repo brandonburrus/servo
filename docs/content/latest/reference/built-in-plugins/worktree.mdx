@@ -74,6 +74,10 @@ The worktree is created lazily, when the session's first prompt is sent rather
 than when the session opens, so a session opened and closed without a prompt
 leaves no checkout behind.
 
+[`/worktree auto`](/reference/slash-commands/worktree/#worktree-auto-onoff)
+turns the setting on and off without editing the file, and counts for a session
+that has not sent its first prompt.
+
 In the terminal interface, the first prompt moves you to a new session in the
 new worktree: the surface switches to it, closes the unused session (which
 recorded nothing), sends the prompt there, and shows a note saying where the

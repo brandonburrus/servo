@@ -352,6 +352,11 @@ created.
   root's trust. Removing the session's own worktree first opens a session in the
   main checkout, switches to it, and closes the one it left; it is refused while a
   turn runs.
+- `/worktree auto [on|off]` writes `worktree.auto` to the user config through
+  `ConfigAdmin::config_set_for_session`, bare meaning on. The manager reads the
+  settings of a session that has not sent its first prompt again, so the change
+  decides that prompt too, a pending worktree included. A trusted project's
+  `worktree.auto` still wins.
 - `/branch` names the branch, the worktree, and the upstream. `/branch <name>`
   switches the session's checkout in place: to the local branch, else to
   `origin/<name>` with tracking, else to a new branch from HEAD. It refuses while

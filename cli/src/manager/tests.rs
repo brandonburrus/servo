@@ -1642,9 +1642,10 @@ async fn a_refused_session_keeps_its_hint_apart_for_the_command_line() {
     );
 }
 
-/// A run with no one to move before has nothing to fire a hook about.
+/// The person can turn the setting on before the first prompt, so the deferral
+/// is kept; it says the setting is off, which is why no hook is asked.
 #[test]
-fn auto_with_the_setting_off_defers_nothing() {
+fn auto_with_the_setting_off_is_deferred_as_off() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
 
@@ -1657,7 +1658,43 @@ fn auto_with_the_setting_off_defers_nothing() {
     )
     .expect("arranged");
 
-    assert!(deferred.is_none(), "{deferred:?}");
+    assert!(!deferred.expect("deferred").worktrees.auto());
+}
+
+/// Turning `worktree.auto` on or off before the first prompt decides where that
+/// prompt goes; another setting reads nothing again.
+#[tokio::test]
+async fn a_worktree_setting_written_before_the_first_send_decides_it() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = temp.path().canonicalize().expect("canonical");
+    for (now, was, key, moves) in [
+        ("true", false, "worktree.auto", true),
+        ("false", true, "worktree.auto", false),
+        ("false", true, "worktree", false),
+        ("false", true, "theme", true),
+    ] {
+        let mut sessions = manager();
+        // An override beats every config file, so what is read again is this.
+        sessions.overrides =
+            vec![ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override")];
+        let opened = open_in(
+            &sessions,
+            &dir,
+            Some(deferred(&dir, &dir.join("trees"), was)),
+        )
+        .await;
+
+        sessions.resettle(&opened.session, key).expect("read again");
+
+        let note = kept(sessions.before_first_send(&opened.session).await);
+        // Outside a checkout, a session automatic placement applies to says why
+        // it stays.
+        assert_eq!(note.is_some(), moves, "{now} {was} {key}: {note:?}");
+        sessions
+            .close(opened.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
 }
 
 #[tokio::test]

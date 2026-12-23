@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    SessionControl, SessionDriver, SessionOps, SessionRef, Sessions, WorktreeAdmin,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
+    SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
 use servo_agent_sdk::{SwitchTo, Switched};
 use std::collections::{HashMap, VecDeque};
@@ -119,6 +120,9 @@ struct Manager {
     /// The order sessions were opened and closed and worktrees removed in.
     steps: Mutex<Vec<String>>,
     cannot_open: bool,
+    /// Each user config key written through a session, and its value.
+    written: Mutex<Vec<(String, String)>>,
+    cannot_write: bool,
 }
 
 impl Manager {
@@ -132,6 +136,8 @@ impl Manager {
             forced: Mutex::new(Vec::new()),
             steps: Mutex::new(Vec::new()),
             cannot_open: false,
+            written: Mutex::new(Vec::new()),
+            cannot_write: false,
         }
     }
 
@@ -237,6 +243,52 @@ impl WorktreeAdmin for Manager {
     }
 }
 
+#[async_trait]
+impl ThemeAdmin for Manager {
+    async fn themes(&self) -> Result<ThemeList> {
+        Err(Error::Invalid("no themes here".to_owned()))
+    }
+    async fn theme(&self, name: &str) -> Result<Theme> {
+        Err(Error::Invalid(format!("no theme {name} here")))
+    }
+}
+
+#[async_trait]
+impl ConfigAdmin for Manager {
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Ok(Vec::new())
+    }
+    async fn config_get(&self, _key: &str) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
+    async fn config_set(&self, key: &str, _value: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was written for no session")))
+    }
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was unset for no session")))
+    }
+    async fn config_set_for_session(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        if self.cannot_write {
+            return Err(Error::Invalid("the config is read only".to_owned()));
+        }
+        let mut written = self.written.lock().unwrap();
+        written.push((key.to_owned(), value.to_owned()));
+        Ok(ConfigChange::new(key, ConfigApply::NextSession))
+    }
+    async fn config_unset_for_session(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        Err(Error::Invalid(format!("{key} was not to be unset")))
+    }
+}
+
 /// A surface that keeps what it was told and the lists it was shown, and picks
 /// rows from a script. A list the script has no row for is dismissed.
 struct Said {
@@ -312,6 +364,9 @@ impl FrontendServices for Said {
     }
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         Some(Arc::clone(&self.manager) as Arc<dyn WorktreeAdmin>)
+    }
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        Some(Arc::clone(&self.manager) as Arc<dyn ConfigAdmin>)
     }
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let SwitchTo::New(new) = to else {
@@ -1018,6 +1073,51 @@ async fn worktree_remove_without_a_name_offers_a_pick_and_a_cancel_removes_nothi
 }
 
 #[tokio::test]
+async fn worktree_auto_writes_the_setting_and_bare_turns_it_on() {
+    let (_temp, repo, root) = tree();
+    let said = Said::new(Manager::new(&root));
+    for line in ["auto", "auto off", "auto on"] {
+        worktree(&root)
+            .run(line, &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+    }
+    let written = said.manager.written.lock().unwrap().clone();
+    let values: Vec<&str> = written.iter().map(|(_, value)| value.as_str()).collect();
+    assert_eq!(values, ["true", "false", "true"]);
+    assert!(written.iter().all(|(key, _)| key == "worktree.auto"));
+    let text = said.text();
+    assert!(text.contains("Automatic worktrees are on"), "{text}");
+    assert!(text.contains("Automatic worktrees are off"), "{text}");
+}
+
+#[tokio::test]
+async fn worktree_auto_refuses_another_word_and_reports_a_write_that_failed() {
+    let (_temp, repo, root) = tree();
+    let said = Said::new(Manager::new(&root));
+    worktree(&root)
+        .run("auto maybe", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert!(said.text().contains("takes on or off"), "{}", said.text());
+    assert!(said.manager.written.lock().unwrap().is_empty());
+
+    let mut manager = Manager::new(&root);
+    manager.cannot_write = true;
+    let said = Said::new(manager);
+    let error = worktree(&root)
+        .run("auto off", &said, Session::at("me", &repo))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("read only"), "{error}");
+    assert!(
+        !said.text().contains("Automatic worktrees"),
+        "{}",
+        said.text()
+    );
+}
+
+#[tokio::test]
 async fn worktree_with_an_unknown_verb_names_its_usage() {
     let (_temp, repo, root) = tree();
     let said = Said::new(Manager::new(&root));
@@ -1026,7 +1126,8 @@ async fn worktree_with_an_unknown_verb_names_its_usage() {
         .await
         .unwrap();
     assert!(
-        said.text().contains("[new [name] | ls | rm [name]]"),
+        said.text()
+            .contains("[new [name] | ls | rm [name] | auto [on|off]]"),
         "{}",
         said.text()
     );
@@ -1211,7 +1312,7 @@ fn the_command_documents_each_form_as_a_subcommand() {
     .collect();
     assert_eq!(
         forms,
-        ["/new [name]", "/ls", "/rm [name]"],
+        ["/new [name]", "/ls", "/rm [name]", "/auto [on|off]"],
         "the forms it takes are documented"
     );
 }

@@ -35,6 +35,10 @@ There are three ways to get one:
 }
 ```
 
+You can also switch it from a session with `/worktree auto` and
+`/worktree auto off`, which counts for that session too if you have not sent a
+prompt yet.
+
 With `auto` on, a bare `servo`, `/new`, and a plain `servo run` each get a
 worktree. Resuming keeps the directory a session already has. If the folder is
 not a git checkout, is already a worktree, or has no commit to branch from,

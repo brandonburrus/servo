@@ -1,6 +1,6 @@
 ---
 title: /worktree
-description: "Report the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created."
+description: "Report the session's checkout, create a git worktree and switch to it, list or remove worktrees, or turn automatic worktrees on and off."
 order: 31
 ---
 
@@ -14,6 +14,7 @@ exists only while that plugin is enabled. With `worktree.disabled: true`,
 /worktree new [name]
 /worktree ls
 /worktree rm [name]
+/worktree auto [on|off]
 ```
 
 `list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`.
@@ -109,6 +110,20 @@ worktree. It is refused while a turn is running, and nothing is removed if the
 new session cannot be opened.
 
 A locked worktree is never removed. Unlock it with `git worktree unlock` first.
+
+## `/worktree auto [on|off]`
+
+Sets [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees)
+in your user config. `/worktree auto` and `/worktree auto on` turn it on, and
+`/worktree auto off` turns it off.
+
+It applies to the current session too while you have not sent it a prompt:
+turning it on moves the first prompt into a new worktree, and turning it off
+keeps the session where it is. A session that has already sent a prompt never
+moves.
+
+A trusted project's `.servo.json` that sets `worktree.auto` wins over your user
+config, so this command cannot override it.
 
 ## Who holds a worktree
 

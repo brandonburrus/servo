@@ -46,6 +46,42 @@ impl WorktreeCommand {
     }
 }
 
+/// Turn `worktree.auto` on or off in the user config. The host applies it to
+/// this session too while it has sent nothing.
+async fn set_auto(
+    services: &dyn FrontendServices,
+    session: &Arc<dyn SessionHandle>,
+    setting: &str,
+) -> Result<()> {
+    let on = match setting {
+        "" | "on" => true,
+        "off" => false,
+        _ => {
+            services.print(&format!("/worktree auto takes on or off, not {setting}"));
+            return Ok(());
+        }
+    };
+    let Some(config) = services.config() else {
+        return Err(Error::Invalid(
+            "This surface cannot manage configuration".to_owned(),
+        ));
+    };
+    let value = if on { "true" } else { "false" };
+    config
+        .config_set_for_session(session, "worktree.auto", value)
+        .await?;
+    let effect = if on {
+        "on: a new session gets its own worktree on its first prompt, this one too if it \
+         has not sent one"
+    } else {
+        "off, for this session too if it has not sent a prompt"
+    };
+    services.print(&format!(
+        "Automatic worktrees are {effect}. A project's `worktree.auto` setting wins over yours."
+    ));
+    Ok(())
+}
+
 /// `/branch`: report or switch the session's branch in place.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BranchCommand {
@@ -79,14 +115,12 @@ impl SlashCommand for WorktreeCommand {
     }
 
     fn details(&self) -> &str {
-        "With no argument it names the checkout this session works in, its branch and \
-         upstream, and any other session open in it. `new [name]` creates a worktree on \
-         branch `<prefix>/<name>` from this session's HEAD and switches to a fresh session \
-         in it. `ls` (or `list`) shows every worktree of the repository with the session \
-         holding it and its dirty and unmerged counts. `rm [name]` (or `remove`, \
-         `delete`) removes a worktree Servo created, never forcing it: a worktree with \
-         modified or untracked files or one a session holds is refused, and its branch is \
-         deleted only when git agrees it is merged."
+        "Reports this session's checkout, and creates, lists, and removes worktrees.\n\n\
+         - With no argument: the checkout, its branch and upstream, and other sessions in it\n\
+         - `new [name]`: a worktree on `<prefix>/<name>` from this HEAD, and a session in it\n\
+         - `ls`: every worktree, the session holding it, and its dirty and unmerged counts\n\
+         - `rm [name]`: remove one Servo created, after showing what is lost and asking\n\
+         - `auto [on|off]`: a worktree for each new session, or not"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -110,9 +144,20 @@ impl SlashCommand for WorktreeCommand {
                 .with_usage("[name]")
                 .with_aliases(vec!["remove".to_owned(), "delete".to_owned()])
                 .with_details(
-                    "Removes a worktree Servo created, never forcing it: a worktree with changes \
-                     or one a session holds is refused, and its branch is deleted only when git \
-                     agrees it is merged.",
+                    "Removes a worktree Servo created.\n\n\
+                     - Shows what would be lost, then asks from a list that starts on Keep\n\
+                     - Uncommitted work is deleted only if you pick Remove\n\
+                     - Unmerged branches are kept\n\
+                     - Refused while another session is using it\n\
+                     - From inside it, Servo first opens a session in the main checkout",
+                ),
+            CommandDoc::new("auto", "Give each new session its own worktree, or stop")
+                .with_usage("[on|off]")
+                .with_details(
+                    "Sets `worktree.auto` in your user config.\n\n\
+                     - `auto` or `auto on` turns it on\n\
+                     - `auto off` turns it off, this session's first prompt included\n\
+                     - A project's `.servo.json` that sets `worktree.auto` wins over it",
                 ),
         ]
     }
@@ -139,10 +184,11 @@ impl SlashCommand for WorktreeCommand {
             "new" => self.create(services, &session, rest).await,
             "ls" | "list" if rest.is_empty() => self.list(services, &session).await,
             "rm" | "remove" | "delete" => self.remove(services, &session, rest).await,
+            "auto" => set_auto(services, &session, rest).await,
             _ => {
                 services.print(&format!(
                     "/worktree {args} is not something it does; it takes \
-                     [new [name] | ls | rm [name]]"
+                     [new [name] | ls | rm [name] | auto [on|off]]"
                 ));
                 Ok(())
             }
