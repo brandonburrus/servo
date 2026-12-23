@@ -59,7 +59,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0045 | [Triage of the unverified review leads](0045-unverified-review-leads-triage.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0046 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0046-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0044, amended by 0051, 0052 | 2026-12-21 |
 | 0047 | [Feature-gated SDK crate](0047-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
-| 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049, 0052 | 2026-12-21 |
+| 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049, 0052, 0063 | 2026-12-21 |
 | 0049 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0049-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0045, 0048 | 2026-12-22 |
 | 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted | 2026-12-22 |
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
@@ -74,5 +74,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0060 | [A named shell is saved state, not a process that stays alive](0060-named-shells-are-saved-state.md) | Proposed | 2026-12-22 |
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Proposed, amends 0011, 0034 | 2026-12-22 |
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Proposed, amends 0005, 0036 | 2026-12-22 |
-| 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, amended by 0064 | 2026-12-22 |
+| 0063 | [Four more provider APIs as plugins, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Proposed, amends 0004, 0011, 0048, amended by 0064 | 2026-12-22 |
 | 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Proposed, amends 0034, 0054, 0063 | 2026-12-22 |

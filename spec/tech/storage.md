@@ -173,9 +173,10 @@ owner's work. They are often the largest thing, so they are always shown.
 
 Limits matter less when less is written. These hold whatever the settings:
 
-- **Checkpoints and snapshots borrow from the repository**, in its own hash format. Today a
-  repository that uses SHA-256 is copied in full for each session. On the owner's machine that was
-  82 of 95 MB. The fix ships ahead of this design.
+- **Checkpoints and snapshots borrow from the repository**, in its own hash format.
+  Checkpoints do since [ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md). A store
+  made earlier for a repository that uses SHA-256 keeps its full copy, which was 82 of 95 MB on the
+  owner's machine.
 - **They are packed**, with borrowed objects left out. In a trial on this repository, packing cut
   10.7 MB in 1,309 files to 5.7 MB in 5.
 - **One snapshot adds at most 100 MiB**, counted from the sizes of new and changed files before Git
@@ -198,13 +199,14 @@ Limits matter less when less is written. These hold whatever the settings:
 
 ## Memory
 
-A long session is held several times over today: the parsed log, a copy for late listeners, the
-folded conversation, and the terminal's own. These bounds are fixed, with no setting:
+A long session is held several times over today: the history kept for late listeners, the folded
+conversation, and the terminal's own. These bounds are fixed, with no setting:
 
-- **The conversation is held once**, and shared. The parsed log is dropped after a resume.
+- **The conversation is held once**, and shared.
 - **History comes from the disk.** Older events are read from the log at a recorded position when a
   listener or the screen needs them.
 - **The terminal holds what is near the screen**: the last 2,000 rows and what is scrolled to.
+  Today rows are laid out only when they are read, but then kept.
 - **An agent that has ended is unloaded.** Its page is read from its log.
 - **Attachments are read for a request and dropped after it.**
 - **Command output is streamed to disk**, as today, with only the head and tail in memory.

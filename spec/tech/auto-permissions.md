@@ -359,10 +359,11 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
 |---|---|
 | `Reviewer` | Takes what may be seen and returns allow or flag, with a reason |
 | `DecisionFactory` | A provider API that answers questions instead of holding a conversation |
-| `HostContext::decide` | Asks the model of a role some questions, whichever kind it is |
+| `Decider`, a host extension | Asks the model of a role some questions, whichever kind it is |
 | A checkpoint query | Whether these paths could be put back as they are now |
-| `user.message.typed` | What the owner typed, before hooks and expansion |
+| `user.message.typed` | What the owner typed, before hooks and expansion. It takes up part of what [ADR-0050](../adr/0050-accepted-review-risks.md) left as it was (`ARCH-30`), because now something needs it |
 | A purpose on model hooks | Tells a review from a turn's request |
+| `NarrowCheck::UserOnly` | A plugin's setting that no project may set, such as `checkpoints.max_history`. Today a plugin can only declare that a project may lower a number or turn a safeguard on |
 
 ## Security
 

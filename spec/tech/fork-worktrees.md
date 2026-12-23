@@ -30,7 +30,10 @@ servo session take <id> [--yes | --undo]
 ```
 
 - **A fork gets its own worktree** on its own `servo/<name>` branch, made by the same host path as
-  every other Servo worktree. It inherits the source's trust.
+  every other Servo worktree. It inherits the source's trust when its config and skill files are the
+  same as the source's, compared once the fork's files are in place
+  ([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)). Otherwise, as when an
+  earlier turn had another config, the owner is asked.
 - **It opens in the same subfolder** of the checkout as its source.
 - **`--here`** keeps the source's folder, as today. It cannot be combined with `--files turn`, which
   would rewrite files the source is using.

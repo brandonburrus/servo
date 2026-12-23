@@ -267,8 +267,9 @@ reruns.
 - The model is told that nobody can approve it, and may find another way.
 - At the end, stderr lists each refused command and its rule, and `--json` carries the same
   list. The exit code stays the turn's.
-- **`--on-ask fail`** ends the run at the first one instead, with exit code `5`. The default
-  is `--on-ask refuse`.
+- **`--on-ask fail`** ends the run at the first one instead, with exit code `5`. It is a stop of the
+  new kind `permission`, since `servo run` picks its code by a stop's kind
+  ([ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md)). The default is `--on-ask refuse`.
 - `--approve` is unchanged. It answers sandbox reruns and nothing here.
 
 **A nested `servo run` gets no more than its parent.** One started from a `bash` call takes

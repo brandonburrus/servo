@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md)
+**Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0048](0048-canonical-content-blocks-and-protocol-v3.md)
 **Amended by**: [ADR-0064](0064-auto-refuses-first.md)
 
 ## Context
@@ -82,8 +82,9 @@ full contracts.
   change.
 - **An edit costs more on some models**, since it drops thinking as well as the cache.
 - **Published types change**: text can carry provider data, that data names its source, stream
-  deltas name their block, and a request carries more of what an encoder needs. They should ship
-  with the SDK contract pass.
+  deltas name their block, and a request carries more of what an encoder needs. The
+  SDK contract pass ([ADR-0052](0052-sdk-contract-shape.md)) landed without them, so they have to ship
+  before its API version 3 is released.
 - Three published crates join the set.
 
 ## Revisit When

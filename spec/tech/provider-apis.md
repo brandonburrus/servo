@@ -181,8 +181,9 @@ dropping signatures there would fail the next request. Both keep all of their th
 | `ProviderFactory` can list models | ADR-0053 |
 | `caching.ttl` in config | Above |
 
-**The first four change published types**, so they belong in the SDK contract pass before its
-next release. Added later, they break plugins.
+**The first three change published types.** The SDK contract pass
+([ADR-0052](../adr/0052-sdk-contract-shape.md)) landed without them. They have to land before the SDK's
+API version 3 is released, or they break plugins. The fourth can be added at any time.
 
 **Seeing a sent request.** `servo session inspect request` rebuilds these requests too, when the
 encoder version in the log is the one installed, and checks the result against the recorded hash.

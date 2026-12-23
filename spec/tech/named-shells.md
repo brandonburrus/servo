@@ -106,7 +106,8 @@ approved path, and the call's token all belong to one command.
 
 ## Records
 
-`tool.started` and `tool.finished` gain `shell`. `tool.finished` also says whether the state was
+`tool.started` has a `shell` field that nothing has set until now, and `tool.finished` gains one. It
+also says whether the state was
 saved, and why not. Names and values of variables are not recorded.
 
 The transcript shows the shell's name beside the command.
