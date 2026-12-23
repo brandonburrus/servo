@@ -34,6 +34,21 @@ pub(crate) trait Doorbell: Send + Sync {
     fn stir(&self);
 }
 
+/// A doorbell that only tells someone.
+struct Listener<F>(F);
+
+impl<F: Fn() + Send + Sync> Doorbell for Listener<F> {
+    fn hold(&self) -> bool {
+        true
+    }
+
+    fn ring(&self) {
+        (self.0)();
+    }
+
+    fn stir(&self) {}
+}
+
 /// A session's mail, shared between the session that reads it and the agents that
 /// write to it.
 #[derive(Clone, Default)]
@@ -82,6 +97,12 @@ impl Mail {
     /// Install what is rung, or take it away when the session ends.
     pub(crate) fn set_doorbell(&self, doorbell: Option<Arc<dyn Doorbell>>) {
         self.held().doorbell = doorbell;
+    }
+
+    /// Have `listener` told of an answer instead of the session, which then takes no
+    /// turn for it by itself.
+    pub(crate) fn set_listener(&self, listener: impl Fn() + Send + Sync + 'static) {
+        self.set_doorbell(Some(Arc::new(Listener(listener))));
     }
 
     /// Put a report in the box.

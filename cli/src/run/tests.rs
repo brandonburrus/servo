@@ -12,6 +12,7 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     BackgroundWakeEvent, ChildSpec, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::Manager;
@@ -19,7 +20,7 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Pending, StoreError, check_declared_parts, command_level,
+    Conversation, CtrlC, Finished, Heard, Pending, StoreError, check_declared_parts, command_level,
     defined_worktree, encode_pending, end_reason, exit_code, failure_lines, merge_verdict,
     on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
     report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
@@ -1143,17 +1144,28 @@ impl Held {
     async fn hold(&self, wakes: usize, waiting: bool) -> Finished {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         for _ in 0..wakes {
-            send.send(BackgroundWakeEvent::new(Vec::new()))
-                .expect("open");
+            send.send(wake()).expect("open");
         }
+        self.hold_with(&mut receive, || waiting).await
+    }
+
+    async fn hold_with(
+        &self,
+        hears: &mut UnboundedReceiver<Heard>,
+        waiting: impl Fn() -> bool,
+    ) -> Finished {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), &mut receive, || waiting),
+                .hold(Input::new("do it"), hears, waiting),
         )
         .await
         .expect("the conversation ends")
     }
+}
+
+fn wake() -> Heard {
+    Heard::Wake(BackgroundWakeEvent::new(Vec::new()))
 }
 
 fn finished(code: u8, reason: EndReason) -> Finished {
@@ -1183,6 +1195,41 @@ async fn a_settled_job_is_heard_in_a_developer_turn_of_its_own() {
     let asked = asked.lock().expect("the requests");
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[1].contains("developer"), "{}", asked[1]);
+}
+
+/// A wake stops being waited for by being heard, so one can be on its way to the run
+/// at the very moment nothing is waited for any more.
+#[tokio::test]
+async fn a_job_that_settles_as_the_run_looks_is_still_heard() {
+    let (url, asked) = model(vec![says("armed"), says("seen")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    let send = std::cell::Cell::new(Some(send));
+
+    let ended = held
+        .hold_with(&mut hears, || {
+            if let Some(send) = send.take() {
+                send.send(wake()).expect("open");
+            }
+            false
+        })
+        .await;
+    assert_eq!(ended, finished(0, EndReason::Completed));
+    assert_eq!(asked.lock().expect("the requests").len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_a_turn_has_read_already_starts_no_other() {
+    let (url, asked) = model(vec![says("done"), says("never")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    send.send(Heard::Answer).expect("open");
+
+    assert_eq!(
+        held.hold_with(&mut hears, || false).await,
+        finished(0, EndReason::Completed)
+    );
+    assert_eq!(asked.lock().expect("the requests").len(), 1);
 }
 
 #[tokio::test]

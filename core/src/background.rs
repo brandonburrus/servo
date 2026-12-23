@@ -883,6 +883,13 @@ impl Background {
         }
     }
 
+    /// Take over from the session when it reads what its agents answered: `listener` is
+    /// told that an answer is waiting, and [`Closer::read_answers`](crate::Closer::read_answers)
+    /// has it read. Like the wake listener, it is gone once the session ends.
+    pub fn set_answer_listener(&self, listener: impl Fn() + Send + Sync + 'static) {
+        self.agents().mail().set_listener(listener);
+    }
+
     /// Whether something the session started will still have it take a turn: a wake it
     /// armed, an agent that works, or an answer it has not read.
     #[must_use]

@@ -133,38 +133,11 @@ impl Closer {
         deliver_wake(&self.calls, &self.idle, event);
     }
 
-    /// Wait for a turn the session takes by itself to end, such as one that reads an
-    /// agent's answer. `seen` is the last turn the caller knows of. `None` once there
-    /// is none to wait for: the session has ended, or it is idle and `waiting` says
-    /// nothing it started has anything more to say.
-    pub async fn next_turn(
-        &self,
-        seen: Option<&TurnId>,
-        waiting: impl Fn() -> bool,
-    ) -> Option<TurnOutcome> {
-        loop {
-            let notified = self.idle.notify.notified();
-            futures::pin_mut!(notified);
-            notified.as_mut().enable();
-            // Asked first: what has nothing more to say has counted its turn by then.
-            let waits = waiting();
-            {
-                let state = self.idle.state();
-                if state.ended {
-                    return None;
-                }
-                if state.busy == 0 {
-                    let last = state.last.as_ref();
-                    if last.map(|last| &last.turn_id) != seen {
-                        return last.cloned();
-                    }
-                    if !waits {
-                        return None;
-                    }
-                }
-            }
-            let _ = tokio::time::timeout(RECHECK, notified).await;
-        }
+    /// Run the turn that reads what the session's agents answered, for an owner that
+    /// has taken over [`Background::set_answer_listener`](crate::Background::set_answer_listener)
+    /// to decide when. No turn runs when a turn has read it all already.
+    pub fn read_answers(&self) {
+        send_mail_turn(&self.calls, &self.idle, self.idle.begin_if_open());
     }
 
     /// The first write the session's log refused, as of the last turn that ended
@@ -247,6 +220,9 @@ impl Started {
     /// End the session's intake if it has nothing left to do: no turn, none that
     /// ended after `judged`, and none of what `quiet` looks for. Whoever tells it
     /// something afterwards is told it has ended.
+    ///
+    /// `quiet` runs with the session's count of turns locked, so it must not take a
+    /// lock that anything holds while it starts a turn, as a wake that fires does.
     pub(crate) fn end_if_quiet(
         &self,
         judged: Option<&TurnId>,
@@ -299,17 +275,23 @@ impl Doorbell for MailBell {
     }
 
     fn ring(&self) {
-        let sent = self
-            .calls
-            .upgrade()
-            .is_some_and(|calls| calls.send(Call::Mail).is_ok());
-        if !sent {
-            self.idle.finish(None);
-        }
+        send_mail_turn(&self.calls, &self.idle, true);
     }
 
     fn stir(&self) {
         self.idle.notify.notify_waiters();
+    }
+}
+
+/// Send the turn that reads the session's mail, once it is `counted` as running.
+fn send_mail_turn(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, counted: bool) {
+    let sent = || {
+        calls
+            .upgrade()
+            .is_some_and(|calls| calls.send(Call::Mail).is_ok())
+    };
+    if counted && !sent() {
+        idle.finish(None);
     }
 }
 

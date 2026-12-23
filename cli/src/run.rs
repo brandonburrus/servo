@@ -17,7 +17,7 @@ use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, Store
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
-use servo_agent_sdk::{EndReason, Error, TurnId, TurnOutcome, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{EndReason, Error, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -169,19 +169,23 @@ pub(crate) async fn run(
     watch_interrupt(cancel.clone());
 
     // A background job armed with `job wake` can wake this headless run into a
-    // developer turn too. The run takes the listener over from the session, so a
-    // wake is heard only between the turns the run is printing, and none after a
-    // turn that ends the run. It is installed before the first turn so a job that
-    // settles while it runs is already heard. The guard clears it on every exit
-    // from this function, including a panic.
-    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+    // developer turn too, and so can an agent's answer. The run takes both listeners
+    // over from the session, so each is heard only between the turns the run is
+    // printing, and none after a turn that ends the run. They are installed before the
+    // first turn so what settles while it runs is already heard. The guard clears the
+    // wakes on every exit from this function, including a panic.
+    let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
     let background = manager.background(&session);
     let _wake_listener = background
         .as_ref()
         .map(|background| WakeListenerGuard(Arc::clone(background)));
     if let Some(background) = &background {
+        let answers = heard.clone();
+        background.set_answer_listener(move || {
+            let _ = answers.send(Heard::Answer);
+        });
         background.set_wake_listener(Some(Arc::new(move |event| {
-            let _ = wake_tx.send(event);
+            let _ = heard.send(Heard::Wake(event));
         })));
     }
 
@@ -195,7 +199,7 @@ pub(crate) async fn run(
     let finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
-            &mut wake_rx,
+            &mut hears,
             || background.as_ref().is_some_and(|b| b.has_more_to_say()),
         )
         .await;
@@ -323,15 +327,17 @@ struct Conversation<'a> {
 /// How often an interrupt is asked again while a turn has not ended.
 const INTERRUPT_AGAIN: Duration = Duration::from_millis(100);
 
+/// How often a run that waits asks whether there is still something to wait for.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
 impl Conversation<'_> {
-    /// Hold the task's turn, then a developer turn for each settled job `wakes`
-    /// brings and each one the session takes to read what its agents answered, until
-    /// a turn does not finish of its own accord or nothing the session started is
-    /// `waiting` to be heard.
+    /// Hold the task's turn, then a developer turn for each settled job and each agent's
+    /// answer that `hears` brings, until a turn does not finish of its own accord or
+    /// nothing the session started is `waiting` to be heard.
     async fn hold(
         &self,
         task: Input,
-        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
+        hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
     ) -> Finished {
         let mut next = Some(task);
@@ -348,12 +354,14 @@ impl Conversation<'_> {
                     let sent = self.interrupting(self.session.send(input)).await;
                     self.settled(sent.map(drop)).await
                 }
-                None => match self.next(wakes, seen.as_ref(), &waiting).await {
-                    Next::Wake(event) => {
-                        self.manager.wake(self.session, &event);
+                None => match self.next(hears, &waiting).await {
+                    Next::Heard(heard) => {
+                        match heard {
+                            Heard::Wake(event) => self.manager.wake(self.session, &event),
+                            Heard::Answer => self.manager.read_answers(self.session),
+                        }
                         self.settled(Ok(())).await
                     }
-                    Next::Turn(turn) => Ok(turn),
                     Next::Cancelled => {
                         return Finished {
                             code: 3,
@@ -365,6 +373,8 @@ impl Conversation<'_> {
                 },
             };
             let turn = match held {
+                // The answer was read by a turn that ran meanwhile, so none ran for it.
+                Ok(turn) if seen.as_ref() == Some(&turn.turn_id) => continue,
                 Ok(turn) if turn.reason != TurnReason::Error => turn,
                 held => return self.failed(held.err()),
             };
@@ -398,28 +408,22 @@ impl Conversation<'_> {
     /// Wait for the next thing to hear. What is already there is heard before an
     /// interrupt, and a wait for something still to come ends on one instead of
     /// hanging Ctrl-C.
-    async fn next(
-        &self,
-        wakes: &mut UnboundedReceiver<BackgroundWakeEvent>,
-        seen: Option<&TurnId>,
-        waiting: impl Fn() -> bool,
-    ) -> Next {
-        if let Ok(event) = wakes.try_recv() {
-            return Next::Wake(event);
-        }
-        tokio::select! {
-            biased;
-            turn = self.manager.next_turn(self.session, seen, waiting) => {
-                turn.map_or(Next::Nothing, Next::Turn)
+    async fn next(&self, hears: &mut UnboundedReceiver<Heard>, waiting: impl Fn() -> bool) -> Next {
+        loop {
+            // Asked first: what is no longer waited for has been heard by then.
+            let waits = waiting();
+            if let Ok(heard) = hears.try_recv() {
+                return Next::Heard(heard);
             }
-            Some(event) = wakes.recv() => Next::Wake(event),
-            () = self.cancel.cancelled() => {
-                // A turn the session was in the middle of is interrupted like any
-                // other, and says so itself.
-                match self.settled(Ok(())).await {
-                    Ok(turn) if Some(&turn.turn_id) != seen => Next::Turn(turn),
-                    _ => Next::Cancelled,
-                }
+            if !waits {
+                return Next::Nothing;
+            }
+            tokio::select! {
+                biased;
+                Some(heard) = hears.recv() => return Next::Heard(heard),
+                () = self.cancel.cancelled() => return Next::Cancelled,
+                // An agent that is stopped, or a wake whose jobs are gone, says nothing.
+                () = tokio::time::sleep(LOOK_AGAIN) => {}
             }
         }
     }
@@ -989,12 +993,17 @@ impl Drop for WakeListenerGuard {
     }
 }
 
-/// What a run that holds its session open hears next.
-enum Next {
+/// What a run is told between its turns, each worth a turn of its own.
+enum Heard {
     /// Jobs it asked to be woken for settled.
     Wake(BackgroundWakeEvent),
-    /// The session took a turn by itself.
-    Turn(TurnOutcome),
+    /// An agent it started has answered.
+    Answer,
+}
+
+/// What a run that holds its session open does next.
+enum Next {
+    Heard(Heard),
     Cancelled,
     /// Nothing more is coming.
     Nothing,
