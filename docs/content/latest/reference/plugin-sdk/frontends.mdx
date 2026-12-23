@@ -145,8 +145,10 @@ clock is always visually last at the right edge, and the two below slots use the
 reserved blank row under the field, hidden while `/keybinds` is open.
 
 Its built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
-`Background Job(s): N` in `above-right` while background jobs run; the terminal
-merges it before plugin adornments. On a narrow terminal the clock sheds first,
+`Background Job(s): N` in `above-right` while background jobs run, and
+`Agents: N` while agents are queued or working. With both it draws
+`Background Job(s): 1 · Agents: 2`. The terminal merges it before plugin
+adornments. On a narrow terminal the clock sheds first,
 then whole right-edge pieces from the front, then trailing left-row pieces while
 more than one remains; the last left piece clips to the available cells rather
 than vanishing.

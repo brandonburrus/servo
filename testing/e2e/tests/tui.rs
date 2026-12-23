@@ -747,6 +747,41 @@ fn an_agent_the_owner_starts_from_the_prompt_answers_in_the_conversation() {
     assert!(!surface.raw.contains("Still running"), "it left unasked");
 }
 
+/// The count beside the prompt is of jobs and agents apart, stays while the session is
+/// idle, and follows each as it ends.
+#[test]
+fn agents_at_work_are_counted_beside_the_prompt_as_jobs_are() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to(
+            "read the parser",
+            runs("until test -e go; do sleep 0.05; done"),
+        ),
+        to("read the parser", says("it is fine")),
+        runs(
+            "job start --name sleeper -- sh -c 'until test -e end; do sleep 0.05; done'; \
+             agent start --name reader 'read the parser'",
+        ),
+        says("both are up"),
+        says("noted"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("look into it\r");
+    surface.wait_for("both are up");
+    surface.wait_until_idle();
+    surface.wait_for("Background Job(s): 1 \u{b7} Agents: 1");
+
+    workspace.write("end", "");
+    surface.wait_until_gone("Background Job(s)");
+    surface.wait_for("Agents: 1");
+
+    workspace.write("go", "");
+    surface.wait_for("noted");
+    surface.wait_until_gone("Agents: 1");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// The owner's whole journey over an agent the model started: see it in the list, open
 /// it while it works, tell it something, go back, and stop it. The model learns of both
 /// at its next request, which neither of them starts.
