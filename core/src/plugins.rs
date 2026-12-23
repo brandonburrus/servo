@@ -2132,11 +2132,16 @@ fn check_rule(
             let Some(project_value) = value_at_in_settings(project, &components) else {
                 return Ok(());
             };
-            let Some(effective_value) =
-                value_at(effective, &components).filter(|value| value.is_number())
+            // A cap nobody set is the plugin's own, and a project may not raise that
+            // either.
+            let Some(effective_value) = value_at(effective, &components)
+                .filter(|value| value.is_number())
+                .cloned()
+                .or_else(|| rule.default.map(Value::from))
             else {
                 return Ok(());
             };
+            let effective_value = &effective_value;
             let reason = if !project_value.is_number()
                 || project_value.as_f64().is_some_and(|number| number < 0.0)
             {
@@ -2166,6 +2171,16 @@ fn check_rule(
             }
             Err(PluginError::new(
                 format!("sets {full_key} to false, which turns off a safeguard that is on"),
+                NARROW_HINT,
+            )
+            .with_source(source))
+        }
+        NarrowCheck::UserOnly => {
+            if value_at_in_settings(project, &components).is_none() {
+                return Ok(());
+            }
+            Err(PluginError::new(
+                format!("sets {full_key}, which only user config may set"),
                 NARROW_HINT,
             )
             .with_source(source))

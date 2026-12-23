@@ -65,6 +65,16 @@ fn a_manifest_declares_no_narrowing_unless_asked_to() {
         NarrowRule::default_on("guard").check,
         NarrowCheck::DefaultOn
     );
+    assert_eq!(NarrowRule::user_only("guard").check, NarrowCheck::UserOnly);
+    let capped = NarrowRule::limit_from("depth", 2);
+    assert_eq!(
+        (capped.check, capped.default),
+        (NarrowCheck::Limit, Some(2))
+    );
+    assert_eq!(
+        serde_json::to_value(&capped).unwrap(),
+        serde_json::json!({"key": "depth", "check": "limit", "default": 2})
+    );
 }
 
 #[test]
@@ -113,6 +123,7 @@ fn a_manifest_holding_owned_strings_round_trips() {
     manifest.narrow = vec![NarrowRule {
         key: String::from("limits.turns").into(),
         check: NarrowCheck::Limit,
+        default: None,
     }]
     .into();
 

@@ -78,10 +78,13 @@ pub struct Manifest {
 pub struct NarrowRule {
     pub key: Cow<'static, str>,        // relative to the plugin block, e.g. "limits.turns"
     pub check: NarrowCheck,
+    pub default: Option<u64>,          // for Limit: the cap that holds when no layer sets one
 }
-pub enum NarrowCheck { Limit, DefaultOn }
+pub enum NarrowCheck { Limit, DefaultOn, UserOnly }
 impl NarrowRule {
     pub const fn limit(key: &'static str) -> Self;
+    pub const fn limit_from(key: &'static str, default: u64) -> Self;
+    pub const fn user_only(key: &'static str) -> Self;
     pub const fn default_on(key: &'static str) -> Self;
 }
 
@@ -984,10 +987,10 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 ```text
 job start [--name N] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
-job list                              id, name, status (running|exited N|killed), age, log size, truncated/unverified notes
+job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
-job wake [all | any | <job-id>]      arm a non-blocking wake; prints armed or final status
-job kill <id>                         SIGTERM group, configured grace, then SIGKILL
+job wake [all | any | <job-id>] [--only agents|commands]   arm a non-blocking wake; prints armed or final status
+job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
 
 - The host background service, not the plugin, spawns through the session's selected
@@ -995,14 +998,18 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   `grant: None`, and keeps the guard at `<session>/jobs/run/<id>.guard` and the private
   log at `<session>/jobs/<id>.log`. The plugin keeps atomic per-job metadata under
   `<session>/plugins/jobs/<id>.json`.
-- `job start` assigns the next plain decimal job id after the highest numbered
-  record or known host job it sees (`1`, `2`, `3`, ...), and rejects an empty
+- The background service hands out ids (`BackgroundProcesses::next_id`): the next plain
+  decimal number after every job the session has had, processes and
+  [agents](subagents.md#agents-and-jobs) alike, live or left as a log, a guard, or a
+  record. `job start` rejects an empty
   command, a malformed command line, or a name that is empty or contains control
   characters with a usage error; an unknown job id or an ID/log/guard collision is an
   ordinary error. It prints only the job id.
-- `job list` prints TSV rows (`id`, `name`, `status`, `age`, `N bytes`) or
+- `job list` prints TSV rows (`id`, `name`, `status`, `kind`, `age`, `N bytes`) or
   `no background jobs`. An unnamed job shows `-`; a truncated or unverified job adds a
-  note with the unverified reason.
+  note with the unverified reason. An agent's row has its label, its state, and the kind
+  `agent`, and ends at its age, because it has no log. `job logs` refuses an agent and names
+  `agent transcript`.
 - `job logs` defaults to the last 200 lines; `--tail` and `--from` are mutually
   exclusive, and `--from` past the log's end is an error naming the requested and
   actual sizes. Displayed output has terminal escapes removed and session redaction
@@ -1018,7 +1025,8 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
   when none is verified. When the selected jobs settle, the session's wake listener
   receives their statuses (an unverified settlement is reported as unverified) and
   the host wakes the model with a developer message carrying a `WakeTrigger`
-  telling it to continue with `job list` and `job logs`; a wake waits behind a
+  telling it to continue with `job list` and `job logs`, or `agent transcript` for an
+  agent; a wake waits behind a
   running turn and is dropped when the listener clears. The host service and SDK keep a blocking `wait` for callers that
   need one. `job kill` leaves a terminal job unchanged.
 - Job logs are capped at `jobs.max_log_bytes` (default 50 MiB). Past the cap, output
@@ -1036,9 +1044,9 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
 - Jobs run in the caller's cwd (`Invocation.cwd`). They inherit the session's
   environment policy without carrying approval grants or withheld credential variables.
 - `/jobs` defaults to `list` and supports `list`, `logs <id> [--tail N | --from BYTE]`,
-  and `kill <id>`. It reads the same plugin records, refuses `start` with a hint to use
+  and `kill <id>`, over processes and agents. It reads the same plugin records, refuses `start` with a hint to use
   `job start` through the model, prints `No background jobs` when empty, and renders a
-  Markdown table (`ID`, `Name`, `Status`, `Age`, `Log`, `Notes`) with redaction and
+  Markdown table (`ID`, `Name`, `Status`, `Kind`, `Age`, `Log`, `Notes`) with redaction and
   escaped pipes.
 
 ### `context` command

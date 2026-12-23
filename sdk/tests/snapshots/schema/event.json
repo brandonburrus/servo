@@ -2016,6 +2016,10 @@
           "type": "string",
           "default": ""
         },
+        "unenforced": {
+          "description": "Whether nothing held it to `read_only`: the owner allowed that.",
+          "type": "boolean"
+        },
         "worktree": {
           "anyOf": [
             {
