@@ -1444,6 +1444,11 @@ async fn slash(
         let _ = shared.draw();
         return None;
     };
+    let docs = shared.slash_docs();
+    if let Some(path) = commands::help_path(&docs, &name, args) {
+        shared.print(&commands::help_page(&docs, &path));
+        return None;
+    }
     // The keybinds screen is the surface's own, so the surface runs it: a command
     // reaches the terminal only through `FrontendServices`, which has no screen to
     // open, and adding one would put this surface's view in the plugin contract.
@@ -1487,10 +1492,11 @@ async fn slash(
 /// Put a `/name` line where a typed line goes, unless its command keeps it off the
 /// screen. Either way it is there to recall.
 fn echo(shared: &Shared, line: &str) {
-    let (name, _) = route(line);
+    let (name, args) = route(line);
     // A line that names no command is shown, so the refusal under it has
-    // something to refer to.
-    let shown = shared.find(&name).is_none_or(|command| command.echoed());
+    // something to refer to, and so is one that asks for a help page.
+    let shown = shared.find(&name).is_none_or(|command| command.echoed())
+        || commands::help_path(&shared.slash_docs(), &name, args).is_some();
     let mut app = shared.app();
     if shown {
         app.slashed(line);
