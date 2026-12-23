@@ -84,6 +84,8 @@ pub(crate) struct Refusal {
     pub(crate) reason: String,
     /// Nobody could be asked, which is what `--on-ask fail` ends a run for.
     pub(crate) unanswered: bool,
+    /// The owner was asked and said no.
+    pub(crate) by_owner: bool,
 }
 
 /// Settles permission for one session's lines, wherever they come from: a
@@ -178,6 +180,7 @@ impl Gate {
                         .redaction
                         .redact_text(&with_outcome(reason, asked.rerun)),
                     unanswered: false,
+                    by_owner: false,
                 });
             }
             _ => {}
@@ -394,6 +397,7 @@ impl Gate {
         Refusal {
             reason: self.redaction.redact_text(&with_outcome(said, asked.rerun)),
             unanswered: by == ApprovalBy::Policy,
+            by_owner: by == ApprovalBy::User,
         }
     }
 }
@@ -469,7 +473,7 @@ impl Checkpoint {
                 let reason = refusal.reason.clone();
                 // A turn can be interrupted, but a job would go on asking and
                 // hold the terminal for as long as it runs.
-                if caller.origin == Origin::Job {
+                if caller.origin == Origin::Job && refusal.by_owner {
                     caller.refused.store(true, Ordering::SeqCst);
                 }
                 self.gate.permissions.note_unanswered(refusal);
@@ -588,8 +592,11 @@ async fn settle_hosted(
     cancel: &CancellationToken,
 ) {
     let mut harmless = Vec::new();
+    let git_reads = std::mem::take(&mut examined.git_reads);
+    let mut only_session = true;
     for unsettled in std::mem::take(&mut examined.unsettled) {
         let Some(command) = hosted.get(&unsettled.name) else {
+            only_session = false;
             continue;
         };
         let effect = tokio::select! {
@@ -599,7 +606,13 @@ async fn settle_hosted(
         };
         if effect == CommandEffect::Session {
             harmless.push(unsettled.item);
+        } else {
+            only_session = false;
         }
+    }
+    if only_session && !git_reads.is_empty() {
+        harmless.extend(git_reads);
+        examined.hardened_git = true;
     }
     let mut index = 0;
     examined.items.retain(|_| {

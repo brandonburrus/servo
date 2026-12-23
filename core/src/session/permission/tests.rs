@@ -24,7 +24,8 @@ use crate::{
     SessionSettings, Shell, ShellSettings, Turn,
 };
 
-/// Asks for each command in turn, then says it is done.
+/// Asks for each command in turn, or for a call written out as its arguments, then
+/// says it is done. An empty one ends the turn.
 struct Script {
     commands: Vec<String>,
     round: AtomicUsize,
@@ -50,15 +51,21 @@ impl Provider for Script {
         _: CancellationToken,
     ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>> {
         let round = self.round.fetch_add(1, Ordering::SeqCst);
-        let (delta, reason) = match self.commands.get(round) {
+        let command = self
+            .commands
+            .get(round)
+            .filter(|command| !command.is_empty());
+        let (delta, reason) = match command {
             Some(command) => (
                 ModelDelta::ToolCall {
                     index: 0,
                     id: Some(CallId::from(format!("call_{round}"))),
                     name: Some("bash".to_owned()),
-                    arguments: Some(
-                        serde_json::json!({"command": command, "description": "try"}).to_string(),
-                    ),
+                    arguments: Some(if command.starts_with('{') {
+                        command.clone()
+                    } else {
+                        serde_json::json!({"command": command, "description": "try"}).to_string()
+                    }),
                     opaque: None,
                 },
                 FinishReason::TOOL_CALLS,
@@ -753,6 +760,133 @@ async fn a_guarded_file_a_script_ran_into_is_asked_about_after_a_success() {
             "{results:?}"
         );
         assert_eq!(log.approvals(), 0, "it is not the sandbox's question");
+    }
+}
+
+/// The sandbox is told what the owner allowed before the command ran, so it does
+/// not stop the command there and ask a second time.
+#[tokio::test]
+async fn a_file_allowed_before_the_run_is_let_past_by_the_sandbox() {
+    let log = Log::default();
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let asks = guarding(&[("/guarded/**", PermissionVerdict::Ask)]);
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &["echo x > /guarded/a"],
+        &asks,
+        asking(),
+        &log,
+    );
+
+    answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+
+    assert_eq!(log.questions().len(), 1);
+    assert_eq!(guard.approved(), [vec!["/guarded/a".to_owned()]]);
+}
+
+/// A path in a line starts from the folder the call names.
+#[tokio::test]
+async fn a_calls_own_folder_is_where_its_paths_start() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path().canonicalize().expect("canonical");
+    let kept = root.join("kept");
+    std::fs::create_dir(&kept).expect("a folder");
+    let denies = guarding(&[(&format!("{}/**", kept.display()), PermissionVerdict::Deny)]);
+    let in_folder = |dir: &Path| {
+        serde_json::json!({"command": "echo x > made", "description": "try", "dir": dir})
+            .to_string()
+    };
+    let log = Log::default();
+    let mut session = session(&[&in_folder(&kept), &in_folder(&root)], &denies, true, &log);
+
+    run(&mut session).await;
+
+    assert_eq!(log.refusals().len(), 1, "{:?}", log.refusals());
+    assert!(!kept.join("made").exists());
+    assert!(root.join("made").exists());
+}
+
+/// What the owner decides applies to a session another one started from its next
+/// command, and is recorded only in the owner's.
+#[tokio::test]
+async fn a_child_that_is_already_running_follows_its_parent() {
+    let shared = Arc::new(Permissions::default());
+    let log = Log::default();
+    let touch = "touch /dev/null";
+    let mut child = session(
+        &[touch, "", touch, "", touch],
+        &PermissionsConfig::default(),
+        false,
+        &log,
+    );
+    child.inherit_permissions(Arc::clone(&shared));
+
+    run(&mut child).await;
+    assert_eq!((log.started().len(), log.refusals().len()), (1, 0));
+
+    shared.choose(PermissionMode::Manual).expect("a mode");
+    run(&mut child).await;
+    assert_eq!((log.started().len(), log.refusals().len()), (1, 1));
+
+    shared
+        .remember(&[PermissionPattern::command("touch")])
+        .expect("an answer");
+    run(&mut child).await;
+    assert_eq!((log.started().len(), log.refusals().len()), (2, 1));
+    assert!(log.payloads().iter().all(|payload| !matches!(
+        payload,
+        EventPayload::PermissionModeChanged { .. } | EventPayload::PermissionRemembered { .. }
+    )));
+}
+
+/// `git status && job list` only reads when `job list` says it only touches the
+/// session, and what it says comes after the line was read.
+#[tokio::test]
+async fn git_beside_a_servo_command_waits_for_what_that_one_says() {
+    use servo_agent_sdk::{
+        Command, CommandEffect, CommandIo, CommandSpec, Invocation, PermissionCause,
+    };
+
+    struct Says(CommandEffect);
+
+    #[async_trait]
+    impl Command for Says {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("tool", "a tool", "tool")
+        }
+
+        async fn effect(&self, _: &[String]) -> CommandEffect {
+            self.0
+        }
+
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_sdk::Result<i32> {
+            Ok(0)
+        }
+    }
+
+    let item = |name: &str| {
+        PermissionItem::command(
+            vec![Some(name.to_owned())],
+            PermissionVerdict::Ask,
+            PermissionCause::mode(PermissionMode::Manual, None),
+        )
+    };
+    for (effect, left) in [(CommandEffect::Session, 0), (CommandEffect::Acts, 2)] {
+        let mut examined = crate::permissions::Examined::clear();
+        examined.items = vec![item("git"), item("tool")];
+        examined.git_reads = vec![0];
+        examined.unsettled = vec![crate::permissions::Unsettled {
+            item: 1,
+            name: "tool".to_owned(),
+            argv: Vec::new(),
+        }];
+        let hosted: std::collections::BTreeMap<String, Arc<dyn Command>> =
+            [("tool".to_owned(), Arc::new(Says(effect)) as _)].into();
+
+        super::settle_hosted(&mut examined, &hosted, &CancellationToken::new()).await;
+
+        assert_eq!(examined.items.len(), left, "{effect:?}");
+        assert_eq!(examined.hardened_git, left == 0, "{effect:?}");
     }
 }
 

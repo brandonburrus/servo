@@ -409,6 +409,94 @@ async fn a_job_speaks_for_itself_until_it_ends() {
     assert!(world.invoke("tool act", &held).await.is_err());
 }
 
+/// The owner is not asked again by a job they refused, and that is only a job they
+/// refused: an entry that stops one command says nothing about the next.
+#[tokio::test]
+async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
+    let world = World::new(
+        &config(
+            PermissionMode::Manual,
+            &[("tool stopped", PermissionVerdict::Deny)],
+        ),
+        true,
+    );
+    let passes = JobPasses {
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let scope = world.model_call(&[]);
+    let job = passes.issue(Some(&CallId::from("call_1")));
+    let held = token(&job.env);
+    drop(scope);
+
+    let ran = world.invoke("tool stopped", &held).await;
+    assert!(ran.expect_err("refused").contains("refused by the entry"));
+
+    let refusing = async {
+        let id = world.question().await;
+        world
+            .owner
+            .resolve_permission(&id, PermissionAnswer::deny(None))
+            .expect("the question is pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool act", &held), refusing);
+    assert!(ran.expect_err("refused").contains("the owner refused"));
+
+    let ran = world.invoke("tool other", &held).await;
+    assert!(
+        ran.expect_err("refused")
+            .contains("the owner refused this job already")
+    );
+    assert_eq!(world.questions(), 1);
+}
+
+/// Nobody refused a job when nobody could be asked, so each command it goes without
+/// is on record.
+#[tokio::test]
+async fn a_job_nobody_can_answer_for_leaves_every_question_on_record() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), false);
+    let passes = JobPasses {
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let job = passes.issue(None);
+    for (at, line) in ["tool act", "tool other"].into_iter().enumerate() {
+        let ran = world.invoke(line, &token(&job.env)).await;
+        assert!(ran.expect_err("refused").contains("nobody can give it"));
+        assert_eq!(world.questions(), at + 1);
+    }
+}
+
+/// A job is let past the files its line was allowed to touch.
+#[tokio::test]
+async fn a_job_is_given_the_files_its_line_was_allowed() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let passes = JobPasses {
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let allowed = servo_agent_sdk::FileRule::new(
+        servo_agent_sdk::PathGlob::literal(Path::new("/work/a.sql")),
+        servo_agent_sdk::PermissionAccess::Write,
+        PermissionVerdict::Allow,
+    );
+    let scope = CallScope::for_model(
+        &world.dispatcher,
+        &CallId::from("call_1"),
+        &CancellationToken::new(),
+        Vec::new(),
+        vec![allowed.clone()],
+    );
+
+    let job = passes.issue(Some(&CallId::from("call_1")));
+
+    assert_eq!(
+        job.files,
+        servo_agent_sdk::FileAccess::enforced(vec![allowed])
+    );
+    drop(scope);
+}
+
 #[tokio::test]
 async fn a_nested_run_is_told_what_its_caller_may_do_and_nobody_else_is() {
     let world = World::new(

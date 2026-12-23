@@ -367,11 +367,7 @@ fn an_unknown_word_where_an_option_could_stand_asks() {
         "cat src/*.rs",
         "head -n \"$X\" a",
         "for f in a b; do cat \"src/$f\"; done",
-        "cat \"$(ls)/x\" || true",
-    ]
-    .iter()
-    .take(6)
-    {
+    ] {
         assert!(place.runs(line), "{line}");
     }
     for line in [
@@ -379,6 +375,7 @@ fn an_unknown_word_where_an_option_could_stand_asks() {
         "cat \"$X\"",
         "cat *.rs",
         "cat \"$(ls)\"",
+        "cat \"$(ls)/x\"",
         "head -n $X a",
         "ls -$X",
         "cat \"-$X\"",

@@ -34,6 +34,8 @@ mod tools;
 mod walk;
 mod word;
 
+#[cfg(test)]
+pub(crate) use examine::Unsettled;
 pub(crate) use examine::{Examined, Surroundings, examine, examine_command};
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;

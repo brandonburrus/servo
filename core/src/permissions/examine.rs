@@ -82,6 +82,9 @@ pub(crate) struct Examined {
     pub(crate) unreadable: Option<String>,
     /// Items to settle by asking the command, before anyone else is.
     pub(crate) unsettled: Vec<Unsettled>,
+    /// Items for `git` that only reads, to drop as well when every one of
+    /// `unsettled` turns out to touch only the session.
+    pub(crate) git_reads: Vec<usize>,
     /// Every command on the line, for a Servo command that is checked again when
     /// it is invoked.
     pub(crate) commands: Vec<Vec<Option<String>>>,
@@ -97,6 +100,7 @@ impl Examined {
             items: Vec::new(),
             unreadable: None,
             unsettled: Vec::new(),
+            git_reads: Vec::new(),
             commands: Vec::new(),
             hardened_git: false,
         }
@@ -159,8 +163,17 @@ const SHADOWED: &str = "it gives a command it uses another meaning";
 #[derive(Default)]
 struct Reads {
     standings: Vec<Standing>,
-    /// `git` counts, where the list has it.
-    git: bool,
+    git: GitReads,
+}
+
+/// Whether `git` counts, where the list has it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum GitReads {
+    #[default]
+    No,
+    /// When the Servo commands beside it turn out to touch only the session.
+    Depends,
+    Yes,
 }
 
 /// Holds what was read from one line against the policy.
@@ -191,16 +204,28 @@ impl Check<'_> {
             .collect();
         // The settings that make git safe hold for the whole line, so nothing else
         // on it may be a command they could change.
-        reads.git = self.around.confined
+        if self.around.confined
             && self.reading.unreadable.is_none()
             && standings.contains(&Standing::Git)
-            && standings.iter().zip(&self.reading.commands).all(
-                |(standing, command)| match standing {
+        {
+            let beside = standings.iter().zip(&self.reading.commands);
+            let mut git = GitReads::Yes;
+            for (standing, command) in beside {
+                let counts = match standing {
                     Standing::ReadOnly => true,
                     Standing::Git => self.trusts_git(command),
                     Standing::Ordinary => self.settled_servo_command(command),
-                },
-            );
+                };
+                if !counts {
+                    git = GitReads::Depends;
+                    if *standing == Standing::Git || !self.can_say(command) {
+                        git = GitReads::No;
+                        break;
+                    }
+                }
+            }
+            reads.git = git;
+        }
         reads.standings = standings;
         reads
     }
@@ -219,6 +244,18 @@ impl Check<'_> {
     fn settled_servo_command(&self, command: &LineCommand) -> bool {
         self.around.hosted.contains_key(command.name())
             && self.against(command, &command.argv()).is_none()
+    }
+
+    /// Whether a command is one of Servo's that nothing stands against but the
+    /// mode, so that its own word settles it.
+    fn can_say(&self, command: &LineCommand) -> bool {
+        let words = command.argv();
+        self.around.hosted.contains_key(command.name())
+            && words.iter().all(Option::is_some)
+            && matches!(
+                self.against(command, &words),
+                Some((_, PermissionCause::Mode { .. }))
+            )
     }
 
     /// Whether the line gives a function the name of a command it then uses. What
@@ -251,18 +288,23 @@ impl Check<'_> {
         let Some((verdict, cause)) = stands else {
             return;
         };
+        let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
             match reads.standings.get(at) {
                 Some(Standing::ReadOnly) => return,
-                Some(Standing::Git) if reads.git => {
+                Some(Standing::Git) if reads.git == GitReads::Yes => {
                     examined.hardened_git = true;
                     return;
                 }
+                Some(Standing::Git) => git_reads = reads.git == GitReads::Depends,
                 _ => {}
             }
         }
         if !asked.insert((verdict, words.clone())) {
             return;
+        }
+        if git_reads {
+            examined.git_reads.push(examined.items.len());
         }
         let mut item = PermissionItem::command(words, verdict, cause);
         if let Some((start, end)) = command.span() {
