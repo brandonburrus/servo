@@ -1,7 +1,7 @@
 //! Wire types for every boundary servo speaks across: the canonical transcript,
 //! the session event log, the provider seam, the dispatcher JSON-RPC protocol
-//! plugin commands arrive on, and (later) the `serve` protocol a desktop frontend
-//! drives.
+//! plugin commands arrive on, and the [`connection`] a surface in another process
+//! drives a session over.
 //!
 //! The types are MIT like the crate that holds them, so a plugin author can
 //! vendor them without inheriting the harness license (see
@@ -17,6 +17,8 @@
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
 mod approval;
+#[cfg(feature = "plugin")]
+pub mod connection;
 mod context;
 mod dispatch;
 mod event;
@@ -27,6 +29,7 @@ mod pick;
 mod plugin_host;
 mod prompt;
 mod question;
+mod queue;
 mod session;
 mod snapshot;
 mod text;
@@ -67,6 +70,7 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
+pub use queue::{QueueId, QueuedInput};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,
 };

@@ -92,6 +92,7 @@ impl Listing {
 
 /// Whether a new session works in a git worktree of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum WorktreeChoice {
@@ -440,7 +441,8 @@ impl ListFilter {
 /// A resumed session runs where it was stored, so its surface reads the
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Presentation {
     /// How much of a command the surface shows by default.
