@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
-use crate::args::Task;
+use crate::args::{Access, Task};
 use crate::assemble::store_prompt;
 
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    BackgroundWakeEvent, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
+    BackgroundWakeEvent, ChildSpec, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -20,8 +20,8 @@ use crate::sink::{Mode, StreamSink};
 
 use super::{
     Conversation, CtrlC, Finished, Pending, StoreError, check_declared_parts, command_level,
-    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, on_ctrl_c,
-    pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    defined_worktree, encode_pending, end_reason, exit_code, failure_lines, merge_verdict,
+    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
     report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
     worktree_choice,
 };
@@ -1505,4 +1505,54 @@ fn a_run_with_nothing_to_do_asks_the_model_nothing() {
     );
 
     assert!(asked.lock().expect("requests").is_empty());
+}
+
+/// What a definition says about a worktree, what the command line says, and who is
+/// asking each have their say, in that order from last to first.
+#[test]
+fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
+    let plain = ChildSpec::new("");
+    let working = ChildSpec::new("").with_worktree(true);
+    let reading = ChildSpec::new("").with_read_only(true);
+    let named = || WorktreeChoice::New(Some("fix".to_owned()));
+    for (spec, choice, access, expected) in [
+        (
+            &plain,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Auto),
+        ),
+        (&plain, named(), Access::Human, Some(named())),
+        (
+            &working,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::New(None)),
+        ),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&working, named(), Access::Human, Some(named())),
+        // A file is no way around what a bash tool call may not ask for.
+        (&working, WorktreeChoice::Auto, Access::AgentBash, None),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::AgentBash,
+            Some(WorktreeChoice::Off),
+        ),
+        (
+            &reading,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&reading, named(), Access::Human, None),
+    ] {
+        let settled = defined_worktree(spec, choice.clone(), access);
+        assert_eq!(settled.ok(), expected, "{choice:?} for {access:?}");
+    }
 }

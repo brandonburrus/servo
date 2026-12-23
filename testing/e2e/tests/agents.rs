@@ -31,6 +31,13 @@ fn runs(command: &str) -> Reply {
 
 /// `servo <args>` in a scratch directory, whose home has one agent definition.
 fn servo(mock: &Mock, args: &[&str]) -> Output {
+    let output = servo_with(mock, "", args);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    output
+}
+
+/// The same with more `fields` in the definition, however it exits.
+fn servo_with(mock: &Mock, fields: &str, args: &[&str]) -> Output {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let home = scratch.path().join("home");
     let project = scratch.path().join("project");
@@ -38,7 +45,9 @@ fn servo(mock: &Mock, args: &[&str]) -> Output {
     std::fs::create_dir_all(&project).expect("a project");
     std::fs::write(
         home.join("agents/helper.md"),
-        "---\nname: helper\ndescription: Helps with greetings.\n---\nAlways be brief.\n",
+        format!(
+            "---\nname: helper\ndescription: Helps with greetings.\n{fields}---\nAlways be brief.\n"
+        ),
     )
     .expect("a definition");
     let output = harness::command(&project, &mock.base_url())
@@ -48,7 +57,6 @@ fn servo(mock: &Mock, args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("servo runs");
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     output
 }
@@ -163,6 +171,74 @@ fn a_definition_is_offered_by_name_and_an_unknown_one_is_refused() {
         "{result}"
     );
     assert!(result.ends_with("\nhi\n"), "{result}");
+}
+
+/// The commands the system prompt of `request` lists.
+fn offered(request: &Value) -> Vec<String> {
+    let prompt = text(&messages(request)[0]);
+    ["agent", "job", "context", "skill"]
+        .into_iter()
+        .filter(|name| prompt.contains(&format!("\n- {name}: ")))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_whole_run_follows_a_definition() {
+    let mock = Mock::start(vec![runs("job list; echo code $?"), says("done")]);
+    let fields = "model: mock/other\ncommands: [job]\nlimits: { requests: 2 }\n";
+    let output = servo_with(&mock, fields, &["run", "--agent", "helper", "greet me"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+
+    let requests = mock.requests();
+    let prompt = text(&messages(&requests[0])[0]);
+    assert!(prompt.contains("Always be brief."), "{prompt}");
+    assert!(!prompt.contains("You are an agent."), "{prompt}");
+    assert_eq!(offered(&requests[0]), ["job"], "{prompt}");
+    assert_eq!(requests[0]["model"], "other");
+    let result = tool_result(&requests[1]);
+    assert!(result.contains("code 0\n"), "{result}");
+}
+
+#[test]
+fn the_limit_of_a_definition_ends_the_run_it_is_for() {
+    let mock = Mock::start(vec![runs("true"), says("never sent")]);
+    let fields = "limits: { requests: 1 }\n";
+    let output = servo_with(&mock, fields, &["run", "--agent", "helper", "greet me"]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
+fn a_definition_nobody_has_and_one_nothing_can_enforce_start_nothing() {
+    for (fields, name, said) in [
+        (
+            "",
+            "nobody",
+            "no agent definition is called nobody; there is helper",
+        ),
+        (
+            "read_only: true\n",
+            "helper",
+            "sandbox.mode is none, which cannot keep",
+        ),
+    ] {
+        let mock = Mock::start(Vec::new());
+        let args = [
+            "-c",
+            "sandbox.mode=none",
+            "run",
+            "--agent",
+            name,
+            "greet me",
+        ];
+        let output = servo_with(&mock, fields, &args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(said), "{stderr}");
+        assert_eq!(mock.requests().len(), 0);
+    }
 }
 
 #[test]

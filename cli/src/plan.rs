@@ -12,16 +12,16 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, HostBlock, Hosting, Identity, ModelSelector, OpenSession, Place,
-    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
-    SessionSettings, SharedContext, Shell, StoredLog,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Place, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
     ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId, SessionOps, Warning,
 };
 
-use crate::agent::{ABOUT_ORDER, AgentPrompt, INSTRUCTIONS_ORDER, RunSandbox, Withheld};
+use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app;
 use crate::args::Fail;
 use crate::assemble::{
@@ -36,7 +36,11 @@ use crate::version::VERSION as SERVO_VERSION;
 #[derive(Clone, Debug)]
 pub(crate) enum Role {
     /// The session a frontend opened, or a resume of one nobody spawned.
-    Top { owner: bool },
+    Top {
+        owner: bool,
+        /// The definition the whole run follows, when it was started as one.
+        run_as: Option<RunAs>,
+    },
     /// A session a plugin spawned, or a resume of one.
     Child {
         base: Option<String>,
@@ -61,7 +65,7 @@ pub(crate) enum Scope {
 
 impl Role {
     pub(crate) fn owner(&self) -> bool {
-        matches!(self, Self::Top { owner: true })
+        matches!(self, Self::Top { owner: true, .. })
     }
 
     pub(crate) fn no_tools(&self) -> bool {
@@ -72,9 +76,16 @@ impl Role {
         matches!(self, Self::Top { .. })
     }
 
+    /// Whether it can be held to limits its own config does not have.
+    pub(crate) fn held(&self) -> bool {
+        !matches!(self, Self::Top { run_as: None, .. })
+    }
+
     pub(crate) fn keeps(&self, name: &str) -> bool {
         match self {
-            Self::Top { .. } => true,
+            Self::Top { run_as, .. } => run_as
+                .as_ref()
+                .is_none_or(|run_as| run_as.commands.allows(name)),
             Self::Child {
                 scope: Scope::Names(allowed),
                 ..
@@ -88,32 +99,18 @@ impl Role {
 
     fn prompt(&self, prepared: &app::Prepared, workspace: &str, hosted: &[String]) -> Prompt {
         match self {
-            Self::Top { owner } => prepared.prompt_for(workspace, *owner),
+            Self::Top {
+                owner,
+                run_as: None,
+            } => prepared.prompt_for(workspace, *owner),
+            Self::Top {
+                run_as: Some(run_as),
+                ..
+            } => prepared.child_prompt(workspace, hosted, None, &run_as.prompt.blocks()),
             Self::Child { base, agent, .. } => {
-                let agent = agent.as_ref();
-                let added: Vec<HostBlock> = [
-                    (
-                        "agent.instructions",
-                        INSTRUCTIONS_ORDER,
-                        agent.and_then(|agent| agent.instructions.clone()),
-                    ),
-                    (
-                        "agent.about",
-                        ABOUT_ORDER,
-                        agent.and_then(|agent| agent.about.clone()),
-                    ),
-                ]
-                .into_iter()
-                .filter_map(|(id, order, text)| {
-                    text.map(|text| HostBlock {
-                        id: id.to_owned(),
-                        order,
-                        text,
-                    })
-                })
-                .collect();
+                let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
                 let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
-                match agent.and_then(|agent| agent.verbatim.as_ref()) {
+                match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
                     None => prompt,
@@ -373,7 +370,7 @@ impl SessionPlan {
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
-            hooks: prepared.plugins.session_hooks(!role.is_top()),
+            hooks: prepared.plugins.session_hooks(role.held()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };

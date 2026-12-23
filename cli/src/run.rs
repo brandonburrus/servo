@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, TuiConfig};
-use servo_agent_core::{LockedDir, Session, SinkError, StoreError};
+use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
-use servo_agent_sdk::{CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
 use servo_agent_sdk::{EndReason, Error, TurnId, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
@@ -30,7 +30,7 @@ use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
-use crate::verbs::Verb;
+use crate::verbs::{Load, Owner, Verb};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -55,8 +55,9 @@ pub(crate) async fn run(
         no_stream,
         quiet,
         commands,
-        model,
-        effort,
+        agent,
+        mut model,
+        mut effort,
         resume,
         approve,
         worktree,
@@ -91,6 +92,20 @@ pub(crate) async fn run(
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
+    let policy = verb.needs.policy()?;
+    let mut worktree = worktree;
+    let run_as = match &agent {
+        Some(name) => {
+            let mut spec = definition(name, model.take(), policy, &overrides)?;
+            // A resumed session keeps the directory it was started in.
+            spec.worktree &= !resuming;
+            worktree = defined_worktree(&spec, worktree, access)?;
+            model = spec.model.take();
+            effort = effort.or(spec.effort.take());
+            Some(spec)
+        }
+        None => None,
+    };
 
     // What the session says waits in the relay until there is a writer, which
     // its own config styles.
@@ -105,8 +120,9 @@ pub(crate) async fn run(
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager =
-        Manager::with_startup(None, verb.needs.policy()?, None, None, overrides).placing_at_once();
+    let manager = Manager::with_startup(None, policy, None, None, overrides)
+        .placing_at_once()
+        .running_as(run_as);
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.
@@ -230,6 +246,59 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
     match choice {
         WorktreeChoice::Auto if access == Access::AgentBash => WorktreeChoice::Off,
         choice => choice,
+    }
+}
+
+/// What `servo run --agent` says while nothing reads definitions.
+const DEFINITIONS: Owner = Owner {
+    id: servo_agent_plugin_agents::PLUGIN_ID,
+    off: Some("the agents plugin is disabled, so no agent definitions are read"),
+};
+
+/// The agent definition `name` as this directory has it. `model` is the one the
+/// command line named, which wins.
+fn definition(
+    name: &str,
+    model: Option<String>,
+    policy: ProjectConfigPolicy,
+    overrides: &[ConfigOverride],
+) -> Result<ChildSpec, Fail> {
+    let (sources, setup, plugins) = app::load_at(None, policy, Load::Listing, overrides)?;
+    app::require_plugin(&plugins, Some(DEFINITIONS))?;
+    let config = servo_agent_core::plugin_config(
+        &setup.plugins,
+        DEFINITIONS.id,
+        &app::host_context(&sources),
+    );
+    servo_agent_plugin_agents::definition(&config, name, model).map_err(|error| {
+        Fail::new(
+            error.message(),
+            "definitions are Markdown files in ~/.servo/agents, or in .servo/agents of a \
+             trusted project",
+        )
+    })
+}
+
+/// Where a run that follows `spec` works, when the command line asked for `choice`.
+fn defined_worktree(
+    spec: &ChildSpec,
+    choice: WorktreeChoice,
+    access: Access,
+) -> Result<WorktreeChoice, Fail> {
+    match choice {
+        WorktreeChoice::New(_) if spec.read_only => Err(Fail::new(
+            "a read-only agent cannot have a worktree",
+            "drop --worktree",
+        )),
+        // One it could not write to is of no use.
+        WorktreeChoice::Auto if spec.read_only => Ok(WorktreeChoice::Off),
+        // What a bash tool call may not ask for, it may not get from a file either.
+        WorktreeChoice::Auto if spec.worktree && access == Access::AgentBash => Err(Fail::new(
+            "an agent definition that works in a worktree is not available from a bash tool call",
+            "pass --no-worktree to work in this directory",
+        )),
+        WorktreeChoice::Auto if spec.worktree => Ok(WorktreeChoice::New(None)),
+        choice => Ok(choice),
     }
 }
 

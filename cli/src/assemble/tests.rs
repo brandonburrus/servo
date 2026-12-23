@@ -118,6 +118,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
+        run_as: None,
     }
 }
 

@@ -22,13 +22,15 @@ use servo_agent_core::{
     StoredLog, TuiConfig, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
-use servo_agent_sdk::{ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, SessionId, Warning};
+use servo_agent_sdk::{
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, ReasoningEffort, SessionId, Warning,
+};
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
-use crate::agent::RunSandbox;
+use crate::agent::{RunAs, RunSandbox};
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
@@ -609,6 +611,8 @@ pub(crate) struct Request {
     pub(crate) logging: LoggingCell,
     /// How this session's project config was gated at startup.
     pub(crate) policy: ProjectConfigPolicy,
+    /// The definition a whole run follows.
+    pub(crate) run_as: Option<Arc<ChildSpec>>,
 }
 
 /// The wiring an open session runs on, as of its build or its last reload.
@@ -753,6 +757,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         owner_questions,
         approve,
         policy,
+        run_as,
     } = request;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
@@ -780,6 +785,15 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // session is never owner-capable: even when a surface reopens it, its model
     // does not get to wait on a person through `ask-user`.
     let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
+    if resumed.is_some() && run_as.is_some() {
+        return Err(Fail::new(
+            format!(
+                "session {} was started by another session and keeps what that one gave it",
+                open.meta().id
+            ),
+            "drop --agent to continue it",
+        ));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -789,17 +803,23 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         },
         None => crate::plan::Role::Top {
             owner: owner_questions,
+            run_as: match &run_as {
+                Some(spec) => Some(RunAs::of(spec, &prepared)?),
+                None => None,
+            },
         },
     };
 
-    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only);
+    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
+        || run_as.as_ref().is_some_and(|spec| spec.read_only);
     let place = Place {
         read_only,
         ..Place::default()
     };
-    if let Some(Resumed { limits, .. }) = &resumed {
+    let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
+    if let Some(limits) = given.or(run_as.map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
-        place.tree.join(&open.meta().id, None, (*limits).into());
+        place.tree.join(&open.meta().id, None, limits.into());
     }
 
     // The log writes first and the broadcast second, so a surface that sees an
@@ -1029,7 +1049,7 @@ impl SessionRefresher for CliRefresher {
             provider: wired.provider,
             reasoning: wired.reasoning,
             shell: wired.shell,
-            hooks: prepared.plugins.session_hooks(!self.role.is_top()),
+            hooks: prepared.plugins.session_hooks(self.role.held()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),

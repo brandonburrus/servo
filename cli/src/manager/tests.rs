@@ -257,6 +257,7 @@ fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
     };
@@ -298,6 +299,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
     };
@@ -752,6 +754,7 @@ fn manager() -> Manager {
         frontend: None,
         overrides: Vec::new(),
         announced: Mutex::new(BTreeSet::new()),
+        run_as: None,
         at_once: false,
         refreshes: Mutex::new(Vec::new()),
     }
