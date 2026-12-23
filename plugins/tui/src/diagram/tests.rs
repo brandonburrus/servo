@@ -96,3 +96,19 @@ fn a_drawing_asked_for_again_is_the_same_one_and_fits_its_width() {
         "{first:?}"
     );
 }
+
+#[test]
+fn a_class_diagrams_end_texts_are_drawn_or_the_source_is() {
+    let kept = "classDiagram\n  Customer \"1\" --> \"*\" Order : places\n";
+    let rows = drawn(kept, 80);
+    for text in ["1", "*", "places"] {
+        assert!(rows.contains(text), "{text} is missing:\n{rows}");
+    }
+
+    // Side by side there is no room for them, which nothing else reports.
+    let dropped = "classDiagram\n  direction LR\n  \
+                   Customer \"exactly one\" --> \"zero or more\" Order\n";
+    assert_eq!(draw(dropped, 80), None);
+    let plain = "classDiagram\n  direction LR\n  Customer --> Order\n";
+    assert!(draw(plain, 80).is_some());
+}

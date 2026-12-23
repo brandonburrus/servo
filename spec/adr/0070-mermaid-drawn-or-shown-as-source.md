@@ -29,6 +29,9 @@ the fence's source when any of these holds:
 - the diagram does not parse, is of a kind not drawn, or does not fit the width
 - the renderer's `measure` report lists a label or shape it could not place
 - a label was cut and marked `⋯`
+- a text at the end of a class diagram's relation is not drawn. The renderer
+  drops one without a mark and `measure` does not check them, so the diagram is
+  drawn again with a marker in each one's place
 - the fence is still open, or the renderer panics
 
 `measure` does not cover sequence diagrams, gantt charts, git graphs, or
