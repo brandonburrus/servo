@@ -54,6 +54,11 @@ impl Command for ContextCommand {
         CommandSpec::new("context", SUMMARY, HELP)
     }
 
+    // An edit goes to the session's log, never to the project.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let request = match parse(&invocation.argv) {
             Ok(request) => request,

@@ -596,6 +596,19 @@ impl Server {
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
         let _listing = self.listing.lock().await;
+        self.list(cwd).await
+    }
+
+    /// The server's tools as it lists them now. A server need not say that a tool's
+    /// tags changed, so what decides on them cannot use the kept list.
+    pub(crate) async fn current_tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
+        let _listing = self.listing.lock().await;
+        self.state.lock().await.tools = None;
+        self.list(cwd).await
+    }
+
+    /// Run with `listing` held.
+    async fn list(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
         loop {
             let (peer, generation) = self.ready(cwd).await?;
             let mut state = self.state.lock().await;

@@ -255,6 +255,11 @@ impl Command for SkillCommand {
         CommandSpec::new(NAME, SUMMARY, HELP)
     }
 
+    // It only reads.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let argv: Vec<&str> = invocation.argv.iter().map(String::as_str).collect();
         let outcome = match argv.as_slice() {

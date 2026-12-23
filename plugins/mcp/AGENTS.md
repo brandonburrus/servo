@@ -31,6 +31,10 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `oauth.rs` is the login flow and the credential store.
 - `command.rs`, `args.rs`, `render.rs` are what the model sees: listing, flags
   generated from the tool's input schema, and result printing with exit codes.
+- A read-only session (`Invocation::read_only`) may call only a tool its server tags
+  `readOnlyHint: true` and not destructive (`read_only_refusal` in `command.rs`). It reads
+  the tags through `Server::current_tools`, never the kept list: a server need not
+  announce that a tag changed.
 - `escape.rs` renders all server-originated text for output. Human prose keeps
   newline and tab and spells other controls, DEL/C1, and bidi formatting as
   `\u{...}`; serialized JSON uses `escape_json` (`\uXXXX`) so it stays valid

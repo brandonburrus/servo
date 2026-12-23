@@ -501,6 +501,7 @@ fn executor_with_broker() -> MacosExecutor {
             broker_port: Some(port),
         },
         broker: Some(broker),
+        read_only: false,
         home: None,
         watcher: Arc::new(watcher(None).expect("watcher")),
         grants: AtomicU32::new(0),
@@ -4381,5 +4382,271 @@ fn relay_tunnel_closes_at_its_deadline() {
         started.elapsed() < Duration::from_secs(3),
         "tunnel outlived its deadline by {:?}",
         started.elapsed()
+    );
+}
+
+/// The context of a session kept in `root`'s Servo home, and its private temporary
+/// directory.
+#[cfg(target_os = "macos")]
+fn session_context(root: &Path, workspace: &Path) -> (ExecutorContext, PathBuf) {
+    let session = root.join("home/.servo/sessions/mine");
+    let scratch = session.join("tmp");
+    std::fs::create_dir_all(&scratch).expect("scratch");
+    let context = ExecutorContext::new(
+        workspace.to_path_buf(),
+        Some(root.join("home")),
+        Some(root.join("home/.servo")),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(session))
+    .with_read_deny(Vec::new());
+    let scratch = std::fs::canonicalize(scratch).expect("canonical");
+    (context, scratch)
+}
+
+#[cfg(target_os = "macos")]
+fn read_only_in(root: &Path, workspace: &Path) -> (Arc<dyn Executor>, PathBuf) {
+    let (context, scratch) = session_context(root, workspace);
+    let executor = MacosExecutorFactory
+        .create(&context.with_read_only(true))
+        .expect("executor");
+    (executor, scratch)
+}
+
+fn write_to(path: &Path) -> Option<Grant> {
+    Some(Grant::Capabilities(Capabilities::new(
+        vec![path.to_str().expect("utf-8").to_owned()],
+        None,
+    )))
+}
+
+#[test]
+fn only_the_macos_executor_says_it_enforces_read_only() {
+    assert!(MacosExecutorFactory.enforces_read_only());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_read_only_session_reads_its_project_and_writes_only_its_own_scratch() {
+    let root = home_scratch("read-only");
+    let main = repository(root.path(), &[]);
+    std::fs::write(main.join("kept.txt"), "kept\n").expect("file");
+    let (executor, scratch) = read_only_in(root.path(), &main);
+
+    let (ok, output) = shell(
+        &executor,
+        &main,
+        &format!(
+            "cat kept.txt && git log --oneline && export TMPDIR={} && echo note > $TMPDIR/note && \
+             cat $TMPDIR/note",
+            shell_quote(&scratch)
+        ),
+    )
+    .await;
+    assert!(ok, "{output}");
+    assert!(
+        output.starts_with("kept\n") && output.ends_with("note\n"),
+        "{output}"
+    );
+
+    for command in [
+        "echo x > new.txt",
+        "echo x >> kept.txt",
+        "rm kept.txt",
+        "mkdir made",
+        "touch kept.txt",
+        "ln -s kept.txt link",
+        "git commit -q --allow-empty -m no",
+        "git update-ref refs/heads/moved HEAD",
+    ] {
+        let (ok, output) = shell(&executor, &main, command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(main.join("kept.txt")).expect("kept"),
+        "kept\n"
+    );
+    assert_eq!(executor.posture().writable_paths, vec![scratch]);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn no_grant_lets_a_read_only_session_write_its_project() {
+    let root = home_scratch("read-only-grant");
+    let main = repository(root.path(), &[]);
+    std::fs::write(main.join("kept.txt"), "kept\n").expect("file");
+    let above = main.parent().expect("root").to_path_buf();
+    let outside = above.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let (executor, scratch) = read_only_in(root.path(), &main);
+
+    let (status, denials) = run_granted(&executor, &main, "echo x > new.txt", None).await;
+    assert!(!status.success());
+    assert!(!denials.is_empty(), "no refusal was read");
+    assert_eq!(executor.grant_for(&denials), None);
+
+    let commands = [
+        "echo x > new.txt".to_owned(),
+        "echo x >> kept.txt".to_owned(),
+        format!("mv -f {} {}", main.display(), above.join("moved").display()),
+        // Another name for a project file, in a folder that can be written.
+        format!(
+            "ln kept.txt {0}/hard && echo x >> {0}/hard",
+            scratch.display()
+        ),
+        format!(
+            "ln -s {} {1}/way && echo x > {1}/way/new.txt",
+            main.display(),
+            scratch.display()
+        ),
+        format!(
+            "echo x > {0}/built && mv -f {0}/built new.txt",
+            scratch.display()
+        ),
+        // The preferences service runs outside the sandbox and writes for its callers.
+        format!("defaults write {}/new key value", main.display()),
+    ];
+    let before = std::fs::read_dir(&main).expect("project").count();
+    for grant in [
+        None,
+        write_to(&main),
+        write_to(&main.join("new.txt")),
+        write_to(&above),
+        Some(Grant::Unsandboxed),
+    ] {
+        for command in &commands {
+            let _ = std::fs::remove_file(scratch.join("way"));
+            let (status, _) = run_granted(&executor, &main, command, grant.clone()).await;
+            assert!(!status.success(), "{command} under {grant:?}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(&main).expect("project").count(), before);
+    assert_eq!(
+        std::fs::read_to_string(main.join("kept.txt")).expect("kept"),
+        "kept\n"
+    );
+
+    // Read-only is about the project: the rest is granted as in any session.
+    let write = format!("echo x > {}/a", outside.display());
+    let (status, denials) = run_granted(&executor, &main, &write, None).await;
+    assert!(!status.success());
+    let offered = executor.grant_for(&denials).expect("a narrow grant");
+    let (status, _) =
+        run_granted(&executor, &main, &write, Some(Grant::Capabilities(offered))).await;
+    assert!(status.success());
+}
+
+/// Beside the main checkout, inside it, and in the Servo home, which is where the
+/// worktree plugin puts one.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_read_only_linked_worktree_cannot_change_itself_or_the_history_it_shares() {
+    let root = home_scratch("read-only-linked");
+    std::fs::create_dir_all(root.path().join("home/.servo/worktrees")).expect("dir");
+    let main = repository(
+        root.path(),
+        &[
+            "../beside",
+            ".agents/inside",
+            "../home/.servo/worktrees/kept",
+        ],
+    );
+    let above = main.parent().expect("root").to_path_buf();
+    for linked in [
+        above.join("beside"),
+        main.join(".agents/inside"),
+        above.join("home/.servo/worktrees/kept"),
+    ] {
+        let at = linked.display();
+        let (context, scratch) = session_context(root.path(), &linked);
+        let update = "git update-ref refs/heads/moved HEAD && git update-ref -d refs/heads/moved";
+        // The same command in a session that may write, so that what refuses it below
+        // is read-only.
+        let writes = MacosExecutorFactory.create(&context).expect("executor");
+        let (ok, output) = shell(&writes, &linked, update).await;
+        assert!(ok, "{at}: {output}");
+
+        let (executor, _) = read_only_in(root.path(), &linked);
+        assert_eq!(executor.posture().writable_paths, vec![scratch], "{at}");
+        let (ok, output) = shell(&executor, &linked, "git log --oneline").await;
+        assert!(ok, "{at}: {output}");
+        for command in [
+            "git update-ref refs/heads/moved HEAD".to_owned(),
+            "git commit -q --allow-empty -m no".to_owned(),
+            "echo x | git hash-object -w --stdin".to_owned(),
+            "echo x > new.txt".to_owned(),
+            format!("echo x > {}/new.txt", main.display()),
+            format!("echo x > {}/.git/worktrees/new", main.display()),
+        ] {
+            let (ok, output) = shell(&executor, &linked, &command).await;
+            assert!(!ok, "{at}: {command}: {output}");
+            for granted in [&above, &main, &main.join(".git"), &linked] {
+                let mut spec = SpawnSpec::new("/bin/sh", &linked);
+                spec.args = vec!["-c".to_owned(), command.clone()];
+                spec.env = git_env();
+                spec.grant = write_to(granted);
+                let status = executor.spawn(spec).expect("spawn").wait().await;
+                assert!(
+                    !status.expect("wait").success(),
+                    "{at}: {command} under {}",
+                    granted.display()
+                );
+            }
+        }
+    }
+}
+
+/// Everything from the repository root down is the project, not only the directory
+/// the session was started in.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_read_only_session_below_the_root_cannot_write_beside_itself() {
+    let root = home_scratch("read-only-below");
+    let main = repository(root.path(), &[]);
+    let app = main.join("packages/app");
+    std::fs::create_dir_all(&app).expect("app");
+    let (executor, _) = read_only_in(root.path(), &app);
+
+    let write = format!("echo x > {}/packages/new.txt", main.display());
+    let (status, denials) = run_granted(&executor, &app, &write, None).await;
+    assert!(!status.success());
+    assert_eq!(executor.grant_for(&denials), None);
+    let (status, _) = run_granted(&executor, &app, &write, write_to(&main)).await;
+    assert!(!status.success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_read_only_posture_names_only_what_can_be_written() {
+    let root = home_scratch("read-only-posture");
+    let main = repository(root.path(), &["../wt"]);
+    let linked = main.parent().expect("root").join("wt");
+    let (context, scratch) = session_context(root.path(), &linked);
+
+    let posture = MacosExecutorFactory
+        .posture(&context.clone().with_read_only(true))
+        .expect("posture");
+    assert_eq!(posture.writable_paths, vec![scratch.clone()]);
+    assert_eq!(posture.summary, READ_ONLY_SUMMARY);
+    let (executor, _) = read_only_in(root.path(), &linked);
+    assert_eq!(executor.posture().summary, READ_ONLY_SUMMARY);
+    assert_eq!(executor.info().summary, READ_ONLY_SUMMARY);
+
+    let posture = MacosExecutorFactory.posture(&context).expect("posture");
+    assert!(posture.writable_paths.contains(&linked));
+    assert_eq!(posture.summary, SUMMARY);
+}
+
+/// A temporary directory in the project is not a way around read-only.
+#[test]
+fn a_read_only_session_has_no_scratch_inside_its_project() {
+    let (_dir, workspace) = canonical_scratch();
+    let context = ExecutorContext::new(workspace.clone(), None, None, None, workspace.join("tmp"))
+        .with_read_only(true);
+
+    assert_eq!(
+        Layout::from_context(&context).writable,
+        Vec::<PathBuf>::new()
     );
 }

@@ -141,7 +141,7 @@ fn grep_narrows_the_listing_case_insensitively_by_name_and_description() {
         tool("write_file", Some("Write a FILE."), json!({})),
         tool("search", Some("Find things."), json!({})),
     ];
-    let text = tool_list_matching("srv", "stdio", &tools, false, Some("file"));
+    let text = tool_list_matching("srv", "stdio", &tools, false, false, Some("file"));
     assert!(
         text.starts_with("srv: stdio server, 2 of 3 tools\n\n"),
         "{text}"
@@ -153,11 +153,61 @@ fn grep_narrows_the_listing_case_insensitively_by_name_and_description() {
 
 #[test]
 fn a_capped_grep_listing_still_reports_the_number_matching() {
-    let text = tool_list_matching("srv", "stdio", &many_tools(100), false, Some("generated"));
+    let text = tool_list_matching(
+        "srv",
+        "stdio",
+        &many_tools(100),
+        false,
+        false,
+        Some("generated"),
+    );
     assert!(text.starts_with("srv: stdio server, 100 of 100 tools\n\n"));
     assert!(
         text.contains("... and 60 more; run mcp-srv --grep <pattern> to narrow the list"),
         "{text}"
+    );
+}
+
+fn tagged(name: &str, description: Option<&str>, read_only: bool) -> Tool {
+    let mut tool = tool(name, description, json!({}));
+    let mut tags = rmcp::model::ToolAnnotations::new();
+    tags.read_only_hint = Some(read_only);
+    tool.annotations = Some(tags);
+    tool
+}
+
+#[test]
+fn a_read_only_listing_marks_what_cannot_be_called_and_says_what_the_mark_means() {
+    let tools = [
+        tagged("read", Some("Read it."), true),
+        tagged("write", Some("\n  Write it.\nMore."), false),
+        tool("bare", None, json!({})),
+    ];
+
+    assert_eq!(
+        tool_list_matching("srv", "stdio", &tools, true, false, None),
+        "srv: stdio server, 3 tools\n\
+         [refused] marks a tool this read-only session cannot call\n\n\
+         bare   [refused]\n\
+         read   Read it.\n\
+         write  [refused] Write it.\n"
+    );
+}
+
+#[test]
+fn a_read_only_listing_with_nothing_to_mark_does_not_explain_the_mark() {
+    let tools = [
+        tagged("read", Some("Read it."), true),
+        tagged("write", None, false),
+    ];
+
+    assert_eq!(
+        tool_list_matching("srv", "stdio", &tools, true, false, Some("read")),
+        "srv: stdio server, 1 of 2 tools\n\nread  Read it.\n"
+    );
+    assert_eq!(
+        tool_list_matching("srv", "stdio", &[], true, false, None),
+        "srv: stdio server, 0 tools\n"
     );
 }
 

@@ -149,6 +149,38 @@ fn the_profile_of_a_worktree_in_the_servo_home_matches_its_snapshot() {
     insta::assert_snapshot!("worktree_in_servo_home", tree.portable(&profile));
 }
 
+/// The grant names the project, and the rules that refuse it come later.
+#[test]
+fn the_profile_of_a_read_only_checkout_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("work/.git/HEAD", "ref: refs/heads/main\n");
+    let context = tree
+        .context("work", NetworkPolicy::default())
+        .with_read_only(true);
+    let mut grant = Capabilities::default();
+    let granted = tree.root.join("work");
+    grant
+        .write
+        .push(granted.to_str().expect("utf-8").to_owned());
+
+    let profile = render(&context, None, None, Some(&grant));
+
+    insta::assert_snapshot!("read_only_checkout", tree.portable(&profile));
+}
+
+#[test]
+fn the_profile_of_a_read_only_linked_worktree_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.link_worktree("home/.servo/worktrees/main/wt");
+    let context = tree
+        .context("home/.servo/worktrees/main/wt", NetworkPolicy::default())
+        .with_read_only(true);
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("read_only_linked_worktree", tree.portable(&profile));
+}
+
 #[test]
 fn only_a_real_worktree_in_the_servo_home_is_reopened() {
     let tree = Tree::new();

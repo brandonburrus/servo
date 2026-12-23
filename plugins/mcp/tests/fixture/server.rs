@@ -28,14 +28,15 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
     ElicitRequestParams, Implementation, InputRequest, InputRequests, InputRequiredResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
@@ -47,6 +48,9 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0
 /// What `die` does: a process exits, an in-process server hangs up its end.
 pub(crate) type Die = Arc<dyn Fn() + Send + Sync>;
 
+/// The tags each tool is listed with, by name. A tool that is not here has none.
+pub(crate) type Tags = Arc<Mutex<BTreeMap<String, ToolAnnotations>>>;
+
 /// The fixture server.
 pub(crate) struct Fixture {
     /// Whether `grow` has run, so `grown` is listed.
@@ -55,6 +59,7 @@ pub(crate) struct Fixture {
     stall: Arc<AtomicBool>,
     /// Whether `many` has run, so the hundred `bulk-*` tools are listed.
     many: AtomicBool,
+    tags: Tags,
     die: Die,
 }
 
@@ -71,6 +76,7 @@ impl Fixture {
             grown,
             stall: Arc::default(),
             many: AtomicBool::new(false),
+            tags: Tags::default(),
             die,
         }
     }
@@ -78,6 +84,12 @@ impl Fixture {
     /// A fixture that does not answer `tools/list` while `stall` is set.
     pub(crate) fn stalling(mut self, stall: Arc<AtomicBool>) -> Self {
         self.stall = stall;
+        self
+    }
+
+    /// A fixture that lists its tools with `tags`, and announces no change to them.
+    pub(crate) fn tagging(mut self, tags: Tags) -> Self {
+        self.tags = tags;
         self
     }
 
@@ -181,6 +193,11 @@ impl Fixture {
                 ));
             }
         }
+        let tags = self.tags.lock().expect("tags");
+        for tool in &mut tools {
+            tool.annotations = tags.get(tool.name.as_ref()).cloned();
+        }
+        drop(tags);
         tools
     }
 }

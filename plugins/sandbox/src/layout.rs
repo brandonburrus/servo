@@ -13,7 +13,7 @@ pub(crate) struct Layout {
     pub(crate) writable: Vec<PathBuf>,
     pub(crate) scratch: Vec<PathBuf>,
     /// The workspace, when it is a linked worktree Servo keeps under its own home:
-    /// writable again after that home is closed.
+    /// writable again after that home is closed, unless the session is read-only.
     pub(crate) worktree_in_home: Option<PathBuf>,
     pub(crate) protected: Vec<PathBuf>,
     pub(crate) read_deny: Vec<PathBuf>,
@@ -253,6 +253,29 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     patterns
 }
 
+/// What a read-only session may not write: the checkout `workspace` is in, and what
+/// it shares with the repository's other checkouts. For a linked worktree that is the
+/// main checkout, or the git directory alone when the repository is bare.
+///
+/// A `.git` file is only a claim about where that is, but a false one closes more.
+fn project_roots(workspace: &Path) -> Vec<PathBuf> {
+    let checkout = workspace
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(workspace);
+    let mut roots = vec![checkout.to_path_buf()];
+    for dir in git_write_roots(checkout) {
+        let root = match dir.parent() {
+            Some(main) if dir.ends_with(".git") => main.to_path_buf(),
+            _ => dir,
+        };
+        if !roots.iter().any(|known| root.starts_with(known)) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 /// Whether `workspace` is, or is inside, a linked worktree kept below
 /// `servo_home`, which is where worktrees go unless configured otherwise. The
 /// repository has to point back at it, so a folder a command could arrange does
@@ -304,7 +327,11 @@ impl Layout {
         read_deny.dedup();
         let workspace = normalized(&context.workspace);
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
-        let history = linked_worktree_writes(&workspace);
+        let (history, project) = if context.read_only {
+            (Vec::new(), project_roots(&workspace))
+        } else {
+            (linked_worktree_writes(&workspace), Vec::new())
+        };
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
@@ -333,8 +360,9 @@ impl Layout {
         let mut worktree_in_home = None;
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
-            worktree_in_home =
-                is_worktree_in_home(&workspace, &servo_home, &protected).then(|| workspace.clone());
+            worktree_in_home = (!context.read_only
+                && is_worktree_in_home(&workspace, &servo_home, &protected))
+            .then(|| workspace.clone());
             write_denied.push(servo_home.clone());
             push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
         }
@@ -343,6 +371,12 @@ impl Layout {
                 write_denied.push(path.clone());
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Denied and not only left out of the writable paths: these denies come after
+        // any grant, and a grant is never offered inside one.
+        for path in project {
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+            write_denied.push(path);
         }
         // Pinning the directories keeps the working directory from being moved
         // away and back, which would swap the file under its rule.
@@ -396,7 +430,10 @@ impl Layout {
         }
         scratch.sort();
         scratch.dedup();
-        let mut writable = vec![workspace.clone()];
+        let mut writable = Vec::new();
+        if !context.read_only {
+            writable.push(workspace.clone());
+        }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
         writable.dedup();
