@@ -350,7 +350,9 @@ impl Driven {
     ///
     /// The session publishes what the check reads whenever it changes, and a model
     /// switch or a reload waits for the running turn, so the turn that reads the
-    /// input asks the model it was checked against.
+    /// input normally asks the model it was checked against. One that lands while
+    /// the files are being written leaves the request a note in place of a file
+    /// the new model refuses, as for any file already in the transcript.
     async fn accept(&self, input: Input) -> Result<Steered> {
         if input.attachments.is_empty() {
             return Ok(Steered::plain(input));

@@ -41,7 +41,10 @@ Transient events are broadcast to live subscribers and never written to disk.
 While redaction is active, reply text and reasoning `model.delta` events still
 stream incrementally: each chunk is emitted with the longest safe prefix the
 redactor can release, holding back only a bounded tail that may still complete a
-secret, so a secret split across chunks cannot be shown. `tool.output` and
+secret, so a secret split across chunks cannot be shown. All blocks of one kind
+share that buffer, so words held at the end of a numbered block are shown under
+the next block's number. A committed reply that holds a secret across two blocks
+keeps that kind's words, redacted, in its first block. `tool.output` and
 `shell.output` use the same bounded stream redactor, so a secret split across
 output chunks is not shown by the chunk that completes it, and a spilled command
 output file is redacted incrementally as it is written.

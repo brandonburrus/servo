@@ -1547,6 +1547,30 @@ impl RedactionPass {
         })
     }
 
+    /// Redact the blocks of one kind of prose as the one string a reader sees.
+    ///
+    /// A provider that numbers its blocks can split a secret across two, where
+    /// no pass over either finds it. A match in the run-together text puts the
+    /// whole of it, redacted, in the first block and empties the others, which
+    /// keep their places and their provider data.
+    pub(crate) fn run_together(&self, mut blocks: Vec<&mut String>) -> bool {
+        if blocks.len() < 2 {
+            return blocks.pop().is_some_and(|block| self.text(block));
+        }
+        let mut whole: String = blocks.iter().map(|block| block.as_str()).collect();
+        if !self.text(&mut whole) {
+            return blocks
+                .into_iter()
+                .fold(false, |changed, block| self.text(block) | changed);
+        }
+        let mut blocks = blocks.into_iter();
+        if let Some(first) = blocks.next() {
+            *first = whole;
+        }
+        blocks.for_each(String::clear);
+        true
+    }
+
     /// Redact an optional string in place.
     pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
         text.as_mut().is_some_and(|text| self.text(text))
@@ -1636,16 +1660,19 @@ impl RedactionPass {
             } => {
                 let mut changed = self.optional(name);
                 changed |= self.details(reasoning_details);
+                let (mut thoughts, mut words) = (Vec::new(), Vec::new());
                 for block in blocks {
                     match block {
-                        AssistantBlock::Text(TextBlock { text, .. })
-                        | AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
-                            changed |= self.text(text)
+                        AssistantBlock::Text(TextBlock { text, .. }) => words.push(text),
+                        AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
+                            thoughts.push(text);
                         }
                         AssistantBlock::ToolCall(call) => changed |= self.tool_call(call),
                         _ => {}
                     }
                 }
+                changed |= self.run_together(thoughts);
+                changed |= self.run_together(words);
                 changed
             }
             Message::Developer { content } => self.text(content),

@@ -4371,25 +4371,36 @@ impl StreamedField {
     }
 }
 
-/// One kind of prose on its way through the redactor, and the block it is on.
+/// One kind of prose on its way through the redactor.
+///
+/// Every block of the kind goes through one field, so a secret split across two
+/// blocks is matched as it would be in one. The price is in the labels: words
+/// held back at the end of a block are shown with the first words of the next,
+/// under its number. The committed reply keeps every block's own words.
 #[derive(Default)]
 struct StreamedProse {
     field: StreamedField,
+    /// The block the newest piece named.
     block: Option<u32>,
-    /// Provider data waiting to leave with the next words of its block.
+    /// Provider data waiting to leave with the next words of that block.
     opaque: Option<ProviderOpaque>,
-    /// Blocks the stream left while part of them was held back. Showing that
-    /// part ended the redactor's view of the block, so no more of one is shown:
-    /// a later piece could complete a secret. A provider that returns to an
-    /// earlier block loses the rest of it from the live stream only; the
-    /// committed record is redacted whole.
-    cut: BTreeSet<u32>,
 }
 
-/// Words and provider data ready to be shown, under the block they belong to.
+/// Words and provider data ready to be shown.
 type Shown = Option<(String, Option<ProviderOpaque>)>;
 
 impl StreamedProse {
+    /// Move to `block`, giving the provider data still waiting for the one being
+    /// left: a signature shown under another block's number would be joined to it.
+    fn turn_to(&mut self, block: Option<u32>) -> Option<(Option<u32>, ProviderOpaque)> {
+        if block == self.block {
+            return None;
+        }
+        let left = self.opaque.take().map(|opaque| (self.block, opaque));
+        self.block = block;
+        left
+    }
+
     fn push(
         &mut self,
         fragment: &str,
@@ -4399,18 +4410,34 @@ impl StreamedProse {
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
-        let cut = self.block.is_some_and(|block| self.cut.contains(&block));
-        if !cut {
-            if let Some(text) = self.field.push(fragment, pass) {
-                return Some((text, self.opaque.take()));
-            }
-            if self.field.has_pending() {
-                return None;
-            }
+        if let Some(text) = self.field.push(fragment, pass) {
+            return Some((text, self.opaque.take()));
+        }
+        if self.field.has_pending() {
+            return None;
         }
         self.opaque
             .take()
             .map(|opaque| (String::new(), Some(opaque)))
+    }
+
+    /// Take a piece that nothing follows before [`finish`](Self::finish). A
+    /// redactor with no stream of its own redacts the field whole there, so the
+    /// cap on what it may hold mid-stream does not apply.
+    fn push_last(
+        &mut self,
+        fragment: &str,
+        opaque: Option<&ProviderOpaque>,
+        pass: &RedactionPass,
+    ) -> Shown {
+        if self.field.withheld || self.field.stream.is_some() || pass.streamer().is_some() {
+            return self.push(fragment, opaque, pass);
+        }
+        if let Some(opaque) = opaque {
+            self.opaque = Some(opaque.clone());
+        }
+        self.field.pending.push_str(fragment);
+        None
     }
 
     fn finish(&mut self, pass: &RedactionPass) -> Shown {
@@ -4420,31 +4447,18 @@ impl StreamedProse {
             None => opaque.map(|opaque| (String::new(), Some(opaque))),
         }
     }
-
-    /// Show what is held of the current block, because the stream has moved on.
-    fn leave(&mut self, pass: &RedactionPass) -> Shown {
-        if let Some(block) = self.block
-            && (self.field.has_pending() || self.field.withheld)
-        {
-            self.cut.insert(block);
-        }
-        let left = self.finish(pass);
-        self.field = StreamedField::default();
-        left
-    }
 }
 
 /// The ordered live stream of a reply when a redactor is active.
 ///
 /// Reasoning precedes answer text, and both precede tool-call metadata. A field
 /// that arrives while an earlier field still holds buffered bytes is deferred so
-/// redacting one field never lets a later field overtake it on screen. A piece
-/// that names another block ends the wait: what was held leaves first.
+/// redacting one field never lets a later field overtake it on screen.
 #[derive(Default)]
 struct StreamedReply {
     reasoning: StreamedProse,
     text: StreamedProse,
-    deferred_text: String,
+    deferred_text: Vec<TextDelta>,
     tool_meta: StreamedToolMeta,
 }
 
@@ -4463,30 +4477,19 @@ impl StreamedReply {
                 opaque,
                 ..
             }) => {
-                if let Some(number) = *block {
-                    self.enter(req_id, true, number, pass, &mut events);
+                if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
+                    show_thought(req_id, left, (String::new(), Some(opaque)), &mut events);
                 }
-                let shown = self.reasoning.push(text, opaque.as_ref(), pass);
-                self.show_thought(req_id, shown, &mut events);
+                if let Some(shown) = self.reasoning.push(text, opaque.as_ref(), pass) {
+                    show_thought(req_id, self.reasoning.block, shown, &mut events);
+                }
                 self.release_deferred_text(req_id, pass, &mut events);
             }
-            ModelDelta::Text(TextDelta {
-                text,
-                block,
-                opaque,
-                ..
-            }) => {
-                if let Some(number) = *block {
-                    self.enter(req_id, false, number, pass, &mut events);
-                }
+            ModelDelta::Text(delta) => {
                 if self.reasoning.field.has_pending() {
-                    self.deferred_text.push_str(text);
-                    if opaque.is_some() {
-                        self.text.opaque.clone_from(opaque);
-                    }
+                    self.deferred_text.push(delta.clone());
                 } else {
-                    let shown = self.text.push(text, opaque.as_ref(), pass);
-                    self.show_text(req_id, shown, &mut events);
+                    self.push_text(req_id, delta, pass, &mut events);
                 }
             }
             ModelDelta::ToolCall { .. } => {
@@ -4504,48 +4507,18 @@ impl StreamedReply {
         events
     }
 
-    /// A numbered piece says where the reply has got to, so whatever is held of
-    /// any other block is shown now, under its own number and provider data.
-    fn enter(
+    fn push_text(
         &mut self,
         req_id: &ReqId,
-        thought: bool,
-        number: u32,
+        delta: &TextDelta,
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
     ) {
-        if !thought || self.reasoning.block != Some(number) {
-            let shown = self.reasoning.leave(pass);
-            self.show_thought(req_id, shown, events);
+        if let Some((left, opaque)) = self.text.turn_to(delta.block) {
+            show_text(req_id, left, (String::new(), Some(opaque)), events);
         }
-        self.release_deferred_text(req_id, pass, events);
-        if thought || self.text.block != Some(number) {
-            let shown = self.text.leave(pass);
-            self.show_text(req_id, shown, events);
-        }
-        let entered = if thought {
-            &mut self.reasoning
-        } else {
-            &mut self.text
-        };
-        entered.block = Some(number);
-    }
-
-    fn show_thought(&self, req_id: &ReqId, shown: Shown, events: &mut Vec<TransientPayload>) {
-        if let Some((text, opaque)) = shown {
-            let delta = ReasoningDelta::new(text)
-                .with_block(self.reasoning.block)
-                .with_opaque(opaque);
-            events.extend(delta_event(req_id, &ModelDelta::Reasoning(delta)));
-        }
-    }
-
-    fn show_text(&self, req_id: &ReqId, shown: Shown, events: &mut Vec<TransientPayload>) {
-        if let Some((text, opaque)) = shown {
-            let delta = TextDelta::new(text)
-                .with_block(self.text.block)
-                .with_opaque(opaque);
-            events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
+        if let Some(shown) = self.text.push(&delta.text, delta.opaque.as_ref(), pass) {
+            show_text(req_id, self.text.block, shown, events);
         }
     }
 
@@ -4555,27 +4528,57 @@ impl StreamedReply {
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
     ) {
-        if self.reasoning.field.has_pending() || self.deferred_text.is_empty() {
+        if self.reasoning.field.has_pending() {
             return;
         }
-        let deferred = std::mem::take(&mut self.deferred_text);
-        let shown = self.text.push(&deferred, None, pass);
-        self.show_text(req_id, shown, events);
+        for delta in std::mem::take(&mut self.deferred_text) {
+            self.push_text(req_id, &delta, pass, events);
+        }
     }
 
     fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<TransientPayload> {
         let mut events = Vec::new();
-        let shown = self.reasoning.finish(pass);
-        self.show_thought(req_id, shown, &mut events);
-        if !self.deferred_text.is_empty() {
-            let deferred = std::mem::take(&mut self.deferred_text);
-            let shown = self.text.push(&deferred, None, pass);
-            self.show_text(req_id, shown, &mut events);
+        if let Some(shown) = self.reasoning.finish(pass) {
+            show_thought(req_id, self.reasoning.block, shown, &mut events);
         }
-        let shown = self.text.finish(pass);
-        self.show_text(req_id, shown, &mut events);
+        for delta in std::mem::take(&mut self.deferred_text) {
+            if let Some((left, opaque)) = self.text.turn_to(delta.block) {
+                show_text(req_id, left, (String::new(), Some(opaque)), &mut events);
+            }
+            if let Some(shown) = self
+                .text
+                .push_last(&delta.text, delta.opaque.as_ref(), pass)
+            {
+                show_text(req_id, self.text.block, shown, &mut events);
+            }
+        }
+        if let Some(shown) = self.text.finish(pass) {
+            show_text(req_id, self.text.block, shown, &mut events);
+        }
         events
     }
+}
+
+fn show_thought(
+    req_id: &ReqId,
+    block: Option<u32>,
+    (text, opaque): (String, Option<ProviderOpaque>),
+    events: &mut Vec<TransientPayload>,
+) {
+    let delta = ReasoningDelta::new(text)
+        .with_block(block)
+        .with_opaque(opaque);
+    events.extend(delta_event(req_id, &ModelDelta::Reasoning(delta)));
+}
+
+fn show_text(
+    req_id: &ReqId,
+    block: Option<u32>,
+    (text, opaque): (String, Option<ProviderOpaque>),
+    events: &mut Vec<TransientPayload>,
+) {
+    let delta = TextDelta::new(text).with_block(block).with_opaque(opaque);
+    events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
 }
 
 /// Tool-call metadata that can stream while the redactor holds the arguments.

@@ -14270,11 +14270,12 @@ async fn an_unnumbered_piece_starts_a_block_after_one_of_the_other_kind() {
     );
 }
 
-/// The redactor holds back a piece that could be the start of a secret. When
-/// the next block begins, what is held leaves with the block and signature it
-/// belongs to.
+/// The redactor holds back a piece that could be the start of a secret. Provider
+/// data leaves under its own block; the held words wait for what follows them,
+/// because showing them at the boundary would leave the redactor unable to see
+/// a secret that crosses it.
 #[tokio::test]
-async fn a_held_tail_and_its_signature_leave_before_the_next_block_streams() {
+async fn a_signature_leaves_with_its_block_while_held_words_wait_for_what_follows() {
     let (keeps, _) = replied(
         vec![
             thinking(0, "s", Some("first")),
@@ -14292,52 +14293,116 @@ async fn a_held_tail_and_its_signature_leave_before_the_next_block_streams() {
     assert_eq!(
         shown(&keeps),
         [
-            (Some(0), true, "s".to_owned(), first),
-            (Some(1), true, "more".to_owned(), second),
+            (Some(0), true, String::new(), first),
+            (Some(1), true, "smore".to_owned(), second),
             (Some(2), false, "a".to_owned(), None),
-            (Some(2), false, "s".to_owned(), None),
-            (Some(3), false, "done".to_owned(), None),
+            (Some(3), false, "sdone".to_owned(), None),
         ]
     );
 }
 
-/// What was held has been shown by the time the stream left the block, so the
-/// redactor can no longer match across it: the rest of that block is kept off
-/// the live stream rather than shown to complete a secret. The log still has
-/// the whole block, redacted.
+/// A secret split across two blocks of one kind reads as one string wherever
+/// the blocks are run together, so neither the live stream nor the record may
+/// hold it.
 #[tokio::test]
-async fn a_block_cut_short_of_its_held_tail_streams_no_more_of_itself() {
+async fn a_secret_split_across_blocks_is_neither_shown_nor_recorded() {
     use servo_agent_sdk::AssistantBlock;
 
-    let (keeps, blocks) = replied(
+    for redaction in [test_redaction, streaming_test_redaction] {
+        let (keeps, blocks) = replied(
+            vec![
+                thinking(0, "session-", Some("first")),
+                thinking(1, "secret", None),
+                answering(2, "session-"),
+                thinking(3, " hm", None),
+                answering(4, "secret answer"),
+                finishing(FinishReason::STOP),
+            ],
+            Some(redaction()),
+        )
+        .await;
+
+        let live = shown(&keeps);
+        for thought in [true, false] {
+            let run: String = live
+                .iter()
+                .filter(|(_, kind, ..)| *kind == thought)
+                .map(|(_, _, words, _)| words.as_str())
+                .collect();
+            assert!(!run.contains("session-secret"), "{run}");
+            assert!(run.contains("[redacted]"), "{run}");
+        }
+        assert_eq!(
+            blocks,
+            [
+                AssistantBlock::reasoning("[redacted] hm", signed("first")),
+                AssistantBlock::reasoning("", None),
+                AssistantBlock::text("[redacted] answer"),
+                AssistantBlock::reasoning("", None),
+                AssistantBlock::text(""),
+            ],
+            "the run of one kind is kept redacted in its first block"
+        );
+    }
+}
+
+/// Blocks that hold no secret between them keep their own words.
+#[tokio::test]
+async fn redaction_leaves_blocks_without_a_secret_as_they_were() {
+    use servo_agent_sdk::AssistantBlock;
+
+    let (_, blocks) = replied(
         vec![
-            thinking(0, "session-", None),
-            thinking(1, "ok", None),
-            thinking(0, "secret", None),
-            thinking(1, "!", None),
+            answering(0, "one"),
+            answering(1, "two"),
             finishing(FinishReason::STOP),
         ],
         Some(streaming_test_redaction()),
     )
     .await;
 
-    let words: Vec<_> = shown(&keeps)
-        .into_iter()
-        .map(|(block, _, words, _)| (block, words))
-        .collect();
-    assert_eq!(
-        words,
-        [
-            (Some(0), "session-".to_owned()),
-            (Some(1), "ok".to_owned()),
-            (Some(1), "!".to_owned()),
-        ]
-    );
     assert_eq!(
         blocks,
-        [
-            AssistantBlock::reasoning("[redacted]", None),
-            AssistantBlock::reasoning("ok!", None),
-        ]
+        [AssistantBlock::text("one"), AssistantBlock::text("two")]
     );
+}
+
+/// A redactor that cannot release anything early redacts a field whole when the
+/// reply ends. Text that waited behind a thought is part of that field, however
+/// long it is.
+#[tokio::test]
+async fn a_long_answer_behind_a_held_thought_is_shown_whole_when_the_reply_ends() {
+    let answer = "word ".repeat(5_000);
+    let (keeps, _) = replied(
+        vec![
+            thinking(0, "hm", None),
+            answering(1, &answer),
+            finishing(FinishReason::STOP),
+        ],
+        Some(test_redaction()),
+    )
+    .await;
+
+    let text: String = shown(&keeps)
+        .into_iter()
+        .filter(|(_, thought, ..)| !thought)
+        .map(|(_, _, words, _)| words)
+        .collect();
+    assert_eq!(text.len(), answer.len());
+}
+
+/// The request a model is sent is redacted the same way, so a value learned
+/// after a reply was recorded cannot go out split across its blocks.
+#[test]
+fn a_request_redacts_a_secret_split_across_a_messages_blocks() {
+    use servo_agent_sdk::AssistantBlock;
+
+    let mut message = Message::assistant_blocks(vec![
+        AssistantBlock::text("session-"),
+        AssistantBlock::text("secret"),
+    ]);
+    let pass = test_redaction().pass().expect("a redactor is installed");
+
+    assert!(pass.message(&mut message));
+    assert_eq!(message.text(), "[redacted]");
 }
