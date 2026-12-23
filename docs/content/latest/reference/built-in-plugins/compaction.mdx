@@ -81,8 +81,8 @@ the last reply reached it. It needs both numbers:
   [models.dev catalog](/reference/configuration/config-json/#context-window)
   lists.
 
-A compaction outcome is recorded as a neutral session notice, drawn as a dim
-`▰` with no label or hint. If the summarizer fails,
+A successful automatic compaction is recorded as a neutral session notice, drawn
+as a dim `▰` with no label or hint. If the summarizer fails,
 answers with nothing, or does not finish within 90 seconds, the turn still runs on
 the context it had. The failed attempt is remembered: automatic compaction skips
 1, 2, 4, 8, then at most 15 turn starts before retrying, and retries immediately

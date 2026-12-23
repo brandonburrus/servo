@@ -873,6 +873,11 @@ No other command writes a project file.
 }
 ```
 
+A remote server with a plain `http` URL also needs `"insecure": true`. A stdio
+server with no `cwd` starts in the Servo home when user config defines it and in
+the session's working directory when a project does; the plugin reference covers
+[how relative paths resolve](/reference/built-in-plugins/mcp/#working-directory-and-relative-paths).
+
 A value in an entry's `env` or `headers`, and `oauth.client_secret`, may be a
 secret reference, `{ "secret": "<name>" }`, in place of a string. Use a
 reference for anything secret, so the value stays in the keychain and out of the
