@@ -6,6 +6,7 @@
 //! tests link the library without its dev-dependencies, so compiling the drivers
 //! into each test binary duplicated them fourteen times.
 
+pub mod agents;
 pub mod harness;
 pub mod mock;
 pub mod scenario;

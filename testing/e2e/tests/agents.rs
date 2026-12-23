@@ -3,89 +3,22 @@
 
 #![cfg(unix)]
 
-use std::process::{Output, Stdio};
+use std::process::Output;
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::agents::{Workspace, messages, runs, says, text, tool_result};
 use servo_agent_e2e::common::mock::Mock;
-use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 
-/// A reply that ends its turn with `text`.
-fn says(text: &str) -> Reply {
-    Reply {
-        text: Some(text.to_owned()),
-        ..Reply::default()
-    }
-}
-
-/// A reply that runs `command`.
-fn runs(command: &str) -> Reply {
-    Reply {
-        tool_calls: vec![ToolCall {
-            name: "bash".to_owned(),
-            arguments: json!({"command": command, "description": "work with an agent"}),
-        }],
-        ..Reply::default()
-    }
-}
-
-/// `servo <args>` in a scratch directory, whose home has one agent definition.
+/// `servo <args>` where the user has one agent definition.
 fn servo(mock: &Mock, args: &[&str]) -> Output {
-    let output = servo_with(mock, "", args);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    output
+    helped("").succeeds(mock, args)
 }
 
-/// The same with more `fields` in the definition, however it exits.
-fn servo_with(mock: &Mock, fields: &str, args: &[&str]) -> Output {
-    let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    let home = scratch.path().join("home");
-    let project = scratch.path().join("project");
-    std::fs::create_dir_all(home.join("agents")).expect("an agents directory");
-    std::fs::create_dir_all(&project).expect("a project");
-    std::fs::write(
-        home.join("agents/helper.md"),
-        format!(
-            "---\nname: helper\ndescription: Helps with greetings.\n{fields}---\nAlways be brief.\n"
-        ),
-    )
-    .expect("a definition");
-    let output = harness::command(&project, &mock.base_url())
-        .env("HOME", &home)
-        .env("SERVO_HOME", &home)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .expect("servo runs");
-    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
-    output
-}
-
-fn messages(request: &Value) -> &Vec<Value> {
-    request["messages"].as_array().expect("messages")
-}
-
-/// The text of a message, whether it was sent as a string or in parts.
-fn text(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        parts => parts
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-    }
-}
-
-/// What the last `bash` call of a request printed.
-fn tool_result(request: &Value) -> String {
-    let results = messages(request).iter().rev();
-    results
-        .filter(|message| message["role"] == "tool")
-        .map(text)
-        .next()
-        .expect("a tool result")
+/// A workspace whose user has the definition `helper`, with more `fields`.
+fn helped(fields: &str) -> Workspace {
+    let workspace = Workspace::new();
+    workspace.define("helper", fields, "Always be brief.");
+    workspace
 }
 
 #[test]
@@ -159,7 +92,7 @@ fn a_definition_is_offered_by_name_and_an_unknown_one_is_refused() {
     assert_eq!(requests.len(), 3);
     let prompt = |request: &Value| text(&messages(request)[0]);
     assert!(
-        prompt(&requests[0]).contains("- helper: Helps with greetings."),
+        prompt(&requests[0]).contains("- helper: The helper definition."),
         "{}",
         prompt(&requests[0])
     );
@@ -187,7 +120,7 @@ fn offered(request: &Value) -> Vec<String> {
 fn a_whole_run_follows_a_definition() {
     let mock = Mock::start(vec![runs("job list; echo code $?"), says("done")]);
     let fields = "model: mock/other\ncommands: [job]\nlimits: { requests: 2 }\n";
-    let output = servo_with(&mock, fields, &["run", "--agent", "helper", "greet me"]);
+    let output = helped(fields).servo(&mock, &["run", "--agent", "helper", "greet me"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
 
@@ -205,7 +138,7 @@ fn a_whole_run_follows_a_definition() {
 fn the_limit_of_a_definition_ends_the_run_it_is_for() {
     let mock = Mock::start(vec![runs("true"), says("never sent")]);
     let fields = "limits: { requests: 1 }\n";
-    let output = servo_with(&mock, fields, &["run", "--agent", "helper", "greet me"]);
+    let output = helped(fields).servo(&mock, &["run", "--agent", "helper", "greet me"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(mock.requests().len(), 1);
 }
@@ -233,7 +166,7 @@ fn a_definition_nobody_has_and_one_nothing_can_enforce_start_nothing() {
             name,
             "greet me",
         ];
-        let output = servo_with(&mock, fields, &args);
+        let output = helped(fields).servo(&mock, &args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(said), "{stderr}");

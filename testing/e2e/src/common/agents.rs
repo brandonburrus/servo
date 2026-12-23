@@ -1,0 +1,287 @@
+//! What tests of agents share: replies for one session among several, a workspace to
+//! run `servo` in, and what a request or a log says.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+use super::harness;
+use super::mock::Mock;
+use super::scenario::{Reply, ToolCall};
+
+/// A reply that ends its turn with `text`.
+#[must_use]
+pub fn says(text: &str) -> Reply {
+    Reply {
+        text: Some(text.to_owned()),
+        ..Reply::default()
+    }
+}
+
+/// A reply that runs `command` in one `bash` call.
+#[must_use]
+pub fn runs(command: &str) -> Reply {
+    Reply {
+        tool_calls: vec![ToolCall {
+            name: "bash".to_owned(),
+            arguments: json!({"command": command, "description": "work with an agent"}),
+        }],
+        ..Reply::default()
+    }
+}
+
+/// `reply`, for the session that was given `task` and no other. An agent and the
+/// session that started it ask at the same time, so a script for more than one of
+/// them says whose each reply is.
+#[must_use]
+pub fn to(task: &str, reply: Reply) -> Reply {
+    Reply {
+        to: Some(task.to_owned()),
+        ..reply
+    }
+}
+
+/// `reply`, held back until `count` requests have arrived in all.
+#[must_use]
+pub fn after(count: usize, reply: Reply) -> Reply {
+    Reply {
+        after_requests: count,
+        ..reply
+    }
+}
+
+/// A home of its own and a project beside it. The home is the user's and Servo's both.
+pub struct Workspace {
+    _scratch: tempfile::TempDir,
+    pub home: PathBuf,
+    pub project: PathBuf,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Workspace {
+    /// A project that is an ordinary directory.
+    ///
+    /// # Panics
+    ///
+    /// If the scratch directory cannot be made.
+    #[must_use]
+    pub fn new() -> Self {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let base = scratch.path().canonicalize().expect("a canonical scratch");
+        let (home, project) = (base.join("home"), base.join("project"));
+        for directory in [&home, &project] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        Self {
+            _scratch: scratch,
+            home,
+            project,
+        }
+    }
+
+    /// A project that is a git repository with one commit, which holds `README`.
+    #[must_use]
+    pub fn repo() -> Self {
+        let workspace = Self::new();
+        workspace.git(&["init", "--quiet", "--initial-branch=main"]);
+        workspace.write("README", "hello\n");
+        workspace.git(&["add", "README"]);
+        workspace.git(&["commit", "--quiet", "-m", "first"]);
+        workspace
+    }
+
+    /// Write `text` to `path` in the project, making its directories.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot be written.
+    pub fn write(&self, path: &str, text: &str) {
+        write(&self.project.join(path), text);
+    }
+
+    /// Write a definition called `name` to the home, with more `fields` as YAML lines.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot be written.
+    pub fn define(&self, name: &str, fields: &str, instructions: &str) {
+        let text = format!(
+            "---\nname: {name}\ndescription: The {name} definition.\n{fields}---\n{instructions}\n"
+        );
+        write(&self.home.join(format!("agents/{name}.md")), &text);
+    }
+
+    /// Make `config` the user's own.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot be written.
+    pub fn configure(&self, config: &Value) {
+        write(&self.home.join("config.json"), &config.to_string());
+    }
+
+    /// `git <args>` in the project, and what it printed.
+    ///
+    /// # Panics
+    ///
+    /// If git fails.
+    pub fn git(&self, args: &[&str]) -> String {
+        git(&self.project, args)
+    }
+
+    /// The `servo` binary in the project, ready for its arguments.
+    #[must_use]
+    pub fn command(&self, mock: &Mock) -> Command {
+        let mut command = harness::command(&self.project, &mock.base_url());
+        command
+            .env("HOME", &self.home)
+            .env("SERVO_HOME", &self.home)
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// `servo <args>` in the project, however it exits.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot run, or a request was not what the script expected.
+    pub fn servo(&self, mock: &Mock, args: &[&str]) -> Output {
+        let output = self.command(mock).args(args).output().expect("servo runs");
+        assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+        output
+    }
+
+    /// The same for one that has to exit with 0.
+    ///
+    /// # Panics
+    ///
+    /// Where [`servo`](Self::servo) does, and on another exit code.
+    pub fn succeeds(&self, mock: &Mock, args: &[&str]) -> Output {
+        let output = self.servo(mock, args);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        output
+    }
+
+    /// Every session's log, each as its records in order.
+    ///
+    /// # Panics
+    ///
+    /// If one cannot be read.
+    #[must_use]
+    pub fn logs(&self) -> Vec<Vec<Value>> {
+        let sessions = match std::fs::read_dir(self.home.join("sessions")) {
+            Ok(sessions) => sessions,
+            Err(_) => return Vec::new(),
+        };
+        sessions
+            .filter_map(|session| {
+                let log = session.expect("a session").path().join("events.jsonl");
+                std::fs::read_to_string(log).ok()
+            })
+            .map(|log| {
+                log.lines()
+                    .map(|line| serde_json::from_str(line).expect("a record"))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The log of the session that was given `task`.
+    ///
+    /// # Panics
+    ///
+    /// If there is none.
+    #[must_use]
+    pub fn log_of(&self, task: &str) -> Vec<Value> {
+        self.logs()
+            .into_iter()
+            .find(|log| {
+                log.iter()
+                    .find(|record| record["type"] == "user.message")
+                    .is_some_and(|record| record.to_string().contains(task))
+            })
+            .unwrap_or_else(|| panic!("no session was given {task:?}"))
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    let directory = path.parent().expect("a file in a directory");
+    std::fs::create_dir_all(directory).expect("a directory");
+    std::fs::write(path, text).expect("a file");
+}
+
+/// `git <args>` in `directory` under none of the person's own config, and what it
+/// printed.
+///
+/// # Panics
+///
+/// If git fails.
+pub fn git(directory: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(directory)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Servo Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Servo Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The messages a request carries.
+///
+/// # Panics
+///
+/// If it carries none.
+#[must_use]
+pub fn messages(request: &Value) -> &Vec<Value> {
+    request["messages"].as_array().expect("messages")
+}
+
+/// The text of a message, whether it was sent as a string or in parts.
+#[must_use]
+pub fn text(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(text) => text.clone(),
+        parts => parts
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+    }
+}
+
+/// The text of every message of `request` with this role, oldest first.
+#[must_use]
+pub fn told(request: &Value, role: &str) -> Vec<String> {
+    messages(request)
+        .iter()
+        .filter(|message| message["role"] == role)
+        .map(text)
+        .collect()
+}
+
+/// What the last `bash` call of `request` printed.
+///
+/// # Panics
+///
+/// If no command had run.
+#[must_use]
+pub fn tool_result(request: &Value) -> String {
+    told(request, "tool").pop().expect("a tool result")
+}
