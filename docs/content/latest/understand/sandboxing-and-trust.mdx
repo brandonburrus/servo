@@ -141,6 +141,12 @@ Trust covers one project root and the exact contents of its `.servo.json` and
 the grant, and Servo asks again. So a grant never carries over to text you have
 not had the chance to read.
 
+A linked worktree kept inside the repository under a `worktrees` or `.worktrees`
+directory, such as `.claude/worktrees/`, is a project of its own, so its files
+are not part of the parent's grant. Worktrees anywhere else in the repository
+still are. If you point `skills.project_dirs` at a `worktrees` directory, changes
+inside its worktrees do not end the grant.
+
 The decision is stored in `$SERVO_HOME/trust.json`, outside the repository, and
 a missing file trusts nothing. `servo trust status`, `grant`, and `revoke`
 manage it, and only a person can run them: the command is hidden from agent help

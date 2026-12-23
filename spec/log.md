@@ -7,6 +7,13 @@
   [permissions](tech/permissions.md): what else makes a line unreadable, which repositories take
   `git` off the read-only list, that a token counts only from a process its call started, and that a
   nested run is held to its caller's guarded files in both checkouts. The event log moves to schema 5.
+- The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
+  or `.worktrees` directory below the root
+  ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or
+  fail at the directory limit, and a worktree's skills ended the parent's grant.
+- The trust fingerprint finds `.servo.json` and `SKILL.md` by the names their loaders open. It
+  compared listed names exactly, so on a case-insensitive filesystem `.SERVO.json` or `skill.md`
+  loaded without ending trust.
 
 ## 2026-12-22
 

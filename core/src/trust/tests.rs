@@ -519,6 +519,187 @@ fn git_internal_skill_files_are_ignored() {
     assert_eq!(content(project.path()).digest(), before.digest());
 }
 
+/// Register `at` as a linked worktree of the repository whose git directory is
+/// `common`, in the layout `git worktree add` writes, with a skill inside it.
+fn linked_worktree(common: &std::path::Path, at: &std::path::Path, id: &str) {
+    let admin = common.join("worktrees").join(id);
+    fs::create_dir_all(&admin).expect("admin dir");
+    fs::create_dir_all(at).expect("worktree dir");
+    fs::write(
+        admin.join("gitdir"),
+        format!("{}\n", at.join(".git").display()),
+    )
+    .expect("back pointer");
+    fs::write(admin.join("commondir"), "../..\n").expect("common dir");
+    fs::write(at.join(".git"), format!("gitdir: {}\n", admin.display())).expect("git file");
+    fs::write(at.join("SKILL.md"), "from a worktree").expect("skill");
+}
+
+#[test]
+fn a_nested_linked_worktree_is_left_out_of_the_fingerprint() {
+    for at in [".claude/worktrees/one", ".worktrees/one"] {
+        let project = repo();
+        let before = content(project.path());
+        linked_worktree(
+            &project.path().join(".git"),
+            &project.path().join(at),
+            "one",
+        );
+        assert_eq!(content(project.path()).digest(), before.digest(), "{at}");
+    }
+}
+
+#[test]
+fn a_worktree_registered_by_a_relative_path_is_left_out() {
+    let project = repo();
+    let before = content(project.path());
+    let worktree = project.path().join("worktrees/wt");
+    linked_worktree(&project.path().join(".git"), &worktree, "wt");
+    fs::write(
+        project.path().join(".git/worktrees/wt/gitdir"),
+        "../../../worktrees/wt/.git\n",
+    )
+    .expect("relative back pointer");
+    assert_eq!(content(project.path()).digest(), before.digest());
+}
+
+#[test]
+fn a_linked_worktree_project_leaves_out_the_worktrees_nested_in_it() {
+    let main = repo();
+    let common = main.path().join(".git");
+    let parent = tempfile::tempdir().expect("temp dir");
+    let project = parent.path().join("project");
+    linked_worktree(&common, &project, "project");
+    let before = content(&project);
+    linked_worktree(&common, &project.join("worktrees/inner"), "inner");
+    assert_eq!(content(&project).digest(), before.digest());
+}
+
+/// Every place a skill loader can reach without naming a `worktrees` directory:
+/// a tool directory, a name the filesystem may fold to `skills`, and a child of a
+/// configured skill directory.
+#[test]
+fn a_worktree_outside_a_worktrees_directory_is_fingerprinted() {
+    for at in [
+        ".agents",
+        ".claude/worktrees",
+        ".claude/\u{17f}kills/wt",
+        "agents/helper",
+    ] {
+        let project = repo();
+        let before = content(project.path());
+        linked_worktree(&project.path().join(".git"), &project.path().join(at), "wt");
+        assert_ne!(content(project.path()).digest(), before.digest(), "{at}");
+    }
+}
+
+#[test]
+fn a_nested_repository_that_is_not_a_linked_worktree_is_fingerprinted() {
+    let project = repo();
+    let before = content(project.path());
+    let submodule = project.path().join("worktrees/lib");
+    fs::create_dir_all(&submodule).expect("submodule");
+    fs::write(submodule.join(".git"), "gitdir: ../../.git/modules/lib\n").expect("git file");
+    fs::write(submodule.join("SKILL.md"), "from a submodule").expect("skill");
+    assert_ne!(content(project.path()).digest(), before.digest());
+}
+
+#[test]
+fn a_stale_worktree_registration_does_not_hide_a_plain_directory() {
+    let project = repo();
+    let before = content(project.path());
+    let worktree = project.path().join("worktrees/wt");
+    linked_worktree(&project.path().join(".git"), &worktree, "wt");
+    fs::remove_file(worktree.join(".git")).expect("no longer a worktree");
+    assert_ne!(content(project.path()).digest(), before.digest());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_nested_worktree_is_fingerprinted() {
+    let project = repo();
+    let worktree = project.path().join("wt");
+    linked_worktree(&project.path().join(".git"), &worktree, "wt");
+    fs::create_dir(project.path().join("worktrees")).expect("mkdir");
+    let before = content(project.path());
+    std::os::unix::fs::symlink(&worktree, project.path().join("worktrees/linked")).expect("link");
+    assert_ne!(content(project.path()).digest(), before.digest());
+}
+
+#[test]
+fn a_missing_or_oversized_registry_entry_fingerprints_everything() {
+    for oversized in [false, true] {
+        let project = repo();
+        let before = content(project.path());
+        let worktree = project.path().join("worktrees/wt");
+        linked_worktree(&project.path().join(".git"), &worktree, "wt");
+        let back = project.path().join(".git/worktrees/wt/gitdir");
+        if oversized {
+            let pointer = format!("{}{}", worktree.join(".git").display(), "\n".repeat(8192));
+            fs::write(&back, pointer).expect("oversized");
+        } else {
+            fs::remove_file(&back).expect("remove");
+        }
+        assert_ne!(content(project.path()).digest(), before.digest());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_registry_entry_that_is_a_fifo_does_not_block_the_fingerprint() {
+    let project = repo();
+    linked_worktree(
+        &project.path().join(".git"),
+        &project.path().join("worktrees/wt"),
+        "wt",
+    );
+    let back = project.path().join(".git/worktrees/wt/gitdir");
+    fs::remove_file(&back).expect("remove");
+    nix::unistd::mkfifo(&back, nix::sys::stat::Mode::S_IRWXU).expect("fifo");
+    let root = project.path().to_path_buf();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(content(&root)));
+    finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the fingerprint returns");
+}
+
+/// The loaders open trust files by path, so a filesystem that ignores case hands
+/// them a variant spelling. Where it does not, the variant is an ordinary file.
+/// Either way the fingerprint must change exactly when a loader would see it.
+#[test]
+fn a_spelling_the_filesystem_folds_to_a_trust_file_is_fingerprinted() {
+    for (written, loaded) in [
+        (".SERVO.json", ".servo.json"),
+        (".Servo.Json", ".servo.json"),
+        ("skill.md", "SKILL.md"),
+        ("\u{17f}KILL.md", "SKILL.md"),
+    ] {
+        let project = repo();
+        let nested = project.path().join("nested");
+        fs::create_dir(&nested).expect("mkdir");
+        let before = content(project.path());
+        fs::write(nested.join(written), "one").expect("write");
+        let loads = nested.join(loaded).is_file();
+        let added = content(project.path());
+        assert_eq!(added.digest() != before.digest(), loads, "{written}");
+        fs::write(nested.join(written), "two").expect("edit");
+        assert_eq!(
+            content(project.path()).digest() != added.digest(),
+            loads,
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn a_directory_named_like_a_trust_file_is_not_read_as_one() {
+    let project = repo();
+    let before = content(project.path());
+    fs::create_dir(project.path().join("SKILL.md")).expect("mkdir");
+    assert_eq!(content(project.path()).digest(), before.digest());
+}
+
 #[test]
 fn the_store_path_follows_servo_home_and_home() {
     let mut env = BTreeMap::new();
