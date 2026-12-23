@@ -228,7 +228,9 @@ impl Tree {
         Used {
             requests: total.spent.requests,
             tokens: total.spent.tokens,
-            cost_micros: (!total.unpriced).then(|| total.spent.cost_micros()),
+            // Before a first reply nothing says whether its model has a price.
+            cost_micros: (total.spent.tokens > 0 && !total.unpriced)
+                .then(|| total.spent.cost_micros()),
         }
     }
 

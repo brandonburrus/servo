@@ -393,6 +393,7 @@ fn a_predicted_cost_is_judged_in_exact_units() {
 fn a_model_with_no_price_leaves_the_cost_unknown_up_to_the_top() {
     let (tree, top, agent, below) = line();
     tree.configure(&top, FREE, priced("m", 1.0));
+    assert_eq!(tree.used(&top).cost_micros, None, "nothing has replied yet");
     ask(&tree, &below, bill("m", 1_000_000, 0));
     assert_eq!(tree.used(&top).cost_micros, Some(1_000_000));
     ask(&tree, &agent, bill("other", 5, 5));
