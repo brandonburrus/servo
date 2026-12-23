@@ -1146,6 +1146,7 @@ pub(crate) struct App {
     /// transcript's spinners, these advance while the session is idle.
     pub(crate) adornment_ticks: u64,
     /// Whether the pop-up asking to force-stop them is open.
+    /// It is modal: it takes every key, so Ctrl+C closes it and interrupts nothing.
     pub(crate) force_stop: bool,
     /// Whether the last draw actually showed the force-stop question, so Enter
     /// cannot confirm a prompt the reader has not seen.
@@ -1660,6 +1661,8 @@ impl App {
 
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, and after it the files it named.
+    ///
+    /// Every way of sending a line goes through here, or its files are lost.
     pub(crate) fn wire(&mut self, line: &str) -> String {
         match self.attached.take() {
             Some(files) => format!("{line}{files}"),

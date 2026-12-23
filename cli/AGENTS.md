@@ -1,0 +1,29 @@
+# AGENTS.md
+
+`servo-agent` is the composition root: the library entry point
+(`servo_agent::run`), the `servo` binary, argument parsing, and the headless
+runner. It is the only crate that links the core and the plugins together. What
+each surface does is in `spec/tech/surfaces.md`.
+
+## Rules
+
+- **Verbs are one table.** Declare a new CLI verb first in `src/verbs.rs`, as one
+  `Verb` with every column: name, aliases, page topic and text, parser, agent
+  access, needs (trust policy, plugin set, async runtime, writes user config),
+  and the plugin it fronts. Parsing, `servo help`, the sub-command hints, the
+  agent gate, and the `-c` refusal all read that table, so keep no second list of
+  verbs. The verb's parser and page stay in `src/args.rs`.
+- **Alias families.** A verb that lists carries `ls` and `list`; one that removes a
+  stored item carries `rm`, `remove`, and `delete`. Its help row and page name each
+  alias. The tests in `src/verbs/tests.rs` fail otherwise, and want a sample
+  command line for the new verb.
+- **Slash sub-verbs are not in the table.** Add their spellings to the slash
+  command's `details()` and to its own tests.
+- **`-c` is passed, not ambient.** `Sources::from_process()` carries no
+  command-line overrides, so a new config read that skips them silently ignores
+  `-c`. Take `Invocation.overrides` and go through `app::sources_at`, or
+  `app::sources_for` and `app::load` when the verb's needs say what to read.
+- **Plugin sets come from `plugins::register`**, never `PluginSet::load*`
+  directly. `src/plugins.rs` holds the build's plugin list, in load order.
+- **The build works with no frontend.** `cargo check -p servo-agent
+  --no-default-features` must pass, so gate `tui` code by its feature.

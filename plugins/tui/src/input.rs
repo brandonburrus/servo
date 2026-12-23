@@ -61,6 +61,9 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    /// The field as it is shown, with a held paste as its placeholder. Anything that
+    /// sends the line or hands it off reads [`Input::draft`] instead, or it sends the
+    /// label.
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
@@ -237,6 +240,10 @@ impl Input {
     /// Typing next to a paste leaves the paste as it was, typing inside one splits
     /// it in two around the typed text, and a deletion clips or removes what it
     /// covers. The cursor is the caller's.
+    ///
+    /// Every edit goes through here: one that changed `text` directly would leave the
+    /// pastes on the wrong bytes and the edit count, which reopens the completion
+    /// list, unmoved.
     fn splice(&mut self, start: usize, end: usize, new: &str) {
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
