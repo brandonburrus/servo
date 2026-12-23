@@ -1,0 +1,444 @@
+//! What a Servo command may do when it is invoked, by who invoked it.
+
+use servo_agent_sdk::{
+    ApprovalPolicy, ApprovalReport, CommandEffect, CommandGlob, PermissionAnswer, PermissionId,
+    PermissionMode, PermissionPattern, PermissionVerdict,
+};
+
+use super::*;
+use crate::background::Passes as _;
+use crate::config::{CommandRule, PermissionsConfig};
+use crate::permissions::{Permissions, Surroundings};
+use crate::plugins::RedactionBoundary;
+use crate::session::{Gate, JobPasses};
+
+/// Says it only touches the session when its first argument is `look`, and that
+/// `start -- <command>` starts one.
+struct Tool;
+
+#[async_trait]
+impl Command for Tool {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("tool", "a tool", "tool")
+    }
+
+    fn starts(&self, argv: &[String]) -> Option<usize> {
+        argv.iter().position(|word| word == "--").map(|at| at + 1)
+    }
+
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match argv.first().map(String::as_str) {
+            Some("look") => CommandEffect::Session,
+            _ => CommandEffect::Acts,
+        }
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let said = format!(
+            "ran {} for {}",
+            invocation.argv.join(" "),
+            invocation
+                .call_id
+                .map_or_else(|| "nobody".to_owned(), |call| call.to_string())
+        );
+        io.stdout().write_all(said.as_bytes()).await.unwrap();
+        Ok(0)
+    }
+}
+
+struct World {
+    _home: tempfile::TempDir,
+    dispatcher: Arc<Dispatcher>,
+    permissions: Arc<Permissions>,
+    owner: Arc<OwnerRequests>,
+    clocks: Arc<CallClocks>,
+    log: QuestionLog,
+}
+
+impl World {
+    fn new(config: &PermissionsConfig, asks: bool) -> Self {
+        let home = tempfile::tempdir().expect("temp dir");
+        let log = QuestionLog::default();
+        let emitter = Emitter::new(Arc::new(log.clone()));
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000D")),
+                Some(home.path().join("bin")),
+                &registered(vec![Arc::new(Tool)]),
+                emitter.clone(),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let permissions = Arc::new(Permissions::new(config));
+        let owner = Arc::new(OwnerRequests::new(
+            ApprovalReport::new(ApprovalPolicy::Never).with_asks(asks),
+        ));
+        let clocks = Arc::new(CallClocks::default());
+        dispatcher.install_checkpoint(Checkpoint {
+            gate: Gate {
+                permissions: Arc::clone(&permissions),
+                owner: Arc::clone(&owner),
+                emitter: emitter.clone(),
+                redaction: RedactionBoundary::default(),
+                hooks: crate::HookChain::new(
+                    &[],
+                    &BTreeMap::new(),
+                    SessionId::from("01J0000000000000000000000D"),
+                    home.path().to_path_buf(),
+                    emitter,
+                ),
+                ids: Ids::new(),
+            },
+            around: Surroundings {
+                checkout: home.path().to_path_buf(),
+                hosted: Arc::new(dispatcher.hosted()),
+                ..Surroundings::default()
+            },
+            clocks: Arc::clone(&clocks),
+        });
+        Self {
+            _home: home,
+            dispatcher,
+            permissions,
+            owner,
+            clocks,
+            log,
+        }
+    }
+
+    fn model_call(&self, settled: &[&str]) -> CallScope {
+        CallScope::for_model(
+            &self.dispatcher,
+            &CallId::from("call_1"),
+            &CancellationToken::new(),
+            settled
+                .iter()
+                .map(|line| line.split(' ').map(|word| Some(word.to_owned())).collect())
+                .collect(),
+            Vec::new(),
+        )
+    }
+
+    /// What the shim is told: the command's output, or the refusal.
+    async fn invoke(&self, line: &str, token: &str) -> std::result::Result<String, String> {
+        let words: Vec<&str> = line.split(' ').collect();
+        let frames = call(&self.dispatcher, words[0], &words[1..], token).await;
+        said(&frames)
+    }
+
+    async fn question(&self) -> PermissionId {
+        let asked = async {
+            loop {
+                let found = events(&self.log).into_iter().find_map(|event| match event {
+                    EventPayload::PermissionRequested { permission_id, .. } => Some(permission_id),
+                    _ => None,
+                });
+                match found {
+                    Some(id) => return id,
+                    None => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), asked)
+            .await
+            .expect("a question is asked")
+    }
+
+    fn questions(&self) -> usize {
+        events(&self.log)
+            .iter()
+            .filter(|event| matches!(event, EventPayload::PermissionRequested { .. }))
+            .count()
+    }
+}
+
+fn said(frames: &[serde_json::Value]) -> std::result::Result<String, String> {
+    if let Some(message) = frames
+        .last()
+        .and_then(|frame| frame["error"]["message"].as_str())
+    {
+        return Err(message.to_owned());
+    }
+    let output = frames
+        .iter()
+        .filter_map(|frame| frame["params"]["data_b64"].as_str())
+        .map(|data| String::from_utf8(BASE64.decode(data).expect("base64")).expect("text"))
+        .collect();
+    Ok(output)
+}
+
+fn token(env: &[(String, String)]) -> String {
+    env.iter()
+        .find(|(name, _)| name == TOKEN_ENV)
+        .map(|(_, token)| token.clone())
+        .expect("a token")
+}
+
+fn config(mode: PermissionMode, entries: &[(&str, PermissionVerdict)]) -> PermissionsConfig {
+    PermissionsConfig {
+        mode,
+        commands: entries
+            .iter()
+            .map(|(glob, verdict)| CommandRule {
+                glob: CommandGlob::parse(glob).expect("a glob"),
+                verdict: *verdict,
+                source: None,
+            })
+            .collect(),
+        ..PermissionsConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn a_command_the_line_was_allowed_to_run_is_not_asked_about_again() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let scope = world.model_call(&["tool act"]);
+
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+
+    assert_eq!(ran.as_deref(), Ok("ran act for call_1"));
+    assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_script_that_reaches_a_command_no_line_showed_waits_for_the_owner() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let clock = world.clocks.register(&CallId::from("call_1"));
+    clock.clock().arm(Duration::from_secs(60));
+    let scope = world.model_call(&["python3 x.py"]);
+    let held = token(scope.env());
+
+    let answering = async {
+        let id = world.question().await;
+        let spent = clock.clock().elapsed();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(
+            clock.clock().elapsed(),
+            spent,
+            "the call's time does not run while the owner decides"
+        );
+        world
+            .owner
+            .resolve_permission(&id, PermissionAnswer::Once)
+            .expect("pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool act", &held), answering);
+
+    assert_eq!(ran.as_deref(), Ok("ran act for call_1"));
+    let spent = clock.clock().elapsed();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(clock.clock().elapsed() > spent, "and runs again after");
+}
+
+#[tokio::test]
+async fn the_owners_no_is_what_the_script_is_told() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let scope = world.model_call(&[]);
+    let held = token(scope.env());
+    let answering = async {
+        let id = world.question().await;
+        let no = PermissionAnswer::deny(Some("not today".to_owned()));
+        world.owner.resolve_permission(&id, no).expect("pending");
+    };
+
+    let (ran, ()) = tokio::join!(world.invoke("tool act", &held), answering);
+
+    let refusal = ran.expect_err("it did not run");
+    assert!(refusal.contains("not today"), "{refusal}");
+}
+
+#[tokio::test]
+async fn an_entry_stops_a_command_a_script_reached_in_every_mode() {
+    let denies = config(
+        PermissionMode::All,
+        &[("tool act", PermissionVerdict::Deny)],
+    );
+    let world = World::new(&denies, true);
+    let scope = world.model_call(&[]);
+
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+
+    assert!(ran.expect_err("refused").contains("refused by the entry"));
+    assert_eq!(world.questions(), 0);
+    let ran = world.invoke("tool other", &token(scope.env())).await;
+    assert_eq!(ran.as_deref(), Ok("ran other for call_1"));
+}
+
+/// A loop left in the background keeps the token of the call it came from.
+#[tokio::test]
+async fn a_caller_whose_call_is_over_cannot_use_a_later_ones_permission() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let first = world.model_call(&["tool act"]);
+    let left_behind = token(first.env());
+    drop(first);
+    let _second = world.model_call(&["tool act"]);
+
+    let ran = world.invoke("tool act", &left_behind).await;
+
+    assert!(
+        ran.expect_err("refused")
+            .contains("the command that started it is over")
+    );
+    assert_eq!(world.questions(), 0, "nobody is asked for it");
+
+    // What needs no permission still runs, for no call.
+    let ran = world.invoke("tool look", &left_behind).await;
+    assert_eq!(ran.as_deref(), Ok("ran look for nobody"));
+
+    // And what the owner allowed for the session covers it.
+    world
+        .permissions
+        .remember(&[PermissionPattern::command("tool act")])
+        .expect("remembered");
+    let ran = world.invoke("tool act", &left_behind).await;
+    assert_eq!(ran.as_deref(), Ok("ran act for nobody"));
+}
+
+#[tokio::test]
+async fn what_the_owner_typed_is_never_checked_while_it_runs() {
+    let world = World::new(
+        &config(PermissionMode::Manual, &[("tool", PermissionVerdict::Deny)]),
+        true,
+    );
+    let scope = CallScope::for_owner(
+        &world.dispatcher,
+        &CallId::from("shell_1"),
+        &CancellationToken::new(),
+    );
+    let held = token(scope.env());
+    assert_eq!(
+        world.invoke("tool act", &held).await.as_deref(),
+        Ok("ran act for shell_1")
+    );
+
+    drop(scope);
+    assert!(world.invoke("tool act", &held).await.is_err());
+}
+
+/// One process can read another's environment on macOS, so a loop an earlier call
+/// left behind could hold the token of a command the owner typed.
+#[tokio::test]
+async fn a_token_counts_only_for_what_its_call_started() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let scope = CallScope::for_owner(
+        &world.dispatcher,
+        &CallId::from("shell_1"),
+        &CancellationToken::new(),
+    );
+    let held = token(scope.env());
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("another process");
+    scope.root().starting();
+    scope.root().started(Some(other.id()));
+
+    let ran = world.invoke("tool act", &held).await;
+    assert!(
+        ran.expect_err("refused")
+            .contains("the command that started it is over")
+    );
+    let ran = world.invoke("tool look", &held).await;
+    assert_eq!(ran.as_deref(), Ok("ran look for nobody"));
+
+    scope.root().started(Some(std::process::id()));
+    let ran = world.invoke("tool act", &held).await;
+    assert_eq!(ran.as_deref(), Ok("ran act for shell_1"));
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+#[tokio::test]
+async fn an_interrupted_call_takes_its_question_with_it() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let cancel = CancellationToken::new();
+    let scope = CallScope::for_model(
+        &world.dispatcher,
+        &CallId::from("call_1"),
+        &cancel,
+        Vec::new(),
+        Vec::new(),
+    );
+    let held = token(scope.env());
+    let interrupting = async {
+        let id = world.question().await;
+        cancel.cancel();
+        id
+    };
+
+    let (ran, id) = tokio::join!(world.invoke("tool act", &held), interrupting);
+
+    assert_eq!(ran, Err("the call was interrupted".to_owned()));
+    assert!(
+        world
+            .owner
+            .resolve_permission(&id, PermissionAnswer::Once)
+            .is_err()
+    );
+    assert!(
+        events(&world.log)
+            .iter()
+            .any(|event| matches!(event, EventPayload::PermissionResolved { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_job_speaks_for_itself_until_it_ends() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let passes = JobPasses {
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let scope = world.model_call(&["tool act"]);
+    let job = passes.issue(Some(&CallId::from("call_1")));
+    let held = token(&job.env);
+    assert_ne!(held, token(scope.env()), "it is not the call's token");
+    assert!(
+        job.env
+            .iter()
+            .any(|(name, value)| name == "SERVO_PERMISSIONS" && value == "1")
+    );
+    drop(scope);
+
+    // The call is over, and the job still has what its line was allowed.
+    let ran = world.invoke("tool act", &held).await;
+    assert_eq!(ran.as_deref(), Ok("ran act for nobody"));
+
+    drop(job);
+    assert!(world.invoke("tool act", &held).await.is_err());
+}
+
+#[tokio::test]
+async fn a_nested_run_is_told_what_its_caller_may_do_and_nobody_else_is() {
+    let world = World::new(
+        &config(PermissionMode::Manual, &[("rm", PermissionVerdict::Deny)]),
+        true,
+    );
+    let scope = world.model_call(&[]);
+    let socket = world.dispatcher.socket().to_path_buf();
+    let ask = |token: String| {
+        let socket = socket.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::permissions::Inherited::from_session(&socket, &token)
+        })
+    };
+
+    let handed = ask(token(scope.env()))
+        .await
+        .expect("task")
+        .expect("it is told");
+    assert_eq!(handed.mode(), PermissionMode::Manual);
+    let nested = Permissions::under(handed, &PermissionsConfig::default(), Path::new("/work"))
+        .expect("a policy");
+    assert_eq!(nested.policy().commands.len(), 1);
+
+    let refused = ask("forged".to_owned()).await.expect("task");
+    assert!(refused.is_err());
+    let gone = crate::permissions::Inherited::from_session(Path::new("/nowhere"), "x");
+    assert!(
+        gone.expect_err("no session")
+            .to_string()
+            .contains("did not say")
+    );
+}

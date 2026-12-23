@@ -407,9 +407,10 @@ fn turn_recovery(
         });
     }
 
-    // A permission nobody gave is a refusal. This runs for a finished turn too,
-    // because a background job can ask after its turn is over.
-    let waiting = unanswered_permissions(&in_flight);
+    // A permission nobody gave is a refusal. The whole log is read for them, and a
+    // finished turn's too, because a background job can ask at any time and outlive
+    // the turn it asked in.
+    let waiting = unanswered_permissions(events);
     recovery
         .repair
         .extend(waiting.iter().map(refused_permission));
@@ -574,8 +575,8 @@ struct OpenPermission<'a> {
     started: bool,
 }
 
-fn unanswered_permissions<'a>(events: &[&'a Event]) -> Vec<OpenPermission<'a>> {
-    let mut open: Vec<OpenPermission<'a>> = Vec::new();
+fn unanswered_permissions(events: &[Event]) -> Vec<OpenPermission<'_>> {
+    let mut open: Vec<OpenPermission<'_>> = Vec::new();
     let mut running: Vec<&CallId> = Vec::new();
     for event in events {
         match &event.payload {

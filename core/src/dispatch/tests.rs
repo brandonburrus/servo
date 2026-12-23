@@ -7,6 +7,8 @@ use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
 
+mod checkpoint;
+
 use super::*;
 use crate::events::{DiscardEvents, EventSink, Fanout};
 
@@ -872,7 +874,7 @@ async fn a_command_whose_call_is_interrupted_is_stopped_while_its_shim_stays_con
         Arc::clone(&stopped),
     ))]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let token = dispatcher.token().to_owned();
     // `call` keeps its end of the connection open until the answer is read,
     // so the shim never hangs up here.
@@ -937,8 +939,8 @@ async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() 
         release: Arc::clone(&release),
     })]);
     let cancel = CancellationToken::new();
-    drop(CallScope::new(
-        Arc::clone(&dispatcher),
+    drop(CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &cancel,
     ));
@@ -971,7 +973,7 @@ async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() 
 async fn a_call_interrupted_after_its_command_finished_keeps_the_commands_exit_code() {
     let (fanout, dispatcher) = recorded(vec![Arc::new(Echo)]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
     assert_eq!(exit_of(&frames), 0);
 
@@ -997,8 +999,8 @@ async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
         started: Arc::clone(&started),
         release: Arc::clone(&release),
     })]);
-    let first = CallScope::new(
-        Arc::clone(&dispatcher),
+    let first = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
     );
@@ -1012,7 +1014,7 @@ async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
         .expect("the command starts");
     drop(first);
     let later = CancellationToken::new();
-    let _second = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_2"), &later);
+    let _second = CallScope::for_owner(&dispatcher, &CallId::from("call_2"), &later);
 
     later.cancel();
     // Room for a dispatcher that wrongly read the token of the call in progress
@@ -1039,7 +1041,7 @@ async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
         Arc::clone(&stopped),
     ))]);
     let own = CancellationToken::new();
-    let first = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &own);
+    let first = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &own);
     let token = dispatcher.token().to_owned();
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -1049,8 +1051,8 @@ async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
         .await
         .expect("the command starts");
     drop(first);
-    let _second = CallScope::new(
-        Arc::clone(&dispatcher),
+    let _second = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_2"),
         &CancellationToken::new(),
     );
@@ -1101,7 +1103,7 @@ async fn a_cancelled_call_signals_the_command_before_aborting_it() {
         stopped: Arc::clone(&stopped),
     })]);
     let cancel = CancellationToken::new();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
     let token = dispatcher.token().to_owned();
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -1194,7 +1196,7 @@ async fn a_command_invoked_by_an_already_interrupted_call_is_stopped_at_once() {
     ))]);
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
 
     let frames = tokio::time::timeout(
         Duration::from_secs(5),
@@ -1854,8 +1856,8 @@ async fn help_does_not_run_the_command() {
 async fn a_call_in_flight_is_what_a_shutdown_can_name() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
     let dispatcher = Arc::new(dispatcher);
-    let scope = CallScope::new(
-        Arc::clone(&dispatcher),
+    let scope = CallScope::for_owner(
+        &dispatcher,
         &CallId::from("call_1"),
         &CancellationToken::new(),
     );
@@ -3168,7 +3170,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     );
     dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
     let cancel = CancellationToken::new();
-    let _scope = CallScope::for_model(Arc::clone(&dispatcher), &call_id, &cancel);
+    let _scope = CallScope::for_model(&dispatcher, &call_id, &cancel, Vec::new(), Vec::new());
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move {

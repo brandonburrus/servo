@@ -26,10 +26,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
-    CallId, CommittedPayload, Error, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE,
-    METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId,
-    QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request, Response,
-    Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION, Warning,
+    CallId, CommittedPayload, Error, FileRule, InvocationId, InvokeParams, InvokeResult,
+    METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK, OutputParams, QuestionHost,
+    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, Request,
+    Response, Result as SdkResult, RpcError, STDIN_LIMIT, SessionId, Stream, VERSION, Warning,
 };
 use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps};
 use subtle::ConstantTimeEq as _;
@@ -42,8 +42,16 @@ use tokio_util::sync::CancellationToken;
 use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
-use crate::session::{Ids, OwnerRequests};
+use crate::permissions::{Inherited, METHOD_INHERIT};
+use crate::session::{Checkpoint, Ids, OwnerRequests};
 use crate::shell::{BASH_ENV, CallClocks};
+
+mod callers;
+mod lineage;
+
+use callers::Callers;
+pub(crate) use callers::{Caller, Origin, Pass};
+pub(crate) use lineage::Root;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -100,74 +108,75 @@ impl fmt::Display for DispatchError {
 
 impl std::error::Error for DispatchError {}
 
-/// The `bash` call that is running, while it runs, and the token that interrupts
-/// it.
+/// The `bash` call that is running, while it runs, and the token its commands hold.
 ///
-/// A plugin invocation that arrives during one is recorded against it, which is
+/// A plugin invocation made with that token is recorded against the call, which is
 /// what lets a log reader tie a command's output to the tool call that caused it.
 ///
 /// The scope owns the guard: whether the call ends at an exit code, an error or a
 /// cancellation, dropping it is what says no call is running.
 pub(crate) struct CallScope {
-    active: Arc<Mutex<Option<ActiveCall>>>,
-}
-
-/// One model or person shell call that plugin invocations can arrive during.
-#[derive(Clone)]
-struct ActiveCall {
-    call_id: CallId,
-    cancel: CancellationToken,
-    /// Only a live model bash call on an owner-capable surface may ask questions.
-    questions: bool,
-    live: Arc<AtomicBool>,
+    active: Arc<Mutex<Option<Caller>>>,
+    pass: Pass,
 }
 
 impl CallScope {
-    /// A person's own shell call, which cannot ask the owner questions.
-    pub(crate) fn new(
-        dispatcher: Arc<Dispatcher>,
+    /// A person's own shell call, which cannot ask the owner questions and which
+    /// no permission applies to.
+    pub(crate) fn for_owner(
+        dispatcher: &Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
     ) -> Self {
-        Self::start(dispatcher, call_id, cancel, false)
+        Self::start(
+            dispatcher,
+            Caller::new(Origin::Owner, Some(call_id.clone()), cancel.clone()),
+        )
     }
 
     /// A model bash call, which can ask questions when an owner is attached.
+    /// `settled` are the commands on its line and `approved` the guarded files it
+    /// was allowed to touch.
     pub(crate) fn for_model(
-        dispatcher: Arc<Dispatcher>,
+        dispatcher: &Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
+        settled: Vec<Vec<Option<String>>>,
+        approved: Vec<FileRule>,
     ) -> Self {
-        Self::start(dispatcher, call_id, cancel, true)
+        let mut caller = Caller::new(Origin::Model, Some(call_id.clone()), cancel.clone());
+        caller.questions = true;
+        caller.settled = Arc::new(settled);
+        caller.approved = Arc::new(approved);
+        Self::start(dispatcher, caller)
     }
 
-    fn start(
-        dispatcher: Arc<Dispatcher>,
-        call_id: &CallId,
-        cancel: &CancellationToken,
-        questions: bool,
-    ) -> Self {
+    fn start(dispatcher: &Arc<Dispatcher>, caller: Caller) -> Self {
         let active = Arc::clone(&dispatcher.active);
-        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActiveCall {
-            call_id: call_id.clone(),
-            cancel: cancel.clone(),
-            questions,
-            live: Arc::new(AtomicBool::new(true)),
-        });
-        Self { active }
+        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
+        Self {
+            active,
+            pass: dispatcher.issue(caller),
+        }
+    }
+
+    /// The variables that make this call's commands known as its own.
+    pub(crate) fn env(&self) -> &[(String, String)] {
+        &self.pass.env
+    }
+
+    /// Told which process the call runs as.
+    pub(crate) fn root(&self) -> &Root {
+        &self.pass.root
     }
 }
 
 impl Drop for CallScope {
     fn drop(&mut self) {
-        if let Some(call) = self
-            .active
+        self.active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            call.live.store(false, Ordering::SeqCst);
-        }
+            .take();
     }
 }
 
@@ -175,7 +184,10 @@ impl fmt::Debug for CallScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("CallScope")
-            .field("call_id", &active.as_ref().map(|call| &call.call_id))
+            .field(
+                "call_id",
+                &active.as_ref().and_then(|call| call.call_id.as_ref()),
+            )
             .finish()
     }
 }
@@ -206,7 +218,12 @@ pub struct Dispatcher {
     token: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
-    active: Arc<Mutex<Option<ActiveCall>>>,
+    active: Arc<Mutex<Option<Caller>>>,
+    /// Every token given out, by whom it was given to.
+    callers: Arc<Callers>,
+    /// What settles permission for a command when it is invoked, once a session
+    /// has said.
+    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
     closed: Arc<AtomicBool>,
     /// Owner question handling for model calls, installed when the surface can
     /// ask a person and the session has started.
@@ -351,6 +368,31 @@ impl Dispatcher {
             .questions
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(QuestionWiring { owner, clocks, ids });
+    }
+
+    /// Check every invocation against the owner's permissions from here on.
+    pub(crate) fn install_checkpoint(&self, checkpoint: Checkpoint) {
+        *self
+            .checkpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(checkpoint);
+    }
+
+    /// Give `caller` a token of its own.
+    pub(crate) fn issue(&self, caller: Caller) -> Pass {
+        // With no token nothing the process starts can reach the session, which
+        // is the right failure for a system that cannot make one.
+        let token = mint_token().unwrap_or_default();
+        let pass = Pass::new(vec![(TOKEN_ENV.to_owned(), token.clone())], &caller);
+        if !token.is_empty() {
+            self.callers.admit(token, caller);
+        }
+        pass
+    }
+
+    /// The `bash` call named `call_id`, while it runs.
+    pub(crate) fn running_call(&self, call_id: &CallId) -> Option<Caller> {
+        self.callers.running(call_id)
     }
 
     /// Redact the session's command invocations before they are recorded.
@@ -563,6 +605,8 @@ impl Dispatcher {
         let active = Arc::new(Mutex::new(None));
         let questions = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
+        let callers = Arc::new(Callers::default());
+        let checkpoint = Arc::new(Mutex::new(None));
         let mut host_env = wiring(&socket, &token, session_id.as_ref());
         host_env.push((BASH_ENV.to_owned(), "1".to_owned()));
         let state = Arc::new(Server {
@@ -572,6 +616,8 @@ impl Dispatcher {
             reloading: Arc::clone(&reloading),
             token: token.clone(),
             active: Arc::clone(&active),
+            callers: Arc::clone(&callers),
+            checkpoint: Arc::clone(&checkpoint),
             questions: Arc::clone(&questions),
             closed: Arc::clone(&closed),
             emitter,
@@ -601,6 +647,8 @@ impl Dispatcher {
             gate,
             reloading,
             active,
+            callers,
+            checkpoint,
             questions,
             closed,
             warnings: Mutex::new(warnings),
@@ -828,12 +876,13 @@ impl Dispatcher {
 }
 
 const SESSION_ID_ENV: &str = "SERVO_SESSION_ID";
+const TOKEN_ENV: &str = "SERVO_TOKEN";
 
 /// The variables that tell a command which session it belongs to.
 fn wiring(socket: &Path, token: &str, session_id: Option<&SessionId>) -> Vec<(String, String)> {
     let mut env = vec![
         ("SERVO_SOCKET".to_owned(), socket.display().to_string()),
-        ("SERVO_TOKEN".to_owned(), token.to_owned()),
+        (TOKEN_ENV.to_owned(), token.to_owned()),
     ];
     if let Some(session_id) = session_id {
         env.push((SESSION_ID_ENV.to_owned(), session_id.to_string()));
@@ -1173,7 +1222,9 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
-    active: Arc<Mutex<Option<ActiveCall>>>,
+    active: Arc<Mutex<Option<Caller>>>,
+    callers: Arc<Callers>,
+    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
     questions: Arc<Mutex<Option<QuestionWiring>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
@@ -1194,6 +1245,8 @@ enum Frame {
         bytes: usize,
     },
     Reply(Box<Response<InvokeResult>>),
+    /// The answer to a nested run that asks what it may do.
+    Inherited(Box<Response<Inherited>>),
 }
 
 /// How much of a command's output may be waiting for a shim that is not reading
@@ -1408,6 +1461,11 @@ async fn hung_up(stream: tokio::net::unix::OwnedReadHalf) {
 
 /// One connection: read the request, run the command, answer.
 async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
+    let peer = stream
+        .peer_cred()
+        .ok()
+        .and_then(|peer| peer.pid())
+        .and_then(|pid| u32::try_from(pid).ok());
     let (read, write) = stream.into_split();
     let (frames, queued) = mpsc::unbounded_channel();
     let output = Arc::new(Output::new());
@@ -1432,7 +1490,7 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
         // A connection that says nothing costs nothing.
         Ok(0) => Ok(()),
         Err(error) => Err(error),
-        Ok(_) => match precheck(&line, &server.token) {
+        Ok(_) => match precheck(&line, |token| server.caller(token)) {
             Precheck::Unreadable => Ok(()),
             Precheck::Malformed(id, reason) => {
                 reply(&frames, refuse(id, Refusal::Malformed, reason));
@@ -1449,13 +1507,24 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
                 );
                 Ok(())
             }
-            Precheck::Authorized => match parse(&line) {
+            Precheck::Inherit(id) => {
+                reply(&frames, server.inherited(id));
+                Ok(())
+            }
+            Precheck::Authorized(caller) => match parse(&line) {
                 Parsed::Request(id, request) => {
                     // A shim that disconnects has nothing left to read, so the one
                     // thing its command is still running for is gone.
                     let hung_up = hung_up(reader.into_inner().into_inner());
+                    // Only the processes a call started may use what it was
+                    // allowed, whoever has come by its token.
+                    let caller = if caller.has_privileges() && !caller.root.started_by(peer).await {
+                        caller.ended()
+                    } else {
+                        *caller
+                    };
                     server
-                        .invoke(id, &request.params, &frames, &output, hung_up)
+                        .invoke(id, &request.params, &caller, (&frames, &output), hung_up)
                         .await
                 }
                 Parsed::Malformed(id, reason) => {
@@ -1575,12 +1644,85 @@ impl QuestionHost for ModelQuestionHost {
 }
 
 impl Server {
+    /// What a nested run may do, which is what this session may.
+    fn inherited(&self, id: u64) -> Frame {
+        let checkpoint = self
+            .checkpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match checkpoint {
+            Some(checkpoint) => Frame::Inherited(Box::new(Response {
+                jsonrpc: VERSION.to_owned(),
+                id,
+                result: Some(
+                    checkpoint
+                        .gate
+                        .permissions
+                        .inherited(&checkpoint.around.workspace),
+                ),
+                error: None,
+            })),
+            None => refuse(id, Refusal::Failed, "the session holds no permissions yet"),
+        }
+    }
+
+    /// Hold an invocation against the owner's permissions, because a script can
+    /// call a command that no line showed. Answers what the shim is told when it
+    /// may not run.
+    async fn check(
+        &self,
+        params: &InvokeParams,
+        caller: &Caller,
+        call: Option<&CancellationToken>,
+        shutdown: &CancellationToken,
+        mut hung_up: Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<(), String> {
+        let checkpoint = self
+            .checkpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(checkpoint) = checkpoint else {
+            return Ok(());
+        };
+        let cancel = CancellationToken::new();
+        let mut argv = vec![params.name.clone()];
+        argv.extend(params.argv.iter().cloned());
+        let mut admitted =
+            std::pin::pin!(checkpoint.admit(caller, &argv, Path::new(&params.cwd), &cancel));
+        let interrupted = async {
+            match call {
+                Some(call) => call.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        let mut interrupted = std::pin::pin!(interrupted);
+        // Whatever ends the wait, the question still has to record its answer.
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut interrupted, if !cancel.is_cancelled() => cancel.cancel(),
+                () = shutdown.cancelled(), if !cancel.is_cancelled() => cancel.cancel(),
+                // The wait on the command is over whatever was decided, and it must
+                // not be waited on again.
+                admitted = &mut admitted => return match admitted {
+                    Ok(()) if cancel.is_cancelled() => {
+                        Err("the invocation was cancelled".to_owned())
+                    }
+                    admitted => admitted,
+                },
+                () = hung_up.as_mut(), if !cancel.is_cancelled() => cancel.cancel(),
+            }
+        }
+    }
+
     async fn invoke(
         &self,
         id: u64,
         params: &InvokeParams,
-        frames: &mpsc::UnboundedSender<Frame>,
-        output: &Arc<Output>,
+        caller: &Caller,
+        (frames, output): (&mpsc::UnboundedSender<Frame>, &Arc<Output>),
         hung_up: impl Future<Output = ()>,
     ) -> io::Result<()> {
         if self.closed.load(Ordering::SeqCst) {
@@ -1603,10 +1745,10 @@ impl Server {
         // The call's token is taken with its id, here at the start: an invocation
         // left running in the background is stopped by the turn it was invoked
         // in, and by no later one.
-        let (active, boundary) = self.call_context();
-        let call_id = active.as_ref().map(|call| call.call_id.clone());
+        let (active, boundary) = self.call_context(caller);
+        let call_id = active.as_ref().and_then(|call| call.call_id.clone());
         let call = active.as_ref().map(|call| call.cancel.clone());
-        self.record_invoked(params, call_id, &invocation_id, boundary.as_ref());
+        self.record_invoked(params, call_id.clone(), &invocation_id, boundary.as_ref());
         // The record is the invocation's only account of itself, so a command
         // whose start could not be written does not run: the same rule `run_call`
         // follows for a tool call.
@@ -1619,11 +1761,29 @@ impl Server {
         }
 
         let started = Instant::now();
+        let mut hung_up = std::pin::pin!(hung_up);
+        let wants_help = wants_help(&params.argv);
+        if !wants_help
+            && let Err(refusal) = self
+                .check(
+                    params,
+                    caller,
+                    call.as_ref(),
+                    &tracked.cancel,
+                    hung_up.as_mut(),
+                )
+                .await
+        {
+            self.finish(&invocation_id, 1, started, tracked);
+            reply(frames, refuse(id, Refusal::Failed, refusal));
+            return Ok(());
+        }
         let exit_code = {
-            let wants_help = wants_help(&params.argv);
             let invocation =
                 match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
-                    Ok(invocation) => invocation.with_cancel(tracked.cancel.clone()),
+                    Ok(invocation) => invocation
+                        .with_cancel(tracked.cancel.clone())
+                        .with_call_id(call_id),
                     Err(error) => {
                         self.finish(&invocation_id, 1, started, tracked);
                         reply(frames, refuse(id, Refusal::Failed, error));
@@ -1722,18 +1882,34 @@ impl Server {
         Some((spec, command, tracked))
     }
 
-    /// The model's call in flight and the redaction in force, as of now.
+    /// Who holds `token`, or `None` when nobody was given it.
+    fn caller(&self, token: &str) -> Option<Caller> {
+        if self.token.as_bytes().ct_eq(token.as_bytes()).into() {
+            // The session's own token never reaches a command, so what presents
+            // it is the host, speaking for whatever call is running.
+            return Some(
+                self.active
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                    .unwrap_or_else(|| {
+                        let nobody = Caller::new(Origin::Model, None, CancellationToken::new());
+                        nobody.live.store(false, Ordering::SeqCst);
+                        nobody
+                    }),
+            );
+        }
+        self.callers.find(token)
+    }
+
+    /// The call `caller` speaks for while it runs, and the redaction in force.
     fn call_context(
         &self,
-    ) -> (
-        Option<ActiveCall>,
-        Option<crate::plugins::RedactionBoundary>,
-    ) {
-        let active = self
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        caller: &Caller,
+    ) -> (Option<Caller>, Option<crate::plugins::RedactionBoundary>) {
+        // A process that outlived its call speaks for no call: what runs now is
+        // not what started it.
+        let active = Some(caller.clone()).filter(Caller::is_live);
         let boundary = self
             .redaction
             .lock()
@@ -1770,7 +1946,7 @@ impl Server {
     /// inside may ask.
     fn command_io(
         &self,
-        active: Option<&ActiveCall>,
+        active: Option<&Caller>,
         boundary: Option<&crate::plugins::RedactionBoundary>,
         frames: &mpsc::UnboundedSender<Frame>,
         output: &Arc<Output>,
@@ -1788,6 +1964,7 @@ impl Server {
             },
         );
         let host = active.filter(|call| call.questions).and_then(|active| {
+            let call_id = active.call_id.clone()?;
             self.questions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1795,7 +1972,7 @@ impl Server {
                 .map(|wiring| {
                     Arc::new(ModelQuestionHost {
                         wiring,
-                        call_id: active.call_id.clone(),
+                        call_id,
                         cancel: active.cancel.clone(),
                         live: Arc::clone(&active.live),
                         emitter: self.emitter.clone(),
@@ -1974,6 +2151,7 @@ async fn write_frames(
                 (line, Some(bytes))
             }
             Frame::Reply(response) => (serde_json::to_string(&response), None),
+            Frame::Inherited(response) => (serde_json::to_string(&response), None),
         };
         // The command is waiting for this room, whether the frame was written or
         // not, so it is given back either way.
@@ -2034,7 +2212,9 @@ fn emit(frames: &mpsc::UnboundedSender<Frame>, stream: Stream, bytes: Vec<u8>) {
 /// line cannot make the dispatcher allocate a megabyte of argv or stdin before
 /// discovering that it is not allowed to run anything.
 enum Precheck {
-    Authorized,
+    Authorized(Box<Caller>),
+    /// A nested run asks what the session it was started from may do.
+    Inherit(u64),
     Malformed(u64, String),
     Unauthorized(u64),
     Unreadable,
@@ -2067,7 +2247,7 @@ struct IdOnly {
 }
 
 /// Read the envelope and check the token before parsing the rest of the line.
-fn precheck(line: &str, expected: &str) -> Precheck {
+fn precheck(line: &str, holder: impl FnOnce(&str) -> Option<Caller>) -> Precheck {
     let auth = match serde_json::from_str::<AuthRequest<'_>>(line) {
         Ok(auth) => auth,
         Err(_) => {
@@ -2089,15 +2269,15 @@ fn precheck(line: &str, expected: &str) -> Precheck {
             "the request is not a well-formed command.invoke".to_owned(),
         );
     };
-    let matches: bool = expected.as_bytes().ct_eq(given.as_bytes()).into();
-    if !matches {
+    let Some(caller) = holder(given) else {
         return Precheck::Unauthorized(id);
-    }
+    };
     if auth.jsonrpc != Some(VERSION) {
         return Precheck::Malformed(id, format!("this socket speaks JSON-RPC {VERSION}"));
     }
     match auth.method {
         Some(METHOD_INVOKE) => {}
+        Some(METHOD_INHERIT) => return Precheck::Inherit(id),
         Some(other) => {
             return Precheck::Malformed(
                 id,
@@ -2111,7 +2291,7 @@ fn precheck(line: &str, expected: &str) -> Precheck {
             );
         }
     }
-    Precheck::Authorized
+    Precheck::Authorized(Box::new(caller))
 }
 
 /// What one connection's line turned out to be.
@@ -2246,6 +2426,9 @@ fn invocation_for(
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     env.extend(host_env.iter().cloned());
+    // What an external command starts speaks for whoever invoked it, so it holds
+    // that token and not the session's.
+    env.insert(TOKEN_ENV.to_owned(), params.token.clone());
     let mut invocation = Invocation::new(params.argv.clone(), cwd).with_env(env);
     if let Some(stdin) = stdin {
         invocation = invocation.with_stdin(stdin);

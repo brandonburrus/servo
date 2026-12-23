@@ -26,6 +26,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::dispatch::Root;
+
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
@@ -433,6 +435,8 @@ pub struct ShellCall<'a> {
     pub watch_files: bool,
     /// Variables this run gets in place of the shell's own of the same name.
     pub env: &'a [(String, String)],
+    /// Told which process the command runs as.
+    pub(crate) root: Option<&'a Root>,
 }
 
 impl<'a> ShellCall<'a> {
@@ -448,6 +452,7 @@ impl<'a> ShellCall<'a> {
             files: None,
             watch_files: false,
             env: &[],
+            root: None,
         }
     }
 }
@@ -887,6 +892,9 @@ impl Shell {
         // rather than inside the synchronous spawn, on a runtime that is also
         // drawing a surface.
         self.executor.prepare().await;
+        if let Some(root) = call.root {
+            root.starting();
+        }
         let child = self
             .executor
             .spawn(
@@ -898,6 +906,9 @@ impl Shell {
                     .with_files(call.files.cloned().unwrap_or_default()),
             )
             .map_err(ShellError::Executor)?;
+        if let Some(root) = call.root {
+            root.started(child.process_id());
+        }
         // The record is written as the very first thing after `spawn` returns:
         // before any output is read, before the child is asked for anything else,
         // and before stdin could be written. That ordering is the invariant, not an

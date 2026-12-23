@@ -8124,7 +8124,7 @@ fn streaming_test_redaction() -> crate::plugins::RedactionBoundary {
     crate::plugins::RedactionBoundary::new(Some(Arc::new(StreamingTestRedactor)), None)
 }
 
-fn test_redaction() -> crate::plugins::RedactionBoundary {
+pub(super) fn test_redaction() -> crate::plugins::RedactionBoundary {
     crate::plugins::RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
 }
 
@@ -9900,6 +9900,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         dispatcher: None,
         slash_commands: Vec::new(),
         approval: None,
+        permissions: None,
         warnings: Vec::new(),
         on_commit: None,
     }
@@ -9951,6 +9952,53 @@ fn knowing_a_key(cwd: &Path, prompt: &'static str) -> (Session, Keeps) {
         Ok(fresh)
     })));
     (session, keeps)
+}
+
+/// A reload brings the entries the config holds now, and leaves what the owner
+/// chose for this session as it was.
+#[tokio::test]
+async fn a_reload_takes_up_the_permissions_the_config_holds_now() {
+    use crate::config::{CommandRule, PermissionsConfig};
+    use servo_agent_sdk::{CommandGlob, PermissionMode, PermissionPattern, PermissionVerdict};
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(DiscardEvents)),
+    );
+    let permissions = Arc::new(crate::permissions::Permissions::default());
+    session.set_permissions(Arc::clone(&permissions));
+    permissions
+        .remember(&[PermissionPattern::command("npm install")])
+        .expect("an answer");
+    permissions.choose(PermissionMode::Manual).expect("a mode");
+    let at = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&at, reload_prompt("after"));
+        fresh.permissions = Some(PermissionsConfig {
+            commands: vec![CommandRule {
+                glob: CommandGlob::parse("git push").expect("a glob"),
+                verdict: PermissionVerdict::Ask,
+                source: None,
+            }],
+            ..PermissionsConfig::default()
+        });
+        Ok(fresh)
+    })));
+
+    session.reload().await.expect("the reload succeeds");
+
+    let report = permissions.report(false);
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].pattern.pattern, "git push");
+    assert_eq!(report.answers.len(), 1);
+    assert_eq!(report.mode, PermissionMode::Manual);
 }
 
 #[tokio::test]

@@ -1,15 +1,18 @@
-//! Asking to run a command again after the sandbox refused it.
+//! Asking to run a command again after the sandbox refused it, or after it ran
+//! into a file the owner's entries guard.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    CommittedPayload, Denial, ESCALATION_KIND, Escalation, Grant, HostPort, NetworkGrant,
+    CommittedPayload, Denial, ESCALATION_KIND, Escalation, FileRule, Grant, HostPort, NetworkGrant,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
+use super::permission::{Asked, Settled, file_access};
+use crate::permissions::{Examined, Refused, sort_refused};
 use crate::shell::{CallClock, Outcome, OutputTap, ShellCall, ShellError};
 
 /// The refusals named in a result, at most.
@@ -110,6 +113,14 @@ fn host_within_scope(offered: &str, configured: &[String]) -> bool {
         .any(|rule| rule.matches(&offered.host, port))
 }
 
+/// What a rerun is held to and watched by, the same as the run before it.
+#[derive(Clone, Copy)]
+pub(super) struct Watch<'a> {
+    pub(super) cancel: &'a CancellationToken,
+    pub(super) live: &'a dyn OutputTap,
+    pub(super) clock: Option<&'a CallClock>,
+}
+
 /// What became of a refused command.
 pub(super) struct Escalated {
     pub(super) outcome: std::result::Result<Outcome, ShellError>,
@@ -118,24 +129,154 @@ pub(super) struct Escalated {
 }
 
 impl Session {
-    /// Ask whether `call`, which `outcome` says was refused, should run again,
-    /// and run it again if so.
+    /// Deal with everything the sandbox refused `call`, which had run past the
+    /// `ask` entries on `approved`. `None` when there is nothing to say about it.
+    ///
+    /// A guarded file comes first: it is the owner's own question, a command that
+    /// hid the refusal and succeeded can still have met one, and the policy that
+    /// answers a sandbox rerun with nobody there must never answer it. A second
+    /// run can meet another one, so it is asked about in turn: each run takes the
+    /// owner's word, and gets past at least one file more.
+    pub(super) async fn answer_refusals(
+        &self,
+        call: ShellCall<'_>,
+        approved: &[FileRule],
+        mut outcome: Outcome,
+        watch: Watch<'_>,
+    ) -> Option<Escalated> {
+        let around = self.surroundings(call.dir);
+        let call_id = CallId::from(call.call_id);
+        let mut approved = approved.to_vec();
+        let mut said: Vec<String> = Vec::new();
+        let noted = |said: Vec<String>, outcome| {
+            (!said.is_empty()).then(|| Escalated {
+                outcome,
+                note: said.join("\n"),
+            })
+        };
+        loop {
+            let policy = self.permissions.policy();
+            let files = file_access(&policy, &approved);
+            let call = ShellCall {
+                files: Some(&files),
+                ..call
+            };
+            let refused = sort_refused(&outcome.denials, &policy, &around, &files);
+            if refused.asks.is_empty() || watch.cancel.is_cancelled() {
+                return match self
+                    .escalate_rest(call, outcome.clone(), refused, watch)
+                    .await
+                {
+                    Some(rest) => {
+                        said.push(rest.note);
+                        noted(said, rest.outcome)
+                    }
+                    None => noted(said, Ok(outcome)),
+                };
+            }
+
+            let denied = named(&outcome.denials);
+            let settled = self
+                .gate()
+                .settle(
+                    Asked {
+                        line: call.command,
+                        call_id: Some(&call_id),
+                        examined: Examined {
+                            items: refused.asks,
+                            ..Examined::clear()
+                        },
+                        rerun: true,
+                    },
+                    watch.cancel,
+                )
+                .await;
+            match settled {
+                Settled::Runs(permitted) => approved.extend(permitted.approved),
+                Settled::Refused(refusal) => {
+                    said.push(format!("[sandbox denied: {denied}. {}.]", refusal.reason));
+                    self.permissions.note_unanswered(refusal);
+                    return noted(said, Ok(outcome));
+                }
+                Settled::Cancelled => {
+                    said.push(format!("[sandbox denied: {denied}. Not run again.]"));
+                    return noted(said, Ok(outcome));
+                }
+            }
+            said.push(format!(
+                "[sandbox denied: {denied}. The owner allowed it, and this is the result of \
+                 running the whole command again.]"
+            ));
+            let files = file_access(&self.permissions.policy(), &approved);
+            let call = ShellCall {
+                files: Some(&files),
+                ..call
+            };
+            let redaction = self.redaction.pass();
+            let again = self
+                .shell
+                .run_with_clock_and_redaction(
+                    call,
+                    watch.cancel,
+                    Some(watch.live),
+                    redaction.as_ref(),
+                    watch.clock,
+                )
+                .await;
+            match again {
+                Ok(again) if !again.denials.is_empty() => outcome = again,
+                done => return noted(said, done),
+            }
+        }
+    }
+
+    /// Ask about what no entry guards, for a command that failed.
+    async fn escalate_rest(
+        &self,
+        call: ShellCall<'_>,
+        outcome: Outcome,
+        refused: Refused,
+        watch: Watch<'_>,
+    ) -> Option<Escalated> {
+        if outcome.status.success() {
+            return None;
+        }
+        let guarded = refused.denied;
+        // With a refused file among them, running without the sandbox is not a
+        // choice, so with no narrow grant either there is nothing to ask.
+        if guarded && self.shell.grant_for(&refused.others).is_none() {
+            let denied = named(&outcome.denials);
+            return Some(Escalated {
+                outcome: Ok(outcome),
+                note: format!(
+                    "[sandbox denied: {denied}. Not rerun: permissions.files refuses it.]"
+                ),
+            });
+        }
+        Some(
+            self.escalate(call, outcome, &refused.others, guarded, watch)
+                .await,
+        )
+    }
+
+    /// Ask whether `call`, which `outcome` says was refused `denials`, should run
+    /// again, and run it again if so. `guarded` says the refusals include a file
+    /// nobody can allow.
     pub(super) async fn escalate(
         &self,
         call: ShellCall<'_>,
         outcome: Outcome,
-        cancel: &CancellationToken,
-        live: &dyn OutputTap,
-        clock: Option<&CallClock>,
+        denials: &[Denial],
+        guarded: bool,
+        watch: Watch<'_>,
     ) -> Escalated {
-        let offer = self.shell.grant_for(&outcome.denials);
+        let offer = self.shell.grant_for(denials);
         let approval_id = ApprovalId::new(self.mint("apr"));
         let report = self.approvals.report();
-        let detail = self.redacted(Escalation::new(
-            outcome.status.code,
-            outcome.denials.clone(),
-            offer.clone(),
-        ));
+        let detail = self.redacted(
+            Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
+                .with_guarded(guarded),
+        );
         let mut verdict = crate::hooks::Verdict::Continue;
         if self
             .hooks
@@ -149,7 +290,7 @@ impl Session {
             payload.offer = offer
                 .as_ref()
                 .and_then(|offer| serde_json::to_value(offer).ok());
-            verdict = self.hooks.observe(payload, Some(cancel)).await;
+            verdict = self.hooks.observe(payload, Some(watch.cancel)).await;
         }
         let decided_by_hook = match verdict {
             crate::hooks::Verdict::Allow { .. } if offer.is_some() => {
@@ -165,7 +306,7 @@ impl Session {
         // no owner question to register.
         let answer = (decided_by_hook.is_none() && report.asks).then(|| {
             self.approvals
-                .wait_for(approval_id.clone(), offer.is_some())
+                .wait_for(approval_id.clone(), offer.is_some(), !guarded)
         });
         self.emitter.commit(CommittedPayload::ApprovalRequested {
             approval_id: approval_id.clone(),
@@ -182,7 +323,7 @@ impl Session {
                 Some(answer) => {
                     let decision = tokio::select! {
                         biased;
-                        () = cancel.cancelled() => None,
+                        () = watch.cancel.cancelled() => None,
                         decision = answer => decision.ok(),
                     };
                     (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
@@ -221,7 +362,7 @@ impl Session {
         };
         // Nothing runs on an approval the log does not hold.
         let Some(grant) =
-            grant.filter(|_| !cancel.is_cancelled() && self.emitter.failure().is_none())
+            grant.filter(|_| !watch.cancel.is_cancelled() && self.emitter.failure().is_none())
         else {
             return Escalated {
                 outcome: Ok(outcome),
@@ -241,7 +382,13 @@ impl Session {
         Escalated {
             outcome: self
                 .shell
-                .run_with_clock_and_redaction(call, cancel, Some(live), redaction.as_ref(), clock)
+                .run_with_clock_and_redaction(
+                    call,
+                    watch.cancel,
+                    Some(watch.live),
+                    redaction.as_ref(),
+                    watch.clock,
+                )
                 .await,
             note,
         }

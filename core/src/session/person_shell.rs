@@ -7,11 +7,10 @@
 //! executor's sandbox, the environment rules, the timeout, the saved output and the
 //! escalation on a refusal are all the ones a model's command gets.
 
-use std::sync::Arc;
-
-use servo_agent_sdk::{CallId, CommittedPayload, EventPayload, MsgId, Result};
+use servo_agent_sdk::{CallId, CommittedPayload, EventPayload, FileAccess, MsgId, Result};
 use tokio_util::sync::CancellationToken;
 
+use super::escalation::Watch;
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
 use crate::shell::ShellCall;
@@ -60,15 +59,21 @@ impl Session {
         started();
 
         // A plugin command invoked from inside this one is recorded against it.
-        let _scope = self
+        let scope = self
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
+            .map(|dispatcher| CallScope::for_owner(dispatcher, shell_id, cancel));
 
         let pass = self.redaction.pass();
         let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
-        let call = ShellCall::new(shell_id.as_str(), command);
+        // What the owner typed is theirs to run, so no file entry stops it.
+        let call = ShellCall {
+            files: Some(&FileAccess::Unrestricted),
+            env: scope.as_ref().map(CallScope::env).unwrap_or_default(),
+            root: scope.as_ref().map(CallScope::root),
+            ..ShellCall::new(shell_id.as_str(), command)
+        };
         let mut outcome = self
             .shell
             .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
@@ -79,7 +84,20 @@ impl Session {
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, &tap, None).await;
+            let denials = refused.denials.clone();
+            let escalated = self
+                .escalate(
+                    call,
+                    refused,
+                    &denials,
+                    false,
+                    Watch {
+                        cancel,
+                        live: &tap,
+                        clock: None,
+                    },
+                )
+                .await;
             outcome = escalated.outcome;
             note = Some(escalated.note);
         }

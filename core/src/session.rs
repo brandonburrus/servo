@@ -17,7 +17,7 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
+    Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
     NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
     SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
     TurnStartInput, UserMessageInput,
@@ -43,9 +43,14 @@ mod reasoning;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
+use escalation::Watch;
 use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
-use permission::{Asked, Gate, Refusal, Settled};
+pub(crate) use permission::Gate;
+#[cfg(test)]
+pub(crate) use permission::JobPasses;
+use permission::{Asked, Permitted, Settled};
+pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use turn_state::TurnState;
@@ -59,11 +64,11 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
-use crate::permissions::{Permissions, Remembered, Surroundings};
+use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
 use crate::steer::Steering;
 use servo_agent_sdk::AttachmentKind;
 
@@ -311,6 +316,9 @@ pub struct SessionRefresh {
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
+    /// The rules the reloaded config sets. `None` for a session that follows its
+    /// parent's.
+    pub permissions: Option<crate::config::PermissionsConfig>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
@@ -587,7 +595,7 @@ impl Identity {
     /// The session rewrites this when something it describes changes before the
     /// record is written, so the handle it shares with a command sees the same
     /// answer the session would have written itself.
-    fn seal(&self, records: Vec<CommittedPayload>) {
+    pub(crate) fn seal(&self, records: Vec<CommittedPayload>) {
         *self
             .state
             .record
@@ -1711,16 +1719,38 @@ impl Session {
         );
         permissions.restore(self.remembered.clone());
         self.permissions = permissions;
+        self.install_checkpoint();
     }
 
     /// Decide this session's commands by what the session that started it has,
     /// answers included. Nothing its own log says is taken up.
     pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
         self.permissions = permissions;
+        self.install_checkpoint();
     }
 
     pub(crate) fn permissions(&self) -> Arc<Permissions> {
         Arc::clone(&self.permissions)
+    }
+
+    /// Hold what a script invokes, and what a job is given, to the same
+    /// permissions as a line. Again on a reload, because all of it can change.
+    fn install_checkpoint(&self) {
+        let Some(dispatcher) = &self.settings.dispatcher else {
+            return;
+        };
+        let checkpoint = Checkpoint {
+            gate: self.gate(),
+            around: self.surroundings(None),
+            clocks: Arc::clone(&self.call_clocks),
+        };
+        dispatcher.install_checkpoint(checkpoint);
+        if let Some(background) = self.shell.background() {
+            background.set_passes(Arc::new(permission::JobPasses {
+                permissions: Arc::clone(&self.permissions),
+                dispatcher: Arc::downgrade(dispatcher),
+            }));
+        }
     }
 
     /// What settles whether a line of this session may run.
@@ -1993,6 +2023,9 @@ impl Session {
         if let Some(report) = refresh.approval {
             self.approvals.set_report(report);
         }
+        if let Some(permissions) = &refresh.permissions {
+            self.permissions.configure(permissions);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -2014,6 +2047,7 @@ impl Session {
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
+        self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
         drop(settling);
@@ -3444,7 +3478,7 @@ impl Session {
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
         let permitted = match self.permit(&call_id, &args, cancel).await {
-            Settled::Runs { approved } => approved,
+            Settled::Runs(permitted) => permitted,
             Settled::Refused(refusal) => return self.refuse(call_id, refusal),
             // Answered as interrupted, the way a call the loop skipped is.
             Settled::Cancelled => return None,
@@ -3452,16 +3486,28 @@ impl Session {
         if !self.start_tool(&call_id, &args, cancel) {
             return None;
         }
-        let files = permission::file_access(&self.permissions.policy(), &permitted);
 
         // A plugin command invoked from inside this call is recorded against it.
         // The scope clears on every way out of the call, including the ones that
         // never reach an exit code.
-        let _scope = self
-            .settings
-            .dispatcher
-            .as_ref()
-            .map(|dispatcher| CallScope::for_model(Arc::clone(dispatcher), &call_id, cancel));
+        let Permitted {
+            approved,
+            commands,
+            hardened_git,
+        } = permitted;
+        let policy = self.permissions.policy();
+        let files = permission::file_access(&policy, &approved);
+        let held = approved.clone();
+        let scope = self.settings.dispatcher.as_ref().map(|dispatcher| {
+            CallScope::for_model(dispatcher, &call_id, cancel, commands, approved)
+        });
+        let mut env = permission::command_env(
+            &self.permissions,
+            scope.as_ref().map(CallScope::env).unwrap_or_default(),
+        );
+        if hardened_git {
+            env.extend(hardened_git_env());
+        }
         let clock = self.call_clocks.register(&call_id);
         let _cleanup = QuestionCleanup {
             owner: Arc::clone(&self.approvals),
@@ -3478,10 +3524,22 @@ impl Session {
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
             files: Some(&files),
+            watch_files: policy.asks_about_files(),
+            env: &env,
+            root: scope.as_ref().map(CallScope::root),
             ..ShellCall::new(call_id.as_str(), &args.command)
         };
         let (outcome, note) = self
-            .run_escalating(call, cancel, &tap, pass.as_ref(), clock.clock())
+            .run_escalating(
+                call,
+                &held,
+                pass.as_ref(),
+                Watch {
+                    cancel,
+                    live: &tap,
+                    clock: Some(clock.clock()),
+                },
+            )
             .await;
         tap.finish();
 
@@ -3490,7 +3548,8 @@ impl Session {
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
-        None
+        // A command inside the call can be the one nobody could answer for.
+        self.permissions.unanswered().map(stopped_for)
     }
 
     /// Hold a line against the owner's permissions, and ask when they say to.
@@ -3503,9 +3562,7 @@ impl Session {
         let gate = self.gate();
         let around = self.surroundings(args.dir.as_deref());
         let Some(examined) = gate.examine(&args.command, around, cancel).await else {
-            return Settled::Runs {
-                approved: Vec::new(),
-            };
+            return Settled::Runs(Permitted::default());
         };
         gate.settle(
             Asked {
@@ -3531,10 +3588,15 @@ impl Session {
         writable.extend(settings.temp_dir.clone());
         Surroundings {
             checkout: permission::checkout_of(&dir, &settings.workspace_root),
+            workspace: permission::checkout_of(&settings.workspace_root, &settings.workspace_root),
             dir,
             home: settings.home.clone(),
             writable,
-            path: self.shell.path().map(Into::into),
+            path: self
+                .shell
+                .path()
+                .map(Into::into)
+                .or_else(|| std::env::var_os("PATH")),
             confined: posture.sandboxed,
             hosted: self
                 .settings
@@ -3548,19 +3610,13 @@ impl Session {
     /// Record a call the owner's permissions refused, and say whether the run
     /// ends for it.
     fn refuse(&mut self, call_id: CallId, refusal: Refusal) -> Option<Verdict> {
-        let ends = refusal.unanswered && self.permissions.ends_run();
-        let reason = refusal.reason;
+        self.permissions.note_unanswered(refusal.clone());
         self.finish_tool(CommittedPayload::ToolVetoed {
             call_id,
             plugin: PERMISSIONS_ID.to_owned(),
-            reason: reason.clone(),
+            reason: refusal.reason,
         });
-        ends.then(|| Verdict::Stop {
-            plugin: PERMISSIONS_ID.to_owned(),
-            reason,
-            kind: Some(StopKind::new(StopKind::PERMISSION)),
-            hint: Some("allow it in permissions.commands, or run without --on-ask fail".to_owned()),
-        })
+        self.permissions.unanswered().map(stopped_for)
     }
 
     /// The arguments of a call that may run, or what the model is told instead.
@@ -3669,22 +3725,22 @@ impl Session {
     async fn run_escalating(
         &self,
         call: ShellCall<'_>,
-        cancel: &CancellationToken,
-        tap: &RedactingTap<'_>,
+        approved: &[FileRule],
         pass: Option<&RedactionPass>,
-        clock: &CallClock,
+        watch: Watch<'_>,
     ) -> (std::result::Result<Outcome, ShellError>, Option<String>) {
         let outcome = self
             .shell
-            .run_with_clock_and_redaction(call, cancel, Some(tap), pass, Some(clock))
+            .run_with_clock_and_redaction(call, watch.cancel, Some(watch.live), pass, watch.clock)
             .await;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
-            && !cancel.is_cancelled()
+            && !watch.cancel.is_cancelled()
+            && let Some(answered) = self
+                .answer_refusals(call, approved, refused.clone(), watch)
+                .await
         {
-            let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, tap, Some(clock)).await;
-            return (escalated.outcome, Some(escalated.note));
+            return (answered.outcome, Some(answered.note));
         }
         (outcome, None)
     }
@@ -4974,8 +5030,18 @@ enum Round {
     Stopped(Verdict),
 }
 
-/// A sink failure that has to reach the person running the turn.
-///
+/// What ends a run for a question nobody could answer.
+fn stopped_for(refusal: Refusal) -> Verdict {
+    Verdict::Stop {
+        plugin: PERMISSIONS_ID.to_owned(),
+        reason: refusal.reason,
+        kind: Some(StopKind::new(StopKind::PERMISSION)),
+        hint: Some(
+            "change the entry or mode that asked for it, or run without --on-ask fail".to_owned(),
+        ),
+    }
+}
+
 /// Who ended the turn, when a plugin did.
 fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     match verdict {
@@ -4998,6 +5064,8 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
     }
 }
 
+/// A sink failure that has to reach the person running the turn.
+///
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.

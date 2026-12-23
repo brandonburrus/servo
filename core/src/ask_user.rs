@@ -2,7 +2,8 @@
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Invocation, QuestionReply, QuestionRequest, Result,
+    Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionReply, QuestionRequest,
+    Result,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -140,6 +141,11 @@ impl Command for AskUser {
 
     fn requires_owner(&self) -> bool {
         true
+    }
+
+    /// It shows a question and prints the answer.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

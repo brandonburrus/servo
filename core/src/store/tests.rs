@@ -4604,3 +4604,114 @@ fn reaped_outcomes_are_kept_until_the_log_that_records_them_is_synced() {
     open.forget_reaped();
     assert!(open.pending_reaped().expect("forgotten").is_empty());
 }
+
+/// A log whose last turn is followed by a choice of `manual` and an answer.
+fn permitted(store: &SessionStore) -> SessionId {
+    let (id, dir) = forkable(store);
+    let last = store.committed(&id).expect("the log").len() as u64;
+    let at =
+        |offset: u64, payload| Event::committed(last + offset, "2026-12-09T10:00:09.000Z", payload);
+    append(
+        &dir,
+        &jsonl(&[
+            at(
+                1,
+                CommittedPayload::PermissionModeChanged {
+                    mode: servo_agent_sdk::PermissionMode::Manual,
+                },
+            ),
+            at(
+                2,
+                CommittedPayload::PermissionRemembered {
+                    kind: servo_agent_sdk::PermissionKind::Command,
+                    pattern: "git push".to_owned(),
+                    access: None,
+                },
+            ),
+        ]),
+    );
+    id
+}
+
+#[test]
+fn a_fork_cut_before_a_stricter_mode_still_starts_in_it() {
+    let (_home, store) = store();
+    let source = permitted(&store);
+
+    let forked = store.fork(&source, Some(1)).expect("a fork");
+
+    let events = store.committed(&forked.id).expect("its log");
+    let modes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::PermissionModeChanged { mode } => Some(mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(modes, [servo_agent_sdk::PermissionMode::Manual]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event.payload, EventPayload::PermissionRemembered { .. })),
+        "an answer given after the cut is not in it"
+    );
+    let seqs: Vec<u64> = events.iter().filter_map(Event::seq).collect();
+    let mut sorted = seqs.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(seqs, sorted, "the added record follows the copied ones");
+}
+
+/// A job's question that is still open belongs to the session it was asked in.
+#[test]
+fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let events = store.committed(&source).expect("the log");
+    let asked = CommittedPayload::PermissionRequested {
+        permission_id: servo_agent_sdk::PermissionId::from("perm_99"),
+        call_id: None,
+        line: "git push".to_owned(),
+        items: Vec::new(),
+        unreadable: None,
+        rerun: false,
+    };
+    // Before the last turn's end, so a cut there copies it.
+    let end = events
+        .iter()
+        .rposition(|event| matches!(event.payload, EventPayload::TurnFinished { .. }))
+        .expect("a finished turn");
+    let mut lines: Vec<Event> = events[..end].to_vec();
+    lines.push(Event::committed(0, "2026-12-09T10:00:09.000Z", asked));
+    lines.extend_from_slice(&events[end..]);
+    let mut log = String::new();
+    for (index, event) in lines.iter().enumerate() {
+        let mut line = serde_json::to_value(event).expect("encode");
+        line["seq"] = serde_json::json!(index + 1);
+        log.push_str(&format!("{line}\n"));
+    }
+    fs::write(dir.join(EVENTS_FILE), log).expect("the log");
+
+    let forked = store.fork(&source, None).expect("a fork");
+
+    let settled: Vec<_> = store
+        .committed(&forked.id)
+        .expect("its log")
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::PermissionResolved {
+                permission_id,
+                answer,
+                ..
+            } => Some((permission_id.to_string(), answer)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        settled,
+        [(
+            "perm_99".to_owned(),
+            servo_agent_sdk::PermissionDecision::Deny
+        )]
+    );
+}

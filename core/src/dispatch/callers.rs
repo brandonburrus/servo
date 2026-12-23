@@ -1,0 +1,293 @@
+//! Who is on the other end of an invocation: a token for every call, job, and
+//! command the owner typed.
+//!
+//! A command reaches the socket with the token of whatever started it, so a loop
+//! left in the background is known by the call it came from, not by the call that
+//! happens to be running when it speaks. That is what stops it from using the
+//! permission of a later call.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use servo_agent_sdk::{CallId, FileRule};
+use subtle::ConstantTimeEq as _;
+use tokio_util::sync::CancellationToken;
+
+use super::lineage::Root;
+
+/// What started the process that holds a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// A `bash` call the model made.
+    Model,
+    /// A command the owner typed, which no permission applies to.
+    Owner,
+    /// A background job.
+    Job,
+}
+
+/// One holder of a token.
+#[derive(Clone, Debug)]
+pub(crate) struct Caller {
+    pub(crate) origin: Origin,
+    /// The call the invocations belong to. A job has none of its own.
+    pub(crate) call_id: Option<CallId>,
+    /// Interrupts the call.
+    pub(crate) cancel: CancellationToken,
+    /// Only a live model bash call on an owner-capable surface may ask questions.
+    pub(crate) questions: bool,
+    pub(crate) live: Arc<AtomicBool>,
+    /// The commands whose permission is settled, with `None` for a word that was
+    /// not known when it was.
+    pub(crate) settled: Arc<Vec<Vec<Option<String>>>>,
+    /// The guarded files it was allowed to touch.
+    pub(crate) approved: Arc<Vec<FileRule>>,
+    /// The process it was given to.
+    pub(crate) root: Root,
+    /// The owner said no to it. A job could otherwise ask for as long as it runs.
+    pub(crate) refused: Arc<AtomicBool>,
+}
+
+impl Caller {
+    pub(crate) fn new(origin: Origin, call_id: Option<CallId>, cancel: CancellationToken) -> Self {
+        Self {
+            origin,
+            call_id,
+            cancel,
+            questions: false,
+            live: Arc::new(AtomicBool::new(true)),
+            settled: Arc::default(),
+            approved: Arc::default(),
+            root: Root::default(),
+            refused: Arc::default(),
+        }
+    }
+
+    /// The same caller, with nothing of its own left to use.
+    pub(crate) fn ended(&self) -> Self {
+        Self {
+            live: Arc::default(),
+            settled: Arc::default(),
+            approved: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether holding its token is worth something, so that who presents it has
+    /// to be looked at.
+    pub(crate) fn has_privileges(&self) -> bool {
+        self.is_live()
+            && (self.origin == Origin::Owner
+                || !self.settled.is_empty()
+                || !self.approved.is_empty())
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    /// Whether the line this came from was already allowed to run `argv`.
+    pub(crate) fn has_settled(&self, argv: &[String]) -> bool {
+        self.settled.iter().any(|words| spells(words, argv))
+    }
+}
+
+/// Whether `words` can come out as `argv`, when an unknown word can be any number
+/// of them.
+fn spells(words: &[Option<String>], argv: &[String]) -> bool {
+    let (mut word, mut arg) = (0, 0);
+    // Where to go back to when a word does not match: just past the last unknown
+    // one, which then takes one argument more.
+    let mut retry: Option<(usize, usize)> = None;
+    while arg < argv.len() {
+        match words.get(word) {
+            Some(None) => {
+                retry = Some((word + 1, arg));
+                word += 1;
+            }
+            Some(Some(known)) if *known == argv[arg] => {
+                word += 1;
+                arg += 1;
+            }
+            _ => match retry {
+                Some((after, taken)) => {
+                    retry = Some((after, taken + 1));
+                    word = after;
+                    arg = taken + 1;
+                }
+                None => return false,
+            },
+        }
+    }
+    words[word..].iter().all(Option::is_none)
+}
+
+/// How many holders that ended are still told apart. Past it the oldest are
+/// forgotten, and a process one of them left behind is refused.
+const REMEMBERED: usize = 4096;
+
+/// Every token given out for a session, for as long as it is open.
+///
+/// One whose holder ended still says who is calling. Forgetting it would turn a
+/// background process that reads its context into one that is refused.
+#[derive(Default)]
+pub(crate) struct Callers {
+    held: Mutex<Vec<(String, Caller)>>,
+}
+
+impl Callers {
+    pub(crate) fn admit(&self, token: String, caller: Caller) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        for (_, ended) in held.iter_mut().filter(|(_, caller)| !caller.is_live()) {
+            // What it was allowed ended with it.
+            ended.settled = Arc::default();
+            ended.approved = Arc::default();
+        }
+        if held.len() >= REMEMBERED
+            && let Some(oldest) = held.iter().position(|(_, caller)| !caller.is_live())
+        {
+            held.remove(oldest);
+        }
+        held.push((token, caller));
+    }
+
+    /// Who holds `token`. Every one given out is compared in constant time.
+    pub(crate) fn find(&self, token: &str) -> Option<Caller> {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(held, _)| held.as_bytes().ct_eq(token.as_bytes()).into())
+            .map(|(_, caller)| caller.clone())
+            .next()
+    }
+
+    /// The running call named `call_id`.
+    pub(crate) fn running(&self, call_id: &CallId) -> Option<Caller> {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .rev()
+            .map(|(_, caller)| caller)
+            .find(|caller| caller.call_id.as_ref() == Some(call_id) && caller.is_live())
+            .cloned()
+    }
+}
+
+/// A token of its own for one process, dead once this is dropped.
+pub(crate) struct Pass {
+    pub(crate) env: Vec<(String, String)>,
+    /// Told which process it was given to.
+    pub(crate) root: Root,
+    live: Arc<AtomicBool>,
+}
+
+impl Pass {
+    pub(super) fn new(env: Vec<(String, String)>, caller: &Caller) -> Self {
+        Self {
+            env,
+            root: caller.root.clone(),
+            live: Arc::clone(&caller.live),
+        }
+    }
+}
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<Option<String>> {
+        line.split(' ')
+            .map(|word| (word != "?").then(|| word.to_owned()))
+            .collect()
+    }
+
+    fn argv(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_settled_line_covers_only_the_commands_it_can_come_out_as() {
+        for (settled, invoked, covered) in [
+            ("mcp-x create", "mcp-x create", true),
+            ("mcp-x create", "mcp-x create --all", false),
+            ("mcp-x create", "mcp-x delete", false),
+            ("mcp-x ?", "mcp-x", true),
+            ("mcp-x ?", "mcp-x delete everything", true),
+            ("mcp-x ? --dry", "mcp-x delete everything --dry", true),
+            ("mcp-x ? --dry", "mcp-x delete everything", false),
+            ("job ? -- ?", "job start -- npm install", true),
+        ] {
+            assert_eq!(
+                spells(&words(settled), &argv(invoked)),
+                covered,
+                "{settled}: {invoked}"
+            );
+        }
+    }
+
+    #[test]
+    fn many_unknown_words_are_matched_without_trying_every_split() {
+        let mut settled = vec![Some("mcp-x".to_owned())];
+        settled.extend(vec![None; 40]);
+        settled.push(Some("end".to_owned()));
+        let mut invoked = vec!["mcp-x".to_owned()];
+        invoked.extend(vec!["1".to_owned(); 2000]);
+        assert!(!spells(&settled, &invoked));
+        invoked.push("end".to_owned());
+        assert!(spells(&settled, &invoked));
+    }
+
+    #[test]
+    fn holders_that_ended_are_forgotten_in_time_and_running_ones_are_not() {
+        let callers = Callers::default();
+        let caller = |id: &str| {
+            let mut caller = Caller::new(
+                Origin::Model,
+                Some(CallId::from(id)),
+                CancellationToken::new(),
+            );
+            caller.settled = Arc::new(vec![words("a")]);
+            caller
+        };
+        callers.admit("running".to_owned(), caller("call_0"));
+        for index in 0..REMEMBERED + 10 {
+            let ended = caller(&format!("call_{}", index + 1));
+            let pass = Pass::new(Vec::new(), &ended);
+            callers.admit(format!("token_{index}"), ended);
+            drop(pass);
+        }
+        assert!(callers.find("running").expect("held").is_live());
+        assert!(callers.find("token_0").is_none());
+        let recent = callers.find(&format!("token_{REMEMBERED}")).expect("held");
+        assert!(!recent.is_live() && !recent.has_settled(&argv("a")));
+        assert!(callers.held.lock().expect("held").len() <= REMEMBERED + 1);
+    }
+
+    #[test]
+    fn a_token_names_its_holder_after_the_holder_ended() {
+        let callers = Callers::default();
+        let caller = Caller::new(
+            Origin::Model,
+            Some(CallId::from("call_1")),
+            CancellationToken::new(),
+        );
+        let pass = Pass::new(Vec::new(), &caller);
+        callers.admit("a".repeat(64), caller);
+
+        assert!(callers.find("wrong").is_none());
+        assert!(callers.find(&"a".repeat(64)).expect("held").is_live());
+        assert!(callers.running(&CallId::from("call_1")).is_some());
+
+        drop(pass);
+        assert!(!callers.find(&"a".repeat(64)).expect("held").is_live());
+        assert!(callers.running(&CallId::from("call_1")).is_none());
+    }
+}

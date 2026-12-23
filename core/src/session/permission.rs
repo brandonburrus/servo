@@ -5,7 +5,8 @@
 //! desk, the hooks, and the log.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Weak};
 
 use servo_agent_sdk::{
     ApprovalBy, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload, FileAccess,
@@ -17,10 +18,33 @@ use tokio_util::sync::CancellationToken;
 
 use super::Ids;
 use super::owner::OwnerRequests;
+use crate::background::JobPass;
+use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
-use crate::permissions::{Allowed, Examined, Permissions, Policy, Surroundings, examine};
+use crate::permissions::{
+    Allowed, Examined, Permissions, Policy, Surroundings, examine, examine_command,
+};
 use crate::plugins::RedactionBoundary;
+use crate::shell::CallClocks;
+
+/// Says to a nested `servo run` that the session it was started from has
+/// permissions to hand on, so that one which cannot be reached is a refusal and
+/// not a run without any.
+const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
+
+/// What a command's environment adds for the permissions it runs under: `pass` is
+/// what names it to the session.
+pub(crate) fn command_env(
+    permissions: &Permissions,
+    pass: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut env = pass.to_vec();
+    if permissions.in_use() {
+        env.push((PERMISSIONS_ENV.to_owned(), "1".to_owned()));
+    }
+    env
+}
 
 /// What a line needs permission for, once it has been examined.
 pub(crate) struct Asked<'a> {
@@ -34,13 +58,23 @@ pub(crate) struct Asked<'a> {
 /// What became of the question.
 #[derive(Debug)]
 pub(crate) enum Settled {
-    /// It runs. `approved` are the guarded files it was allowed to touch.
-    Runs {
-        approved: Vec<FileRule>,
-    },
+    Runs(Permitted),
     Refused(Refusal),
     /// The turn or the call went away while it waited.
     Cancelled,
+}
+
+/// What a line that may run is allowed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Permitted {
+    /// The guarded files it may touch.
+    pub(crate) approved: Vec<FileRule>,
+    /// The commands on it, for a Servo command that is checked again when it is
+    /// invoked.
+    pub(crate) commands: Vec<Vec<Option<String>>>,
+    /// It was let through because its `git` runs with settings that keep it from
+    /// starting anything else.
+    pub(crate) hardened_git: bool,
 }
 
 /// Why a line does not run.
@@ -74,16 +108,39 @@ impl Gate {
         around: Surroundings,
         cancel: &CancellationToken,
     ) -> Option<Examined> {
+        let line = line.to_owned();
+        self.examined(around, cancel, move |policy, around| {
+            examine(&line, policy, around)
+        })
+        .await
+    }
+
+    /// The same for a Servo command as it was invoked.
+    async fn examine_command(
+        &self,
+        argv: &[String],
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Option<Examined> {
+        let argv = argv.to_vec();
+        self.examined(around, cancel, move |policy, around| {
+            examine_command(&argv, policy, around)
+        })
+        .await
+    }
+
+    async fn examined(
+        &self,
+        around: Surroundings,
+        cancel: &CancellationToken,
+        look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
+    ) -> Option<Examined> {
         let policy = self.permissions.policy();
         if !policy.in_use() {
             return None;
         }
         let hosted = Arc::clone(&around.hosted);
-        let read = {
-            let line = line.to_owned();
-            let policy = Arc::clone(&policy);
-            tokio::task::spawn_blocking(move || examine(&line, &policy, &around)).await
-        };
+        let read = tokio::task::spawn_blocking(move || look(&policy, &around)).await;
         let mut examined = match read {
             Ok(examined) => examined,
             // A check that broke down has not said the line is fine.
@@ -100,9 +157,11 @@ impl Gate {
     pub(crate) async fn settle(&self, asked: Asked<'_>, cancel: &CancellationToken) -> Settled {
         match asked.examined.verdict() {
             PermissionVerdict::Allow => {
-                return Settled::Runs {
+                return Settled::Runs(Permitted {
                     approved: Vec::new(),
-                };
+                    commands: asked.examined.commands,
+                    hardened_git: asked.examined.hardened_git,
+                });
             }
             PermissionVerdict::Deny => {
                 let reason = asked
@@ -185,9 +244,11 @@ impl Gate {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
             }
             _ if !kept => Settled::Cancelled,
-            _ => Settled::Runs {
+            _ => Settled::Runs(Permitted {
                 approved: approved(&asked.examined.items),
-            },
+                commands: asked.examined.commands,
+                hardened_git: asked.examined.hardened_git,
+            }),
         }
     }
 
@@ -206,16 +267,31 @@ impl Gate {
             call_id: asked.call_id.cloned(),
             line,
             items,
-            unreadable: asked.examined.unreadable.clone(),
+            unreadable: asked
+                .examined
+                .unreadable
+                .as_deref()
+                .map(|why| self.redaction.redact_text(why)),
             rerun: asked.rerun,
         }
     }
 
     fn redacted_item(&self, mut item: PermissionItem, raw: &str, shown: &str) -> PermissionItem {
         let scrub = |text: &mut String| *text = self.redaction.redact_text(text);
+        // A secret can span words, and each would then be shown as nothing special.
+        let joined = spelled(&item.words);
         item.words.iter_mut().flatten().for_each(scrub);
+        if self.redaction.redact_text(&joined) != spelled(&item.words) {
+            item.words.iter_mut().skip(1).for_each(|word| *word = None);
+        }
         item.path.iter_mut().for_each(scrub);
-        item.suggested.iter_mut().for_each(scrub);
+        // A glob with a part taken out would match nothing.
+        item.suggested = item
+            .suggested
+            .filter(|glob| self.redaction.redact_text(glob) == *glob);
+        if let PermissionCause::Entry { entry, .. } = &mut item.cause {
+            scrub(entry);
+        }
         // Redaction can move what follows it, so the position is found again in
         // the line as it is shown, or dropped when it is not there.
         let moved = item.start.zip(item.end).and_then(|(start, end)| {
@@ -322,6 +398,160 @@ impl Gate {
     }
 }
 
+/// What a Servo command is held against when it is invoked, for a dispatcher
+/// that answers a script no line of the session showed.
+#[derive(Clone)]
+pub(crate) struct Checkpoint {
+    pub(crate) gate: Gate,
+    /// Where the session runs. The directory is the caller's.
+    pub(crate) around: Surroundings,
+    pub(crate) clocks: Arc<CallClocks>,
+}
+
+impl Checkpoint {
+    /// Whether `argv` may run for `caller`, or what it is told instead.
+    ///
+    /// The owner is asked only for a caller that is still running. One that
+    /// outlived its call cannot use a later call's permission, and nobody is
+    /// waiting on it.
+    pub(crate) async fn admit(
+        &self,
+        caller: &Caller,
+        argv: &[String],
+        dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let live = caller.is_live();
+        if live && (caller.origin == Origin::Owner || caller.has_settled(argv)) {
+            return Ok(());
+        }
+        let around = Surroundings {
+            dir: dir.to_path_buf(),
+            checkout: checkout_of(dir, &self.around.checkout),
+            ..self.around.clone()
+        };
+        let Some(examined) = self.gate.examine_command(argv, around, cancel).await else {
+            return Ok(());
+        };
+        if examined.verdict() == PermissionVerdict::Ask && !live {
+            return Err(self.gate.redaction.redact_text(&format!(
+                "`{}` needs the owner's permission, and the command that started it is over",
+                argv.join(" ")
+            )));
+        }
+        if examined.verdict() == PermissionVerdict::Ask && caller.refused.load(Ordering::SeqCst) {
+            return Err(
+                "the owner refused this job already, so it is not asked for again".to_owned(),
+            );
+        }
+        // The call is not using its time while the owner decides.
+        let _pause = caller
+            .call_id
+            .as_ref()
+            .and_then(|call_id| self.clocks.clock(call_id))
+            .and_then(|clock| clock.pause());
+        let line = shown(argv);
+        let settled = self
+            .gate
+            .settle(
+                Asked {
+                    line: &line,
+                    call_id: caller.call_id.as_ref(),
+                    examined,
+                    rerun: false,
+                },
+                cancel,
+            )
+            .await;
+        match settled {
+            Settled::Runs(_) => Ok(()),
+            Settled::Refused(refusal) => {
+                let reason = refusal.reason.clone();
+                // A turn can be interrupted, but a job would go on asking and
+                // hold the terminal for as long as it runs.
+                if caller.origin == Origin::Job {
+                    caller.refused.store(true, Ordering::SeqCst);
+                }
+                self.gate.permissions.note_unanswered(refusal);
+                Err(reason)
+            }
+            Settled::Cancelled => Err("the call was interrupted".to_owned()),
+        }
+    }
+}
+
+/// Gives a background job what a `bash` call gets: a token of its own, and the
+/// guarded files its call was allowed to touch.
+pub(crate) struct JobPasses {
+    pub(crate) permissions: Arc<Permissions>,
+    pub(crate) dispatcher: Weak<Dispatcher>,
+}
+
+impl crate::background::Passes for JobPasses {
+    fn issue(&self, origin: Option<&CallId>) -> JobPass {
+        let dispatcher = self.dispatcher.upgrade();
+        let call = origin
+            .zip(dispatcher.as_ref())
+            .and_then(|(origin, dispatcher)| dispatcher.running_call(origin));
+        // What the owner typed is theirs, and so is a job it starts.
+        let owners = call
+            .as_ref()
+            .is_some_and(|call| call.origin == Origin::Owner);
+        let approved = call
+            .as_ref()
+            .map(|call| Arc::clone(&call.approved))
+            .unwrap_or_default();
+        let files = if owners {
+            FileAccess::Unrestricted
+        } else {
+            file_access(&self.permissions.policy(), &approved)
+        };
+        let pass = dispatcher.map(|dispatcher| {
+            let mut caller = Caller::new(
+                if owners { Origin::Owner } else { Origin::Job },
+                None,
+                CancellationToken::new(),
+            );
+            if let Some(call) = call {
+                caller.settled = call.settled;
+            }
+            caller.approved = approved;
+            dispatcher.issue(caller)
+        });
+        let env = if owners {
+            pass.as_ref()
+                .map(|pass| pass.env.clone())
+                .unwrap_or_default()
+        } else {
+            command_env(
+                &self.permissions,
+                pass.as_ref().map_or(&[], |pass| &pass.env),
+            )
+        };
+        JobPass { files, env, pass }
+    }
+}
+
+/// An invocation as a line would write it, for the owner to read.
+fn shown(argv: &[String]) -> String {
+    let plain = |word: &str| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c))
+    };
+    argv.iter()
+        .map(|word| {
+            if plain(word) {
+                word.clone()
+            } else {
+                format!("'{}'", word.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The files an answer let a line touch.
 fn approved(items: &[PermissionItem]) -> Vec<FileRule> {
     items
@@ -397,15 +627,17 @@ fn named(item: &PermissionItem) -> String {
             },
             item.path.as_deref().unwrap_or("a file")
         ),
-        _ => {
-            let words: Vec<&str> = item
-                .words
-                .iter()
-                .map(|word| word.as_deref().unwrap_or("..."))
-                .collect();
-            format!("`{}`", words.join(" "))
-        }
+        _ => format!("`{}`", spelled(&item.words)),
     }
+}
+
+/// Words as a sentence shows them.
+fn spelled(words: &[Option<String>]) -> String {
+    let words: Vec<&str> = words
+        .iter()
+        .map(|word| word.as_deref().unwrap_or("..."))
+        .collect();
+    words.join(" ")
 }
 
 /// Why an item was decided the way it was, as a sentence says it.

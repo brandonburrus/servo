@@ -23,6 +23,8 @@ pub(crate) struct PendingApproval {
     /// Whether a narrow grant was offered, without which `allow_once` means
     /// nothing.
     offered: bool,
+    /// Whether running with no sandbox is on offer.
+    unsandboxed: bool,
     answer: oneshot::Sender<ApprovalDecision>,
 }
 
@@ -103,10 +105,17 @@ impl OwnerRequests {
         &self,
         id: ApprovalId,
         offered: bool,
+        unsandboxed: bool,
     ) -> oneshot::Receiver<ApprovalDecision> {
         let (answer, receiver) = oneshot::channel();
-        self.approvals()
-            .insert(id, PendingApproval { offered, answer });
+        self.approvals().insert(
+            id,
+            PendingApproval {
+                offered,
+                unsandboxed,
+                answer,
+            },
+        );
         receiver
     }
 
@@ -122,9 +131,18 @@ impl OwnerRequests {
         decision: ApprovalDecision,
     ) -> Result<()> {
         let mut pending = self.approvals();
-        let Some(offered) = pending.get(id).map(|request| request.offered) else {
+        let Some((offered, unsandboxed)) = pending
+            .get(id)
+            .map(|request| (request.offered, request.unsandboxed))
+        else {
             return Err(Error::Invalid(format!("no approval {id} is pending")));
         };
+        if decision == ApprovalDecision::AllowUnsandboxed && !unsandboxed {
+            return Err(Error::Invalid(format!(
+                "approval {id} is about a guarded file, which running without the sandbox \
+                 would touch"
+            )));
+        }
         if decision == ApprovalDecision::AllowOnce && !offered {
             return Err(Error::Invalid(format!(
                 "approval {id} offers no narrow grant"

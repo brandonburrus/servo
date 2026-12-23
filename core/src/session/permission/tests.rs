@@ -11,9 +11,13 @@ use servo_agent_sdk::{
     PermissionItem, PermissionMode, PermissionPattern, PermissionVerdict, PromptEnv, Provider,
     StopKind, TextDelta, TurnReason, Usage, WireRequest,
 };
+use servo_agent_sdk::{
+    ApprovalDecision, Capabilities, Denial, ExecChild, Executor, ExecutorInfo, ExitStatus,
+    FileAccess, FileRule, Grant, PathGlob, PermissionAccess, Signal, SpawnSpec,
+};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{CommandRule, PermissionsConfig};
+use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 use crate::permissions::Permissions;
 use crate::{
     Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
@@ -173,6 +177,38 @@ fn config(mode: PermissionMode, entries: &[(&str, PermissionVerdict)]) -> Permis
 }
 
 fn session(commands: &[&str], permissions: &PermissionsConfig, asks: bool, log: &Log) -> Session {
+    session_over(
+        Arc::new(LocalExecutor::new()),
+        commands,
+        permissions,
+        ApprovalReport::new(ApprovalPolicy::Never).with_asks(asks),
+        log,
+    )
+}
+
+fn session_over(
+    executor: Arc<dyn Executor>,
+    commands: &[&str],
+    permissions: &PermissionsConfig,
+    approvals: ApprovalReport,
+    log: &Log,
+) -> Session {
+    session_on(
+        executor,
+        commands,
+        permissions,
+        approvals,
+        Arc::new(log.clone()),
+    )
+}
+
+fn session_on(
+    executor: Arc<dyn Executor>,
+    commands: &[&str],
+    permissions: &PermissionsConfig,
+    approvals: ApprovalReport,
+    sink: Arc<dyn EventSink>,
+) -> Session {
     let cwd = std::env::temp_dir();
     let settings = SessionSettings {
         session_id: "sess_1".into(),
@@ -209,13 +245,10 @@ fn session(commands: &[&str], permissions: &PermissionsConfig, asks: bool, log: 
             commands: commands.iter().map(|&command| command.to_owned()).collect(),
             round: AtomicUsize::new(0),
         }),
-        Shell::new(
-            Arc::new(LocalExecutor::new()),
-            ShellSettings::new(Path::new(&cwd)),
-        ),
-        Emitter::new(Arc::new(log.clone())),
+        Shell::new(executor, ShellSettings::new(Path::new(&cwd))),
+        Emitter::new(sink),
     );
-    session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(asks));
+    session.set_approvals(approvals);
     session.set_permissions(Arc::new(Permissions::new(permissions)));
     session
 }
@@ -320,7 +353,7 @@ async fn a_deny_entry_refuses_without_a_question_in_every_mode() {
 async fn with_nobody_to_ask_a_question_is_a_refusal() {
     let log = Log::default();
     let manual = config(PermissionMode::Manual, &[]);
-    let mut session = session(&["printf x"], &manual, false, &log);
+    let mut session = session(&["sleep 0"], &manual, false, &log);
 
     let turn = run(&mut session).await;
 
@@ -332,7 +365,7 @@ async fn with_nobody_to_ask_a_question_is_a_refusal() {
     assert_eq!(
         log.refusals(),
         [
-            "`printf x` needs the owner's permission (permission mode manual), and nobody can \
+            "`sleep 0` needs the owner's permission (permission mode manual), and nobody can \
              give it in this session. Nothing on the line ran"
         ]
     );
@@ -343,7 +376,7 @@ async fn a_run_told_to_ends_at_the_first_question_nobody_answers() {
     let log = Log::default();
     let permissions = Permissions::new(&config(PermissionMode::Manual, &[]));
     permissions.end_run_on_ask();
-    let mut session = session(&["printf x"], &PermissionsConfig::default(), false, &log);
+    let mut session = session(&["sleep 0"], &PermissionsConfig::default(), false, &log);
     session.set_permissions(Arc::new(permissions));
 
     let turn = run(&mut session).await;
@@ -361,7 +394,7 @@ async fn a_run_told_to_ends_at_the_first_question_nobody_answers() {
 async fn an_interrupt_while_the_owner_is_asked_answers_no() {
     let log = Log::default();
     let manual = config(PermissionMode::Manual, &[]);
-    let mut session = session(&["printf x"], &manual, true, &log);
+    let mut session = session(&["sleep 0"], &manual, true, &log);
     let owner = session.approvals();
     let cancel = CancellationToken::new();
 
@@ -390,9 +423,9 @@ async fn an_interrupt_while_the_owner_is_asked_answers_no() {
 async fn an_answer_for_the_session_is_recorded_and_settles_the_next_one() {
     let log = Log::default();
     let manual = config(PermissionMode::Manual, &[]);
-    let mut session = session(&["printf one", "printf two"], &manual, true, &log);
+    let mut session = session(&["sleep 0", "sleep 0.01"], &manual, true, &log);
 
-    let kept = PermissionAnswer::Session(vec![PermissionPattern::command("printf")]);
+    let kept = PermissionAnswer::Session(vec![PermissionPattern::command("sleep")]);
     let owner = session.approvals();
     let answering = async {
         let id = log.question(0).await;
@@ -402,12 +435,115 @@ async fn an_answer_for_the_session_is_recorded_and_settles_the_next_one() {
     };
     let (_, ()) = tokio::join!(run(&mut session), answering);
 
-    assert_eq!(log.started(), ["printf one", "printf two"]);
+    assert_eq!(log.started(), ["sleep 0", "sleep 0.01"]);
     assert_eq!(log.questions().len(), 1);
     assert!(log.payloads().iter().any(|payload| matches!(
         payload,
-        EventPayload::PermissionRemembered { pattern, .. } if pattern == "printf"
+        EventPayload::PermissionRemembered { pattern, .. } if pattern == "sleep"
     )));
+}
+
+/// An answer the log could not take is no answer: nothing it allows may run.
+#[tokio::test]
+async fn nothing_runs_on_an_answer_the_log_does_not_hold() {
+    #[derive(Clone, Default)]
+    struct Full(Log);
+
+    impl EventSink for Full {
+        fn write(&self, event: Event) -> std::io::Result<()> {
+            if matches!(event.payload, EventPayload::PermissionResolved { .. }) {
+                return Err(std::io::Error::other("no space left"));
+            }
+            self.0.write(event)
+        }
+    }
+
+    let log = Log::default();
+    let asks = config(PermissionMode::All, &[("printf", PermissionVerdict::Ask)]);
+    let mut session = session_on(
+        Arc::new(LocalExecutor::new()),
+        &["printf x"],
+        &asks,
+        asking(),
+        Arc::new(Full(log.clone())),
+    );
+
+    let owner = session.approvals();
+    let watching = log.clone();
+    let answering = async move {
+        let id = watching.question(0).await;
+        owner
+            .resolve_permission(&id, PermissionAnswer::Once)
+            .expect("the question is pending");
+    };
+    let cancel = CancellationToken::new();
+    let (turn, ()) = tokio::join!(session.send("go", &cancel), answering);
+
+    assert!(turn.is_err() || session.log_failure().is_some());
+    assert!(log.started().is_empty(), "{:?}", log.started());
+}
+
+/// What is shown and stored for a question has every secret taken out, also one
+/// that spans words, which would look like nothing special one at a time.
+#[tokio::test]
+async fn a_question_holds_no_secret_in_any_of_its_parts() {
+    let log = Log::default();
+    let entry = "curl -u me hunter2*";
+    let asks = config(PermissionMode::All, &[(entry, PermissionVerdict::Ask)]);
+    let line = "curl -u me hunter2 https://example.test/me%20hunter2";
+    let mut session = session(&[line], &asks, true, &log);
+    session.set_redaction(
+        crate::session::tests::test_redaction().with_seeds(["me hunter2", "me%20hunter2"]),
+    );
+
+    answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+
+    let written = serde_json::to_string(
+        &log.payloads()
+            .into_iter()
+            .filter(|payload| matches!(payload, EventPayload::PermissionRequested { .. }))
+            .collect::<Vec<_>>(),
+    )
+    .expect("json");
+    assert!(!written.contains("hunter2"), "{written}");
+    let (_, _, items) = &log.questions()[0];
+    assert_eq!(items[0].words[0].as_deref(), Some("curl"));
+    assert_eq!(items[0].suggested.as_deref(), Some("curl"));
+    assert_eq!(log.started().len(), 1, "it still runs as it was written");
+}
+
+/// `git` runs without a question in `manual` only with the settings that keep it
+/// from starting a program the project names.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_read_only_git_command_runs_with_its_settings() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let repo = temp.path().canonicalize().expect("canonical");
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+    let line = format!("cd '{}' && git status --short", repo.display());
+    let log = Log::default();
+    let guard = Guard::refusing(&[]);
+    let manual = config(PermissionMode::Manual, &[]);
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &[&line, "cat /dev/null"],
+        &manual,
+        ApprovalReport::new(ApprovalPolicy::Never),
+        &log,
+    );
+
+    run(&mut session).await;
+
+    assert!(log.questions().is_empty(), "{:?}", log.refusals());
+    let hardened = |env: &[(String, String)]| env.iter().any(|(key, _)| key == "GIT_CONFIG_COUNT");
+    let envs = guard.envs.lock().expect("envs");
+    assert_eq!(envs.len(), 2);
+    assert!(hardened(&envs[0]) && !hardened(&envs[1]), "{envs:?}");
 }
 
 #[tokio::test]
@@ -425,4 +561,344 @@ async fn a_session_that_sets_no_permissions_records_nothing_new() {
     assert_eq!(log.started().len(), 1);
     assert!(log.questions().is_empty());
     assert!(log.answers().is_empty());
+}
+
+/// What one spawn was let past.
+type Spawned = (FileAccess, Option<Grant>);
+type Env = Vec<(String, String)>;
+
+/// Refuses to touch what it was given to guard, until a spawn is let past it.
+#[derive(Clone)]
+struct Guard {
+    refuses: Vec<Denial>,
+    offer: Option<Capabilities>,
+    spawned: Arc<Mutex<Vec<Spawned>>>,
+    envs: Arc<Mutex<Vec<Env>>>,
+}
+
+impl Guard {
+    fn refusing(targets: &[&str]) -> Self {
+        Self {
+            refuses: targets
+                .iter()
+                .map(|target| Denial::new("file-write-create", *target))
+                .collect(),
+            offer: None,
+            spawned: Arc::default(),
+            envs: Arc::default(),
+        }
+    }
+
+    fn approved(&self) -> Vec<Vec<String>> {
+        self.spawned
+            .lock()
+            .expect("spawned")
+            .iter()
+            .map(|(files, _)| match files {
+                FileAccess::Enforced { approved, .. } => approved
+                    .iter()
+                    .map(|rule| rule.pattern.as_str().to_owned())
+                    .collect(),
+                _ => vec!["everything".to_owned()],
+            })
+            .collect()
+    }
+}
+
+struct GuardedChild {
+    inner: Box<dyn ExecChild>,
+    denials: Vec<Denial>,
+}
+
+impl Executor for Guard {
+    fn id(&self) -> &str {
+        "guard"
+    }
+
+    fn info(&self) -> ExecutorInfo {
+        ExecutorInfo::new(true, "guard")
+    }
+
+    fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+        let approved: Vec<String> = match &spec.files {
+            FileAccess::Enforced { approved, .. } => approved
+                .iter()
+                .map(|rule| rule.pattern.as_str().to_owned())
+                .collect(),
+            _ => self
+                .refuses
+                .iter()
+                .map(|denial| denial.target.clone())
+                .collect(),
+        };
+        let granted = spec.grant.is_some();
+        self.spawned
+            .lock()
+            .expect("spawned")
+            .push((spec.files.clone(), spec.grant.clone()));
+        self.envs.lock().expect("envs").push(spec.env.clone());
+        let denials = self
+            .refuses
+            .iter()
+            .filter(|denial| !granted && !approved.contains(&denial.target))
+            .cloned()
+            .collect();
+        Ok(Box::new(GuardedChild {
+            inner: LocalExecutor::new().spawn(spec)?,
+            denials,
+        }))
+    }
+
+    fn grant_for(&self, _: &[Denial]) -> Option<Capabilities> {
+        self.offer.clone()
+    }
+}
+
+#[async_trait]
+impl ExecChild for GuardedChild {
+    fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
+        self.inner.stdin()
+    }
+
+    fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
+        self.inner.output()
+    }
+
+    fn signal_group(&self, sig: Signal) -> servo_agent_sdk::Result<()> {
+        self.inner.signal_group(sig)
+    }
+
+    async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
+        self.inner.wait().await
+    }
+
+    async fn denials(&mut self) -> Vec<Denial> {
+        self.denials.clone()
+    }
+}
+
+fn guarding(entries: &[(&str, PermissionVerdict)]) -> PermissionsConfig {
+    PermissionsConfig {
+        files: entries
+            .iter()
+            .map(|(glob, verdict)| GuardedFile {
+                rule: FileRule::new(
+                    PathGlob::parse(glob).expect("a glob"),
+                    PermissionAccess::Write,
+                    *verdict,
+                ),
+                source: Some("config.json".to_owned()),
+            })
+            .collect(),
+        ..PermissionsConfig::default()
+    }
+}
+
+fn asking() -> ApprovalReport {
+    ApprovalReport::new(ApprovalPolicy::Never).with_asks(true)
+}
+
+impl Log {
+    fn results(&self) -> Vec<(Option<i32>, String)> {
+        self.payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::ToolFinished { outcome, .. } => {
+                    Some((outcome.exit_code, outcome.output_inline))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn reruns(&self) -> usize {
+        self.payloads()
+            .iter()
+            .filter(|payload| {
+                matches!(
+                    payload,
+                    EventPayload::PermissionRequested { rerun: true, .. }
+                )
+            })
+            .count()
+    }
+
+    fn approvals(&self) -> usize {
+        self.payloads()
+            .iter()
+            .filter(|payload| matches!(payload, EventPayload::ApprovalRequested { .. }))
+            .count()
+    }
+}
+
+/// `rm x || true` hides the refusal it ran into, so the owner is asked about a
+/// guarded file whether or not the command failed.
+#[tokio::test]
+async fn a_guarded_file_a_script_ran_into_is_asked_about_after_a_success() {
+    for command in ["echo ran", "echo ran; exit 1"] {
+        let log = Log::default();
+        let guard = Guard::refusing(&["/guarded/a"]);
+        let asks = guarding(&[("/guarded/**", PermissionVerdict::Ask)]);
+        let mut session = session_over(Arc::new(guard.clone()), &[command], &asks, asking(), &log);
+
+        answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+
+        assert_eq!(log.reruns(), 1, "{command}");
+        assert_eq!(guard.approved(), [vec![], vec!["/guarded/a".to_owned()]]);
+        let results = log.results();
+        assert_eq!(results.len(), 1, "the call keeps one result");
+        assert!(
+            results[0].1.contains("The owner allowed it")
+                && results[0].1.contains("running the whole command again"),
+            "{results:?}"
+        );
+        assert_eq!(log.approvals(), 0, "it is not the sandbox's question");
+    }
+}
+
+#[tokio::test]
+async fn a_file_allowed_for_the_session_is_not_asked_about_again() {
+    let log = Log::default();
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let asks = guarding(&[("/guarded/**", PermissionVerdict::Ask)]);
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &["echo one", "echo two"],
+        &asks,
+        asking(),
+        &log,
+    );
+
+    let kept = PermissionAnswer::Session(vec![PermissionPattern::file(
+        "/guarded/a",
+        PermissionAccess::Write,
+    )]);
+    answered(&mut session, &log, vec![kept]).await;
+
+    assert_eq!(log.reruns(), 1);
+    let approved = guard.approved();
+    assert_eq!(approved.len(), 3, "the first command ran twice");
+    assert_eq!(approved[2], ["/guarded/a"]);
+}
+
+/// The policy that answers a sandbox rerun with nobody there says nothing about
+/// a file the owner's entries guard.
+#[tokio::test]
+async fn approve_always_never_answers_for_a_guarded_file() {
+    let log = Log::default();
+    let mut guard = Guard::refusing(&["/guarded/a"]);
+    guard.offer = Some(Capabilities::new(vec!["/guarded".to_owned()], None));
+    let asks = guarding(&[("/guarded/**", PermissionVerdict::Ask)]);
+    let always = ApprovalReport::new(ApprovalPolicy::Always).with_roots(vec!["/guarded".into()]);
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &["echo ran; exit 1"],
+        &asks,
+        always,
+        &log,
+    );
+
+    run(&mut session).await;
+
+    assert_eq!(guard.approved().len(), 1, "it ran once");
+    assert_eq!(
+        log.answers(),
+        [(PermissionDecision::Deny, ApprovalBy::Policy, None)]
+    );
+    let results = log.results();
+    assert!(results[0].1.contains("It was not run again"), "{results:?}");
+    assert!(
+        results[0].1.contains("ran"),
+        "the first run's output is kept"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_file_leaves_nothing_to_ask_unless_something_else_was_stopped() {
+    let denies = guarding(&[("/guarded/**", PermissionVerdict::Deny)]);
+
+    // Alone, there is nothing anyone could allow.
+    let log = Log::default();
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &["echo ran; exit 1"],
+        &denies,
+        asking(),
+        &log,
+    );
+    run(&mut session).await;
+    assert_eq!(log.approvals() + log.reruns(), 0);
+    assert!(log.results()[0].1.contains("permissions.files refuses it"));
+
+    // With another refusal, the sandbox can offer that one and never a run
+    // without it.
+    let log = Log::default();
+    let mut guard = Guard::refusing(&["/guarded/a", "/opt/out"]);
+    guard.offer = Some(Capabilities::new(vec!["/opt/out".to_owned()], None));
+    let mut session = session_over(
+        Arc::new(guard.clone()),
+        &["echo ran; exit 1"],
+        &denies,
+        asking(),
+        &log,
+    );
+    let owner = session.approvals();
+    let watching = log.clone();
+    let answering = async {
+        let id = loop {
+            let found = watching
+                .payloads()
+                .into_iter()
+                .find_map(|payload| match payload {
+                    EventPayload::ApprovalRequested {
+                        approval_id,
+                        detail,
+                        ..
+                    } => {
+                        assert!(detail.guarded);
+                        Some(approval_id)
+                    }
+                    _ => None,
+                });
+            match found {
+                Some(id) => break id,
+                None => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        };
+        assert!(
+            owner
+                .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+                .is_err()
+        );
+        owner
+            .resolve_approval(&id, ApprovalDecision::Deny)
+            .expect("pending");
+    };
+    tokio::join!(run(&mut session), answering);
+    assert_eq!(guard.approved().len(), 1);
+}
+
+#[tokio::test]
+async fn a_command_the_owner_typed_is_not_stopped_by_a_file_entry() {
+    let log = Log::default();
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let denies = PermissionsConfig {
+        mode: PermissionMode::Manual,
+        ..guarding(&[("/guarded/**", PermissionVerdict::Deny)])
+    };
+    let mut session = session_over(Arc::new(guard.clone()), &[], &denies, asking(), &log);
+
+    session
+        .run_shell(
+            &CallId::from("shell_1"),
+            "echo mine",
+            &CancellationToken::new(),
+            || {},
+        )
+        .await
+        .expect("it runs");
+
+    assert_eq!(guard.approved(), [["everything"]]);
+    assert!(log.questions().is_empty());
 }
