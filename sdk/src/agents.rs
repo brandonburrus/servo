@@ -165,6 +165,9 @@ pub struct AgentOutcome {
     /// Lines the host adds about the work, such as the command that takes a
     /// worktree's changes.
     pub notes: Vec<String>,
+    /// The files it changed in its worktree. Commands named them, so they are shown as
+    /// the agent's words are and not as the host's.
+    pub files: Vec<String>,
 }
 
 impl AgentOutcome {
@@ -174,11 +177,13 @@ impl AgentOutcome {
             info,
             answer,
             notes: Vec::new(),
+            files: Vec::new(),
         }
     }
 
     with_fields!(
         with_notes => notes: Vec<String>,
+        with_files => files: Vec<String>,
     );
 }
 

@@ -178,8 +178,8 @@ fn what_was_left_out_is_reported_once_with_what_to_do() {
                 path("project/.servo/agents/ours.md"),
                 path("home/.agents/agents/ours.md")
             ),
-            "agent definitions have fields Servo does not use: color, tools; /agents says which \
-             files"
+            "agent definitions have fields Servo does not use: color, tools; /agents list says \
+             which files"
                 .to_owned(),
         ]
     );

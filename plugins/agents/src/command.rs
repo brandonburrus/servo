@@ -233,6 +233,16 @@ async fn run(
         say(io.stdout(), &format!("{answer}\n")).await;
     }
     note(outcome.notes, session, io).await;
+    if !outcome.files.is_empty() {
+        let redact = |text: &str| session.redact_text(text);
+        let files: Vec<String> = outcome
+            .files
+            .iter()
+            .map(|file| render::one_line(file, &redact))
+            .collect();
+        let files = format!("Files changed:\n{}\n", files.join("\n"));
+        say(io.stderr(), &files).await;
+    }
     let info = &outcome.info;
     let (verb, code) = match info.state {
         AgentState::Finished if outcome.answer.is_some() => return Ok(0),

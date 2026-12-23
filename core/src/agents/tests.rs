@@ -1098,6 +1098,9 @@ async fn a_worktree_is_settled_when_its_agent_ends_and_goes_with_the_session() {
     assert!(!notice.contains("untracked"), "said at the start: {notice}");
     assert!(top.report().contains("src/lib.rs"), "{}", top.report());
     assert_eq!(top.world.was_settled(), ["close agents/fix it"]);
+    let outcome = agent.wait().await.expect("an outcome");
+    assert_eq!(outcome.notes, ["1 commit on it"]);
+    assert_eq!(outcome.files, ["src/lib.rs"]);
 
     top.closer
         .close(EndReason::Completed)

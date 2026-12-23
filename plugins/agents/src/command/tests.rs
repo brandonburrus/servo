@@ -215,13 +215,19 @@ async fn run_waits_and_prints_the_answer() {
 #[tokio::test]
 async fn run_keeps_what_servo_says_about_the_work_apart_from_the_answer() {
     let ran = ran_until(&["run", "--worktree", "t"], |agent| {
-        agent.edit(|outcome| outcome.notes = vec!["git cherry-pick a..b".to_owned()]);
+        agent.edit(|outcome| {
+            outcome.notes = vec!["git cherry-pick a..b".to_owned()];
+            outcome.files = vec!["src/lib.rs".to_owned(), "a\nb\u{1b}[2J".to_owned()];
+        });
         agent.finish(AgentState::Finished, Some("done"));
     })
     .await;
     assert_eq!(
         (ran.out.as_str(), ran.err.as_str()),
-        ("done\n", "git cherry-pick a..b\n")
+        (
+            "done\n",
+            "git cherry-pick a..b\nFiles changed:\nsrc/lib.rs\na b\n"
+        )
     );
 }
 

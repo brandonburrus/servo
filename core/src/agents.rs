@@ -141,6 +141,8 @@ struct Cell {
     turn: Option<TurnId>,
     /// What the host said about the work once it ended.
     notes: Vec<String>,
+    /// The files it changed in its worktree.
+    files: Vec<String>,
     /// Its worktree was seen to when the session that started it ended.
     retired: bool,
     ended_at_ms: Option<u64>,
@@ -354,6 +356,7 @@ impl Agent {
                 answer: None,
                 turn: None,
                 notes: Vec::new(),
+                files: Vec::new(),
                 retired: false,
                 ended_at_ms: None,
             }),
@@ -385,6 +388,7 @@ impl Agent {
                 answer: None,
                 turn: recorded.turn,
                 notes: Vec::new(),
+                files: Vec::new(),
                 retired: false,
                 ended_at_ms: recorded.ended_at_ms,
             }),
@@ -1033,6 +1037,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         cell.turn = ending.turn;
         cell.ended_at_ms = Some(now_ms());
         cell.notes = work.facts;
+        cell.files = work.files;
         cell.awaited = false;
     }
     agent.seat.stands(ending.state);
@@ -1272,6 +1277,7 @@ impl AgentHandle {
             cell.answer = None;
             cell.ended_at_ms = None;
             cell.notes.clear();
+            cell.files.clear();
         }
         agent.seat.stands(AgentState::Queued);
         agent.changed.send_replace(AgentState::Queued);
@@ -1334,7 +1340,9 @@ impl ChildHandle for AgentHandle {
         self.agent.ended().await;
         let info = self.info().await;
         let cell = self.agent.cell();
-        Ok(AgentOutcome::new(info, cell.answer.clone()).with_notes(cell.notes.clone()))
+        Ok(AgentOutcome::new(info, cell.answer.clone())
+            .with_notes(cell.notes.clone())
+            .with_files(cell.files.clone()))
     }
 
     async fn events(&self) -> Result<Vec<Event>> {
