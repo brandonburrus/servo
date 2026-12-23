@@ -44,6 +44,9 @@ pub(crate) struct Ask {
     pub(crate) unreadable: Option<String>,
     /// The line already ran once, and allowing it runs the whole of it again.
     pub(crate) rerun: bool,
+    /// The folder the call asked to run in, as the model wrote it, when it is not
+    /// the session's own. The same line does something else in another project.
+    pub(crate) dir: Option<String>,
     /// What can be answered, in the order it is drawn. Refusing comes first, so a
     /// stray `Enter` allows nothing.
     pub(crate) answers: Vec<PermissionDecision>,
@@ -114,6 +117,7 @@ impl Ask {
             items,
             unreadable,
             rerun,
+            dir: None,
             answers,
             pick: 0,
             stage: Stage::Answering,
@@ -448,7 +452,7 @@ impl Conversation {
     }
 
     /// Put a question behind the ones already waiting.
-    pub(super) fn permission_requested(&mut self, ask: Ask) -> bool {
+    pub(super) fn permission_requested(&mut self, mut ask: Ask) -> bool {
         let mut vetoed = false;
         if let Some(call_id) = &ask.call_id {
             // One that runs already asks about a Servo command inside it, or about
@@ -456,6 +460,11 @@ impl Conversation {
             vetoed = self.tool(call_id).is_none();
             if vetoed {
                 self.show_call(call_id);
+            }
+            // A command inside a running call has a folder of its own, which only the
+            // line that is the whole call is sure to share.
+            if vetoed || ask.rerun {
+                ask.dir = self.dir_of(call_id);
             }
         }
         let row = ask.line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -469,6 +478,16 @@ impl Conversation {
         );
         self.permissions.push_back(ask);
         true
+    }
+
+    /// The folder a call names for itself, spelled out.
+    fn dir_of(&self, call_id: &CallId) -> Option<String> {
+        let calls = self.canonical.last_reply_calls();
+        let call = calls.into_iter().find(|call| call.call_id == *call_id)?;
+        let args: serde_json::Value = serde_json::from_str(&call.arguments_raw).ok()?;
+        let mut dir = args.get("dir")?.as_str()?.trim().to_owned();
+        spell::spell(&mut dir);
+        (!dir.is_empty() && dir != ".").then_some(dir)
     }
 
     /// Give a call that waits a row, when the provider sent no fragment to write one

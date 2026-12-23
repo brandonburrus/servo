@@ -328,13 +328,17 @@ fn many_parts_are_read_to_the_end_too() {
 /// The reply that asked for a call, as a provider that streamed no fragment of it
 /// leaves it.
 fn reply() -> CommittedPayload {
+    replying(r#"{"command":"git push origin main","description":"Publish the branch"}"#)
+}
+
+fn replying(arguments: &str) -> CommittedPayload {
     CommittedPayload::ModelResponse {
         req_id: "req_1".into(),
         msg_id: "msg_1".into(),
         blocks: vec![AssistantBlock::ToolCall(ToolCall::new(
             "call_1".into(),
             "bash".to_owned(),
-            r#"{"command":"git push origin main","description":"Publish the branch"}"#.to_owned(),
+            arguments.to_owned(),
         ))],
         finish_reason: FinishReason::new("tool_calls"),
         usage: Usage::default(),
@@ -364,4 +368,34 @@ fn a_waiting_call_is_in_the_transcript_before_it_starts() {
         !boxed(&screen).contains("Publish the branch"),
         "the model's own words are not in the box: {screen}"
     );
+}
+
+/// The same line does something else in another project, so a call that names a
+/// folder has it on a row of its own, which nothing in the line can imitate.
+#[test]
+fn a_call_that_names_a_folder_shows_it() {
+    let shown = |arguments: &str, asking: Asking| {
+        let mut app = app();
+        app.apply(event(replying(arguments)));
+        app.apply(asking.event());
+        boxed(&drawn(&mut app, 80, 24))
+    };
+    let elsewhere = r#"{"command":"git push origin main","dir":"../other\u001b[2K"}"#;
+    let screen = shown(elsewhere, Asking::push());
+    assert!(screen.contains(r"│ Folder:  ../other\u{1b}[2K"), "{screen}");
+
+    for own in [
+        r#"{"command":"git push origin main"}"#,
+        r#"{"command":"git push origin main","dir":"."}"#,
+    ] {
+        let screen = shown(own, Asking::push());
+        assert!(!screen.contains("Folder:"), "{screen}");
+    }
+
+    let line = "git push\nFolder:  /safe";
+    let screen = shown(
+        elsewhere,
+        Asking::about(line, vec![command("git push", "git push", manual())]),
+    );
+    assert_eq!(screen.matches("│ Folder:").count(), 1, "{screen}");
 }

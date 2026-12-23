@@ -28,6 +28,9 @@ use crate::palette_style::PaletteStyle;
 /// line and not under this, so nothing in it can pass for a row of the box.
 const LABEL: &str = "Command: ";
 
+/// What the folder of a call that names one is announced as, as wide as [`LABEL`].
+const FOLDER: &str = "Folder:  ";
+
 /// The narrowest inside the box can be before the line is led by [`MARK`] alone.
 const LABELLED: usize = 24;
 
@@ -276,6 +279,11 @@ fn body(ask: &Ask, inner: usize, palette: &Palette) -> Arc<Vec<Row>> {
 fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
     let mut rows = Vec::new();
     line(&mut rows, ask, inner, palette);
+    if let Some(dir) = &ask.dir {
+        let lead = if inner < LABELLED { "@ " } else { FOLDER };
+        let said = toned(dir, palette.style(Role::Prose));
+        hang(&mut rows, lead, said, inner, palette);
+    }
     rows.push(Row::new());
     if ask.rerun {
         let said = "It already ran once and was stopped at a guarded file. The whole of it runs \

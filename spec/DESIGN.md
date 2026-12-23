@@ -949,7 +949,8 @@ the line already ran once and was stopped at a guarded file.
 
 - **It shows the line, not a description of it.** `Command:` is followed by the whole line with
   the part that raised the question underlined. Under it is one row for each command or file, with
-  the entry and its file, or the mode, that asked. The model's own description is never shown.
+  the entry and its file, or the mode, that asked. The model's own description is never shown. A
+  call that names a folder to run in shows it on a `Folder:` row under the line.
 - **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width
   characters show as escapes, such as `\u{1b}`, so a line cannot hide or imitate anything.
 - **`No` comes first and is selected.** `Once`, `This session`, and `Always` follow, each only when
