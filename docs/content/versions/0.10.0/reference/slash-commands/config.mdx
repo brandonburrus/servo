@@ -1,0 +1,45 @@
+---
+title: /config
+description: "List the user config, or read, set, or unset one key, from the terminal surface."
+order: 52
+---
+
+`/config` exposes the same list, get, set, and unset operations as
+[`servo config`](/reference/commands/config/) inside a session.
+
+```text
+/config
+/config ls
+/config get <key>
+/config set <key> <value...>
+/config unset <key>
+```
+
+With no argument, `ls`, or `list`, it shows every key your user config file sets,
+with its value as JSON. `get` shows the value the file sets at one key, or says
+the file does not set it. Like the CLI, it reads only the user file: project
+`.servo.json` files, the environment, and `-c` are not shown.
+
+`set` and `unset` write the user file with the same JSONC writer, validation,
+and refusals as the CLI, then report the file they wrote and when the change
+applies: `after /reload`, `next session`, or `restart`. The value is the rest of
+the line after the key, and keys and values use the same
+[key](/reference/commands/config/#keys) and
+[value](/reference/commands/config/#values) syntax. There is no shell in
+between, so nothing needs shell quoting:
+`/config set bash.env_strip ["AWS_PROFILE", "GH_TOKEN"]` sets an array, and a
+value of `"true"` is the string `true`. Setting `<plugin>.disabled` is the
+same change as [`/plugin enable` or `disable`](/reference/slash-commands/plugin/),
+with the same refusals.
+
+`/config` never applies a change to the running session itself. Pick it up as
+the report says: run [`/reload`](/reference/slash-commands/reload/), open a new
+session with `/new`, or restart Servo. To edit the whole file in an editor, run
+`servo config edit` from a shell.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo config](/reference/commands/config/)
+- [/reload](/reference/slash-commands/reload/)
+- [config.json](/reference/configuration/config-json/)

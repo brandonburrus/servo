@@ -1,0 +1,129 @@
+---
+title: /mcp
+description: "List, add, remove, or log in to MCP servers from the terminal surface."
+order: 30
+---
+
+`/mcp` exposes the operations of [`servo mcp`](/reference/commands/mcp/) inside a
+session. The `mcp` plugin contributes it, so it exists in the terminal interface
+whenever that plugin is enabled. `servo run` has no slash commands; use
+`servo mcp` there.
+
+```text
+/mcp
+/mcp ls
+/mcp tools <name>
+/mcp add <name> [flags] -- <command> [args...]
+/mcp add <name> --url <url> [flags]
+/mcp rm <name> [--scope user|project]
+/mcp login <name>
+```
+
+`list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`. A form
+that takes no argument, such as `ls`, refuses one rather than ignoring it, so
+`/mcp ls --json` is an error.
+
+## `/mcp` and `/mcp ls`
+
+Prints a table of the servers the session registered with, one row per
+definition:
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  label="A completed /mcp command listing two servers"
+  caption="The /mcp command echoes the line it ran and prints a server table without starting a model turn."
+>
+  <TuiTurn>/mcp</TuiTurn>
+  <TuiOutput>
+
+    | Name | Type | Scope | Status | Tools | Source |
+    | - | - | - | - | - | - |
+    | `github` | stdio | user | ready | 12 | `/Users/you/.servo/config.json` |
+    | `linear` | http | user | needs login | - | `/Users/you/.servo/config.json` |
+
+  </TuiOutput>
+</TuiMock>
+
+The columns and the `ready`, `needs login`, `failed: <reason>`, and
+`shadowed by <file>` statuses are those of [`servo mcp ls`](/reference/commands/mcp/),
+and a long reason is cut to fit its cell. Unlike the command, `/mcp ls` reports the
+session's own connections and starts any that have not started, so a server that
+will not start is reported where it is listed. Each server gets ten seconds to
+answer. With nothing configured it says so and shows how to add a server.
+
+The table shows the definitions the session loaded. A server added or removed
+since then appears after `/reload`.
+
+## `/mcp tools <name>`
+
+Lists one server's tools from the session's connection, the way `mcp-<name>` does:
+each tool's name, two spaces, and the first line of its description, cut to 100
+characters. A server that offers none says so. A name nothing defines is refused,
+and the message lists the names that are defined.
+
+## `/mcp add` and `/mcp rm`
+
+These take the flags that [`servo mcp add`](/reference/commands/mcp/)
+and [`servo mcp rm`](/reference/commands/mcp/)
+take, and write the same configuration with the same validation and the same
+JSONC-preserving edit:
+
+```text
+/mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
+/mcp add linear --url https://mcp.linear.app/mcp
+/mcp rm linear
+```
+
+The line is split the way a shell would split it: whitespace separates words,
+single quotes keep their contents literal, double quotes allow `\"` and `\\`, and a
+backslash outside quotes escapes the next character. Nothing is expanded. A flag
+takes its value as `--flag value` or `--flag=value` and may fall anywhere among the
+words, and `--` ends the flags so the program that follows is passed unchanged.
+There are no short flags.
+
+No flag takes a secret value. `--env-secret`, `--header-secret`, and
+`--oauth-client-secret` name a secret that [`servo secret set`](/reference/commands/secret/)
+stores.
+
+A write needs the project to be trusted when the scope is `project`. In an
+untrusted project it is refused with a hint to run
+[`servo trust grant`](/reference/commands/trust/), and nothing is written. On
+success the command says which file changed and that the change applies after
+`/reload`:
+
+```text
+Added MCP server `linear` to `/Users/you/.servo/config.json`; it applies after `/reload`
+Removed MCP server `linear` from `/Users/you/.servo/config.json`; it stops after `/reload`
+```
+
+A removal that leaves no file defining the name also deletes the server's stored
+login and adds `Deleted its stored login`.
+
+`/mcp` decides each change from the definitions the session registered with, which
+only a reload refreshes. A name that `/mcp add` or `/mcp rm` has changed in this
+session therefore cannot be changed again until `/reload`, and a second attempt is
+refused with that hint.
+
+## `/mcp login <name>`
+
+Runs the OAuth flow for an `http` or `sse` server, as
+[`servo mcp login`](/reference/commands/mcp/) does. The
+authorization URL is printed as soon as there is one, so you can open it by hand if
+the browser does not, and the command waits up to five minutes for the redirect. It
+ends with `Logged in to` the server and the scopes the server granted. A stdio
+server has no login and is refused.
+
+## Errors
+
+A failure is reported as one message with its hint in parentheses, and the hint
+names the `/mcp` form of the fix where the command line would name a `servo mcp`
+one. `/mcp` is a slash command a person types, not a command the model runs, so
+the `SERVO_BASH` refusals of `servo mcp add`, `rm`, and `login` do not apply to it.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo mcp](/reference/commands/mcp/)
+- [MCP plugin](/reference/built-in-plugins/mcp/)
+- [MCP servers](/docs/concepts/mcp/)

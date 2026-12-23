@@ -1,0 +1,73 @@
+---
+title: servo help
+description: "Print root or command help with servo help, -h, or --help."
+order: 60
+hidden: true
+---
+
+`servo help` prints the same text as `-h` and `--help`. Give it a command name
+to show that command's arguments, options, and output instead of the root list.
+
+## Synopsis
+
+```text
+servo help [command] [subcommand ...]
+```
+
+`servo help` with no arguments prints the root help. `servo help help` prints
+the root help as well.
+
+## Help topics
+
+`servo help` accepts the top-level commands and the subcommands that take their
+own options:
+
+| Topic | What it describes |
+|---|---|
+| `run` | The headless run command and its flags. |
+| `session` | Session listing, resuming, forking, renaming, and inspection. |
+| `skill` | Skill listing and printing one. |
+| `mcp` | MCP server listing, tools, adding, removal, and login. |
+| `usage` | The usage report and its `--session`, `--since`, and `--json` options. |
+| `plugin` | Plugin listing. |
+| `sandbox` | Sandbox posture, network policy, and protected paths. |
+| `trust` | Project trust status, granting, and revoking. |
+| `secret` | Secret listing, storing, showing, and removal. |
+| `config` | Reading and writing the user config file, one page per sub-command. |
+| `doctor` | Installation, configuration, plugin, credential, trust, terminal, Git, and log diagnostics. |
+
+You can drill down with the words of a subcommand:
+
+```sh
+servo help session
+servo help session fork
+servo help session inspect
+servo help session inspect request
+servo help session inspect response
+servo help plugin ls
+servo help mcp add
+servo help sandbox status
+servo help config set
+```
+
+An alias opens the page of the command it stands for: `servo help plugin list` prints
+what `servo help plugin ls` prints.
+
+An unknown command name exits as a usage error and names the commands listed by
+`servo --help`. A word that is not a subject of the command before it also exits
+as a usage error.
+
+## Related
+
+- [servo command](/reference/commands/)
+- [servo run](/reference/commands/run/)
+- [servo session](/reference/commands/session/)
+- [servo skill](/reference/commands/skill/)
+- [servo mcp](/reference/commands/mcp/)
+- [servo usage](/reference/commands/usage/)
+- [servo plugin](/reference/commands/plugin/)
+- [servo sandbox](/reference/commands/sandbox/)
+- [servo trust](/reference/commands/trust/)
+- [servo secret](/reference/commands/secret/)
+- [servo config](/reference/commands/config/)
+- [servo doctor](/reference/commands/doctor/)
