@@ -25,6 +25,7 @@ pub(crate) struct Rules<'a> {
     pub protected: &'a [PathBuf],
     pub write_denied: &'a [PathBuf],
     pub write_denied_entries: &'a [PathBuf],
+    pub read_deny: &'a [PathBuf],
     pub home: Option<&'a Path>,
     pub policy: &'a NetworkPolicy,
 }
@@ -50,7 +51,11 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
         if operation == PROXY_REFUSAL {
             hosts.push(host(rules.policy, &denial.target)?);
         } else if operation.starts_with("file-write") {
-            let path = writable_folder(rules, Path::new(&denial.target))?;
+            let target = Path::new(&denial.target);
+            if touches_unreadable(rules, operation, target) {
+                return None;
+            }
+            let path = writable_folder(rules, target)?;
             if !grant.write.contains(&path) {
                 grant.write.push(path);
             }
@@ -59,7 +64,7 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
             // it to the configured hosts, so a refusal stays a refusal.
             return None;
         } else {
-            // Reads are refused only on protected paths.
+            // A read, or a clone that would copy what may not be read.
             return None;
         }
     }
@@ -68,6 +73,15 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
         grant.network = Some(NetworkGrant::Hosts(hosts));
     }
     (!grant.is_empty()).then_some(grant)
+}
+
+/// Whether a write reaches what may not be read. Nothing there can be moved or
+/// removed whatever is granted, nor can a folder above it, so a tool given the
+/// folder would fail halfway and leave its lock or temporary file behind.
+fn touches_unreadable(rules: &Rules<'_>, operation: &str, path: &Path) -> bool {
+    rules.read_deny.iter().any(|denied| {
+        path.starts_with(denied) || (operation == "file-write-unlink" && denied.starts_with(path))
+    })
 }
 
 fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {

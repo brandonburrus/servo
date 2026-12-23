@@ -831,6 +831,273 @@ async fn a_protected_file_cannot_be_hard_linked_into_a_readable_path() {
     assert!(!output.contains("private key"));
 }
 
+/// `clonefileat(2)` itself, because `cp -c -R` clones file by file and so never
+/// asks about a folder.
+#[cfg(target_os = "macos")]
+const CLONE: &str =
+    "/usr/bin/perl -e 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)'";
+
+/// A home and a workspace of the test's own, holding a built-in protected
+/// folder and what `read_deny` names outside and inside the workspace.
+#[cfg(target_os = "macos")]
+struct Secrets {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    workspace: PathBuf,
+    executor: Arc<dyn Executor>,
+}
+
+#[cfg(target_os = "macos")]
+impl Secrets {
+    fn new(name: &str) -> Self {
+        let dir = home_scratch(name);
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let (home, workspace) = (root.join("home"), root.join("work"));
+        for (path, text) in [
+            (home.join("Library/Keychains/login.db"), "secret"),
+            (home.join("Library/open/note"), "ordinary"),
+            (home.join(".config/gh/hosts.yml"), "secret"),
+            (home.join(".config/open/note"), "ordinary"),
+            (workspace.join("nested/private/token"), "secret"),
+            (workspace.join("nested/env"), "secret"),
+            (workspace.join("nested/open/note"), "ordinary"),
+        ] {
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, text).expect("file");
+        }
+        let executor = MacosExecutorFactory
+            .create(
+                &ExecutorContext::new(
+                    workspace.clone(),
+                    Some(home.clone()),
+                    Some(home.join(".servo")),
+                    None,
+                    std::env::temp_dir(),
+                )
+                .with_read_deny(vec![
+                    home.join(".config/gh"),
+                    workspace.join("nested/private"),
+                    workspace.join("nested/env"),
+                ]),
+            )
+            .expect("executor");
+        Self {
+            _dir: dir,
+            home,
+            workspace,
+            executor,
+        }
+    }
+
+    /// Clone `source` into the workspace, with `granted` writable too, and say
+    /// whether that made a copy.
+    async fn clones(&self, source: &Path, granted: Option<&Path>) -> (bool, Vec<Denial>) {
+        let command = format!("{CLONE} {} copy", shell_quote(source));
+        let (status, denials) = run_granted(
+            &self.executor,
+            &self.workspace,
+            &command,
+            granted.map(write_grant),
+        )
+        .await;
+        let copy = self.workspace.join("copy");
+        let copied = copy.exists();
+        assert_eq!(status.success(), copied, "{command}");
+        if copied {
+            std::fs::remove_dir_all(copy).expect("cleanup");
+        }
+        (copied, denials)
+    }
+
+    async fn assert_not_cloned(&self, folder: &Path) {
+        // The same folder, named through the volume that holds it.
+        let by_volume = Path::new("/System/Volumes/Data")
+            .join(folder.strip_prefix("/").expect("an absolute path"));
+        for (source, granted) in [
+            (folder, None),
+            (folder, Some(folder)),
+            (by_volume.as_path(), None),
+        ] {
+            let (copied, denials) = self.clones(source, granted).await;
+            assert!(!copied, "{} was cloned", source.display());
+            let refused = Denial::new("file-clone", folder.to_str().expect("utf-8"));
+            assert_eq!(denials, vec![refused]);
+            assert_eq!(self.executor.grant_for(&denials), None);
+        }
+    }
+
+    async fn assert_cloned(&self, folder: &Path) {
+        let (copied, _) = self.clones(folder, None).await;
+        assert!(copied, "{} was not cloned", folder.display());
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn write_grant(path: &Path) -> Grant {
+    let path = path.to_str().expect("utf-8").to_owned();
+    Grant::Capabilities(Capabilities::new(vec![path], None))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_folder_holding_a_protected_path_cannot_be_cloned() {
+    let secrets = Secrets::new("clone-protected");
+    let library = secrets.home.join("Library");
+
+    secrets.assert_not_cloned(&library).await;
+    secrets.assert_not_cloned(&secrets.home).await;
+    secrets.assert_cloned(&library.join("open")).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_folder_holding_a_read_denied_path_cannot_be_cloned() {
+    let secrets = Secrets::new("clone-read-denied");
+    let config = secrets.home.join(".config");
+    let nested = secrets.workspace.join("nested");
+
+    secrets.assert_not_cloned(&config).await;
+    secrets.assert_not_cloned(&nested).await;
+    secrets.assert_cloned(&config.join("open")).await;
+    secrets.assert_cloned(&nested.join("open")).await;
+}
+
+/// A rule names a path, so what it covers must not take another one, whether it
+/// is moved itself or with a folder above it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_read_denied_path_cannot_be_moved_or_linked_to_a_readable_name() {
+    let secrets = Secrets::new("move-read-denied");
+    let nested = secrets.workspace.join("nested");
+    let config = secrets.home.join(".config");
+    let moved = secrets.workspace.join("moved");
+    let moved_in_config = config.join("moved");
+    for (tool, from, to, granted) in [
+        ("mv -f", nested.join("env"), &moved, None),
+        ("mv -f", nested.join("private/token"), &moved, None),
+        ("mv -f", nested.join("private"), &moved, None),
+        ("mv -f", nested.clone(), &moved, None),
+        ("ln", nested.join("env"), &moved, None),
+        ("ln", nested.join("private/token"), &moved, None),
+        (
+            "mv -f",
+            config.join("gh/hosts.yml"),
+            &moved_in_config,
+            Some(&config),
+        ),
+        ("mv -f", config.join("gh"), &moved_in_config, Some(&config)),
+        (
+            "ln",
+            config.join("gh/hosts.yml"),
+            &moved_in_config,
+            Some(&config),
+        ),
+    ] {
+        let command = format!("{tool} {} {}", shell_quote(&from), shell_quote(to));
+        let grant = granted.map(|path| write_grant(path));
+        let (status, denials) =
+            run_granted(&secrets.executor, &secrets.workspace, &command, grant).await;
+        assert!(!status.success(), "{command}");
+        assert!(from.exists() && !to.exists(), "{command}");
+        assert_eq!(secrets.executor.grant_for(&denials), None, "{command}");
+    }
+
+    // What is beside it is still ordinary, and it can still be written in place.
+    let (ok, output) = shell(
+        &secrets.executor,
+        &secrets.workspace,
+        "echo more >> nested/env && mv -f nested/open nested/renamed && rm -rf nested/renamed",
+    )
+    .await;
+    assert!(ok, "{output}");
+}
+
+/// The rules name what a listed path leads to when the session starts, so a link
+/// on the way must lead to the same place when the next one does.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_link_to_an_unreadable_path_cannot_be_led_elsewhere() {
+    let dir = home_scratch("links");
+    // The home folder is the workspace, so a command can write beside each link.
+    let home = std::fs::canonicalize(dir.path()).expect("canonical");
+    let secrets = [
+        "dotfiles/ssh/id",
+        "dotfiles/aws/credentials",
+        "dotfiles/config/gh/hosts.yml",
+        "dotfiles/token",
+    ];
+    for file in secrets.iter().chain(&["decoy/file", "tools/open"]) {
+        let path = home.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, "secret").expect("file");
+    }
+    for (link, to) in [
+        // A built-in protected path, a chain of two, one in the middle of a
+        // path, and one below a folder that could be moved.
+        (".ssh", PathBuf::from("dotfiles/ssh")),
+        (".aws", home.join("dotfiles/second")),
+        ("dotfiles/second", PathBuf::from("aws")),
+        (".config", PathBuf::from("dotfiles/config")),
+        ("tools/token", PathBuf::from("../dotfiles/token")),
+    ] {
+        std::os::unix::fs::symlink(to, home.join(link)).expect("link");
+    }
+    let session = || {
+        MacosExecutorFactory
+            .create(
+                &ExecutorContext::new(
+                    home.clone(),
+                    Some(home.clone()),
+                    Some(home.join(".servo")),
+                    None,
+                    std::env::temp_dir(),
+                )
+                .with_read_deny(vec![
+                    home.join(".aws"),
+                    home.join(".config/gh"),
+                    home.join("tools/token"),
+                ]),
+            )
+            .expect("executor")
+    };
+
+    let first = session();
+    for (link, above) in [
+        (".ssh", false),
+        (".aws", false),
+        ("dotfiles/second", false),
+        (".config", false),
+        ("tools/token", false),
+        ("tools", true),
+    ] {
+        let mut commands = vec![format!("mv -f {link} moved")];
+        if !above {
+            commands.push(format!("rm -f {link}"));
+            commands.push(format!("ln -sfn {}/decoy {link}", home.display()));
+        }
+        for command in commands {
+            let (status, denials) = run_granted(&first, &home, &command, None).await;
+            assert!(!status.success(), "{command}");
+            assert_eq!(first.grant_for(&denials), None, "{command}");
+        }
+    }
+
+    let next = session();
+    for secret in secrets {
+        let (read, output) = shell(&next, &home, &format!("cat {secret}")).await;
+        assert!(!read, "{secret}: {output}");
+    }
+    // A link on the way does not make what is beside it any less ordinary.
+    let (ok, output) = shell(
+        &next,
+        &home,
+        "ln -s decoy other && ln -sfn tools other && rm -f other && \
+             echo more >> tools/open && mv -f tools/open tools/renamed",
+    )
+    .await;
+    assert!(ok, "{output}");
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
@@ -862,14 +1129,6 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
 
     let (status, denials) = run_granted(&executor, &workspace, &write, None).await;
     assert!(!status.success());
-    let raw = denials;
-    // The shell also probes the controlling tty; it is denied, but it is
-    // not what this grant is about.
-    let denials: Vec<Denial> = raw
-        .iter()
-        .filter(|denial| denial.target != "/dev/tty")
-        .cloned()
-        .collect();
     assert_eq!(
         denials,
         vec![Denial::new(
@@ -877,7 +1136,7 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
             target.to_string_lossy().into_owned()
         )]
     );
-    let offered = executor.grant_for(&raw).expect("a narrow grant");
+    let offered = executor.grant_for(&denials).expect("a narrow grant");
     assert_eq!(
         offered.write,
         vec![canonical(&outside).to_string_lossy().into_owned()]
@@ -910,6 +1169,20 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
     let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
     assert!(status.success());
     std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_refused_only_the_terminal_reports_no_refusal() {
+    let root = home_scratch("terminal");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("dir");
+    let executor = executor_in(root.path(), &workspace);
+
+    let (status, denials) = run_granted(&executor, &workspace, "echo text > /dev/tty", None).await;
+
+    assert!(!status.success(), "the terminal was written");
+    assert_eq!(denials, Vec::new());
 }
 
 #[cfg(target_os = "macos")]

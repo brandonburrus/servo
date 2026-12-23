@@ -59,9 +59,11 @@ contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home
 otherwise `<servo_home>/config.json`) is protected wherever it points. The
 shared names live in the SDK. Protected and write-denied paths are canonicalized
 through their longest existing prefix and then appended lexically, so a path
-that does not exist yet is still denied. `sandbox.read_deny` adds read-only
-denies for credentials and shell history (a broad default list, replaceable by
-the user; project layers may only append), and cannot remove a protected path.
+that does not exist yet is still denied. `sandbox.read_deny` adds read denies
+for credentials and shell history (a broad default list, replaceable by the
+user; project layers may only append), and cannot remove a protected path. What
+may not be read cannot be moved, linked, or cloned to another path either, and a
+symbolic link that leads to it cannot be replaced.
 The inherited command environment is filtered by `sandbox.env_allow` (exact
 names or trailing-`*` prefixes) before Servo injects its own variables, and
 `TMPDIR` points at the session's private `tmp/`.
@@ -77,7 +79,7 @@ carve-out, and the session's other entries stay write-denied and are never
 grantable. Profile order emits broad writable allows, grant writes, `/dev/null`,
 protected read/write denies, an own-session read allow, write-only subpath
 denies, literal entry denies, scratch write allows, regex denies, read denies,
-and dispatcher socket denies. Subpath write-deny covers the own session's
+clone denies, and dispatcher socket denies. Subpath write-deny covers the own session's
 host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata (`config`,

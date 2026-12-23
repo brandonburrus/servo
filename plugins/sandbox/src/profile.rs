@@ -1,6 +1,7 @@
 //! Renders a layout and a network policy as a seatbelt (SBPL) profile.
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
@@ -31,6 +32,15 @@ pub(crate) const MACH_SERVICES: &[&str] = &[
 pub(crate) fn quote(value: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{escaped}\"")
+}
+
+/// Every folder above `paths`, once each, since each rule adds to what a spawn
+/// costs. The root is left out: it can be neither moved nor cloned.
+fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a Path> {
+    paths
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|folder| folder.parent().is_some())
+        .collect()
 }
 
 impl Profile {
@@ -138,8 +148,30 @@ impl Profile {
         }
         for path in &self.layout.read_deny {
             if let Some(text) = path.to_str() {
+                let path = quote(text);
+                out.push_str(&format!("(deny file-read* (subpath {path}) {tagged})\n"));
+                // A rule names a path, so what it covers must keep that path.
                 out.push_str(&format!(
-                    "(deny file-read* (subpath {}) {tagged})\n",
+                    "(deny file-write-unlink (subpath {path}) {tagged})\n"
+                ));
+            }
+        }
+        for folder in folders_above(self.layout.read_deny.iter()) {
+            if let Some(text) = folder.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write-unlink (literal {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
+        // The kernel asks about the folder being cloned and not about what it
+        // holds, so a clone would take that along to a name no rule matches.
+        // Cloning an unreadable path itself is refused as a read of it.
+        let unreadable = self.layout.protected.iter().chain(&self.layout.read_deny);
+        for folder in folders_above(unreadable) {
+            if let Some(text) = folder.to_str() {
+                out.push_str(&format!(
+                    "(deny file-clone (literal {}) {tagged})\n",
                     quote(text)
                 ));
             }

@@ -70,6 +70,16 @@ the resolved user config file (`SERVO_CONFIG`, otherwise
 `~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
 layers append, and protected paths remain denied whatever the list says.
 
+A `read_deny` path, anything under it, and the folders above it cannot be moved
+or removed, though a command can still write to it in place where writes are
+allowed. A folder that holds a protected or `read_deny` path cannot be cloned
+with `clonefile`; cloning any other readable file or folder works. Files copied,
+cloned, or linked elsewhere outside the sandbox are not covered.
+
+A symbolic link on the way to a protected or `read_deny` path cannot be moved,
+removed, or replaced. A link inside a listed folder is not followed, so what it
+leads to needs its own entry.
+
 Paths are canonicalized through their longest existing prefix, so an absent
 protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
@@ -136,8 +146,9 @@ messages carrying its tag, started before its first command.
 
 After a command fails, the executor causes a tagged refusal of its own and reads
 the stream until that appears, so earlier refusals have been read. Only file and
-network refusals count. In `allowlist` mode, the destinations the broker refused
-are tracked against the command's proxy credential and reported without the log.
+network refusals count, and a refused `/dev/tty` does not. In `allowlist` mode,
+the destinations the broker refused are tracked against the command's proxy
+credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the
