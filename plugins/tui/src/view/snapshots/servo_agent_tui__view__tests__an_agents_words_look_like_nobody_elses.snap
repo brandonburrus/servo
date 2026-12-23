@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: drawn
+---
+~/src/servo ⤷ agents/tui-visual-design     1.2k in · 340 out
+
+ ◆ review the parser
+
+ ↵ Servo activated from 1 agent ending
+
+   Agent 1 (reviewer) said
+     ## Findings                                 (+ 3 lines)
+
+   Agent 1 (reviewer) said
+     Findings
+
+     • an overflow in lex
+     • a leak
+
+
+
+
+
+╭──────────────────────────────────────────────────────────╮
+│ run the tests                                          → │
+╰──────────────────────────────────────────────────────────╯
+
+claude-sonnet-5           Shift+Enter Newline  Ctrl+O Expand

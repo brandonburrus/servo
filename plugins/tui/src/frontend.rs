@@ -38,6 +38,7 @@ use crate::editor::Edited;
 use crate::history::{self, History};
 use crate::keymap::Keymap;
 use crate::keymap_file;
+use crate::leaving::{Going, Leaving};
 use crate::notice;
 use crate::surface::{Shared, Signals, Tty, terminal_error, tty};
 use crate::terminal::Screen;
@@ -352,11 +353,9 @@ impl Interactive {
         app.transcript = start.presentation.transcript;
         app.submit_while_running = start.presentation.submit_while_running;
         app.effort = session.reasoning().effort;
-        app.set_background_jobs(
-            session
-                .background()
-                .map_or(0, |background| background.active_ids().len()),
-        );
+        let (jobs, agents) = beside(&**session);
+        app.set_background_jobs(jobs);
+        app.set_live_agents(agents);
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
@@ -402,6 +401,7 @@ impl Interactive {
             stream,
             monitor,
             reply: Reply::default(),
+            agents: crate::agents::Watch::default(),
             dirty: true,
             arrived: false,
             resized: false,
@@ -431,6 +431,8 @@ struct Attended<'a> {
     /// inside the command that floated it: that command is awaited by the loop,
     /// so the session's events would not be read for as long as the answer took.
     reply: Reply,
+    /// What the open `/agents` screen is waiting on, polled here for the same reason.
+    agents: crate::agents::Watch,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -448,9 +450,7 @@ impl Attended<'_> {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            if self.signals.shutdown_requested() {
-                self.shared.app().quit = true;
-            }
+            self.answer_leaving().await;
             if self.dirty {
                 // Taking the terminal back from a hook that panicked belongs to
                 // the draw rather than to the loop: a command prints and asks on
@@ -465,6 +465,7 @@ impl Attended<'_> {
             }
             self.follow_turn().await;
             self.reply.follow(&self.shared);
+            self.agents.follow(&self.shared.app(), self.session);
             tokio::select! {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
@@ -516,6 +517,9 @@ impl Attended<'_> {
                         self.dirty = true;
                     }
                 }
+                news = self.agents.next() => {
+                    self.arrived |= self.agents.heard(&mut self.shared.app(), news);
+                }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
                 // supervisor's or a `kill` stops the surface on the ordinary
@@ -543,7 +547,8 @@ impl Attended<'_> {
 
     /// Move the clocks, and draw when something on screen changed.
     fn tick(&mut self) {
-        let background = refresh_background(&self.shared, &**self.session);
+        let background =
+            refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let spinned = self.shared.app().spin();
         if self.arrived
             || background
@@ -665,8 +670,10 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
-            Action::Quit => {
-                self.shared.app().quit = true;
+            Action::Quit => self.shared.app().leave = true,
+            Action::Agents(ask) => {
+                self.agents.ask(ask, self.session);
+                self.dirty = true;
             }
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
@@ -709,6 +716,49 @@ impl Attended<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Leave on a signal, and for a person who asked to when nothing is going;
+    /// otherwise ask them whether to end what is.
+    ///
+    /// A signal and a terminal that is gone never ask: nobody is there to answer.
+    async fn answer_leaving(&mut self) {
+        if self.signals.shutdown_requested() {
+            self.shared.app().quit = true;
+            return;
+        }
+        if !std::mem::take(&mut self.shared.app().leave) {
+            return;
+        }
+        refresh_background(&self.shared, &**self.session);
+        let busy = self.shared.app().status.busy();
+        let turn = outcome_on_leaving(&**self.session, busy).await.is_none();
+        let going = going(&self.shared, turn);
+        let mut app = self.shared.app();
+        match going.any() {
+            true => app.leaving = Some(Leaving::new(going)),
+            false => app.quit = true,
+        }
+        self.dirty = true;
+    }
+
+    /// Count again what the question about leaving names, and leave once it is
+    /// nothing: the person asked to, and there is nothing left to ask about. Says
+    /// whether that changed anything.
+    fn recount_before_leaving(&self) -> bool {
+        if self.shared.app().leaving.is_none() {
+            return false;
+        }
+        let turn =
+            self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none();
+        let going = going(&self.shared, turn);
+        let mut app = self.shared.app();
+        app.quit |= !going.any();
+        app.quit
+            || app
+                .leaving
+                .as_mut()
+                .is_some_and(|leaving| leaving.recount(going))
     }
 
     /// Load the skills a line names and send them with it.
@@ -1436,6 +1486,14 @@ async fn slash(
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
+    // The agents of a session are its own, with or without the plugin that starts
+    // them, so the screen that shows them does not wait on its command. It is up when
+    // this returns, and the loop keeps it.
+    if name == commands::AGENTS && args.is_empty() {
+        let mut app = shared.app();
+        app.agents = Some(crate::agents::Screen::new(&app));
+        return None;
+    }
     let Some(command) = shared.find(&name) else {
         shared.app().failed(
             format!("there is no /{name}"),
@@ -1684,13 +1742,34 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("it gave no reason")
 }
 
-/// Read how many background jobs the session has running and show it. Says
-/// whether the count shown changed.
+/// Read how many background jobs and agents the session has at work and show it.
+/// Says whether a count shown changed.
 fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
-    let count = session
+    let (jobs, agents) = beside(session);
+    let mut app = shared.app();
+    app.set_background_jobs(jobs) | app.set_live_agents(agents)
+}
+
+/// How many jobs run beside the session and how many agents work below it, the ones
+/// waiting for a slot included.
+fn beside(session: &dyn SessionHandle) -> (usize, usize) {
+    let jobs = session
         .background()
         .map_or(0, |background| background.active_ids().len());
-    shared.app().set_background_jobs(count)
+    let load = session.agent_load();
+    (jobs, load.running + load.queued)
+}
+
+/// What leaving now would end, `turn` being whether the session is at work.
+fn going(shared: &Shared, turn: bool) -> Going {
+    let app = shared.app();
+    let command = app.person_running();
+    Going {
+        turns: usize::from(turn && !command),
+        commands: usize::from(command),
+        agents: app.live_agents,
+        jobs: app.background_jobs,
+    }
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back
@@ -1727,10 +1806,9 @@ async fn switch(
     app.protected = protected(&*next);
     apply_presentation(&mut app, caps.surfaces.as_deref(), cwd.as_deref());
     app.effort = next.reasoning().effort;
-    app.set_background_jobs(
-        next.background()
-            .map_or(0, |background| background.active_ids().len()),
-    );
+    let (jobs, agents) = beside(&*next);
+    app.set_background_jobs(jobs);
+    app.set_live_agents(agents);
     app.blocks.extend(said);
     // Installed before the app goes up, which takes its completion list from
     // whatever is installed.

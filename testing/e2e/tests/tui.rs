@@ -472,16 +472,24 @@ fn a_quit_straight_after_a_send_names_the_session_it_kept() {
     surface.wait_for(SETTLED);
 
     // Both lines in one write, so the quit is behind the send in the same batch
-    // and the turn it started is still running when the surface closes. Quitting
-    // on a running turn is an interruption, which is the status the surface owes.
+    // and asks about the turn it started. Stopping a running turn is an
+    // interruption, which is the status the surface owes.
     surface.type_at("say hello\r/quit\r");
+    surface.wait_for("Still running: 1 turn");
+    surface.type_at("\r");
     assert_eq!(surface.wait_for_exit(), 3);
 
     let kept = only_session(scratch.path());
-    let printed = surface.printed();
+    // Read from the bytes: the test's screen does not put the cursor back where it was
+    // before the surface, as a terminal does, so the line has no one place on it.
+    surface.printed();
     assert!(
-        printed.contains(&format!("Resume with: servo session resume {kept}")),
-        "the run kept session {kept} and never said so; it printed:\n{printed}"
+        surface.raw.contains("Resume with: ")
+            && surface
+                .raw
+                .contains(&format!("servo session resume {kept}")),
+        "the run kept session {kept} and never said so; it wrote:\n{}",
+        surface.raw
     );
 }
 
@@ -531,6 +539,92 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+/// A session with a job going asks before it ends it: a cancelled question leaves
+/// both alone, `/quit` and an idle Ctrl-C ask alike, and stopping ends the job too.
+#[test]
+fn quitting_with_a_job_running_asks_before_it_ends_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running_for(
+            "job start --name sleeper -- sh -c 'echo $$ > job.pid; exec sleep 300'",
+            "Start a job",
+        ),
+        saying("the job is up"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start it\r");
+    surface.wait_for("the job is up");
+    surface.wait_until_idle();
+    surface.wait_for("Background Job(s): 1");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 job");
+    surface.wait_for("end everything and quit");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Still running");
+    surface.wait_for("Background Job(s): 1");
+
+    surface.type_at("\u{3}");
+    surface.wait_for("Still running: 1 job");
+    // The second row is the one that stays.
+    surface.type_at("j\r");
+    surface.wait_until_gone("Still running");
+
+    let pid = std::fs::read_to_string(scratch.path().join("job.pid")).expect("the job's pid");
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("running kill")
+            .success()
+    };
+    assert!(alive(), "a cancelled question stopped nothing");
+    surface.type_at("\u{3}");
+    surface.wait_for("Still running: 1 job");
+    surface.type_at("\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!alive(), "the job went with the session");
+}
+
+/// Nobody is there to answer a question a signal would raise.
+#[test]
+fn a_termination_signal_with_a_job_running_does_not_ask() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running_for("job start --name sleeper -- sleep 300", "Start a job"),
+        saying("the job is up"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start it\r");
+    surface.wait_for("Background Job(s): 1");
+    surface.wait_until_idle();
+
+    signal(&surface, "-TERM");
+    assert_eq!(surface.wait_for_exit(), 3);
+    surface.printed();
+    assert!(!surface.raw.contains("Still running"), "it left unasked");
+}
+
+/// `/agents` opens over a session that has started none, says so, and closes.
+#[test]
+fn the_agents_screen_opens_over_a_session_without_agents() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/agents\r");
+    surface.wait_for("No agent has been started in this session");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "looking spends no turn");
 }
 
 /// Send an OS termination signal to the surface process, not a key to its pty.
@@ -982,7 +1076,8 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_for("Search by key, action, or context");
     surface.wait_for("Enter Rebind");
     surface.type_at("new line");
-    surface.wait_for("1 of ");
+    // The count once it is all typed: the field's row and the question's.
+    surface.wait_for(" 2 of ");
     assert!(
         !surface.screen.text().contains("Cursor left"),
         "typing narrowed the list:\n{}",

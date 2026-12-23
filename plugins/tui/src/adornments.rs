@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 
 use crate::view::{WEDGE, spinner};
 
-/// Whether background jobs are running and how many.
+/// Whether background jobs or agents are at work and how many of each.
 struct BackgroundJobs;
 
 impl PromptAdornment for BackgroundJobs {
@@ -21,17 +21,23 @@ impl PromptAdornment for BackgroundJobs {
     }
 
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
-        if env.background_jobs == 0 {
+        let counted = [
+            ("Background Job(s)", env.background_jobs),
+            ("Agents", env.agents),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(what, count)| format!("{what}: {count}"))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+        if counted.is_empty() {
             return None;
         }
         let phase = (env.tick / WEDGE) as u8;
         Some(vec![
             PromptAdornmentSpan::new(spinner(phase).to_string(), Role::Accent),
             PromptAdornmentSpan::new(" ", Role::Dim),
-            PromptAdornmentSpan::new(
-                format!("Background Job(s): {}", env.background_jobs),
-                Role::Dim,
-            ),
+            PromptAdornmentSpan::new(counted, Role::Dim),
         ])
     }
 }

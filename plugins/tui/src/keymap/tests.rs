@@ -523,3 +523,34 @@ fn only_a_key_that_reads_back_as_itself_can_be_bound() {
         .bindable()
     );
 }
+
+#[test]
+fn the_list_of_agents_is_a_context_that_stands_alone() {
+    assert_eq!(Context::from_id("agents"), Some(Context::Agents));
+    assert!(Context::Agents.binds_characters());
+    assert_eq!(Context::Agents.set(), Context::Agents);
+    let keys = Keymap::standard();
+    let none = KeyModifiers::NONE;
+    for (code, modifiers, action) in [
+        (KeyCode::Up, none, Some(KeyAction::AgentsPrevious)),
+        (KeyCode::Char('j'), none, Some(KeyAction::AgentsNext)),
+        (KeyCode::Enter, none, Some(KeyAction::AgentsOpen)),
+        (KeyCode::Char('x'), none, Some(KeyAction::AgentsStop)),
+        (KeyCode::Esc, none, Some(KeyAction::AgentsClose)),
+        (
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+            Some(KeyAction::AgentsClose),
+        ),
+        (KeyCode::Char('y'), none, None),
+    ] {
+        assert_eq!(keys.agents(&press(code, modifiers)), action, "{code:?}");
+    }
+    // What opens, answers, and leaves stays where it is; the rest can move.
+    let fixed: Vec<&str> = DEFS
+        .iter()
+        .filter(|def| def.context == Context::Agents && def.fixed)
+        .map(|def| def.id)
+        .collect();
+    assert_eq!(fixed, ["open", "close"]);
+}

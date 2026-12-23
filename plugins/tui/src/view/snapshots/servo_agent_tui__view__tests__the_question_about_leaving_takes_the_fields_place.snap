@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&View::from(&leaving()), 80, 24)"
+---
+~/src/servo ⤷ main
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Still running: 1 turn, 2 agents, 1 job                                       │
+│                                                                              │
+│ › Stop     end everything and quit                                           │
+│   Cancel                                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                               j+k Move  Enter Choose  Esc Cancel

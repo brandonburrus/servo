@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/agents/tests.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/servo ⤷ main
+╭ Agent 1 (reviewer)  running · read-only (not enforced) · 1m 20s ─────────────╮
+│                                                                              │
+│ ◆ review the parser                                                          │
+│                                                                              │
+│ ● I am reading it now.                                                       │
+│                                                                              │
+│ ● It has two bugs.                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ ◜ Working                                                                    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                            → │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                      Ctrl+O Expand  Enter Send  Esc Back

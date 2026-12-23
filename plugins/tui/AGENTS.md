@@ -24,8 +24,8 @@ gotcha there unless it spans files.
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it, and call
   `settle_placement` before it runs.
-- **Boxes are modal.** While the answer box, the owner question or the force-stop
-  question is up, `App::handle` gives it every key and `App::paste` keeps pastes
+- **Boxes are modal.** While the answer box, the owner question, the force-stop
+  question or the one about leaving is up, `App::handle` gives it every key and `App::paste` keeps pastes
   out of the prompt, so Ctrl+C never reaches the turn behind it. A new box needs
   both, and a `fixed` key that closes it.
 - **Say what changed in the transcript.** `mark(from)` when blocks come, go or
@@ -39,6 +39,18 @@ gotcha there unless it spans files.
 - **Never await `session.send` in the loop.** Send through `Monitor::send`: the
   answer waits for the turn to start, which a locked keychain holds back, and
   awaiting it freezes the frame and the keys.
+- **`/agents` alone is a screen in the main loop, not a modal one**, because the
+  agents and the session go on behind it. `agents/watch.rs` waits for what it
+  needs, a key only returns `Action::Agents`, and what was asked goes on after it
+  closes. It opens before the command is looked up; `/agents <anything>` is the
+  agents plugin's.
+- **An open agent is a second `App`**, drawn by `view::draw_agent`. Never call its
+  `key` or `submit`: `/`, `!` and `@` are only text to an agent.
+- **Leaving is asked, not done.** Set `App.leave`, and `answer_leaving` quits or asks
+  while a turn, a command, an agent or a job is going. Only `App.quit` ends the
+  loop, and a signal sets it directly.
+- **`answers` in `app.rs` splits `agent.report`** on the lines that
+  `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
@@ -68,6 +80,8 @@ one:
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
+- `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
+  and turn a test starts and ends. `leaving.rs`: the question before quitting.
 
 ## Testing
 

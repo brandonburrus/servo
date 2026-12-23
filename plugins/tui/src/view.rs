@@ -128,6 +128,8 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/agents` screen, when it is over the surface.
+    pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -139,7 +141,9 @@ pub(crate) struct View<'a> {
     pub(crate) adornments: &'a [Arc<dyn PromptAdornment>],
     /// How many background jobs the session has running.
     pub(crate) background_jobs: usize,
-    /// Whether the pop-up asking to force-stop them is open.
+    /// How many agents below the session are queued or working.
+    pub(crate) live_agents: usize,
+    /// Whether the pop-up asking to force-stop the jobs is open.
     pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
@@ -156,6 +160,8 @@ pub(crate) struct View<'a> {
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
     pub(crate) approving: bool,
+    /// Whether that question is the one asked before leaving, where `Esc` stays.
+    pub(crate) leaving: bool,
     /// The owner question from the model, while one is waiting for an answer.
     /// Approval and startup take precedence and hide it without discarding its draft.
     pub(crate) question: Option<&'a Question>,
@@ -244,6 +250,13 @@ impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
+        // The one of these on top has the field's place. An approval request comes
+        // first, and answering it brings back the question about leaving.
+        let leaving = app
+            .leaving
+            .as_ref()
+            .filter(|_| app.approval.is_none() && app.startup.is_none());
+        let modal = app.approval.is_some() || app.startup.is_some() || leaving.is_some();
         Self {
             blocks: &app.blocks,
             prompt,
@@ -268,9 +281,15 @@ impl<'a> From<&'a App> for View<'a> {
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
             keybinds: app.keybinds.as_ref(),
+            // A question takes the keyboard from the screen, so it takes its place.
+            agents: app
+                .agents
+                .as_ref()
+                .filter(|_| !modal && app.question.is_none()),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
+            live_agents: app.live_agents,
             force_stop: app.force_stop,
             commands: app.commands,
             menu: app.list(),
@@ -280,19 +299,21 @@ impl<'a> From<&'a App> for View<'a> {
             startup: app
                 .startup
                 .as_ref()
-                .or_else(|| app.approval.as_ref().map(|approval| &approval.question)),
-            startup_pick: app
-                .approval
-                .as_ref()
-                .map_or(app.startup_pick, |approval| approval.pick),
+                .or_else(|| app.approval.as_ref().map(|approval| &approval.question))
+                .or_else(|| leaving.map(|leaving| &leaving.question)),
+            startup_pick: match (&app.approval, leaving) {
+                (Some(approval), _) => approval.pick,
+                (None, Some(leaving)) => leaving.pick,
+                (None, None) => app.startup_pick,
+            },
             approving: app.approval.is_some(),
-            question: app
-                .question
-                .as_ref()
-                .filter(|_| app.approval.is_none() && app.startup.is_none()),
-            hide_timers: app.plugin_status.is_some()
-                || (app.question.is_some() && app.approval.is_none() && app.startup.is_none()),
-            shown: app.approval.as_ref().map(|approval| &approval.shown),
+            leaving: leaving.is_some(),
+            question: app.question.as_ref().filter(|_| !modal),
+            hide_timers: app.plugin_status.is_some() || (app.question.is_some() && !modal),
+            shown: match (&app.approval, leaving) {
+                (Some(approval), _) => Some(&approval.shown),
+                (None, leaving) => leaving.map(|leaving| &leaving.shown),
+            },
             approval: app.approval.as_ref(),
             ticks: app.ticks,
             adornment_ticks: app.adornment_ticks,
@@ -434,6 +455,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             rows,
             view.picker.is_none()
                 && view.keybinds.is_none()
+                && view.agents.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -447,18 +469,21 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(open) = view.picker {
         crate::picker::draw(frame, layout[1], open, view.palette, view.keys);
     }
-    // The `/keybinds` screen takes the whole band between the title and the status
-    // row, field and all: it is a screen of its own and not a box on the transcript.
-    if let Some(editor) = view.keybinds {
-        let band = Rect {
-            x: area.x,
-            y: layout[1].y,
-            width: area.width,
-            height: layout[6].y.saturating_sub(layout[1].y),
-        };
-        if let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette) {
-            frame.set_cursor_position(caret);
-        }
+    // A screen takes the whole band between the title and the status row, field and
+    // all: it is a surface of its own and not a box on the transcript.
+    let band = Rect {
+        x: area.x,
+        y: layout[1].y,
+        width: area.width,
+        height: layout[6].y.saturating_sub(layout[1].y),
+    };
+    if let Some(editor) = view.keybinds
+        && let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(screen) = view.agents {
+        crate::agents::draw(frame, band, screen, view.palette);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -846,6 +871,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         })
     };
     if view.startup.is_some() {
+        let decline = if view.leaving { "Cancel" } else { "Decline" };
         let (previous, next, choose, leave, refuse) = if view.approving {
             (
                 KeyAction::ApprovalPrevious,
@@ -860,7 +886,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 KeyAction::PickerNext,
                 KeyAction::PickerChoose,
                 KeyAction::PickerCancel,
-                "Decline",
+                decline,
             )
         };
         // Only the question the surface asks of a person who might type a line is
@@ -932,6 +958,30 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             hint(KeyAction::QuestionNewline, "Newline"),
             hint(KeyAction::QuestionDecline, "Decline"),
         ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.agents {
+        use crate::agents::Mode;
+        return match screen.mode() {
+            Mode::List { any: false } => vec![hint(KeyAction::AgentsClose, "Close")],
+            Mode::List { any: true } => vec![
+                moving(keys, KeyAction::AgentsPrevious, KeyAction::AgentsNext, true),
+                hint(KeyAction::AgentsOpen, "Open"),
+                hint(KeyAction::AgentsStop, "Stop"),
+                hint(KeyAction::AgentsClose, "Close"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::AgentsOpen, "Stop"),
+                hint(KeyAction::AgentsClose, "Keep"),
+            ],
+            Mode::Open => vec![
+                hint(KeyAction::ToggleOutput, "Expand"),
+                hint(KeyAction::Submit, "Send"),
+                hint(KeyAction::Cancel, "Back"),
+            ],
+        }
         .into_iter()
         .flatten()
         .collect();
@@ -1504,6 +1554,7 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
         .with_busy(view.status.busy())
         .with_turn_ms(view.turn_ms)
         .with_background_jobs(view.background_jobs)
+        .with_agents(view.live_agents)
         .with_tick(view.adornment_ticks);
     let mut ordered: Vec<(usize, &Arc<dyn PromptAdornment>)> = view
         .adornments
@@ -1607,10 +1658,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     draw_row_inner(frame, area, GAP, left, right);
 }
 
-/// Prompt adornments in the row under the field, hidden while `/keybinds` owns
-/// the band above the status row.
+/// Prompt adornments in the row under the field, hidden while a screen owns the band
+/// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.keybinds.is_some() {
+    if view.keybinds.is_some() || view.agents.is_some() {
         return;
     }
     let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
@@ -1974,6 +2025,74 @@ fn dock_section<S: AsRef<str>>(
     drawn
 }
 
+/// The rows an agent's conversation keeps from the field under it: the top edge, two
+/// rows to read, the line above the field, and the field's two edges.
+const AGENT_FLOOR: usize = 6;
+
+/// Draw the conversation of an agent in `app` over `area`, in a box whose foot is the
+/// field that sends to it.
+///
+/// It is the session's own transcript, activity row, and field, drawn from another
+/// app, so an agent's conversation reads and scrolls as the one it came from does.
+/// `said` takes the activity row's place when there is something to say.
+pub(crate) fn draw_agent(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Settled {
+    let mut view = View::from(app);
+    // A slash, a `!`, and an `@` are the session's own; to an agent they are text.
+    view.shell = false;
+    view.marks.retain(|(_, role)| *role == Role::Paste);
+    let width = area.width as usize;
+    let rows = prompt_rows(
+        view.prompt,
+        width,
+        send(&view).word.is_some(),
+        (area.height as usize).saturating_sub(AGENT_FLOOR),
+    );
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let settled = draw_transcript(frame, inside(layout[1]), &view);
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[2]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[2]), &view),
+    }
+    draw_prompt(frame, layout[3], &view, rows, true);
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    buffer.set_line(
+        layout[3].x,
+        layout[3].y,
+        &crate::menu::seam(width, view.palette),
+        area.width,
+    );
+    for y in layout[1].y..layout[3].y {
+        for x in [area.x, area.right() - 1] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    settled
+}
+
 /// How much the field's frame takes from each side: a border cell and a space.
 const FIELD_INSET: usize = 2;
 
@@ -2114,13 +2233,17 @@ fn plain_startup(
     rows: usize,
 ) -> StartupLayout {
     let mut lines = Vec::new();
-    for part in wrap(&question.detail, inner) {
-        lines.push((part, Role::Dim));
+    // A question with nothing to say ahead of it starts on the first row.
+    if !question.detail.is_empty() {
+        for part in wrap(&question.detail, inner) {
+            lines.push((part, Role::Dim));
+        }
     }
     let detail = lines.len();
     for part in wrap(&question.question, inner) {
         lines.push((part, Role::Prose));
     }
+    let air = lines.len();
     lines.push((String::new(), Role::Dim));
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
@@ -2132,10 +2255,14 @@ fn plain_startup(
         }
         ends.push(lines.len());
     }
-    // The detail gives up its rows first: a reader who cannot see the choices
-    // would be choosing blind.
-    let over = lines.len().saturating_sub(rows).min(detail);
+    // The detail gives up its rows first, and then the air above the choices: a
+    // reader who cannot see the choices would be choosing blind.
+    let mut over = lines.len().saturating_sub(rows).min(detail);
     lines.drain(detail - over..detail);
+    if lines.len() > rows {
+        lines.remove(air - over);
+        over += 1;
+    }
     // Choices whose rows are all in view, counted from the first.
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
     StartupLayout {
@@ -3467,8 +3594,60 @@ fn block_lines_stream(
             return drawn.max(tool_arrived(tool, width, commands));
         }
         Block::Skill { name } => out.push(skill_row("Loaded", name, width, ink)),
+        Block::Report {
+            who,
+            words,
+            expanded,
+        } => return report_lines(out, who, words, *expanded, width, ink),
     }
     out.len() - before
+}
+
+/// What an agent answered: who said it, and its words folded the way a command's
+/// output is. Returns how many rows it has arrived in.
+///
+/// Nothing on it is a turn's or a reply's: no band, no mark, and the words stay
+/// quieter than either, because neither the person nor this session's model said them.
+fn report_lines(
+    out: &mut Vec<Line<'static>>,
+    who: &str,
+    words: &str,
+    expanded: bool,
+    width: usize,
+    ink: Ink,
+) -> usize {
+    out.push(Line::from(vec![
+        Span::raw(" ".repeat(MARK)),
+        Span::styled(
+            clip(&format!("{who} said"), width.saturating_sub(MARK)),
+            ink.prose,
+        ),
+    ]));
+    let indent = MARK + 2;
+    let room = width.saturating_sub(indent).max(1);
+    let total = words.lines().count();
+    let rows = if expanded {
+        thought_layout(words, room, ink, ink.dim)
+    } else {
+        let first = words.lines().find(|line| !line.trim().is_empty());
+        let head: Vec<(char, Style)> = first
+            .unwrap_or_default()
+            .chars()
+            .map(|ch| (ch, ink.dim))
+            .collect();
+        vec![Line::from(with_more(
+            &head,
+            room,
+            total.saturating_sub(1),
+            ink,
+        ))]
+    };
+    for row in rows {
+        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        spans.extend(row.spans);
+        out.push(Line::from(spans).style(row.style));
+    }
+    1 + total
 }
 
 /// The words of a turn the person typed, and what it carried.

@@ -741,7 +741,7 @@ inferred from the words, and the kinds never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped, or a legacy warning with no stored hint. True, and not news. |
-| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing` or `Servo activated from N agent(s) ending`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. The same news read by a turn that was already running activated nothing: it is a remark, `~ N agents ended`. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction outcome that needs no action: what was compacted or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
@@ -761,6 +761,20 @@ inferred from the words, and the kinds never trade places.
 - **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
   that future surface and emitted by nothing today; no note kind or protocol value
   carries it yet.
+
+### What an agent answered
+
+- **It looks like nobody else's words.** `Agent 3 (reviewer) said` in `PROSE` in the
+  body's column, and the words under it in `DIM`, two cells further in, where a
+  command's output sits. There is no mark, no band, and no role hue: the owner's `◆` and
+  this session's `●` would each claim the words for someone who did not say them.
+- **It folds as output does.** One clipped row, the first that says something, with
+  `(+ N lines)` against the right edge. `Ctrl+O` opens it, laid out as markdown in
+  `DIM` with the role colours stripped, as a thought is.
+- **One block for each agent**, in the order the message names them, under the note
+  that says they ended.
+- **`🝔` stays unused here.** Its purple would be a second job for `PASTE` or a new role
+  in every theme, and that is a decision of its own.
 
 ### The line that names what to type
 
@@ -945,6 +959,22 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   restoring it when the higher box closes. Replaying a resumed log never opens the box for a
   question that was already resolved or cancelled.
 
+### Question before leaving
+
+- **It has the field's place**, in the same rounded frame, drawn and answered as the
+  startup question is: `Still running: 1 turn, 2 agents, 1 job` in `PROSE`, a blank row,
+  then `Stop     end everything and quit` and `Cancel`, the chosen row in `ACCENT`
+  behind `›`. It names only what there is, singular at one. A `!` command is `1 command`.
+- **The status row teaches** `j+k Move`, `Enter Choose`, `Esc Cancel`, from the picker's
+  keys. `Esc` and `Ctrl+C` both cancel, so a second `Ctrl+C` is never a yes. Any other key
+  is dropped, and so is a paste.
+- **Nothing unseen is confirmed.** `Enter` takes only a choice the last frame showed, and
+  a held Enter's repeats take nothing. A short terminal gives up the blank row first.
+- **The counts are live**, and once nothing is left the surface leaves: the person
+  already asked to, and there is nothing to ask about.
+- **An approval request goes over it** and gives the place back; an owner question waits
+  under it.
+
 ### Force-stop question
 
 - **A three-row rounded box over the transcript**, centered over the transcript band
@@ -983,7 +1013,7 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
   teaches: field, transcript, completion list, picker, approval, aside box,
-  question box, force-stop question), never the order the code branches. Four
+  question box, force-stop question, list of agents), never the order the code branches. Four
   cells, left to right: the keys, the context, the label,
   and `Fixed` against the right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: each key
@@ -1020,6 +1050,33 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   are not the defaults and nothing else on the screen; every key cap stays `KEY`.
 - `/keybinds` is this screen. The surface draws and moves it itself, as it does a
   picker, and the session's output waits until it closes.
+
+### Agents screen
+
+- **The `/keybinds` box over the same band**, `╭ Agents ─╮`. It lists every agent of the
+  tree, each under the one that started it, two cells further in per level. A session
+  with none is one `FAINT` row, `No agent has been started in this session`.
+- **A table with `FAINT` headings**, from the page's column code: `Agent` (id and label),
+  `State`, `Time`, `Requests`, `Cost` once any is known, and `Now`. `Now` is `read-only` or
+  `read-only (not enforced)`, the branch, and what the agent is doing or why it ended,
+  joined with ` · `. On a narrow terminal cost, then requests, then time are left out
+  before `Now` has less than 24 cells.
+- **The line under the list** is all of what the chosen row had no room for, with the
+  task; or the question `Stop agent 1 (reviewer) and the 2 agents below it?` in `PROSE`;
+  or what just happened, in `DIM`, or in `WARN` when it was refused.
+- **It keeps itself current**: rows change under the cursor, which stays on its agent. A
+  row's clock is whole seconds, and an unchanged list draws no frame.
+- **Enter opens one agent's conversation**: the transcript, activity row, and field of
+  this surface in one box, `╭ Agent 1 (reviewer)  running · 1m 20s · 12 requests ─╮`, with
+  the field as its foot (`├──┤` is the seam). The row above the field says what a message
+  would meet (`A message puts it back to work`) and what one did (`Delivered: agent 1
+  reads it before its next request`, `Not sent: ` and the reason in `WARN`, with the
+  words put back in the field).
+- **Keys** are the `agents` context in the list and the field's and transcript's own in a
+  conversation. The status row teaches `j+k Move`, `Enter Open`, `x Stop`, `Esc Close`;
+  `Enter Stop`, `Esc Keep`; and `Ctrl+O Expand`, `Enter Send`, `Esc Back`.
+- **It steps aside** for an approval request or an owner question and comes back as it was.
+  The session behind it goes on being read.
 
 ### Page
 
@@ -1352,7 +1409,8 @@ at the size of the band, so the two read as one kind of object.
   scrolled to, because a transcript scrolled away from a live reply looks exactly
   like a surface doing nothing. While any background job runs, the built-in
   `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
-  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock,
+  `Background Job(s): N` in `DIM` in the above-right slot before the turn clock, with
+  `Agents: N` for the agents queued or working (`Background Job(s): 1 · Agents: 2`),
   so the total session work clock stays visually last at the right edge; the row
   stays visible with its spinner turning even while the session is idle. On a
   narrow terminal the turn clock sheds first, then whole right-edge adornments

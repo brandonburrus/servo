@@ -1802,6 +1802,10 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
 /// The name `/keybinds` is routed by: the surface opens its own screen for it.
 pub(crate) const KEYBINDS: &str = "keybinds";
 
+/// The name `/agents` is routed by. With nothing after it the surface opens its own
+/// screen; with anything after it, the command a plugin registered answers.
+pub(crate) const AGENTS: &str = "agents";
+
 /// `/keybinds`: every key this surface answers, searchable and changeable.
 struct Keybinds;
 
@@ -2603,7 +2607,8 @@ impl SlashCommand for Quit {
 
     fn details(&self) -> &str {
         "The session is closed the way a finished turn closes it, so resuming it later \
-         picks up where this surface left off."
+         picks up where this surface left off. While a turn, an agent, or a background \
+         job is still going, it asks first whether to stop them."
     }
 
     async fn run(

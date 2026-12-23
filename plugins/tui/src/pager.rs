@@ -519,7 +519,7 @@ fn text(
 
 /// One row of a table as one string: each cell cut to its column and padded to it,
 /// the last one left as long as it is, and the whole of it cut to `room`.
-fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
+pub(crate) fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
     let mut text = String::new();
     for (index, width) in widths.iter().enumerate() {
         if index > 0 {
@@ -540,7 +540,7 @@ fn joined(cells: &[String], widths: &[usize], room: usize) -> String {
 /// first, down to what it needs to still say something; then the widest of the
 /// others, one cell at a time so they give up evenly; and only then the last column
 /// again, because a column cut to nothing is a column the table has lost.
-fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
+pub(crate) fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
     let mut widths = natural.to_vec();
     let Some(last) = widths.len().checked_sub(1) else {
         return widths;

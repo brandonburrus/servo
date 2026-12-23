@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{Change, Message, SessionId, StoppedBy, Transcript};
+use servo_agent_sdk::{Change, Message, ReportedAgent, SessionId, StoppedBy, Transcript};
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
@@ -43,6 +43,9 @@ pub(crate) struct Conversation {
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
+    pub(crate) live_agents: usize,
+    /// What each agent this session started is called, by its id.
+    pub(crate) agent_labels: HashMap<String, String>,
     pub(crate) job_starts: HashMap<InvocationId, CallId>,
     /// What to say about the mentions of each line sent, held until that line
     /// commits so a line queued behind a turn gets its own.
@@ -83,6 +86,8 @@ impl Conversation {
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
+            live_agents: 0,
+            agent_labels: HashMap::new(),
             job_starts: HashMap::new(),
             mention_notes: Vec::new(),
             person: None,
@@ -538,6 +543,8 @@ impl Conversation {
                 Self::safe_option(hint);
             }
             EventPayload::Notice { message, .. } => Self::safe(message),
+            EventPayload::AgentQueued { label, .. } => Self::safe(label),
+            EventPayload::AgentReport { content, .. } => Self::safe(content),
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
@@ -606,8 +613,18 @@ impl Conversation {
                 true
             }
             EventPayload::DeveloperMessage {
-                content, trigger, ..
-            } => self.developer_message(content, trigger),
+                content,
+                trigger,
+                steered,
+                ..
+            } => self.developer_message(content, trigger, steered),
+            EventPayload::AgentQueued { id, label, .. } => {
+                self.agent_labels.insert(id, label);
+                false
+            }
+            EventPayload::AgentReport {
+                content, agents, ..
+            } => self.agent_report(&content, &agents),
             EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
             EventPayload::TurnStarted { turn_id } => self.turn_started(turn_id),
             EventPayload::ModelRetry { attempt, .. } => {
@@ -794,16 +811,46 @@ impl Conversation {
     }
 
     /// What the harness said to the model on its own account.
-    fn developer_message(&mut self, content: String, trigger: Option<WakeTrigger>) -> bool {
+    fn developer_message(
+        &mut self,
+        content: String,
+        trigger: Option<WakeTrigger>,
+        steered: bool,
+    ) -> bool {
         // A harness wake is not a line the person typed: it has no user
         // mark, carries no attachments or slash commands, and is drawn
         // as what activated the harness rather than as the full prompt
-        // the model received.
+        // the model received. One that reached a turn already running
+        // activated nothing, so it is a remark that says what happened.
         let (kind, text) = match trigger {
+            Some(trigger) if steered => (NoteKind::Remark, ended_caption(&trigger)),
             Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
             None => (NoteKind::Remark, content),
         };
         self.push_block(Block::Note { kind, text });
+        self.reply = None;
+        true
+    }
+
+    /// What agents answered, one block for each.
+    fn agent_report(&mut self, content: &str, agents: &[ReportedAgent]) -> bool {
+        // Words this build cannot split are still an agent's words, and are shown
+        // as that rather than left out.
+        let answers = answers(content, agents).unwrap_or_else(|| {
+            let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+            vec![(ids.join(", "), content)]
+        });
+        for (id, words) in answers {
+            let who = match self.agent_labels.get(&id) {
+                Some(label) => format!("Agent {id} ({label})"),
+                None => format!("Agent {id}"),
+            };
+            self.push_block(Block::Report {
+                who,
+                words: words.to_owned(),
+                expanded: false,
+            });
+        }
         self.reply = None;
         true
     }

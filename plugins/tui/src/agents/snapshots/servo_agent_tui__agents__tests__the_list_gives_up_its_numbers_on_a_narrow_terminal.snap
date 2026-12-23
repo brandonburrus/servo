@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/agents/tests.rs
+expression: "surface.frame(48, 14)"
+---
+~/src/servo ⤷ main
+╭ Agents ──────────────────────────────────────╮
+│ Agent             State     Now              │
+│ 1 reviewer        running   read-only (not … │
+│   1.1 lexer       finished                   │
+│     1.1.1 tokens  queued                     │
+│ 2 docs            failed    agents/docs · t… │
+│                                              │
+│                                              │
+│                                              │
+│ read-only (not enforced) · Reading the pars… │
+╰──────────────────────────────────────────────╯
+
+a/model  j+k Move  Enter Open  x Stop  Esc Close

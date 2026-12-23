@@ -373,12 +373,14 @@ pub struct PromptAdornmentEnv<'a> {
     pub turn_ms: Option<u64>,
     /// How many background jobs are still running for this session.
     pub background_jobs: usize,
+    /// How many agents below this session are queued or working.
+    pub agents: usize,
     /// The surface's animation tick, advancing while a surface redraws.
     pub tick: u64,
 }
 
 impl<'a> PromptAdornmentEnv<'a> {
-    /// An idle frame with no effort level and no background jobs.
+    /// An idle frame with no effort level, no background jobs, and no agents.
     #[must_use]
     pub fn new(cwd: &'a str, model: &'a str) -> Self {
         Self {
@@ -388,6 +390,7 @@ impl<'a> PromptAdornmentEnv<'a> {
             busy: false,
             turn_ms: None,
             background_jobs: 0,
+            agents: 0,
             tick: 0,
         }
     }
@@ -397,6 +400,7 @@ impl<'a> PromptAdornmentEnv<'a> {
         with_busy => busy: bool,
         with_turn_ms => turn_ms: Option<u64>,
         with_background_jobs => background_jobs: usize,
+        with_agents => agents: usize,
         with_tick => tick: u64,
     );
 }

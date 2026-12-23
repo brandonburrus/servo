@@ -41,6 +41,23 @@ fn background_jobs_are_hidden_without_jobs_and_spin_with_ticks() {
     assert_eq!(turned[0].text, spinner(1).to_string());
 }
 
+/// Agents are counted on the same piece as the jobs, behind the one spinner.
+#[test]
+fn agents_are_counted_beside_the_jobs() {
+    let background = &builtin_slice()[0];
+    let said = |jobs, agents| {
+        background
+            .render(&env(jobs, 0).with_agents(agents))
+            .map(|spans| spans[2].text.clone())
+    };
+    assert_eq!(said(0, 2).as_deref(), Some("Agents: 2"));
+    assert_eq!(
+        said(1, 2).as_deref(),
+        Some("Background Job(s): 1 \u{b7} Agents: 2")
+    );
+    assert_eq!(said(0, 0), None);
+}
+
 #[test]
 fn merging_keeps_the_builtins_before_plugins() {
     let first: Arc<dyn PromptAdornment> = Arc::new(Marker("first"));

@@ -178,9 +178,11 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        agents: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
+        live_agents: 0,
         force_stop: false,
         commands: CommandLevel::Command,
         menu: None,
@@ -191,6 +193,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         question: None,
         hide_timers: false,
         approving: false,
+        leaving: false,
         shown: None,
         approval: None,
         startup_pick: 0,
@@ -8072,4 +8075,74 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let after = screen_rows(&mut app, 61);
 
     assert_eq!(after, before);
+}
+
+/// An agent's words hang in the body's column with nothing in the mark's: no turn's
+/// diamond, no reply's disc, no band.
+#[test]
+fn an_agents_words_look_like_nobody_elses() {
+    let report = |expanded| Block::Report {
+        who: "Agent 1 (reviewer)".to_owned(),
+        words: "## Findings\n\n- an overflow in `lex`\n- a leak".to_owned(),
+        expanded,
+    };
+    let blocks = vec![
+        turn("review the parser"),
+        Block::Note {
+            kind: NoteKind::Wake,
+            text: "Servo activated from 1 agent ending".to_owned(),
+        },
+        report(false),
+        report(true),
+    ];
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 24);
+    insta::assert_snapshot!(drawn);
+
+    let frame = probe_at(&view(&blocks, &Status::Idle), 60, 24);
+    let row = (0..24)
+        .find(|&y| frame.row(y).contains("Agent 1 (reviewer) said"))
+        .expect("who said it");
+    assert!(
+        frame.row(row).starts_with("   Agent"),
+        "no mark: {}",
+        frame.row(row)
+    );
+    for width in [1, 6, 20] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 24);
+    }
+}
+
+/// The surface behind the question about leaving, with that question up.
+fn leaving() -> App {
+    let mut app = App::new(
+        "claude-sonnet-5".to_owned(),
+        crate::history::History::at(None),
+    );
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = Some("main".to_owned());
+    app.leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        commands: 0,
+        agents: 2,
+        jobs: 1,
+    }));
+    app
+}
+
+#[test]
+fn the_question_about_leaving_takes_the_fields_place() {
+    insta::assert_snapshot!(drawn_at(&View::from(&leaving()), 80, 24));
+}
+
+/// A short terminal gives up the air before the choices, and a choice that is not on
+/// screen cannot be taken.
+#[test]
+fn a_short_terminal_shows_the_choices_about_leaving_it_can() {
+    for (height, shown) in [(24, 2), (9, 2), (8, 1), (7, 0)] {
+        let app = leaving();
+        let frame = drawn_at(&View::from(&app), 80, height);
+        assert!(frame.contains("Still running: 1 turn"), "{height}: {frame}");
+        let leaving = app.leaving.as_ref().expect("the question");
+        assert_eq!(leaving.shown.get(), shown, "{height}: {frame}");
+    }
 }
