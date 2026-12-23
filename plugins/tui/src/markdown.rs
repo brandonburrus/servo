@@ -184,6 +184,8 @@ enum Block {
     Code {
         lang: String,
         text: String,
+        /// Whether the text ran out before the fence closed.
+        open: bool,
     },
     Table(TableBlock),
     Footnote {
@@ -225,6 +227,8 @@ enum Token {
 
 struct Cursor<'a> {
     events: VecDeque<Event<'a>>,
+    /// Whether the text stops inside a code fence, as a reply still arriving does.
+    stops_in_a_fence: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -233,8 +237,23 @@ impl<'a> Cursor<'a> {
             | Options::ENABLE_TABLES
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_FOOTNOTES;
+        let end = text.trim_end().len();
+        let mut stops_in_a_fence = false;
+        let events = Parser::new_ext(text, options)
+            .into_offset_iter()
+            .map(|(event, range)| {
+                if matches!(
+                    event,
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+                ) {
+                    stops_in_a_fence = range.end >= end && !closes_its_fence(&text[range]);
+                }
+                event
+            })
+            .collect();
         Self {
-            events: Parser::new_ext(text, options).collect(),
+            events,
+            stops_in_a_fence,
         }
     }
 
@@ -245,6 +264,17 @@ impl<'a> Cursor<'a> {
     fn next(&mut self) -> Option<Event<'a>> {
         self.events.pop_front()
     }
+}
+
+/// Whether a fenced block's source ends with the line that closes it, behind
+/// whatever quote or list indent it sits in.
+fn closes_its_fence(block: &str) -> bool {
+    let mut lines = block.trim_end().lines();
+    lines.next();
+    lines.next_back().is_some_and(|last| {
+        let last = last.trim_start_matches([' ', '\t', '>']);
+        last.len() >= 3 && (last.bytes().all(|b| b == b'`') || last.bytes().all(|b| b == b'~'))
+    })
 }
 
 fn is_block_start(tag: &Tag<'_>) -> bool {
@@ -286,14 +316,7 @@ fn parse_blocks(cur: &mut Cursor<'_>) -> Vec<Block> {
                     let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
                     blocks.push(Block::Quote(inner));
                 }
-                Tag::CodeBlock(kind) => {
-                    let lang = match kind {
-                        CodeBlockKind::Fenced(info) => language_name(&info),
-                        CodeBlockKind::Indented => String::new(),
-                    };
-                    let text = parse_code_text(cur);
-                    blocks.push(Block::Code { lang, text });
-                }
+                Tag::CodeBlock(kind) => blocks.push(parse_code(cur, kind)),
                 Tag::HtmlBlock => {
                     blocks.push(Block::Html(parse_html_text(cur)));
                 }
@@ -334,14 +357,7 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
                     let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
                     blocks.push(Block::Quote(inner));
                 }
-                Tag::CodeBlock(kind) => {
-                    let lang = match kind {
-                        CodeBlockKind::Fenced(info) => language_name(&info),
-                        CodeBlockKind::Indented => String::new(),
-                    };
-                    let text = parse_code_text(cur);
-                    blocks.push(Block::Code { lang, text });
-                }
+                Tag::CodeBlock(kind) => blocks.push(parse_code(cur, kind)),
                 Tag::HtmlBlock => {
                     blocks.push(Block::Html(parse_html_text(cur)));
                 }
@@ -369,6 +385,21 @@ fn parse_footnote(cur: &mut Cursor<'_>, label: &str) -> Block {
         label: sanitize(label),
         blocks: parse_blocks_until(cur, TagEnd::FootnoteDefinition),
     }
+}
+
+fn parse_code(cur: &mut Cursor<'_>, kind: CodeBlockKind<'_>) -> Block {
+    let lang = match kind {
+        CodeBlockKind::Fenced(info) => language_name(&info),
+        CodeBlockKind::Indented => String::new(),
+    };
+    let text = parse_code_text(cur);
+    // Only the last block of a text can still be open.
+    let open = cur.stops_in_a_fence
+        && !cur
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Start(Tag::CodeBlock(_))));
+    Block::Code { lang, text, open }
 }
 
 fn parse_code_text(cur: &mut Cursor<'_>) -> String {
@@ -450,12 +481,7 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, bool) {
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 cur.next();
-                let lang = match kind {
-                    CodeBlockKind::Fenced(info) => language_name(&info),
-                    CodeBlockKind::Indented => String::new(),
-                };
-                let text = parse_code_text(cur);
-                blocks.push(Block::Code { lang, text });
+                blocks.push(parse_code(cur, kind));
             }
             Event::Start(Tag::HtmlBlock) => {
                 cur.next();
@@ -766,7 +792,10 @@ fn render_blocks(
                 },
             ),
             Block::Rule => render_rule(width, chrome, ctx),
-            Block::Code { lang, text } => render_code(lang, text, width, chrome, ctx),
+            Block::Code { lang, text, open } => (!open && lang == "mermaid")
+                .then(|| render_diagram(text, width, ctx))
+                .flatten()
+                .unwrap_or_else(|| render_code(lang, text, width, chrome, ctx)),
             Block::Quote(inner) => render_quote(inner, width, chrome, ctx),
             Block::List(list) => render_list(list, width, chrome, ctx),
             Block::Table(table) => render_table(table, width, chrome, ctx),
@@ -1214,6 +1243,23 @@ fn join_parts(parts: Vec<Vec<Logical>>, separate: bool) -> Vec<Logical> {
         first = false;
     }
     out
+}
+
+/// A diagram's rows at the block's indent, or `None` for [`render_code`] to
+/// show its source instead.
+fn render_diagram(source: &str, width: usize, ctx: RenderContext) -> Option<Vec<Logical>> {
+    let indent = clamp_indent(ctx.indent).min(width.saturating_sub(1));
+    let rows = crate::diagram::draw(source, width - indent)?;
+    Some(
+        rows.into_iter()
+            .map(|row| Logical {
+                indent,
+                spans: vec![Span::raw(row)],
+                literal: true,
+                hangs: None,
+            })
+            .collect(),
+    )
 }
 
 fn render_code(

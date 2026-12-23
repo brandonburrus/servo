@@ -14,6 +14,7 @@ mod aside;
 mod clipboard;
 mod commands;
 mod compose;
+mod diagram;
 mod editor;
 mod error_hint;
 mod files;

@@ -13,7 +13,9 @@ can be turned off with `tui.disabled`.
 
 - The interactive terminal frontend with a transcript, streaming replies, tool
   output, and a prompt. Fenced code is highlighted, and a `diff` or `patch`
-  fence shows added lines in green and removed lines in red. A web or mail link
+  fence shows added lines in green and removed lines in red. A `mermaid` fence
+  is drawn as a diagram, and shown as its source when the terminal is too narrow
+  for every label or the diagram is of a kind that is not drawn. A web or mail link
   is clickable in a terminal that supports OSC 8 links, with its address shown
   beside it. A turn that carried files shows one dim row per file
   under its words, naming the kind and the file name (`Image · shot.png`,

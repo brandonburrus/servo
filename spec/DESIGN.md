@@ -1511,6 +1511,12 @@ at the size of the band, so the two read as one kind of object.
   definition is that label in the margin with its text hanging beside it, where
   the reply put it. Definitions that follow one another have no blank row between
   them. A reference with no definition stays as written.
+- **Diagrams:** a closed `mermaid` fence is drawn as a diagram in box characters,
+  in the reply's own tone, at the block's indent and with no outline around it.
+  It stays the source, outlined as any fenced code is, while the fence is still
+  open and whenever the drawing would say less than the source: it does not
+  parse, is of a kind not drawn, does not fit the width, or would drop or cut a
+  label. A node's `click` address is not linked.
 - **Rules:** `─` × 40 in `FAINT`.
 - **Fenced code:** a rounded outline in the field's characters at half its
   weight (`DIM` plus the dim attribute), spanning the available width. The
