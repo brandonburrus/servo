@@ -19,8 +19,8 @@ use std::sync::Arc;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, ContextInfo,
-    DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, SessionId, SessionSnapshot,
-    StoppedBy, TurnId, TurnReason,
+    DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, QueueId, QueuedInput,
+    SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 
@@ -129,6 +129,26 @@ impl ChildSpec {
         self.max_depth = max_depth;
         self
     }
+}
+
+/// What a session is doing, as it knows it without waiting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Activity {
+    /// Whether a turn or a person's command is running, or a turn is queued.
+    pub busy: bool,
+    /// Whether the session has ended and will run nothing more.
+    pub ended: bool,
+    /// The turn that ended last, when one has.
+    pub last: Option<TurnOutcome>,
+}
+
+impl Activity {
+    with_fields!(
+        with_busy => busy: bool,
+        with_ended => ended: bool,
+        with_last => last: Option<TurnOutcome>,
+    );
 }
 
 /// Read-only facts about a session.
@@ -240,6 +260,13 @@ pub trait SessionRef: Send + Sync {
     /// rather than guessing.
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
+    }
+    /// Whether the session is working now, and how its last turn ended.
+    ///
+    /// Unlike [`wait_idle`](SessionDriver::wait_idle) it never waits. A handle that
+    /// cannot say answers with an idle session that has finished nothing.
+    fn activity(&self) -> Activity {
+        Activity::default()
     }
 }
 
@@ -418,6 +445,34 @@ pub trait SessionDriver: SessionOps {
     /// reading at the time: they are not in the log, so a subscriber that was away
     /// during one never sees it.
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    /// The session at one moment, and everything that happens after it.
+    ///
+    /// This is how a surface joins a session that is already working: it is given the
+    /// newest page of the log, the reply and output that are still arriving, what is
+    /// queued, and the requests that wait for an answer. The stream carries on from
+    /// exactly there, so nothing is missed and nothing is given twice.
+    async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be watched".to_owned(),
+        ))
+    }
+    /// The page of committed events that ends just before `before`, for a surface
+    /// that scrolls past the page [`watch`](Self::watch) gave it.
+    async fn history(&self, _before: u64, _limit: usize) -> Result<HistoryPage> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read its history".to_owned(),
+        ))
+    }
+    /// Take back a message that is queued and not yet read, with its files.
+    ///
+    /// [`Moment::queue`] and the `queue.changed` event name what can be taken. One the
+    /// session has started on is refused, so a message is either edited or run, never
+    /// both.
+    async fn take_queued(&self, id: &QueueId) -> Result<crate::Input> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot take back message {id}"
+        )))
+    }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     /// Stop the turn that is running, if one is.
@@ -613,7 +668,8 @@ impl StoredRecord {
 ///
 /// Built with [`PromptSize::new`]: the struct is `#[non_exhaustive]` so that a field
 /// added later does not stop a frontend from compiling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PromptSize {
     /// What the part is: a contribution id such as `core.base`, or a tool's name.
@@ -640,7 +696,8 @@ impl PromptSize {
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PromptReport {
     /// The exact text sent as the system message, after redaction.
@@ -652,6 +709,9 @@ pub struct PromptReport {
     /// One entry per tool definition sent beside the prompt. Empty for a session
     /// that was started without tools.
     pub tools: Vec<PromptSize>,
+    /// The definitions `tools` measures, as the model is sent them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definitions: Vec<crate::protocol::ToolDefinition>,
     /// The estimated size of the whole prompt, tools not included.
     pub total_tokens: u64,
     /// The estimated size of the base contribution.
@@ -662,8 +722,10 @@ pub struct PromptReport {
     pub system_prompt_warn_limit: u64,
     /// What a person is told when the prompt is over that limit, and `None` when it
     /// is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
     /// How to resolve [`Self::warning`], and `None` when there is no warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning_hint: Option<String>,
 }
 
@@ -679,6 +741,7 @@ impl<T: SessionDriver + ?Sized> SessionHandle for T {}
 /// objects, so they are read from the session's
 /// [`SessionSurfaces`](crate::SessionSurfaces) instead.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReloadReport {
     /// The new rendered prompt hash.
@@ -732,6 +795,7 @@ impl ReloadReport {
 
 /// One item from a [`SessionHandle`]'s event stream.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StreamItem {
@@ -764,6 +828,99 @@ pub enum StreamItem {
     },
 }
 
+/// Where [`SessionDriver::watch`] starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WatchFrom {
+    /// The newest page, of about this many events.
+    Newest(usize),
+    /// Every committed event after this `seq`, for a surface that was here before.
+    After(u64),
+}
+
+/// Some consecutive committed events, cut where no call is still open.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HistoryPage {
+    /// The events, oldest first.
+    pub events: Vec<Event>,
+    /// Whether the log holds events before these.
+    pub more: bool,
+}
+
+impl HistoryPage {
+    /// A page of `events`, with `more` before them or not.
+    #[must_use]
+    pub fn new(events: Vec<Event>, more: bool) -> Self {
+        Self { events, more }
+    }
+}
+
+/// A session at one moment, for a surface that joins it.
+///
+/// Apply `page`, then `waiting` where the page does not already hold them, then
+/// `live`: they are ordinary events, so a surface folds them as it folds the stream.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Moment {
+    /// The newest committed events, or those after the asked `seq`.
+    pub page: HistoryPage,
+    /// The reply and command output so far that no committed event holds yet, as
+    /// broadcast events with their pieces joined. Output keeps only its end.
+    pub live: Vec<Event>,
+    /// The `approval.requested` and `question.requested` events with no answer yet.
+    pub waiting: Vec<Event>,
+    /// Messages sent and not yet read by the model, in the order they will be.
+    pub queue: Vec<QueuedInput>,
+    /// The `seq` of the last committed event, which is where to ask from again.
+    pub position: u64,
+}
+
+impl Moment {
+    /// A moment holding `page` and nothing in progress, at `position`.
+    #[must_use]
+    pub fn new(page: HistoryPage, position: u64) -> Self {
+        Self {
+            page,
+            position,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_live => live: Vec<Event>,
+        with_waiting => waiting: Vec<Event>,
+        with_queue => queue: Vec<QueuedInput>,
+    );
+}
+
+/// What [`SessionDriver::watch`] answers with.
+#[non_exhaustive]
+pub struct Watched {
+    /// The session as it was when the stream starts.
+    pub moment: Moment,
+    /// Every event after that moment.
+    pub events: EventStream,
+}
+
+impl Watched {
+    /// `moment`, followed by `events`.
+    #[must_use]
+    pub fn new(moment: Moment, events: EventStream) -> Self {
+        Self { moment, events }
+    }
+}
+
+impl fmt::Debug for Watched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Watched")
+            .field("moment", &self.moment)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A session's events, from wherever the caller asked to start.
 pub type EventStream = BoxStream<'static, StreamItem>;
 
@@ -787,7 +944,8 @@ pub enum Delivery {
 /// not as a struct literal: the struct is `#[non_exhaustive]` so that a field added
 /// later, as `stopped_by` was, does not stop a frontend or a test double from
 /// compiling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct TurnOutcome {
     /// The turn that just finished.
@@ -798,6 +956,7 @@ pub struct TurnOutcome {
     pub text: String,
     /// The plugin that ended the turn, and what it said. Set only when `reason` is
     /// [`TurnReason::Stopped`]: every other ending has no plugin behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<StoppedBy>,
 }
 
@@ -823,10 +982,12 @@ impl TurnOutcome {
 }
 
 /// The reasoning effort a session is asking for and what its model supports.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// The levels the model offers, as configured.
     pub supported: Vec<String>,
@@ -840,7 +1001,8 @@ impl ReasoningInfo {
 }
 
 /// Who answers a session's approval requests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ApprovalReport {
     /// Whether a person is asked. When not, `headless` answers.

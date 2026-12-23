@@ -12,6 +12,7 @@ use crate::{Executor, SessionId};
 
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum NetworkMode {
@@ -56,6 +57,7 @@ impl fmt::Display for NetworkMode {
 
 /// One host and port a network allow or deny rule names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HostPort {
     /// Lower-case hostname or IP literal. A leading `*.` matches subdomains.
     pub host: String,
@@ -194,6 +196,7 @@ impl fmt::Display for HostPort {
 
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct NetworkPolicy {
     /// The chosen mode.
@@ -279,6 +282,7 @@ impl NetworkPolicy {
 
 /// What one executor enforces, for status, the prompt, and diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct SandboxPosture {
     /// The selected executor id.

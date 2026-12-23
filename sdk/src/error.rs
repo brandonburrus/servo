@@ -285,6 +285,7 @@ impl std::error::Error for Error {}
 /// Unlike the Rust enum it is open to new variants without breaking existing
 /// matches: consumers serialize the code and keep the message for people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ErrorCode {
@@ -364,6 +365,7 @@ impl fmt::Display for ErrorCode {
 /// as a string, so a future classification reads as an unknown string rather
 /// than failing the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ErrorEnvelope {
     /// Stable classification.
@@ -378,6 +380,46 @@ pub struct ErrorEnvelope {
     /// HTTP status, for a provider refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
+}
+
+impl From<ErrorEnvelope> for Error {
+    /// The error on this side of the wire. An envelope keeps the class, the message,
+    /// and the hint, and nothing else an error may have carried.
+    fn from(envelope: ErrorEnvelope) -> Self {
+        let ErrorEnvelope {
+            code,
+            message,
+            hint,
+            status,
+            ..
+        } = envelope;
+        // The message is the printed error, which names its class first.
+        let bare = |class: &str| message.strip_prefix(class).unwrap_or(&message).to_owned();
+        match code {
+            ErrorCode::Connect => Self::Connect(bare("Connect: ")),
+            ErrorCode::Timeout => Self::Timeout(bare("Timeout: ")),
+            ErrorCode::Stream => Self::Stream(bare("Stream: ")),
+            ErrorCode::Decode => Self::Decode(bare("Decode: ")),
+            ErrorCode::Process => Self::Process(bare("Process: ")),
+            ErrorCode::Invalid => Self::Invalid(bare("Invalid: ")),
+            ErrorCode::Reentrant => Self::Reentrant(bare("Reentrant: ")),
+            ErrorCode::Locked => Self::Locked(bare("Locked: ")),
+            ErrorCode::Secret => Self::Secret {
+                problem: message,
+                hint: hint.unwrap_or_default(),
+            },
+            ErrorCode::ProviderStatus if status.is_some() => {
+                let status = status.unwrap_or_default();
+                Self::Status {
+                    status,
+                    message: bare(&format!("HTTP {status}: ")),
+                    retry_after_ms: None,
+                    api_error: None,
+                }
+            }
+            _ => Self::Other(message),
+        }
+    }
 }
 
 /// The catalog of provider transport failures.

@@ -1,0 +1,356 @@
+use std::fmt::Debug;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::protocol::{
+    CommittedPayload, Event, PickItem, QueuedInput, ToolDefinition, TransientPayload,
+};
+use crate::{PageRow, Role, StoredSession};
+
+/// Asserts that `value` is written as `wire` and read back unchanged.
+fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
+    assert_eq!(serde_json::to_value(value).unwrap(), wire);
+    assert_eq!(&serde_json::from_value::<T>(wire).unwrap(), value);
+}
+
+/// Asserts that a call with nothing optional set is written as `wire`.
+fn called<C: Call + PartialEq + Debug>(call: &C, method: &str, wire: Value) {
+    assert_eq!(C::METHOD, method);
+    shaped(call, wire);
+}
+
+#[test]
+fn the_greeting_is_pinned() {
+    // `hello` is how two versions that disagree find out, so these exact bytes are
+    // what every later version has to read.
+    called(
+        &Hello::new(ClientKind::Surface, "0.12.0"),
+        "hello",
+        json!({"protocol": 1, "version": "0.12.0", "client": "surface"}),
+    );
+    shaped(
+        &Welcome::new(
+            SessionId::new("s"),
+            "0.12.0",
+            Running::default()
+                .with_turn(true)
+                .with_queued(2)
+                .with_jobs(1),
+        ),
+        json!({
+            "protocol": 1,
+            "version": "0.12.0",
+            "session_id": "s",
+            "running": {"turn": true, "queued": 2, "jobs": 1},
+        }),
+    );
+    called(&Stop {}, "stop", json!({}));
+}
+
+#[test]
+fn a_greeting_from_a_later_version_is_still_read() {
+    let later = json!({"protocol": 9, "version": "9.0.0", "client": "surface", "env": {"A": "b"}});
+    let hello: Hello = serde_json::from_value(later).unwrap();
+    assert_eq!((hello.protocol, hello.version.as_str()), (9, "9.0.0"));
+}
+
+#[test]
+fn the_calls_that_drive_a_session_have_their_shapes() {
+    called(&Open::default(), "open", json!({}));
+    called(
+        &Open::default().with_after(Some(7)),
+        "open",
+        json!({"after": 7}),
+    );
+    called(&History::new(40), "history", json!({"before": 40}));
+    called(&SendInput::new("hi"), "send", json!({"text": "hi"}));
+    called(
+        &SteerInput::new("hi").with_attachments(vec![AttachmentId::new("file_1")]),
+        "steer",
+        json!({"text": "hi", "attachments": ["file_1"]}),
+    );
+    called(
+        &TakeQueued::new(QueueId::new("queue_1")),
+        "queue.take",
+        json!({"queue_id": "queue_1"}),
+    );
+    called(
+        &Attach::new("a.png", "aGk="),
+        "attachment",
+        json!({"name": "a.png", "data_b64": "aGk="}),
+    );
+    called(&Interrupt::default(), "interrupt", json!({"jobs": false}));
+    called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
+    called(&Reload {}, "reload", json!({}));
+    called(&Leave {}, "leave", json!({}));
+}
+
+#[test]
+fn set_names_the_one_thing_it_changes() {
+    called(
+        &Set::Model("p/m".to_owned()),
+        "set",
+        json!({"model": "p/m"}),
+    );
+    called(
+        &Set::Effort(Some("high".to_owned())),
+        "set",
+        json!({"effort": "high"}),
+    );
+    called(&Set::Effort(None), "set", json!({"effort": null}));
+    called(&Set::Name("n".to_owned()), "set", json!({"name": "n"}));
+}
+
+#[test]
+fn an_answer_names_the_request_it_is_for() {
+    called(
+        &Answer::Approval {
+            approval_id: ApprovalId::new("apr_1"),
+            decision: ApprovalDecision::AllowOnce,
+        },
+        "answer",
+        json!({"approval_id": "apr_1", "decision": "allow_once"}),
+    );
+    called(
+        &Answer::Question {
+            question_id: QuestionId::new("q_1"),
+            reply: QuestionReply::Answered("yes".to_owned()),
+        },
+        "answer",
+        json!({"question_id": "q_1", "reply": {"answered": "yes"}}),
+    );
+    called(
+        &Answer::Question {
+            question_id: QuestionId::new("q_1"),
+            reply: QuestionReply::Declined,
+        },
+        "answer",
+        json!({"question_id": "q_1", "reply": "declined"}),
+    );
+    assert!(
+        serde_json::from_value::<Answer>(json!({"decision": "allow_once"})).is_err(),
+        "an answer to nothing in particular is not an answer"
+    );
+}
+
+#[test]
+fn slash_commands_and_what_they_show_have_their_shapes() {
+    called(
+        &RunSlash::new("jobs", "ls"),
+        "slash.run",
+        json!({"name": "jobs", "args": "ls"}),
+    );
+    shaped(
+        &SlashEnded::new(SlashOutcome::Cancelled),
+        json!({"outcome": "cancelled"}),
+    );
+    called(&CancelSlash {}, "slash.cancel", json!({}));
+    called(
+        &ReadDetail::new(3, 0),
+        "page.detail",
+        json!({"page_id": 3, "row": 0}),
+    );
+    called(&CloseAside::new(2), "aside.close", json!({"aside_id": 2}));
+    shaped(&Print::new("hi"), json!({"text": "hi"}));
+    shaped(
+        &Aside::new(2, "btw"),
+        json!({"aside_id": 2, "title": "btw"}),
+    );
+    shaped(
+        &Aside::new(2, "btw").with_text(Some("said".to_owned())),
+        json!({"aside_id": 2, "title": "btw", "text": "said"}),
+    );
+    called(
+        &SwitchTo::Stored(StoredSession::new("01J")),
+        "ui.switch",
+        json!({"type": "stored", "id": "01J"}),
+    );
+    called(
+        &PickParams::new(SessionId::new("s"), "Which?", vec![PickItem::new("one")]),
+        "ui.pick",
+        json!({
+            "session_id": "s",
+            "title": "Which?",
+            "items": [{"label": "one", "detail": null, "trailing": null}],
+        }),
+    );
+}
+
+#[test]
+fn a_page_is_sent_without_the_details_behind_its_rows() {
+    let page = Page::table(
+        "Messages",
+        ["id"],
+        vec![
+            PageRow::new(["m1"]).with_detail_lazy(|| panic!("nobody opened the row")),
+            PageRow::new(["m2"]),
+        ],
+    );
+    called(
+        &ShowPage::new(4, &page),
+        "ui.page",
+        json!({
+            "page_id": 4,
+            "title": "Messages",
+            "content": {
+                "type": "table",
+                "columns": ["id"],
+                "rows": [
+                    {"cells": ["m1"], "has_detail": true},
+                    {"cells": ["m2"], "has_detail": false},
+                ],
+            },
+        }),
+    );
+    called(
+        &ShowPage::new(5, &Page::text("Prompt", "words")),
+        "ui.page",
+        json!({"page_id": 5, "title": "Prompt", "content": {"type": "text", "text": "words"}}),
+    );
+}
+
+#[test]
+fn data_is_asked_and_answered_by_its_source() {
+    called(&ReadData::Prompt, "data", json!({"source": "prompt"}));
+    called(
+        &ReadData::Request { seq: 9 },
+        "data",
+        json!({"source": "request", "seq": 9}),
+    );
+    shaped(
+        &Data::Request {
+            request: StoredRequest::unverified(9, "it changed", "look again"),
+        },
+        json!({"source": "request", "request": {
+            "seq": 9, "verified": false, "reason": "it changed", "hint": "look again",
+        }}),
+    );
+    let report = PromptReport {
+        definitions: ToolDefinition::bash(),
+        ..PromptReport::default()
+    };
+    let wire = serde_json::to_value(Data::Prompt { report }).unwrap();
+    assert_eq!(
+        wire["report"]["definitions"][0]["function"]["name"],
+        json!("bash")
+    );
+}
+
+#[test]
+fn a_moment_is_made_of_events_a_client_already_reads() {
+    let started = Event::committed(
+        3,
+        "2026-01-01T00:00:00.000Z".to_owned(),
+        CommittedPayload::TurnStarted {
+            turn_id: TurnId::new("turn_1"),
+        },
+    );
+    let output = Event::transient(TransientPayload::ToolOutput {
+        call_id: CallId::new("call_1"),
+        data: "so far".to_owned(),
+    });
+    let queued = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), "next")
+        .with_attachments(vec!["a.png".to_owned()]);
+    shaped(
+        &Moment::new(HistoryPage::new(vec![started], true), 3)
+            .with_live(vec![output])
+            .with_queue(vec![queued]),
+        json!({
+            "page": {
+                "events": [{
+                    "type": "turn.started", "seq": 3, "ts": "2026-01-01T00:00:00.000Z",
+                    "turn_id": "turn_1",
+                }],
+                "more": true,
+            },
+            "live": [{"type": "tool.output", "call_id": "call_1", "data": "so far"}],
+            "waiting": [],
+            "queue": [{
+                "id": "queue_1", "turn_id": "turn_2", "steering": false, "text": "next",
+                "attachments": ["a.png"],
+            }],
+            "position": 3,
+        }),
+    );
+}
+
+fn whole() -> State {
+    State::default()
+        .with_session(Some(SessionState::new(SessionId::new("s"))))
+        .with_model(Some(ModelState::new("p/m", ReasoningInfo::default())))
+        .with_activity(Some(ActivityState::new(Phase::Idle, None)))
+        .with_jobs(Some(vec!["job_1".to_owned()]))
+}
+
+#[test]
+fn a_state_change_holds_only_the_groups_that_changed() {
+    let told = whole();
+    let now = told
+        .clone()
+        .with_activity(Some(ActivityState::new(Phase::Working, None)))
+        .with_jobs(Some(Vec::new()));
+    let change = now.changes_since(&told).expect("two groups changed");
+    shaped(
+        &change,
+        json!({"activity": {"phase": "working"}, "jobs": []}),
+    );
+    let mut merged = told;
+    merged.merge(change);
+    assert_eq!(merged, now);
+}
+
+#[test]
+fn a_state_that_did_not_change_is_not_sent() {
+    assert_eq!(whole().changes_since(&whole()), None);
+}
+
+#[test]
+fn the_first_state_is_sent_whole() {
+    assert_eq!(whole().changes_since(&State::default()), Some(whole()));
+}
+
+#[test]
+fn an_adornment_is_sent_as_it_was_drawn() {
+    shaped(
+        &PromptState::new(
+            None,
+            vec![Adornment::new(
+                "jobs",
+                PromptAdornmentSlot::AboveRight,
+                5,
+                vec![PromptAdornmentSpan::new("2 jobs", Role::Dim)],
+            )],
+        ),
+        json!({"adornments": [{
+            "id": "jobs", "slot": "above-right", "order": 5,
+            "spans": [{"text": "2 jobs", "role": "dim"}],
+        }]}),
+    );
+}
+
+#[test]
+fn a_command_says_what_a_surface_needs_to_know_first() {
+    let doc = CommandDoc::new("compact", "Summarize").with_usage("[focus]");
+    shaped(
+        &SlashState::new(doc, true, true),
+        json!({
+            "name": "compact", "usage": "[focus]", "summary": "Summarize",
+            "cancellable": true, "echoed": true,
+        }),
+    );
+}
+
+#[test]
+fn an_upload_is_printed_without_its_bytes() {
+    let printed = format!("{:?}", Attach::new("a.png", "c2VjcmV0"));
+    assert!(printed.contains("a.png") && !printed.contains("c2VjcmV0"));
+}
+
+#[test]
+fn a_piece_of_the_worst_text_still_fits_a_line() {
+    // Every character here doubles when it is escaped, which is the most one can.
+    let piece = Piece::new(u64::MAX, "\"".repeat(PIECE_SIZE), false);
+    let line = serde_json::to_string(&piece).unwrap();
+    assert!(line.len() + 128 < LINE_LIMIT, "{}", line.len());
+}

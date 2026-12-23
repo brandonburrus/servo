@@ -66,3 +66,50 @@ fn a_response_reports_its_refusal() {
             .unwrap();
     assert_eq!(unknown.refusal(), Some(Refusal::Malformed));
 }
+
+#[test]
+fn a_sessions_failure_crosses_the_wire_with_its_class() {
+    for error in [
+        Error::Invalid("no approval apr_1 is pending".to_owned()),
+        Error::Locked("session s is open in another servo process".to_owned()),
+        Error::Reentrant("inside".to_owned()),
+        Error::Other("gone".to_owned()),
+        Error::Secret {
+            problem: "no key".to_owned(),
+            hint: "set one".to_owned(),
+        },
+        Error::Status {
+            status: 429,
+            message: "slow down".to_owned(),
+            retry_after_ms: None,
+            api_error: None,
+        },
+    ] {
+        let sent = serde_json::to_string(&RpcError::failed(&error)).unwrap();
+        let read: RpcError = serde_json::from_str(&sent).unwrap();
+        assert_eq!(Error::from(read), error);
+    }
+}
+
+#[test]
+fn an_error_of_the_protocol_reads_as_its_message() {
+    let error = RpcError::with_code(-32601, "there is no method `x`");
+    let sent = serde_json::to_string(&error).unwrap();
+    assert_eq!(
+        sent,
+        r#"{"code":-32601,"message":"there is no method `x`"}"#
+    );
+    assert_eq!(
+        Error::from(error),
+        Error::Other("there is no method `x`".to_owned())
+    );
+}
+
+#[test]
+fn a_failure_from_a_newer_peer_keeps_its_message() {
+    let read: RpcError = serde_json::from_str(
+        r#"{"code":-32003,"message":"m","data":{"code":"brand_new","message":"m","retryable":false}}"#,
+    )
+    .unwrap();
+    assert_eq!(Error::from(read), Error::Other("m".to_owned()));
+}
