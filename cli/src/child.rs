@@ -15,8 +15,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     ChildHost, ChildRequest, Children, ConfigOverride, DiscardEvents, Emitter,
-    LOGGING_WARNING_CODE, NewSession, PluginSet, ProjectConfigPolicy, RedactionBoundary, Session,
-    SessionStore, TELEMETRY_WARNING_CODE, commands_from, granted_from,
+    LOGGING_WARNING_CODE, NewSession, Permissions, PluginSet, ProjectConfigPolicy,
+    RedactionBoundary, Session, SessionStore, TELEMETRY_WARNING_CODE, commands_from, granted_from,
 };
 use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
@@ -59,6 +59,9 @@ pub(crate) struct ChildSessions {
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
     headless: HeadlessPolicy,
+    /// What decides the parent's commands decides its children's, answers and
+    /// later changes included.
+    permissions: Arc<Permissions>,
 }
 
 /// The approval policy and scope of the run, shared with whatever reloads its
@@ -79,6 +82,7 @@ impl ChildSessions {
         policy: ProjectConfigPolicy,
         overrides: Vec<ConfigOverride>,
         headless: HeadlessPolicy,
+        permissions: Arc<Permissions>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -89,6 +93,7 @@ impl ChildSessions {
             policy,
             overrides,
             headless,
+            permissions,
         })
     }
 }
@@ -253,6 +258,10 @@ impl ChildSessions {
             children: self.children.clone(),
             policy: self.policy,
             headless: Arc::clone(&self.headless),
+            permissions: crate::plan::SharedPermissions {
+                held: Arc::clone(&self.permissions),
+                own: false,
+            },
         })?;
         let redaction = plan.redaction.clone();
         for warning in &plan.warnings {

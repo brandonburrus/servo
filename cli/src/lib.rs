@@ -19,6 +19,7 @@ mod mcp;
 mod out;
 mod plan;
 mod plugins;
+mod refused;
 mod relay;
 mod run;
 mod sandbox;
@@ -129,13 +130,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Tui => surface(
+        Command::Tui { permissions } => surface(
             "tui",
             started(None),
-            "the terminal frontend is not in this build",
-            "use servo run <task> for a headless run",
+            Fail::new(
+                "the terminal frontend is not in this build",
+                "use servo run <task> for a headless run",
+            ),
             needs,
             overrides,
+            permissions,
         ),
         Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
             Ok(code) => ExitCode::from(code),
@@ -148,10 +152,13 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
-            "session resume needs the terminal frontend",
-            "use servo run --resume to continue a session headlessly",
+            Fail::new(
+                "session resume needs the terminal frontend",
+                "use servo run --resume to continue a session headlessly",
+            ),
             needs,
             overrides,
+            None,
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
@@ -300,7 +307,7 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
         })
 }
 
-/// Run the frontend the build has under `id`, or say what is missing instead.
+/// Run the frontend the build has under `id`, or say what is `absent` instead.
 ///
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
@@ -308,10 +315,10 @@ fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
 fn surface(
     id: &str,
     mut start: FrontendStart,
-    problem: &str,
-    hint: &str,
+    absent: Fail,
     needs: Needs,
     overrides: Vec<ConfigOverride>,
+    permissions: Option<servo_agent_sdk::PermissionMode>,
 ) -> ExitCode {
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
@@ -385,7 +392,7 @@ fn surface(
                 &format!("the {id} frontend is off: the {plugin} plugin is disabled"),
                 &app::enable_hint(&plugin),
             ),
-            None => missing(problem, hint),
+            None => usage(absent),
         };
     };
     // The level comes from the workspace the session runs in, which is known
@@ -411,7 +418,11 @@ fn surface(
         question,
         Some(chosen.id.clone()),
         overrides,
-    );
+    )
+    .permitting(assemble::StartPermissions {
+        mode: permissions,
+        ..assemble::StartPermissions::default()
+    });
     // The first session opened takes this rather than loading it all again.
     let assembled = Arc::new(match needs.plugin_set() {
         Ok(verbs::Load::Full) => manager.holding(app::Startup {

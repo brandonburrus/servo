@@ -755,6 +755,7 @@ impl Factory {
                 ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),
             )),
+            Arc::default(),
         );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

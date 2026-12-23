@@ -12,9 +12,9 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, ProjectConfigPolicy, Prompt,
-    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
-    Shell, StoredLog,
+    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, ProjectConfigPolicy,
+    Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings,
+    SharedContext, Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, Provider, ReasoningEffort,
@@ -119,6 +119,16 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) children: Children,
     pub(crate) policy: ProjectConfigPolicy,
     pub(crate) headless: HeadlessPolicy,
+    pub(crate) permissions: SharedPermissions,
+}
+
+/// What decides a session's commands, and whether it is the session's own.
+#[derive(Clone)]
+pub(crate) struct SharedPermissions {
+    pub(crate) held: Arc<Permissions>,
+    /// Set for the session a surface has open. One it started is handed its
+    /// parent's, and neither records in them nor reloads them.
+    pub(crate) own: bool,
 }
 
 /// The settings, prompt, commands and handles one session is built from.
@@ -135,6 +145,7 @@ pub(crate) struct SessionPlan {
     pub(crate) policy: ProjectConfigPolicy,
     overrides: Vec<ConfigOverride>,
     pub(crate) headless: HeadlessPolicy,
+    permissions: SharedPermissions,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -174,6 +185,7 @@ impl SessionPlan {
             children,
             policy,
             headless,
+            permissions,
         } = input;
 
         let selector = ModelSelector::new(prepared.config.model_selector());
@@ -217,6 +229,7 @@ impl SessionPlan {
             Some(open.as_ref()),
             Some(&emitter),
             &redaction,
+            permissions.held.current_file_rules(),
         )?;
         let hosted: Vec<String> = prepared
             .command_names(role.owner())
@@ -265,11 +278,11 @@ impl SessionPlan {
         );
         let dispatcher = build_dispatcher(
             &socket,
-            Some(open.meta().id.clone()),
-            Some(open.bin_dir()),
+            Some((open.meta().id.clone(), open.bin_dir())),
             &commands,
             &emitter,
             Some(handle.clone()),
+            permissions.held.in_use(),
         )?;
         let extra_env = dispatcher
             .as_ref()
@@ -326,6 +339,7 @@ impl SessionPlan {
             policy,
             overrides: prepared.overrides.clone(),
             headless,
+            permissions,
             prompt,
             redaction,
             warnings,
@@ -409,7 +423,14 @@ impl SessionPlan {
             asks: self.asks,
             approve: self.approve,
             headless: Arc::clone(&self.headless),
+            permissions: self.permissions.clone(),
         }));
+        let permissions = Arc::clone(&self.permissions.held);
+        if self.permissions.own {
+            session.set_permissions(permissions);
+        } else {
+            session.inherit_permissions(permissions);
+        }
         if matches!(self.role, Role::Child { .. }) {
             self.identity.ensure_created(&self.emitter);
         }
@@ -443,6 +464,7 @@ pub(crate) struct WireInput<'a> {
     pub(crate) asks: bool,
     pub(crate) approve: Option<ApprovalPolicy>,
     pub(crate) headless: &'a HeadlessPolicy,
+    pub(crate) permissions: &'a SharedPermissions,
 }
 
 /// Recompute what a session with `role` would be wired with from `prepared`.
@@ -458,11 +480,24 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         asks,
         approve,
         headless,
+        permissions,
     } = input;
     let providers = prepared.providers();
     let redaction = providers.redaction();
+    let configured = &prepared.config.permissions;
+    let file_rules = if permissions.own {
+        permissions.held.file_rules(configured)
+    } else {
+        permissions.held.current_file_rules()
+    };
     let executor = prepared
-        .create_executor_with_redaction(Path::new(workspace), Some(open), Some(emitter), &redaction)
+        .create_executor_with_redaction(
+            Path::new(workspace),
+            Some(open),
+            Some(emitter),
+            &redaction,
+            file_rules,
+        )
         .map_err(|fail| Error::Other(fail.message()))?;
     let hosted: Vec<String> = prepared
         .command_names(role.owner())
@@ -483,7 +518,10 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         .map_err(|fail| Error::Other(fail.message()))?;
     let dispatcher = if existing.is_some() {
         existing
-    } else if commands.is_empty() {
+    } else if commands.is_empty()
+        && !permissions.held.in_use()
+        && !Permissions::new(configured).in_use()
+    {
         None
     } else {
         Some(Arc::new(
@@ -526,21 +564,24 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     })
 }
 
+/// The dispatcher a session's commands call back to, with the session and the
+/// folder its shims go in.
 fn build_dispatcher(
     socket: &Socket,
-    session: Option<SessionId>,
-    bin: Option<std::path::PathBuf>,
+    session: Option<(SessionId, std::path::PathBuf)>,
     commands: &[RegisteredCommand],
     emitter: &Emitter,
     handle: Option<Arc<dyn SessionOps>>,
+    permissions: bool,
 ) -> Result<Option<Arc<Dispatcher>>, Fail> {
-    if commands.is_empty() {
+    // A nested run asks the session it was started from what it may do, so there
+    // has to be something to ask even with no command to host.
+    if commands.is_empty() && !permissions {
         return Ok(None);
     }
+    let (session, bin) = session.unzip();
     match socket {
-        Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle)
-            .map(|dispatcher| Some(Arc::new(dispatcher)))
-            .map_err(|error| Fail::new(error.problem(), error.hint())),
+        Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle),
         Socket::StartOn(runtime) => Dispatcher::start_on(
             runtime.clone(),
             session,
@@ -548,10 +589,10 @@ fn build_dispatcher(
             commands,
             emitter.clone(),
             handle,
-        )
-        .map(|dispatcher| Some(Arc::new(dispatcher)))
-        .map_err(|error| Fail::new(error.problem(), error.hint())),
+        ),
     }
+    .map(|dispatcher| Some(Arc::new(dispatcher)))
+    .map_err(|error| Fail::new(error.problem(), error.hint()))
 }
 
 #[cfg(test)]

@@ -603,8 +603,13 @@ impl Prepared {
         emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
         let boundary = self.redaction();
-        let executor =
-            self.create_executor_with_redaction(workspace, session, emitter, &boundary)?;
+        let executor = self.create_executor_with_redaction(
+            workspace,
+            session,
+            emitter,
+            &boundary,
+            servo_agent_core::Permissions::new(&self.config.permissions).current_file_rules(),
+        )?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
     }
 
@@ -688,6 +693,7 @@ impl Prepared {
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
         boundary: &servo_agent_core::RedactionBoundary,
+        file_rules: Vec<servo_agent_sdk::FileRule>,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
         let mode = self.config.sandbox.mode.as_str();
         let Some(registered) = self.plugins.executor(mode) else {
@@ -712,7 +718,9 @@ impl Prepared {
                 ),
             ));
         }
-        let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
+        let context = self
+            .executor_context_with_redaction(workspace, session, emitter, boundary)
+            .with_file_rules(file_rules);
         registered.item().create(&context).map_err(|error| {
             Fail::new(
                 format!("the {mode} sandbox executor could not start: {error}"),
