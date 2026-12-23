@@ -49,9 +49,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
   - [ ] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
   - [ ] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.
-- [ ] **F145 — Slash command and reply fixes** (P1) ([commands](../../../plugins/tui/src/commands.rs), [highlighter](../../../plugins/tui/src/highlight.rs), [markdown](../../../plugins/tui/src/markdown.rs))
-  - [x] **S600** — Answer `--help` or `-h` right after a slash command's name and subcommand names with that command's `/help` page, running nothing. The same words later in a line stay part of it.
-  - [x] **S601** — Colour a `diff` fence a line at a time, added lines green and removed lines red, with no word on them coloured as code.
-  - [x] **S602** — Draw Markdown footnote references and definitions, keeping the text after a definition.
-  - [x] **S603** — Move every box with the mouse wheel: pages, pickers, `/keybinds`, the startup question, the owner question, the approval command, and the side answer.
-  - [ ] **S604** — Accept a `$schema` string in a config file, in a user or a project layer, without asking for trust.

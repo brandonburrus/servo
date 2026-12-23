@@ -11,6 +11,9 @@
   field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
   can ask for both, and a session resumed on a later day sent a different prefix for the date
   alone.
+- Small terminal fixes (`F145`). `--help` or `-h` right after a slash command prints its help page
+  instead of running it, every box takes the mouse wheel, `diff` fences and footnotes are drawn, and
+  a config file may name a `$schema` without asking a project for trust.
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in
