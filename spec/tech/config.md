@@ -740,7 +740,10 @@ Future domains, owned by existing roadmap slices, are:
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
-  registers only the reply recorder, which never stops a turn or reads the log. They count the whole session: `turns` are Servo turns that
+  registers only the reply recorder, which never stops a turn or reads the log (a session
+  another one started has the gates all the same, for the limits above it). `requests`,
+  `tokens`, and `cost` cover the session and everything below it
+  ([subagents](subagents.md#budgets)), and `turns` the session alone: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
   and `cost` is priced per request at the model's price: its `pricing`, else the models.dev
@@ -763,8 +766,8 @@ Future domains, owned by existing roadmap slices, are:
   that reports zero tokens (one that ignores `stream_options.include_usage`) counts
   as nothing: the first such reply from each model under a `tokens` or `cost` limit
   is a warning that those caps cannot count it, and `turns` and `requests` still
-  hold. What the budget does not cover (a nested `servo run`, child sessions, rounds
-  refused after the request hook, failed or interrupted rounds, and others) is
+  hold. What the budget does not cover (a nested `servo run`, failed or interrupted
+  rounds, and others) is
   listed under Known Ceilings in [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md).
   `predictive_stopping` (boolean or `null`, default `true`; `null` is the default,
   which is what lets a trusted project set it over a user's `true`, and any other

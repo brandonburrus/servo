@@ -31,7 +31,7 @@ use servo_agent_sdk::{
 use crate::agent::RunSandbox;
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::child::{self, ChildSessions, HeadlessPolicy};
+use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
@@ -793,6 +793,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     };
 
     let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only);
+    let place = Place {
+        read_only,
+        ..Place::default()
+    };
+    if let Some(Resumed { limits, .. }) = &resumed {
+        child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
+        place.tree.join(&open.meta().id, None, (*limits).into());
+    }
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -845,10 +853,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         policy,
         headless: Arc::clone(&headless),
         sandbox,
-        place: Place {
-            read_only,
-            ..Place::default()
-        },
+        place,
     })?;
     warnings.extend(plan.warnings.iter().cloned());
     let hosting = plan.hosting.clone();
@@ -998,6 +1003,8 @@ impl SessionRefresher for CliRefresher {
         let refreshed_posture = wired.shell.posture();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
+        let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
+        let prices = prepared.config.price_table();
         let on_commit = Box::new(move || {
             *installed
                 .lock()
@@ -1005,6 +1012,9 @@ impl SessionRefresher for CliRefresher {
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            // An agent is judged by this from its next request on.
+            let tree = &hosting.place().tree;
+            tree.configure(hosting.id(), spend_cap, prices);
             if update_headless {
                 *headless
                     .lock()
@@ -1019,7 +1029,7 @@ impl SessionRefresher for CliRefresher {
             provider: wired.provider,
             reasoning: wired.reasoning,
             shell: wired.shell,
-            hooks: prepared.plugins.hooks().to_vec(),
+            hooks: prepared.plugins.session_hooks(!self.role.is_top()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),

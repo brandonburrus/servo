@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
-    ChildSpec, CommittedPayload, EndReason, Error, Event, EventPayload, EventStream, Message,
-    ReportedAgent, Result, SessionId, StopKind, TurnId, TurnReason,
+    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, Message, ReportedAgent,
+    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -39,6 +39,7 @@ use crate::child::{
 };
 use crate::clock::now_ms;
 use crate::events::Fanout;
+use crate::spending::{count, count_limited, count_unread, stored_events};
 use crate::tree::{Seat, Tree, Turnstile, Used};
 
 /// What an agent is called when neither the caller nor a definition named it.
@@ -429,9 +430,13 @@ impl Agent {
         let Some(session) = session else {
             return AgentTable::default();
         };
-        let events = stored_events(host, &session).await.unwrap_or_default();
+        // One that cannot be read is tried again the next time, and what it used stays
+        // to be counted, so no limit is judged without it.
+        let Ok(events) = stored_events(host, &session).await else {
+            return AgentTable::default();
+        };
+        count(tree, host, &session, &events);
         let below = AgentTable::stored(tree, &events);
-        tree.restore(&session, used_in(&events));
         self.cell().below.get_or_insert(below).clone()
     }
 
@@ -444,7 +449,7 @@ impl Agent {
     ) -> AgentInfo {
         // Its own log, and those below it, are read once if this process has not
         // seen it work: what it used is counted from there.
-        count_stored(self, host, tree).await;
+        self.below(host, tree).await;
         let (info, open) = {
             let cell = self.cell();
             let info = AgentInfo::new(id, self.label.clone(), cell.task.clone(), cell.state)
@@ -472,69 +477,28 @@ impl Agent {
                 );
             (info, cell.open.clone())
         };
-        let used = info
-            .session_id
-            .as_ref()
-            .map(|session| tree.used(session))
-            .unwrap_or_default();
-        info.with_requests(used.requests)
-            .with_tokens(used.tokens)
-            .with_activity(open.and_then(|open| open.fanout.activity()))
+        if let Some(session) = &info.session_id {
+            // One that cannot be read leaves the figures low, which is all a listing
+            // can do about it.
+            let _ = count_unread(tree, session).await;
+        }
+        let used = used_by(tree, info.session_id.as_ref());
+        with_use(info, used).with_activity(open.and_then(|open| open.fanout.activity()))
     }
 }
 
-/// A session's stored log, read off the threads that drive sessions.
-async fn stored_events(host: &Arc<dyn ChildHost>, session: &SessionId) -> Result<Vec<Event>> {
-    let (host, session) = (Arc::clone(host), session.clone());
-    tokio::task::spawn_blocking(move || host.stored(&session))
-        .await
-        .map_err(|error| Error::Other(format!("the session log could not be read: {error}")))?
+/// What an agent and everything below it used, which is nothing before it has a
+/// session.
+fn used_by(tree: &Tree, session: Option<&SessionId>) -> Used {
+    session
+        .map(|session| tree.used(session))
+        .unwrap_or_default()
 }
 
-/// Make sure the tree knows what `agent` and everything below it used.
-fn count_stored<'a>(
-    agent: &'a Agent,
-    host: &'a Arc<dyn ChildHost>,
-    tree: &'a Tree,
-) -> futures::future::BoxFuture<'a, ()> {
-    Box::pin(async move {
-        let Some(session) = agent.cell().session.clone() else {
-            return;
-        };
-        if tree.counts(&session) {
-            return;
-        }
-        for below in agent.below(host, tree).await.all() {
-            count_stored(&below, host, tree).await;
-            if let Some(child) = below.cell().session.clone() {
-                tree.join(&child, Some(&session));
-            }
-        }
-    })
-}
-
-/// What the requests and replies in `events` came to, leaving out what a fork
-/// copied: the session it was copied from paid for that.
-fn used_in(events: &[Event]) -> Used {
-    let mut copied_through = 0;
-    let mut used = Used::default();
-    for event in events {
-        if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
-            copied_through = forked_from.as_ref().map_or(0, |from| from.seq);
-        }
-        if event.seq().is_some_and(|seq| seq <= copied_through) {
-            continue;
-        }
-        match &event.payload {
-            // The retries of one round are one request.
-            EventPayload::ModelRequest { attempt: 1, .. } => used.requests += 1,
-            EventPayload::ModelResponse { usage, .. } => {
-                used.tokens += usage.input_tokens.saturating_add(usage.output_tokens);
-            }
-            _ => {}
-        }
-    }
-    used
+fn with_use(info: AgentInfo, used: Used) -> AgentInfo {
+    info.with_requests(used.requests)
+        .with_tokens(used.tokens)
+        .with_cost_micros(used.cost_micros)
 }
 
 /// The last thing the model said in `events`.
@@ -574,9 +538,14 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     // What a read-only session starts is read-only, whatever it asked for.
     spec.read_only |= place.read_only;
     let lent = lineage.lend();
+    // Enough of its place to see the limits above it.
+    let in_tree = Place {
+        tree: place.tree.clone(),
+        ..Place::default()
+    };
     let setup = lineage
         .host
-        .prepare_agent(&lineage.request(&lent, &spec, depth, Place::default()))
+        .prepare_agent(&lineage.request(&lent, &spec, depth, in_tree))
         .await?;
 
     let number = match hosting.background() {
@@ -644,7 +613,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
 /// Nothing starts again by itself.
 pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
     let place = lineage.hosting.place();
-    place.tree.restore(lineage.hosting.id(), used_in(events));
+    count(&place.tree, &lineage.host, lineage.hosting.id(), events);
     let recorded = record::recorded(events);
     if recorded.is_empty() {
         return;
@@ -673,9 +642,6 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         }
         let agent = Arc::new(Agent::stored(&place.tree, stored));
         place.agents.insert(Arc::clone(&agent));
-        if let Some(session) = &agent.cell().session {
-            place.tree.join(session, Some(lineage.hosting.id()));
-        }
         if !owed {
             continue;
         }
@@ -907,9 +873,13 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         )
         .await?;
     }
-    parent.tree.join(session.id(), Some(lineage.hosting.id()));
+    parent.tree.join(
+        session.id(),
+        Some(lineage.hosting.id()),
+        SpendCap::from(recorded.limits),
+    );
     let history = opened.fanout.committed();
-    parent.tree.restore(session.id(), used_in(&history));
+    count(&parent.tree, &lineage.host, session.id(), &history);
     {
         let mut cell = agent.cell();
         cell.session = Some(session.id().clone());
@@ -992,14 +962,9 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         reported,
     });
     let report = (!reported).then(|| {
-        let used = session
-            .as_ref()
-            .map(|session| place.tree.used(session))
-            .unwrap_or_default();
         let info = AgentInfo::new(id.clone(), agent.label.clone(), "", ending.state)
-            .with_requests(used.requests)
-            .with_tokens(used.tokens)
             .with_reason(ending.reason.clone());
+        let info = with_use(info, used_by(&place.tree, session.as_ref()));
         let mut facts = vec![headline(&info, &agent.label)];
         facts.extend(before.iter().cloned());
         facts.extend(work.facts.iter().cloned());
@@ -1057,8 +1022,15 @@ fn headline(info: &AgentInfo, label: &str) -> String {
             format!("{count} {one}s")
         }
     };
+    // Less than this prints as nothing, which says no more than leaving it out.
+    let cost = info
+        .cost_micros
+        .filter(|micros| *micros >= 50)
+        .map_or_else(String::new, |micros| {
+            format!(", costing {}", format_usd(micros as f64 / 1_000_000.0))
+        });
     format!(
-        "agent {} ({label}) {verb} after {} and {}",
+        "agent {} ({label}) {verb} after {} and {}{cost}",
         info.id,
         plural(info.requests, "request"),
         plural(info.tokens, "token"),
@@ -1210,9 +1182,15 @@ impl AgentHandle {
             (cell.spec.clone(), cell.session.clone())
         };
         if let Some(session) = &session {
+            count_limited(&self.tree, session).await.map_err(|error| {
+                Error::Invalid(format!(
+                    "agent {} has a limit that cannot be checked: {error}",
+                    self.id
+                ))
+            })?;
             if let Some(limit) = self.tree.limit_reached(session) {
                 return Err(Error::Invalid(format!(
-                    "agent {} was stopped by a limit that still holds: {limit}",
+                    "agent {} is stopped by a limit that still holds: {limit}",
                     self.id
                 )));
             }

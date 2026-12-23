@@ -62,6 +62,7 @@ use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{CallClock, CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::spending::SessionSpending;
 use crate::steer::Steering;
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
@@ -1121,6 +1122,10 @@ impl Session {
         if let Some(background) = self.shell.background() {
             background.set_agents(place.agents.clone());
         }
+        self.hooks.set_spending(Arc::new(SessionSpending::new(
+            place.tree.clone(),
+            self.settings.session_id.clone(),
+        )));
         self.place = place;
     }
 

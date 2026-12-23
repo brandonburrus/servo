@@ -386,3 +386,40 @@ async fn a_reload_rebuilds_the_totals_so_a_request_that_was_refused_after_the_ho
         "the log holds no request, so none is used"
     );
 }
+
+/// A limit above a session can come with a reload while it runs, so every session
+/// below another has the gates, and has them once.
+#[test]
+fn a_session_below_another_has_the_gates_whatever_its_config_sets() {
+    let points = |hooks: &[servo_agent_sdk::RegisteredHook]| -> Vec<HookPoint> {
+        hooks.iter().map(|hook| hook.point()).collect()
+    };
+    let gates = [HookPoint::TurnStart, HookPoint::ModelRequest];
+    for settings in [
+        serde_json::json!({}),
+        serde_json::json!({"predictive_stopping": false}),
+    ] {
+        let contributions = registered(settings).expect("registers");
+        assert_eq!(points(contributions.child_hooks()), gates);
+    }
+    let limited = registered(serde_json::json!({"limits": {"turns": 5}})).expect("registers");
+    assert!(limited.child_hooks().is_empty(), "it runs them already");
+}
+
+#[test]
+fn the_host_is_told_what_the_config_limits_a_session_to() {
+    let cap = |settings| {
+        registered(settings)
+            .expect("registers")
+            .spend_cap()
+            .expect("the plugin keeps limits")
+    };
+    assert!(cap(serde_json::json!({})).is_empty());
+    assert!(
+        cap(serde_json::json!({"limits": {"turns": 3}})).is_empty(),
+        "turns are not shared"
+    );
+    let all = cap(serde_json::json!({"limits": {"requests": 5, "tokens": 9, "cost": 0.1}}));
+    assert_eq!((all.requests, all.tokens), (Some(5), Some(9)));
+    assert_eq!(all.cost, Some(100_000_000_000), "exactly a dime");
+}

@@ -31,7 +31,7 @@ use crate::events::{Emitter, Fanout};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
 use crate::title::chosen_title;
-use crate::tree::{Seat, Tree};
+use crate::tree::{History, Seat, Tree};
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -1603,7 +1603,11 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         read_only: above.read_only,
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;
-    above.tree.join(session.id(), Some(&lineage.hosting.id));
+    above
+        .tree
+        .join(session.id(), Some(&lineage.hosting.id), spec.limits.into());
+    // It is new, so no log holds anything it used before now.
+    above.tree.restore(session.id(), History::default());
     let commands = session.commands().to_vec();
     let recorded = spec_json(&spec, Some(&commands), &lineage.hosting.redaction());
     link_child(lineage, &mut session, recorded, None).await?;

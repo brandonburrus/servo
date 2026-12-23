@@ -1892,6 +1892,46 @@ fn a_command_line_override_reaches_the_surface_its_child_and_a_reload() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
+/// A limit a `/reload` brings is judged by what the session and the child it started
+/// had sent by then, and raising it lets the session go on.
+#[test]
+fn a_budget_reaches_an_open_session_with_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("delegate look around"),
+        saying("the child looked"),
+        saying("the parent answered"),
+        saying("under the higher limit"),
+    ]);
+    let config = scratch.path().join(".servo/config.json");
+    let limit = |requests: u64| {
+        let text = format!(r#"{{"budgeting": {{"limits": {{"requests": {requests}}}}}}}"#);
+        std::fs::write(&config, text).expect("a changed user config");
+    };
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+
+    limit(3);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("go on\r");
+    surface.wait_for("budget reached: 3 of 3 requests");
+    surface.wait_for(SETTLED);
+
+    limit(4);
+    surface.type_at("/reload\r");
+    surface.type_at("go on again\r");
+    surface.wait_for("under the higher limit");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 4);
+}
+
 /// The settings the surface reloads once the trust question is answered are the
 /// ones the command line asked for too.
 #[test]

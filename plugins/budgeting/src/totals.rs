@@ -4,7 +4,8 @@ use std::io;
 
 use serde::Serialize;
 use servo_agent_sdk::protocol::{Message, ModelRequest};
-use servo_agent_sdk::{Pricing, estimate_tokens};
+use servo_agent_sdk::{LimitReached, Pricing, Spend, SpendLimit, estimate_tokens};
+pub(crate) use servo_agent_sdk::{format_count as grouped, format_usd as usd};
 
 use crate::cost;
 use crate::settings::Limits;
@@ -20,35 +21,17 @@ impl Tally {
     /// turn is under way: its first request has counted it, so a used-up turn
     /// limit then means this is the last turn allowed, not that it is over.
     pub(crate) fn reached(&self, limits: &Limits, judge_turns: bool) -> Option<String> {
-        let count = |used: u64, limit: Option<u64>, what: &str| {
-            limit.filter(|limit| used >= *limit).map(|limit| {
+        limits
+            .turns
+            .filter(|limit| judge_turns && self.turns >= *limit)
+            .map(|limit| {
                 format!(
-                    "budget reached: {} of {} {what}",
-                    grouped(used),
+                    "budget reached: {} of {} turns",
+                    grouped(self.turns),
                     grouped(limit)
                 )
             })
-        };
-        let turns = if judge_turns {
-            count(self.turns, limits.turns, "turns")
-        } else {
-            None
-        };
-        turns
-            .or_else(|| count(self.requests, limits.requests, "requests"))
-            .or_else(|| count(self.tokens(), limits.tokens, "tokens"))
-            .or_else(|| {
-                limits
-                    .cost_units()
-                    .filter(|limit| self.cost_units >= *limit)
-                    .map(|limit| {
-                        format!(
-                            "budget reached: {} of {}",
-                            dollars(self.cost_units),
-                            dollars(limit)
-                        )
-                    })
-            })
+            .or_else(|| own(limits).reached(self.spend()).as_ref().map(reason))
     }
 
     /// The first of tokens and cost that a request with `next_input_tokens` of
@@ -62,73 +45,32 @@ impl Tally {
         next_input_tokens: u64,
         price: Option<&Pricing>,
     ) -> Option<String> {
-        let tokens = limits.tokens.and_then(|limit| {
-            let after = self.tokens().saturating_add(next_input_tokens);
-            (after > limit).then(|| {
-                format!(
-                    "budget reached: the next request would bring tokens to about {} of {}",
-                    grouped(rounded_up(after)),
-                    grouped(limit)
-                )
-            })
-        });
-        tokens.or_else(|| {
-            let limit = limits.cost_units()?;
-            let after = self
-                .cost_units
-                .saturating_add(cost::of_input(next_input_tokens, price?));
-            (after > limit).then(|| {
-                format!(
-                    "budget reached: the next request would bring cost to about {} of {}",
-                    dollars(after),
-                    dollars(limit)
-                )
-            })
-        })
+        own(limits)
+            .exceeded(self.spend(), next_request(next_input_tokens, price))
+            .as_ref()
+            .map(reason)
+    }
+
+    fn spend(&self) -> Spend {
+        Spend::new(self.requests, self.tokens(), self.cost_units)
     }
 }
 
-/// A figure that is already an estimate, rounded up to the thousand so it does not
-/// claim a precision it lacks. Up, so it never reads as equal to the limit it is
-/// over; below ten thousand it is left exact, where a thousand is a large error.
-fn rounded_up(tokens: u64) -> u64 {
-    if tokens < 10_000 {
-        return tokens;
-    }
-    tokens.div_ceil(1_000).saturating_mul(1_000)
+/// `limits` as the ones on the session itself.
+pub(crate) fn own(limits: &Limits) -> SpendLimit {
+    SpendLimit::new(None, false, limits.cap())
 }
 
-/// A count with a comma between each group of three digits.
-pub(crate) fn grouped(count: u64) -> String {
-    group_digits(&count.to_string())
+/// A limit that leaves no room for a request, as the reason to stop.
+pub(crate) fn reason(reached: &LimitReached) -> String {
+    format!("budget reached: {reached}")
 }
 
-pub(crate) fn group_digits(digits: &str) -> String {
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
-/// Cost units as USD in the shared money format.
-fn dollars(units: u128) -> String {
-    usd(cost::to_usd(units))
-}
-
-/// A USD amount as every usage and budget surface shows it: four places under a
-/// dollar, two from a dollar up, with thousands separators in the whole part.
-///
-/// A request costs fractions of a cent, which two places would show as `$0.00` and
-/// so as free; from a dollar up the cents are the whole of what is worth reading.
-pub(crate) fn usd(usd: f64) -> String {
-    let places = if usd < 1.0 { 4 } else { 2 };
-    let text = format!("{usd:.places$}");
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    format!("${}.{fraction}", group_digits(whole))
+/// A request not yet sent, by its estimated input. One on a model with no price adds
+/// nothing to the cost.
+pub(crate) fn next_request(input_tokens: u64, price: Option<&Pricing>) -> Spend {
+    let cost = price.map_or(0, |price| cost::of_input(input_tokens, price));
+    Spend::new(1, input_tokens, cost)
 }
 
 /// Input tokens for `request`, estimated as a quarter of the bytes it will carry.

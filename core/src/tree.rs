@@ -12,12 +12,20 @@
 //! of agents that each wait for one more would never move. It comes back for its
 //! slot ahead of whatever has not started, so work that is under way finishes first.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+mod accounts;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{AgentLoad, AgentState, SessionId, Usage};
+use servo_agent_sdk::{
+    AgentLoad, AgentState, LimitReached, PriceTable, SessionId, Spend, SpendCap, SpendLimit,
+};
 use tokio::sync::oneshot;
+
+use crate::child::ChildHost;
+use accounts::Accounts;
+pub(crate) use accounts::{Bill, History};
 
 /// How many agents work at once when nobody said.
 const DEFAULT_SLOTS: usize = 8;
@@ -37,7 +45,9 @@ struct State {
     /// How each agent that is live stands, for the count a caller is shown.
     live: BTreeMap<u64, AgentState>,
     next_seat: u64,
-    used: HashMap<SessionId, Account>,
+    accounts: Accounts,
+    /// What reads a stored session's log, known once a log named another session.
+    reader: Option<Arc<dyn ChildHost>>,
 }
 
 impl Default for State {
@@ -49,7 +59,8 @@ impl Default for State {
             queued: VecDeque::new(),
             live: BTreeMap::new(),
             next_seat: 0,
-            used: HashMap::new(),
+            accounts: Accounts::default(),
+            reader: None,
         }
     }
 }
@@ -59,27 +70,15 @@ struct Waiter {
     grant: oneshot::Sender<()>,
 }
 
-/// What one session used itself, and the session that started it.
-#[derive(Clone, Debug, Default)]
-struct Account {
-    parent: Option<SessionId>,
-    used: Used,
-    /// Whether what its log held when this process met it is in `used`.
-    counted: bool,
-}
-
-/// Model requests and the tokens they moved.
+/// What a session and everything below it have used, as a listing shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Used {
+    /// Model requests that were sent.
     pub requests: u64,
+    /// Input and output tokens together.
     pub tokens: u64,
-}
-
-impl Used {
-    fn add(&mut self, other: Self) {
-        self.requests = self.requests.saturating_add(other.requests);
-        self.tokens = self.tokens.saturating_add(other.tokens);
-    }
+    /// Millionths of a US dollar. Absent when some of it has no known price.
+    pub cost_micros: Option<u64>,
 }
 
 /// Whether an agent is starting or picking up where it was.
@@ -154,92 +153,114 @@ impl Tree {
         }
     }
 
-    /// Say which session started `session`, so what it uses counts for that one too.
-    pub fn join(&self, session: &SessionId, parent: Option<&SessionId>) {
-        let mut state = self.state();
-        let account = state.used.entry(session.clone()).or_default();
-        if parent.is_some() {
-            account.parent = parent.cloned();
-        }
+    /// Say which session started `session`, so what it uses counts for that one too,
+    /// and which limits it was started with.
+    pub fn join(&self, session: &SessionId, parent: Option<&SessionId>, given: SpendCap) {
+        self.state().accounts.join(session, parent, given);
+    }
+
+    /// [`join`](Self::join) for a session that `parent`'s log names. What it used is
+    /// unknown until its own log is read, which waits until someone asks.
+    pub(crate) fn found(&self, session: &SessionId, parent: &SessionId, given: SpendCap) {
+        self.state().accounts.found(session, parent, given);
+    }
+
+    /// Set what `session`'s config limits it and everything below it to, and what
+    /// models charge. What was spent already is priced again.
+    pub fn configure(&self, session: &SessionId, cap: SpendCap, prices: PriceTable) {
+        self.state().accounts.configure(session, cap, prices);
     }
 
     /// Add what `session`'s log says it had used before this process opened it, once.
-    pub fn restore(&self, session: &SessionId, used: Used) {
-        let mut state = self.state();
-        let account = state.used.entry(session.clone()).or_default();
-        if !std::mem::replace(&mut account.counted, true) {
-            account.used.add(used);
-        }
+    pub(crate) fn restore(&self, session: &SessionId, history: History) {
+        self.state().accounts.restore(session, history);
     }
 
-    /// Whether what `session` used before this process opened it is counted.
+    /// The sessions at or below `top` that a log names and whose own logs are still
+    /// to be read.
+    pub(crate) fn unread(&self, top: &SessionId) -> Vec<SessionId> {
+        self.state().accounts.unread(top)
+    }
+
+    /// Read stored sessions through `host` from here on.
+    pub(crate) fn read_with(&self, host: &Arc<dyn ChildHost>) {
+        self.state().reader.get_or_insert_with(|| Arc::clone(host));
+    }
+
+    pub(crate) fn reader(&self) -> Option<Arc<dyn ChildHost>> {
+        self.state().reader.clone()
+    }
+
+    /// Every limit a request of `session` has to fit: its own, then those of each
+    /// session above it, nearest first.
     #[must_use]
-    pub fn counts(&self, session: &SessionId) -> bool {
-        self.state()
-            .used
-            .get(session)
-            .is_some_and(|account| account.counted)
+    pub fn limits(&self, session: &SessionId) -> Vec<SpendLimit> {
+        self.state().accounts.limits(session)
     }
 
     /// The limit that keeps `session` from sending another request, when one it or
     /// a session above it reached still holds.
     #[must_use]
-    pub fn limit_reached(&self, _session: &SessionId) -> Option<String> {
-        None
+    pub fn limit_reached(&self, session: &SessionId) -> Option<LimitReached> {
+        self.state().accounts.reached(session)
     }
 
-    /// Count a model request `session` is about to send.
-    pub fn note_request(&self, session: &SessionId) {
-        self.state()
-            .used
-            .entry(session.clone())
-            .or_default()
-            .used
-            .add(Used {
-                requests: 1,
-                tokens: 0,
-            });
+    /// Count a request `session` is about to send, or say which limit leaves no room
+    /// for it. One step under the tree's one lock, so sessions that ask at once
+    /// cannot pass a limit together.
+    pub(crate) fn reserve(&self, session: &SessionId, next: Option<Spend>) -> Option<LimitReached> {
+        self.state().accounts.reserve(session, next)
     }
 
-    /// Count the tokens a reply to `session` reported.
-    pub fn note_reply(&self, session: &SessionId, usage: Usage) {
-        self.state()
-            .used
-            .entry(session.clone())
-            .or_default()
-            .used
-            .add(Used {
-                requests: 0,
-                tokens: usage.input_tokens.saturating_add(usage.output_tokens),
-            });
+    /// Follow one request of `session`, from before anything can reserve it.
+    pub(crate) fn request<'a>(&'a self, session: &'a SessionId) -> OpenRequest<'a> {
+        self.state().accounts.close(session);
+        OpenRequest {
+            tree: self,
+            session,
+        }
     }
 
     /// What `session` and everything below it have used.
     #[must_use]
     pub fn used(&self, session: &SessionId) -> Used {
-        let state = self.state();
-        let mut total = Used::default();
-        for (id, account) in &state.used {
-            // Up from each session rather than down from this one: a chain is as
-            // long as the tree is deep, which is a handful. The bound keeps a log
-            // that names its own descendant as its parent from looping.
-            let mut at = Some(id);
-            for _ in 0..=usize::from(u8::MAX) {
-                match at {
-                    Some(here) if here == session => {
-                        total.add(account.used);
-                        break;
-                    }
-                    Some(here) => at = state.used.get(here).and_then(|up| up.parent.as_ref()),
-                    None => break,
-                }
-            }
+        let total = self.state().accounts.total(session);
+        Used {
+            requests: total.spent.requests,
+            tokens: total.spent.tokens,
+            cost_micros: (!total.unpriced).then(|| total.spent.cost_micros()),
         }
-        total
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One request, until its reply is in or it is given up.
+///
+/// Dropping it gives back a request that was reserved and never sent. No hook runs for
+/// one of those, so the plugin that reserved it cannot.
+pub(crate) struct OpenRequest<'a> {
+    tree: &'a Tree,
+    session: &'a SessionId,
+}
+
+impl OpenRequest<'_> {
+    /// It is in the log and about to leave, so it counts from here on.
+    pub(crate) fn sent(&self) {
+        self.tree.state().accounts.sent(self.session);
+    }
+
+    /// Its reply is in, whole or cut short, and says what it used.
+    pub(crate) fn answered(&self, bill: Bill) {
+        self.tree.state().accounts.answered(self.session, bill);
+    }
+}
+
+impl Drop for OpenRequest<'_> {
+    fn drop(&mut self) {
+        self.tree.state().accounts.close(self.session);
     }
 }
 

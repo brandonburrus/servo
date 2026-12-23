@@ -88,6 +88,8 @@ mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
 #[cfg(feature = "plugin")]
+mod spend;
+#[cfg(feature = "plugin")]
 mod status;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -228,6 +230,11 @@ pub use session::{
     ApprovalReport, ChildSpec, Delivery, EventStream, InspectedMessage, Inspection, ModelInfo,
     PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
     SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, TurnOutcome,
+};
+#[cfg(feature = "plugin")]
+pub use spend::{
+    COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
+    format_count, format_usd,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    CommandFilter, Contributions, FinishReason, Input, ModelDelta, ModelRequest, PromptEnv,
+    CommandFilter, Contributions, EventPayload, FinishReason, Input, ModelDelta, ModelRequest,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv,
     Provider, RegisteredHook, SessionCtx, SessionHandle, SessionOps, SpendLimits, TextDelta, Usage,
     UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
 };
@@ -35,6 +37,9 @@ impl Provider for Model {
     }
 
     fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
+        if self.0.unsendable.load(Ordering::SeqCst) {
+            return Err(Error::Invalid("it does not encode".to_owned()));
+        }
         let last = request
             .messages
             .iter()
@@ -108,7 +113,10 @@ struct Delegate;
 #[async_trait]
 impl UserMessageHook for Delegate {
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
-        let session = ctx.session().expect("a session handle");
+        // A session `spawn` built is asked one thing and starts nothing here.
+        let Some(session) = ctx.session() else {
+            return Ok(UserMessageAnswer::unchanged());
+        };
         if let Some((count, task)) = input
             .input
             .strip_prefix("start ")
@@ -128,6 +136,39 @@ impl UserMessageHook for Delegate {
     }
 }
 
+/// Keeps sessions to their limits, as the budgeting plugin does.
+struct Gate;
+
+#[async_trait]
+impl ModelRequestHook for Gate {
+    async fn call(&self, _: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
+        let spending = ctx.spending().expect("an account");
+        spending.restore().await?;
+        Ok(match spending.reserve(None) {
+            Some(reached) => ModelRequestAnswer::stop_for(
+                StopKind::new(StopKind::LIMIT),
+                reached.to_string(),
+                "",
+            ),
+            None => ModelRequestAnswer::unchanged(),
+        })
+    }
+}
+
+/// Stops a request the gate before it let through, when the test says so.
+struct Veto(Arc<World>);
+
+#[async_trait]
+impl ModelRequestHook for Veto {
+    async fn call(&self, _: ModelRequestInput, _: &SessionCtx) -> Result<ModelRequestAnswer> {
+        Ok(if self.0.vetoed.load(Ordering::SeqCst) {
+            ModelRequestAnswer::stop_for(StopKind::new(StopKind::LIMIT), "vetoed", "")
+        } else {
+            ModelRequestAnswer::unchanged()
+        })
+    }
+}
+
 /// Every session of a test, and what its model was asked.
 #[derive(Default)]
 struct World {
@@ -141,6 +182,10 @@ struct World {
     /// Refuse to open an agent, and refuse to start one.
     broken: Mutex<Option<String>>,
     refuses: Mutex<Option<String>>,
+    /// Stop requests after the gate, fail to encode them, and fail to read logs.
+    vetoed: AtomicBool,
+    unsendable: AtomicBool,
+    unreadable: AtomicBool,
     retired: Mutex<Vec<String>>,
     dir: Mutex<Option<tempfile::TempDir>>,
 }
@@ -227,7 +272,11 @@ impl World {
             blobs: None,
             providers: None,
             dispatcher: None,
-            hooks: vec![RegisteredHook::user_message("delegate", Arc::new(Delegate))],
+            hooks: vec![
+                RegisteredHook::user_message("delegate", Arc::new(Delegate)),
+                RegisteredHook::model_request("gate", Arc::new(Gate)),
+                RegisteredHook::model_request("veto", Arc::new(Veto(Arc::clone(self)))),
+            ],
             hook_timeouts: std::iter::once(("delegate".to_owned(), PATIENCE)).collect(),
             session_dir: None,
             reasoning: crate::config::ReasoningProfile::default(),
@@ -331,6 +380,9 @@ impl ChildHost for Host {
     }
 
     fn stored(&self, session: &SessionId) -> Result<Vec<Event>> {
+        if self.0.unreadable.load(Ordering::SeqCst) {
+            return Err(Error::Other("the disk is gone".to_owned()));
+        }
         Ok(self.0.events(session))
     }
 }
@@ -353,6 +405,7 @@ struct Top {
     /// The same session as a command inside it has it.
     model: Arc<dyn SessionOps>,
     id: SessionId,
+    tree: Tree,
 }
 
 impl Top {
@@ -368,6 +421,7 @@ impl Top {
         let children = children();
         let history = world.events(&id);
         let place = Place::default();
+        let tree = place.tree.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
         let host: Arc<dyn ChildHost> = Arc::new(Host(Arc::clone(&world)));
         let hosting = Hosting::new(id.clone(), 0, world.cwd())
@@ -399,7 +453,17 @@ impl Top {
             closer: started.closer,
             model,
             id,
+            tree,
         }
+    }
+
+    /// Let the session and everything below it send `requests`, at a dollar for a
+    /// million tokens.
+    fn limit(&self, requests: Option<u64>) {
+        let prices =
+            PriceTable::new().with_provider("talk", Pricing::per_mtok(1.0, 1.0).expect("a price"));
+        self.tree
+            .configure(&self.id, SpendCap::new(requests, None, None), prices);
     }
 
     async fn start(&self, task: &str) -> Arc<dyn ChildHandle> {
@@ -1082,4 +1146,176 @@ async fn two_hundred_queued_agents_all_finish() {
         top.model.agent_load(),
         servo_agent_sdk::AgentLoad::default()
     );
+}
+
+#[tokio::test]
+async fn eight_agents_that_work_at_once_share_one_limit_exactly() {
+    let top = Top::new().await;
+    top.limit(Some(5));
+    for number in 0..8 {
+        top.start(&format!("task {number}")).await;
+    }
+    eventually(|| (top.model.agent_load() == servo_agent_sdk::AgentLoad::default()).then_some(()))
+        .await;
+
+    let listed = top.model.agents().await.expect("listed");
+    let limited: Vec<_> = listed
+        .iter()
+        .filter(|agent| agent.state == AgentState::Limited)
+        .collect();
+    assert!(limited.len() >= 3, "{listed:?}");
+    assert!(limited.iter().all(|agent| {
+        agent.reason.as_deref() == Some("5 of 5 requests, the limit on session sess_top above")
+    }));
+    assert_eq!(top.world.was_asked().len(), 5, "and the top asks no more");
+    assert_eq!(top.tree.used(&top.id).requests, 5);
+}
+
+#[tokio::test]
+async fn an_agent_its_own_limit_stopped_is_not_continued_even_after_a_restart() {
+    let world = Arc::new(World::default());
+    let refused = "agent 1 is stopped by a limit that still holds: 1 of 1 requests";
+    {
+        let top = Top::over(Arc::clone(&world)).await;
+        let limits = SpendLimits::default().with_requests(Some(1));
+        let agent = top
+            .model
+            .start_child(ChildSpec::new("one").with_limits(limits))
+            .await
+            .expect("started");
+        in_state(&agent, AgentState::Finished).await;
+        let error = agent.send("another").await.expect_err("it used its one");
+        assert!(error.to_string().contains(refused), "{error}");
+        top.told(1).await;
+        top.session.wait_idle().await.expect("idle");
+        world.crash();
+    }
+
+    let top = Top::over(Arc::clone(&world)).await;
+    let agent = top.model.agent("1").await.expect("found").expect("agent 1");
+    world.unreadable.store(true, Ordering::SeqCst);
+    let error = agent.send("another").await.expect_err("nobody knows");
+    assert!(
+        error.to_string().contains("cannot be checked") && error.to_string().contains("sess_1"),
+        "{error}"
+    );
+    world.unreadable.store(false, Ordering::SeqCst);
+    let error = agent.send("another").await.expect_err("it used its one");
+    assert!(error.to_string().contains(refused), "{error}");
+    assert_eq!(agent.info().await.state, AgentState::Finished);
+}
+
+#[tokio::test]
+async fn raising_the_limit_above_lets_a_stopped_agent_go_on() {
+    let top = Top::new().await;
+    top.limit(Some(1));
+    let agent = top.start("run: inner").await;
+    let info = in_state(&agent, AgentState::Limited).await;
+    assert_eq!(info.requests, 1, "the one its own agent sent");
+    let error = agent.send("again").await.expect_err("the limit holds");
+    assert!(
+        error
+            .to_string()
+            .contains("1 of 1 requests, the limit on session sess_top above"),
+        "{error}"
+    );
+
+    top.limit(None);
+    assert_eq!(
+        agent.send("again").await.expect("sent"),
+        AgentSent::Continued
+    );
+    in_state(&agent, AgentState::Finished).await;
+}
+
+/// The sessions a plugin's `spawn` started count too, live and after a restart, and
+/// a request is refused while what they used is unknown.
+#[tokio::test]
+async fn after_a_restart_a_limit_counts_every_session_the_logs_name() {
+    let world = Arc::new(World::default());
+    {
+        let top = Top::over(Arc::clone(&world)).await;
+        top.session.send(Input::new("hello")).await.expect("sent");
+        top.session.wait_idle().await.expect("idle");
+        top.model
+            .spawn(ChildSpec::new("summarize"))
+            .await
+            .expect("spawned");
+        let agent = top.start("run: inner").await;
+        in_state(&agent, AgentState::Finished).await;
+        top.told(1).await;
+        top.session.wait_idle().await.expect("idle");
+        assert_eq!(top.tree.used(&top.id).requests, 5);
+        world.crash();
+    }
+
+    let top = Top::over(Arc::clone(&world)).await;
+    top.limit(Some(6));
+    assert_eq!(top.tree.used(&top.id).requests, 2, "only its own so far");
+    world.unreadable.store(true, Ordering::SeqCst);
+    top.session.send(Input::new("more")).await.expect("sent");
+    top.session.wait_idle().await.expect("idle");
+    assert_eq!(world.was_asked().len(), 5, "nothing is asked unchecked");
+
+    world.unreadable.store(false, Ordering::SeqCst);
+    for _ in 0..2 {
+        top.session.send(Input::new("more")).await.expect("sent");
+        top.session.wait_idle().await.expect("idle");
+    }
+    assert_eq!(world.was_asked().len(), 6);
+    assert_eq!(top.tree.used(&top.id).requests, 6);
+}
+
+#[tokio::test]
+async fn a_request_that_is_never_sent_gives_its_reservation_back() {
+    let top = Top::new().await;
+    top.limit(Some(1));
+    let world = Arc::clone(&top.world);
+    let ask = async || {
+        top.session.send(Input::new("hello")).await.expect("sent");
+        top.session.wait_idle().await.ok();
+    };
+    world.vetoed.store(true, Ordering::SeqCst);
+    ask().await;
+    world.vetoed.store(false, Ordering::SeqCst);
+    world.unsendable.store(true, Ordering::SeqCst);
+    ask().await;
+    world.unsendable.store(false, Ordering::SeqCst);
+    assert_eq!(top.tree.used(&top.id).requests, 0);
+    assert_eq!(top.tree.limit_reached(&top.id), None);
+
+    ask().await;
+    ask().await;
+    assert_eq!(world.was_asked(), ["hello"], "the one it may send");
+    assert_eq!(top.tree.used(&top.id).requests, 1);
+}
+
+#[tokio::test]
+async fn an_agents_cost_is_told_when_it_is_known() {
+    // A thousand dollars for a million tokens, of which it uses eleven.
+    let priced = |usd| {
+        PriceTable::new().with_provider("talk", Pricing::per_mtok(usd, usd).expect("a price"))
+    };
+    for (prices, cost, told) in [
+        (
+            priced(1_000.0),
+            Some(11_000),
+            "and 11 tokens, costing $0.0110",
+        ),
+        (priced(1.0), Some(11), "and 11 tokens"),
+        (priced(0.0), Some(0), "and 11 tokens"),
+        (PriceTable::new(), None, "and 11 tokens"),
+    ] {
+        let top = Top::new().await;
+        top.tree.configure(&top.id, SpendCap::default(), prices);
+        let agent = top.start("task").await;
+        top.told(1).await;
+        let notice = top.notices().remove(0).0;
+        let line = notice.lines().find(|line| line.contains("finished after"));
+        assert!(
+            line.is_some_and(|line| line.trim_end().ends_with(told)),
+            "{notice}"
+        );
+        assert_eq!(agent.info().await.cost_micros, cost);
+    }
 }

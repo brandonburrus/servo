@@ -355,6 +355,24 @@ impl PluginSet {
         self.contributions.hooks()
     }
 
+    /// The hooks of one session: [`hooks`](Self::hooks), and for a `child` another
+    /// session started the ones it needs because of that.
+    #[must_use]
+    pub fn session_hooks(&self, child: bool) -> Vec<RegisteredHook> {
+        let mut hooks = self.hooks().to_vec();
+        if child {
+            hooks.extend_from_slice(self.contributions.child_hooks());
+        }
+        hooks
+    }
+
+    /// The spend limits the config sets, and `None` when no enabled plugin keeps a
+    /// session to any.
+    #[must_use]
+    pub fn spend_cap(&self) -> Option<servo_agent_sdk::SpendCap> {
+        self.contributions.spend_cap()
+    }
+
     /// The factory registered for a `sandbox.mode` value, when one is enabled.
     #[must_use]
     pub fn executor(&self, id: &str) -> Option<&servo_agent_sdk::RegisteredExecutor> {

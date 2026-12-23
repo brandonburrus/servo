@@ -1,9 +1,14 @@
 //! The hooks that keep a session inside its limits.
 //!
 //! Three points matter. A turn is refused where it starts, a request where it is
-//! about to be sent, and a reply is where the spend becomes known. The totals live
-//! in the session's plugin state, rebuilt once from the session's own log so a cap
-//! holds across a resume.
+//! about to be sent, and a reply is where the spend becomes known.
+//!
+//! Requests, tokens, and cost are judged from the account the host keeps for the
+//! whole tree of sessions, against the session's own limits and those of each session
+//! above it. Turns are the session's alone, so they are counted here, in the session's
+//! plugin state, which is rebuilt once from the session's own log so a cap holds
+//! across a resume. The other totals kept beside them are what is judged where a host
+//! keeps no account.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -13,14 +18,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{
-    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
-    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, StopKind,
-    TurnStartAnswer, TurnStartHook, TurnStartInput,
+    LimitReached, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
+    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, SpendLimit,
+    Spending, StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use crate::UNCHECKABLE_PREFIX;
 use crate::UNPRICED_COST_PREFIX;
 use crate::UNPRICED_COST_SUFFIX;
+use crate::UNPRICED_GIVEN_SUFFIX;
 use crate::ledger;
 use crate::settings::Limits;
 use crate::totals;
@@ -49,6 +55,55 @@ pub(crate) struct Config {
     pub prices: PriceTable,
     /// Where sessions are kept, when the host knows.
     pub servo_home: Option<PathBuf>,
+}
+
+/// What one session is held to, as its hooks ask about it.
+struct Bounds {
+    /// The account the session shares with its tree, when the host keeps one.
+    shared: Option<Arc<dyn Spending>>,
+    /// The limits judged from the plugin's own totals: every one of the config's, or
+    /// only the turns when the rest are the shared account's to judge.
+    own: Limits,
+    /// Every limit on what a request may use, whoever judges it.
+    spend: Vec<SpendLimit>,
+}
+
+impl Bounds {
+    /// The bounds of `ctx`'s session with everything used so far counted, or the
+    /// words to stop with when that cannot be known.
+    async fn of(config: &Config, ctx: &SessionCtx) -> Result<Self, String> {
+        if config.limits.any() {
+            seed(config, ctx).await?;
+        }
+        let Some(shared) = ctx.spending() else {
+            return Ok(Self {
+                shared: None,
+                own: config.limits,
+                spend: vec![totals::own(&config.limits)],
+            });
+        };
+        shared
+            .restore()
+            .await
+            .map_err(|error| format!("{UNCHECKABLE_PREFIX} {error}"))?;
+        Ok(Self {
+            own: Limits {
+                turns: config.limits.turns,
+                ..Limits::default()
+            },
+            spend: shared.limits(),
+            shared: Some(shared),
+        })
+    }
+
+    fn reached(&self) -> Option<LimitReached> {
+        self.shared.as_ref()?.reached()
+    }
+}
+
+/// Whether how large a request is decides if it fits `limits`.
+fn limit_size(limits: &[SpendLimit]) -> bool {
+    limits.iter().any(|limit| limit.cap.limits_size())
 }
 
 /// What the plugin keeps for a session.
@@ -154,32 +209,43 @@ fn price_of(config: &Config, ctx: &SessionCtx) -> Option<Pricing> {
     config.prices.get(&model.provider, &model.model)
 }
 
-/// Why a cost cap cannot be enforced for the session's current model, when it
-/// cannot: the cap requires a known price, including an explicit zero.
-fn uncheckable_cost(config: &Config, ctx: &SessionCtx) -> Option<String> {
-    if config.limits.cost.is_none() || price_of(config, ctx).is_some() {
+/// Why a cost cap in `limits` cannot be enforced for the session's current model,
+/// when it cannot: the cap requires a known price, including an explicit zero.
+fn uncheckable_cost(config: &Config, ctx: &SessionCtx, limits: &[SpendLimit]) -> Option<String> {
+    let limit = limits.iter().find(|limit| limit.cap.cost.is_some())?;
+    if price_of(config, ctx).is_some() {
         return None;
     }
+    let suffix = if limit.given {
+        UNPRICED_GIVEN_SUFFIX
+    } else {
+        UNPRICED_COST_SUFFIX
+    };
     Some(match ctx.info().model {
         Some(model) => format!(
-            "{UNPRICED_COST_PREFIX}{}/{} has no known price {UNPRICED_COST_SUFFIX}",
+            "{UNPRICED_COST_PREFIX}{}/{} has no known price {suffix}",
             model.provider, model.model
         ),
-        None => {
-            format!("{UNPRICED_COST_PREFIX}no session model is known {UNPRICED_COST_SUFFIX}")
-        }
+        None => format!("{UNPRICED_COST_PREFIX}no session model is known {suffix}"),
     })
 }
 
 /// How a person goes on after a limit that was reached.
 const RAISE: &str = "raise or remove the limit under budgeting.limits in your config, then \
                      resume the session with servo run -r";
+/// No config holds a limit an agent was started with, and it keeps that limit.
+const RESTART: &str = "start another agent with a higher limit, or with none";
 /// Raising a cost cap does nothing for a model with no price.
 const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
                      remove budgeting.limits.cost, then resume the session with servo run -r";
 /// Nor for a log that could not be read.
 const CHECK_LOG: &str = "check that the session log is readable, or remove the limits under \
                          budgeting.limits, then resume the session with servo run -r";
+
+/// How a person goes on after `reached`.
+fn hint(reached: &LimitReached) -> &'static str {
+    if reached.given { RESTART } else { RAISE }
+}
 
 /// Every stop here is a limit, whether reached or impossible to check: the owner
 /// set it and nothing runs past it.
@@ -199,17 +265,21 @@ pub(crate) struct CheckTurn(pub(crate) Arc<Config>);
 #[async_trait]
 impl TurnStartHook for CheckTurn {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
-        if let Err(reason) = seed(&self.0, ctx).await {
-            return Ok(stop_turn(reason, CHECK_LOG));
-        }
+        let bounds = match Bounds::of(&self.0, ctx).await {
+            Ok(bounds) => bounds,
+            Err(reason) => return Ok(stop_turn(reason, CHECK_LOG)),
+        };
         let totals = ctx.with_state(|budget: &mut Budget| {
             budget.turn = Some(input.turn);
             budget.totals.clone()
         });
-        if let Some(reason) = totals.reached(&self.0.limits, true) {
+        if let Some(reason) = totals.reached(&bounds.own, true) {
             return Ok(stop_turn(reason, RAISE));
         }
-        if let Some(reason) = uncheckable_cost(&self.0, ctx) {
+        if let Some(reached) = bounds.reached() {
+            return Ok(stop_turn(totals::reason(&reached), hint(&reached)));
+        }
+        if let Some(reason) = uncheckable_cost(&self.0, ctx, &bounds.spend) {
             return Ok(stop_turn(reason, PRICE));
         }
         Ok(TurnStartAnswer::Continue)
@@ -232,9 +302,10 @@ impl ModelRequestHook for GateRequest {
     async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
         let request = input.request;
         let config = &self.0;
-        if let Err(reason) = seed(config, ctx).await {
-            return Ok(stop_request(reason, CHECK_LOG));
-        }
+        let bounds = match Bounds::of(config, ctx).await {
+            Ok(bounds) => bounds,
+            Err(reason) => return Ok(stop_request(reason, CHECK_LOG)),
+        };
         let (totals, opens_turn) = ctx.with_state(|budget: &mut Budget| {
             // With no `TurnStart` seen there is no way to say the turn was counted,
             // so it counts again: the error that stops sooner.
@@ -243,25 +314,37 @@ impl ModelRequestHook for GateRequest {
         });
         // Turns are judged where a turn starts. Here the turn is under way, and a
         // used-up turn limit means it is the last one allowed.
-        if let Some(reason) = totals.reached(&config.limits, false) {
+        if let Some(reason) = totals.reached(&bounds.own, false) {
             return Ok(stop_request(reason, RAISE));
         }
-        if let Some(reason) = uncheckable_cost(config, ctx) {
+        if let Some(reached) = bounds.reached() {
+            return Ok(stop_request(totals::reason(&reached), hint(&reached)));
+        }
+        if let Some(reason) = uncheckable_cost(config, ctx, &bounds.spend) {
             return Ok(stop_request(reason, PRICE));
         }
         let price = price_of(config, ctx);
-        let predicts = config.predictive_stopping
-            && (config.limits.tokens.is_some() || config.limits.cost.is_some());
+        let predicts = config.predictive_stopping && limit_size(&bounds.spend);
         let estimate = predicts.then(|| totals::estimate_input_tokens(&request));
-        if let Some(estimate) = estimate {
+        // Only the input is known before the reply. The output is whatever the
+        // model decides to write, so a request that fits can still overshoot,
+        // and the check after that reply is what stops the one after it.
+        let input = estimate.map(|estimate| {
             let ratio = ctx.with_state(|budget: &mut Budget| budget.ratio);
-            // Only the input is known before the reply. The output is whatever the
-            // model decides to write, so a request that fits can still overshoot,
-            // and the check after that reply is what stops the one after it.
-            let input = totals::scaled(estimate, ratio);
-            if let Some(reason) = totals.would_exceed(&config.limits, input, price.as_ref()) {
-                return Ok(stop_request(reason, RAISE));
-            }
+            totals::scaled(estimate, ratio)
+        });
+        if let Some(input) = input
+            && let Some(reason) = totals.would_exceed(&bounds.own, input, price.as_ref())
+        {
+            return Ok(stop_request(reason, RAISE));
+        }
+        // Last, because it counts the request: the host gives it back when something
+        // after this hook keeps it from being sent.
+        let next = input.map(|input| totals::next_request(input, price.as_ref()));
+        if let Some(shared) = &bounds.shared
+            && let Some(reached) = shared.reserve(next)
+        {
+            return Ok(stop_request(totals::reason(&reached), hint(&reached)));
         }
         ctx.with_state(|budget: &mut Budget| {
             budget.totals.add_request(opens_turn);
@@ -290,10 +373,13 @@ impl ModelResponseHook for RecordReply {
         // An endpoint that ignores `stream_options.include_usage` says zero, and a
         // real reply always read at least its prompt. Nothing else shows that the
         // `tokens` and `cost` caps are counting nothing, so say so, once per model.
-        let limits = &self.0.limits;
+        let limited = || match ctx.spending() {
+            Some(shared) => limit_size(&shared.limits()),
+            None => self.0.limits.cap().limits_size(),
+        };
         if reply.usage.input_tokens == 0
             && reply.usage.output_tokens == 0
-            && (limits.tokens.is_some() || limits.cost.is_some())
+            && limited()
             && let Some(model) = ctx.info().model
         {
             let first = ctx.with_state(|budget: &mut Budget| {
@@ -329,5 +415,7 @@ impl ModelResponseHook for RecordReply {
     }
 }
 
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod tests;

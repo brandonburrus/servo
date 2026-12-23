@@ -18,7 +18,7 @@ use servo_agent_core::{
     Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, PluginSet, ProjectConfigPolicy,
     RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
-use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec};
+use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
@@ -170,6 +170,11 @@ impl ChildSessions {
                 prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
             }
         }
+        // Here, where every child is prepared, so one that is continued after the
+        // plugin was turned off is refused as a new one is.
+        let limited =
+            !spec.limits.is_empty() || !request.place.tree.limits(&request.parent).is_empty();
+        check_limits_kept(&prepared.plugins, limited)?;
         Ok(prepared)
     }
 
@@ -287,6 +292,18 @@ impl ChildSessions {
     }
 }
 
+/// Refuse a session that is `limited` in what it may spend when no enabled plugin
+/// would hold it to that, so a limit is never passed over in silence.
+pub(crate) fn check_limits_kept(plugins: &PluginSet, limited: bool) -> Result<(), Fail> {
+    if limited && plugins.spend_cap().is_none() {
+        return Err(Fail::new(
+            "a spend limit applies to this session, and no enabled plugin would keep it",
+            "enable the budgeting plugin, or start the session without limits",
+        ));
+    }
+    Ok(())
+}
+
 /// What a resumed child reads back from the spec its parent recorded.
 #[derive(Debug)]
 pub(crate) struct Resumed {
@@ -301,6 +318,9 @@ pub(crate) struct Resumed {
     /// Whether it, or a session above it, was started without write access to the
     /// project. An agent someone opens directly is held to that as well.
     pub(crate) read_only: bool,
+    /// The spend limits it was started with, which hold when it is opened directly
+    /// too. Those above it do not: the sessions they are on are not open.
+    pub(crate) limits: SpendLimits,
 }
 
 /// What a resumed session was spawned with, when a plugin spawned it.
@@ -338,6 +358,7 @@ pub(crate) fn resumed_child(
     let mut base = None;
     let mut no_tools = false;
     let mut read_only = false;
+    let mut limits = SpendLimits::default();
     let mut child = meta.id.clone();
     let mut parent = meta.parent_id.clone();
     while let Some(parent_id) = parent {
@@ -376,6 +397,7 @@ pub(crate) fn resumed_child(
         if child == meta.id {
             base = spec.system_prompt.clone();
             no_tools = spec.no_tools;
+            limits = spec.limits;
         }
         claims.push(claim);
         child = parent_id.clone();
@@ -405,6 +427,7 @@ pub(crate) fn resumed_child(
         base,
         no_tools,
         read_only,
+        limits,
     }))
 }
 

@@ -30,6 +30,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
+use crate::spend::Spending;
 use crate::warning::Warning;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
@@ -216,6 +217,12 @@ impl SessionState {
         *lock(&self.cells.session) = session;
     }
 
+    /// Hand every plugin's context the account the session shares with its tree.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_spending(&self, spending: Arc<dyn Spending>) {
+        *lock(&self.cells.spending) = Some(spending);
+    }
+
     /// Hand every plugin's context the reentrant hook service.
     #[cfg(any(feature = "host", test))]
     pub fn set_hook_runner(&self, runner: Option<Arc<dyn HookRunner>>) {
@@ -385,6 +392,13 @@ impl SessionCtx {
         lock(&self.state.session).clone()
     }
 
+    /// What the session, everything below it, and the sessions above it have spent,
+    /// and the limits on that. Absent when the host keeps no such account.
+    #[must_use]
+    pub fn spending(&self) -> Option<Arc<dyn Spending>> {
+        lock(&self.state.spending).clone()
+    }
+
     /// Fire another hook point from inside this plugin's hook without going
     /// through the session mailbox, which would refuse the reentrant call.
     pub async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
@@ -505,6 +519,8 @@ struct StateMap {
     rejected_for_length: AtomicBool,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionOps>>>,
+    /// What the session's tree has spent, when the host keeps count.
+    spending: Mutex<Option<Arc<dyn Spending>>>,
     /// Reentrant hook and elicitation service, when the host gave one.
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.

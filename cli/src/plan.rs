@@ -319,6 +319,11 @@ impl SessionPlan {
             .with_redaction(redaction.clone())
             .with_posture(Arc::clone(&posture))
             .with_place(place.clone());
+        place.tree.configure(
+            hosting.id(),
+            prepared.plugins.spend_cap().unwrap_or_default(),
+            prepared.config.price_table(),
+        );
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             hosting.clone(),
             host.clone(),
@@ -368,7 +373,7 @@ impl SessionPlan {
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
-            hooks: prepared.plugins.hooks().to_vec(),
+            hooks: prepared.plugins.session_hooks(!role.is_top()),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };
