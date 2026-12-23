@@ -9,7 +9,7 @@ use servo_agent_sdk::NAMES_IGNORE_CASE;
 
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};
-use super::links::plain;
+use super::links::{hops, plain};
 use super::options::{Given, Grammar, leading};
 use super::walk::{Flow, Scope, Stdin, Walker, add_place, is_name, is_number, moved};
 
@@ -511,15 +511,19 @@ impl Walker<'_> {
         let certain = whole || matches!(script.text, Text::Pattern(_));
         let is_input = |place: &Option<PathBuf>| {
             let path = match place {
-                Some(place) => plain(&place.join(lead)),
-                None if lead.starts_with('/') => plain(Path::new(lead)),
+                Some(place) => place.join(lead),
                 // From somewhere nobody knows, it may go up to the top.
-                None => plain(&Path::new("/").join(lead)),
+                None => Path::new("/").join(lead),
             };
-            let path = path.to_string_lossy().to_lowercase();
-            ["/dev/", "/proc/"].iter().any(|folder| {
-                path.starts_with(folder)
-                    || !whole && (path == "/" || folder.starts_with(path.as_str()))
+            // Going up from a link leads somewhere else than its name says.
+            let mut paths = hops(&path);
+            paths.push(plain(&path));
+            paths.iter().any(|path| {
+                let path = path.to_string_lossy().to_lowercase();
+                ["/dev/", "/proc/"].iter().any(|folder| {
+                    path.starts_with(folder)
+                        || !whole && (path == "/" || folder.starts_with(path.as_str()))
+                })
             })
         };
         if lead.is_empty() || !certain || scope.places.iter().any(is_input) {

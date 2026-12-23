@@ -335,6 +335,43 @@ fn a_shell_that_reads_its_script_from_its_input_is_unreadable() {
     ]);
 }
 
+/// A link the project holds can stand for the input under any name.
+#[cfg(unix)]
+#[test]
+fn a_script_that_leads_to_the_input_is_unreadable() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("a directory");
+    let work = temp.path().canonicalize().expect("canonical");
+    symlink("/dev/stdin", work.join("direct")).expect("a link");
+    symlink("direct", work.join("chained")).expect("a link");
+    symlink("/dev", work.join("folder")).expect("a link");
+    symlink("/usr", work.join("beside")).expect("a link");
+    std::fs::write(work.join("build.sh"), "").expect("a script");
+    symlink("build.sh", work.join("other")).expect("a link");
+    let around = Surroundings {
+        dir: work.clone(),
+        checkout: work,
+        ..around()
+    };
+    let policy = guarding(&[("never-run", PermissionVerdict::Ask)]);
+    for (script, reads_input) in [
+        ("direct", true),
+        ("./chained", true),
+        ("folder/stdin", true),
+        ("beside/../dev/stdin", true),
+        ("build.sh", false),
+        ("other", false),
+        ("missing", false),
+    ] {
+        for shell in ["bash", "sh", "source", "zsh"] {
+            let line = format!("{shell} {script} <<< 'touch x'");
+            let examined = examine(&line, &policy, &around);
+            assert_eq!(examined.unreadable.is_some(), reads_input, "{line}");
+        }
+    }
+}
+
 #[test]
 fn a_command_is_read_through_every_wrapper_around_it() {
     check_commands(&[(

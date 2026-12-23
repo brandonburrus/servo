@@ -40,6 +40,28 @@ impl Links {
     }
 }
 
+/// `path`, and everything it leads to one link after another. The last of them alone
+/// would not do for a link to a device, which the system may show as something else.
+pub(super) fn hops(path: &Path) -> Vec<PathBuf> {
+    const MOST: usize = 40;
+    let mut hops = vec![path.to_path_buf()];
+    let mut path = path.to_path_buf();
+    while hops.len() < MOST {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            break;
+        };
+        let folder = resolve_links(folder);
+        let real = folder.join(name);
+        let next = std::fs::read_link(&real).map(|target| plain(&folder.join(target)));
+        hops.push(real);
+        match next {
+            Ok(target) => path = target,
+            Err(_) => break,
+        }
+    }
+    hops
+}
+
 /// `path` without `.` and `..`, by its names alone.
 pub(super) fn plain(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
