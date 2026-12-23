@@ -82,7 +82,7 @@ every workspace the surface opens (`Theme::dark()` by default).
 | `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
-| `switch_to` | Move the frontend to another session. |
+| `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored { id }`, a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
@@ -302,6 +302,7 @@ nothing carries or a file that does not load instead of substituting a default.
 
 | Type | Surface |
 |---|---|
+| `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`; what a command passes to `switch_to`. `cwd` unset is the manager's own directory |
 | `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_open(OpenOptions)`; `worktree` is `WorktreeChoice::Auto` unless set |
 | `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
 | `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |

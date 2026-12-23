@@ -4,6 +4,7 @@
 //! crate, so the same `/model` runs in a surface that draws its transcript with
 //! another toolkit. Registration is the plugin's job; this is only the list.
 
+use servo_agent_sdk::{NewSession, SwitchTo};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -11,11 +12,11 @@ use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
-    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts,
-    FrontendServices, InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PageRow,
-    PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
-    PromptSize, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
+    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PageRow, PickItem, PluginApply,
+    PluginContributionsListing, PluginListing, PluginToggle, PromptReport, PromptSize,
+    ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta, SlashCommand,
+    SlashCommandEntry, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -757,17 +758,15 @@ impl SlashCommand for New {
             }
             _ => None,
         };
-        let opened = services
-            .sessions()
-            .create(CreateOpts::none().with_cwd(here()?))
+        services
+            .switch_to(SwitchTo::New(NewSession::default().with_cwd(here()?)))
             .await?;
-        say_warnings(services, &opened.warnings);
         if let Some(id) = previous {
             services.print(&format!(
                 "The previous session is `{id}`; `/resume {id}` opens it again."
             ));
         }
-        services.switch_to(opened.session).await
+        Ok(())
     }
 }
 
@@ -871,20 +870,15 @@ impl SlashCommand for Resume {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let here = here()?;
-        let target = match args.trim() {
-            "" => match choose(services, &here).await? {
-                Some(target) => target,
+        let id = match args.trim() {
+            "" => match choose(services, &here()?).await? {
+                Some(id) => id,
                 None => return Ok(()),
             },
-            id => ResumeTarget::from_arg(Some(id)),
+            id => id.to_owned(),
         };
-        let opts = ResumeOpts::new(target, here);
-        match services.sessions().resume(opts).await {
-            Ok(opened) => {
-                say_warnings(services, &opened.warnings);
-                services.switch_to(opened.session).await
-            }
+        match services.switch_to(SwitchTo::Stored { id }).await {
+            Ok(_) => Ok(()),
             // Another process is writing this session, so this one cannot be
             // shown instead: the person is told which process to go back to.
             Err(error @ Error::Locked(_)) => {
@@ -963,7 +957,7 @@ impl SlashCommand for Fork {
         // Read before anything is made: a working directory that is gone would fail
         // the resume after the fork is stored, and the fork would be left with
         // nothing said about it.
-        let cwd = here()?;
+        here()?;
         let source = session.id();
         let opts = ForkOpts::new(source.to_string());
         let opts = match turn {
@@ -978,14 +972,15 @@ impl SlashCommand for Fork {
             ended(forked.reason),
             forked.id
         );
-        let opts = ResumeOpts::new(ResumeTarget::Id(forked.id.to_string()), cwd);
-        match manager.resume(opts).await {
-            Ok(opened) => {
-                say_warnings(services, &opened.warnings);
+        let to = SwitchTo::Stored {
+            id: forked.id.to_string(),
+        };
+        match services.switch_to(to).await {
+            Ok(_) => {
                 services.print(&format!(
                     "{said}; `/resume {source}` goes back to the source"
                 ));
-                services.switch_to(opened.session).await
+                Ok(())
             }
             // The fork is stored whatever happened to the resume, so it is named
             // rather than lost behind the error.
@@ -1520,10 +1515,7 @@ fn pick_label(meta: &SessionMeta) -> String {
 }
 
 /// The session `name` names, or the one picked out of a list.
-async fn choose(
-    services: &dyn FrontendServices,
-    here: &std::path::Path,
-) -> Result<Option<ResumeTarget>> {
+async fn choose(services: &dyn FrontendServices, here: &std::path::Path) -> Result<Option<String>> {
     let listed = services.sessions().list(ListFilter::in_dir(here)).await?;
     // A session the walk had to leave out is named before the list is shown: the
     // one the person is looking for may be the one that could not be read.
@@ -1547,10 +1539,7 @@ async fn choose(
     let Some(at) = services.pick("Resume which session?", items).await? else {
         return Ok(None);
     };
-    Ok(listed
-        .entries
-        .get(at)
-        .map(|meta| ResumeTarget::Id(meta.id.to_string())))
+    Ok(listed.entries.get(at).map(|meta| meta.id.to_string()))
 }
 
 /// The months a row can say, in the order a calendar has them.

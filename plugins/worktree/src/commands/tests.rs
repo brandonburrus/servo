@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     SessionControl, SessionDriver, SessionOps, SessionRef, Sessions, WorktreeAdmin,
 };
+use servo_agent_sdk::{SwitchTo, Switched};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::git::testing::{commit, repository, run};
+use servo_agent_sdk::CreateOpts;
 
 /// A session that answers for its id and directory, is busy when told to
 /// be, and answers hook firings with the outcome it was given.
@@ -270,9 +272,16 @@ impl FrontendServices for Said {
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         Some(Arc::clone(&self.manager) as Arc<dyn WorktreeAdmin>)
     }
-    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
+        let SwitchTo::New(new) = to else {
+            return Err(Error::Invalid("only new sessions here".to_owned()));
+        };
+        let mut opts = CreateOpts::none();
+        opts.cwd = new.cwd;
+        opts.worktree = new.worktree;
+        let session = self.manager.create(opts).await?.session;
         self.switched.lock().unwrap().push(session.id());
-        Ok(())
+        Ok(Switched::new(session.id()).with_cwd(session.cwd()))
     }
     fn slash_docs(&self) -> Vec<CommandDoc> {
         Vec::new()
@@ -374,7 +383,10 @@ async fn worktree_new_opens_a_session_in_a_named_worktree_and_switches_to_it() {
         )]
     );
     let text = said.text();
-    assert!(text.contains("Warning: heads up"), "{text}");
+    assert!(
+        !text.contains("heads up"),
+        "the surface says what the session was opened with: {text}"
+    );
     assert!(text.contains("proj/fix` on `servo/fix`"), "{text}");
     assert_eq!(*said.switched.lock().unwrap(), vec![SessionId::new("new")]);
 }

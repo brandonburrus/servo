@@ -1,6 +1,7 @@
 use super::*;
 use async_trait::async_trait;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
+use servo_agent_sdk::{NewSession, SwitchTo, WorktreeChoice};
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
 /// The row and files of an inline-skill line, in order, with the files it named.
@@ -2581,5 +2582,136 @@ async fn a_loop_with_no_reply_out_waits_on_nothing() {
     assert!(
         waiting.landed().now_or_never().is_none(),
         "it never resolves"
+    );
+}
+
+#[tokio::test]
+async fn switching_to_a_new_session_opens_it_as_asked_and_parks_it_for_the_loop() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+
+    let switched = shared
+        .switch_to(SwitchTo::New(
+            NewSession::default()
+                .with_cwd("/work")
+                .with_worktree(Some("feature".to_owned())),
+        ))
+        .await
+        .expect("the manager opens it");
+
+    let created = manager.created.lock().expect("the record is not poisoned");
+    assert_eq!(created[0].cwd.as_deref(), Some(Path::new("/work")));
+    assert_eq!(
+        created[0].worktree,
+        WorktreeChoice::New(Some("feature".to_owned()))
+    );
+    let next = shared.take_switch().expect("the loop shows it next");
+    assert_eq!(switched.id, next.id());
+    assert_eq!(switched.cwd, next.cwd());
+}
+
+#[tokio::test]
+async fn switching_to_a_stored_session_resumes_it_by_id_and_says_its_warnings() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+
+    shared
+        .switch_to(SwitchTo::Stored {
+            id: "01J".to_owned(),
+        })
+        .await
+        .expect("the manager resumes it");
+
+    let resumed = manager.resumed.lock().expect("the record is not poisoned");
+    assert_eq!(resumed[0].target, ResumeTarget::Id("01J".to_owned()));
+    assert_eq!(
+        resumed[0].cwd,
+        std::env::current_dir().expect("a directory")
+    );
+    assert!(
+        shared.app().blocks.iter().any(|block| matches!(
+            block,
+            Block::Note { kind: crate::app::NoteKind::Warning, text }
+                if text == "the session was started by a newer build"
+        )),
+        "the surface says what the session was opened with"
+    );
+}
+
+/// A command can ask twice. Only the last session is shown, so the one before
+/// it is closed rather than left open with nothing that will ever close it.
+#[tokio::test]
+async fn a_second_switch_closes_the_session_the_first_one_opened() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+
+    let first = shared
+        .switch_to(SwitchTo::New(NewSession::default()))
+        .await
+        .expect("it opens");
+    shared
+        .switch_to(SwitchTo::New(NewSession::default()))
+        .await
+        .expect("it opens");
+
+    assert_eq!(
+        *manager.closed.lock().expect("the record is not poisoned"),
+        [first.id]
+    );
+    assert!(shared.take_switch().is_some());
+}
+
+/// A command that asks for a session and then waits to be cancelled.
+struct Stalls;
+
+#[async_trait]
+impl SlashCommand for Stalls {
+    fn name(&self) -> &str {
+        "stall"
+    }
+
+    fn summary(&self) -> &str {
+        "opens a session and never finishes"
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        services
+            .switch_to(SwitchTo::New(NewSession::default()))
+            .await?;
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn cancelling_a_command_closes_the_session_it_opened() {
+    let manager = Arc::new(Where::default());
+    let shared = surface(&manager, None);
+    shared.replace_slash_commands(vec![entry(Stalls)]);
+    let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+    let ran = slash_cancellable(&shared, &session, "/stall", &Signals::raised()).await;
+
+    assert!(ran.is_none());
+    assert_eq!(
+        manager
+            .closed
+            .lock()
+            .expect("the record is not poisoned")
+            .len(),
+        1,
+        "the session nothing will show is closed"
+    );
+    assert!(
+        shared.take_switch().is_none(),
+        "the next command must not move to it"
     );
 }

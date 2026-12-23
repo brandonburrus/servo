@@ -1488,6 +1488,11 @@ async fn slash_cancellable(
     shared
         .app()
         .remark(format!("`/{name}` was cancelled; nothing was changed"));
+    // It may have asked for a session before it was cancelled, and a later
+    // command must not be the one to move there.
+    if let Some(unshown) = shared.take_switch() {
+        shared.discard(unshown).await;
+    }
     let _ = shared.draw();
     None
 }
