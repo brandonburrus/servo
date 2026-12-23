@@ -8,15 +8,16 @@
 //! Nothing a child renders reaches this process's terminal: the plugin reads the
 //! child's last reply, and the full account of what it did is in its own log.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    AgentOpen, AgentSetup, ChildHost, ChildRequest, Children, ConfigOverride, DiscardEvents,
-    Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, PluginSet, ProjectConfigPolicy,
-    RedactionBoundary, Session, SessionStore, commands_from, granted_from,
+    AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, ConfigOverride,
+    DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, PluginSet,
+    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
@@ -62,6 +63,9 @@ pub(crate) struct ChildSessions {
     pub(crate) headless: HeadlessPolicy,
     /// The run's sandbox settings, which its agents run under wherever they work.
     pub(crate) sandbox: RunSandbox,
+    /// The branches of agents whose worktree could not be made, which stay for the
+    /// changes they hold.
+    pub(crate) unmade: Mutex<BTreeSet<String>>,
 }
 
 /// The approval policy and scope of the run, shared with whatever reloads its
@@ -94,6 +98,7 @@ impl ChildSessions {
             overrides,
             headless,
             sandbox,
+            unmade: Mutex::default(),
         })
     }
 }
@@ -111,7 +116,14 @@ impl ChildHost for ChildSessions {
 
     async fn prepare_agent(&self, request: &ChildRequest<'_>) -> PluginResult<AgentSetup> {
         self.check_agent(request)
+            .await
             .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    async fn forget_agent(&self, spec: &ChildSpawnSpec) {
+        if let Some(worktree) = &spec.worktree {
+            self.forget_worktree(worktree).await;
+        }
     }
 
     async fn open_agent(self: Arc<Self>, open: AgentOpen<'_>) -> PluginResult<OpenedAgent> {
@@ -124,6 +136,19 @@ impl ChildHost for ChildSessions {
         self.check_continue(session, spec)
             .await
             .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    async fn close_agent(&self, spec: &ChildSpawnSpec) -> AgentWork {
+        match &spec.worktree {
+            Some(worktree) => self.end_worktree(worktree, false).await,
+            None => AgentWork::default(),
+        }
+    }
+
+    async fn retire_agent(&self, spec: &ChildSpawnSpec) {
+        if let Some(worktree) = &spec.worktree {
+            self.end_worktree(worktree, true).await;
+        }
     }
 
     fn stored(&self, session: &SessionId) -> PluginResult<Vec<Event>> {
@@ -139,12 +164,13 @@ impl ChildSessions {
         &self,
         request: &ChildRequest<'_>,
         dir: &Path,
+        policy: ProjectConfigPolicy,
     ) -> Result<app::Prepared, Fail> {
         let spec = request.spec;
         // The child's own config layers: its directory is its workspace, and a
         // model override is resolved the way `run -m` resolves one. A child that
         // names no model asks the one its parent asked.
-        let loaded = app::read_at(Some(dir), self.policy, &self.overrides)?;
+        let loaded = app::read_at(Some(dir), policy, &self.overrides)?;
         let mut prepared = app::prepare_from(
             &loaded,
             spec.model.as_deref(),
@@ -219,7 +245,7 @@ impl ChildSessions {
                 )
             })?
             .to_owned();
-        let prepared = self.prepare_child(&request, &dir)?;
+        let prepared = self.prepare_child(&request, &dir, self.policy)?;
 
         let open = Arc::new(
             self.store

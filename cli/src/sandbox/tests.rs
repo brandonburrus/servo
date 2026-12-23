@@ -77,13 +77,13 @@ fn status_context_separates_the_user_home_from_the_servo_home() {
             .expect("absolute user config"),
     );
 
-    let paths = StatusPaths {
+    let paths = SandboxPaths {
         servo_home: Some(servo_home.clone()),
         user_home: Some(user_home.clone()),
         user_config: user_config.clone(),
         cwd: sources.cwd.clone(),
     };
-    let context = status_context(&sandbox_setup, &paths);
+    let context = context(&sandbox_setup.sandbox, &paths);
 
     assert_eq!(context.home, Some(user_home));
     assert_eq!(context.servo_home, Some(servo_home.clone()));

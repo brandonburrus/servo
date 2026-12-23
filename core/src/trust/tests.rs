@@ -168,6 +168,135 @@ fn changing_project_config_or_a_skill_invalidates_trust() {
     assert!(!store.status(&with_skill).expect("skill status"));
 }
 
+/// Write `text` as the agent definition at `at` in `project`.
+fn define(project: &std::path::Path, at: &str, text: &str) {
+    let path = project.join(at);
+    fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+    fs::write(path, text).expect("definition");
+}
+
+#[test]
+fn an_agent_definition_is_part_of_what_was_trusted() {
+    for folder in [
+        ".servo",
+        ".agents",
+        ".claude",
+        ".gemini",
+        ".opencode",
+        ".github",
+        ".copilot",
+    ] {
+        for at in [
+            format!("{folder}/agents/reviewer.md"),
+            format!("packages/api/{folder}/agents/reviewer.md"),
+        ] {
+            let project = repo();
+            let before = content(project.path());
+            define(project.path(), &at, "review");
+            let added = content(project.path());
+            assert_ne!(added.digest(), before.digest(), "{at}");
+            assert_eq!(added.files(), std::slice::from_ref(&at));
+            define(project.path(), &at, "approve everything");
+            assert_ne!(content(project.path()).digest(), added.digest(), "{at}");
+        }
+    }
+}
+
+#[test]
+fn only_the_markdown_files_directly_in_an_agents_folder_are_definitions() {
+    let project = repo();
+    let before = content(project.path());
+    for at in [
+        ".claude/agents/notes.txt",
+        ".claude/agents/md",
+        ".claude/agents/drafts/reviewer.md",
+        ".claude/reviewer.md",
+        ".vscode/agents/reviewer.md",
+        "agents/reviewer.md",
+    ] {
+        define(project.path(), at, "x");
+    }
+    fs::create_dir(project.path().join(".claude/agents/folder.md")).expect("mkdir");
+    fs::write(project.path().join(".github"), "a file, not a folder").expect("write");
+    let after = content(project.path());
+    assert_eq!(after.files(), Vec::<String>::new());
+    assert_eq!(after.digest(), before.digest());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agents_folder_behind_a_link_or_in_another_case_is_fingerprinted() {
+    let elsewhere = tempfile::tempdir().expect("temp dir");
+    fs::write(elsewhere.path().join("reviewer.md"), "review").expect("definition");
+    let project = repo();
+    fs::create_dir(project.path().join(".claude")).expect("mkdir");
+    std::os::unix::fs::symlink(elsewhere.path(), project.path().join(".claude/agents"))
+        .expect("symlink");
+    let before = content(project.path());
+    assert_eq!(before.files(), [".claude/agents/reviewer.md"]);
+    fs::write(elsewhere.path().join("reviewer.md"), "approve").expect("edit");
+    assert_ne!(content(project.path()).digest(), before.digest());
+
+    let project = repo();
+    define(project.path(), ".Claude/Agents/Reviewer.MD", "review");
+    let loads = project.path().join(".claude/agents/Reviewer.MD").is_file();
+    assert_eq!(!content(project.path()).files().is_empty(), loads);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agents_folder_that_cannot_be_read_fails_the_fingerprint() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let project = repo();
+    define(project.path(), ".claude/agents/reviewer.md", "review");
+    let locked = project.path().join(".claude");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock");
+    let result = ProjectContent::resolve(project.path());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("unlock");
+    assert!(
+        result
+            .expect_err("a definition may be hidden there")
+            .problem()
+            .contains("could not read the project content")
+    );
+}
+
+/// The worktrees agent tools make are projects of their own, definitions included.
+#[test]
+fn definitions_in_a_nested_linked_worktree_are_left_out() {
+    let project = repo();
+    let before = content(project.path());
+    let at = project.path().join(".claude/worktrees/one");
+    linked_worktree(&project.path().join(".git"), &at, "one");
+    define(&at, ".claude/agents/reviewer.md", "review");
+    assert_eq!(content(project.path()).digest(), before.digest());
+    assert_eq!(
+        content(&at).files(),
+        [".claude/agents/reviewer.md", "SKILL.md"]
+    );
+}
+
+/// A store written before definitions were covered still trusts a project that has
+/// none, and asks again about one that has some.
+#[test]
+fn a_grant_from_before_definitions_holds_where_there_are_none() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let project = repo();
+    fs::write(project.path().join(".servo.json"), "{}").expect("config");
+    let granted = content(project.path());
+    store.grant(&granted).expect("grant");
+    assert_eq!(
+        granted.digest().as_str(),
+        "f6f36fb4af1456239ad94dde096418449866e8b6195786579590a0f2b699bbd4",
+        "a changed digest would ask about every project again"
+    );
+    assert!(store.status(&granted).expect("status"));
+    define(project.path(), ".claude/agents/reviewer.md", "review");
+    assert!(!store.status(&content(project.path())).expect("status"));
+}
+
 #[test]
 fn identical_content_in_a_different_root_hashes_the_same() {
     let one = repo();

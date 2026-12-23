@@ -1,9 +1,10 @@
 //! Project trust decisions, stored outside config in a versioned user file.
 //!
 //! A project's identity is its canonical local root plus the content of the
-//! project-owned files that can change host behavior (`.servo.json` and project
-//! `SKILL.md` files). Changing either invalidates trust and asks again. The only
-//! trust state is `$SERVO_HOME/trust.json`; config can never grant trust.
+//! project-owned files that can change host behavior (`.servo.json`, project
+//! `SKILL.md` files, and agent definitions). Changing any of them invalidates trust
+//! and asks again. The only trust state is `$SERVO_HOME/trust.json`; config can
+//! never grant trust.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -23,6 +24,18 @@ pub use servo_agent_sdk::TRUST_FILE;
 
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;
+
+/// The folders a project's agent definitions are read from: every Markdown file
+/// directly in `agents/` under one of them.
+const AGENT_PARENTS: [&str; 7] = [
+    ".servo",
+    ".agents",
+    ".claude",
+    ".gemini",
+    ".opencode",
+    ".github",
+    ".copilot",
+];
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
@@ -170,15 +183,21 @@ impl ProjectApproval {
 pub struct ProjectContent {
     root: ProjectRoot,
     digest: Sha256Hex,
+    files: Vec<String>,
 }
 
 impl ProjectContent {
     /// Resolve the project root containing `cwd` and fingerprint every
-    /// `.servo.json` and `SKILL.md` in that project.
+    /// `.servo.json`, `SKILL.md`, and agent definition in that project.
     pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
         let root = ProjectRoot::resolve(cwd)?;
-        let digest = project_digest(root.as_path())?;
-        Ok(Self { root, digest })
+        let files = project_files(root.as_path())?;
+        let digest = project_digest(root.as_path(), &files)?;
+        Ok(Self {
+            root,
+            digest,
+            files,
+        })
     }
 
     pub fn root(&self) -> &ProjectRoot {
@@ -188,17 +207,21 @@ impl ProjectContent {
     pub fn digest(&self) -> &Sha256Hex {
         &self.digest
     }
+
+    /// The files the digest covers, by their path below the root.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
 }
 
-/// Fingerprint the project files whose content can affect host behavior.
+/// The project files whose content can affect host behavior, sorted.
 ///
-/// The path and exact bytes of every `.servo.json` and `SKILL.md` below the root
-/// (see [`add_trust_files`]) are hashed in sorted order, skipping `.git` and the repository's own linked
-/// worktrees nested below the root (see [`is_skipped_worktree`]). Symlinked files and
-/// directories are followed with cycle detection so an out-of-tree target cannot
-/// change under a trusted path unnoticed. Unreadable matching content fails
-/// closed rather than producing a digest that omits it.
-fn project_digest(root: &Path) -> Result<Sha256Hex, TrustError> {
+/// Every `.servo.json`, `SKILL.md`, and agent definition below the root (see
+/// [`add_trust_files`] and [`add_agent_files`]), skipping `.git` and the repository's
+/// own linked worktrees nested below the root (see [`is_skipped_worktree`]).
+/// Symlinked files and directories are followed with cycle detection so an
+/// out-of-tree target cannot change under a trusted path unnoticed.
+fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
     let mut files = Vec::new();
     let mut ancestors = BTreeSet::new();
     if let Ok(canonical) = fs::canonicalize(root) {
@@ -215,11 +238,16 @@ fn project_digest(root: &Path) -> Result<Sha256Hex, TrustError> {
     )?;
     files.sort();
     files.dedup();
+    Ok(files)
+}
 
+/// Fingerprint `files` by the path and exact bytes of each. Unreadable content
+/// fails closed rather than producing a digest that omits it.
+fn project_digest(root: &Path, files: &[String]) -> Result<Sha256Hex, TrustError> {
     let mut hasher = Sha256::new();
     hasher.update(b"servo-project-content-v1\0");
     for relative in files {
-        let path = root.join(&relative);
+        let path = root.join(relative);
         let bytes = fs::read(&path).map_err(|error| content_error(&path, error))?;
         let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
         hasher.update(length.to_be_bytes());
@@ -245,7 +273,8 @@ fn content_error(path: &Path, error: std::io::Error) -> TrustError {
             "could not read the project content at {}: {error}",
             path.display()
         ),
-        "check that the project's .servo.json and SKILL.md files and directories are readable",
+        "check that the project's .servo.json, SKILL.md, and agent definition files and its \
+         directories are readable",
     )
 }
 
@@ -285,8 +314,8 @@ fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
 /// Whether the walk leaves out the directory at `path`, whose canonical form is
 /// `canonical`. A linked worktree is its own project with its own trust
 /// decision, so it is skipped when it sits under a `worktrees` or `.worktrees`
-/// directory. That is an allowlist on purpose: no default skill file can be
-/// inside such a tree, whereas excluding skill directories by name misses the
+/// directory. That is an allowlist on purpose: no default skill file and no agent
+/// definition can be inside such a tree, whereas excluding skill directories by name misses the
 /// spellings a filesystem folds together. A symlinked entry and a directory that
 /// lost its `.git` file are walked. Ceiling: a custom `skills.project_dirs`
 /// entry that itself names a `worktrees` directory is not fully fingerprinted;
@@ -329,12 +358,14 @@ fn collect_project_files(
     }
     let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
     add_trust_files(root, relative, files)?;
+    let mut hidden = false;
     for entry in entries {
         let entry = entry.map_err(|error| content_error(&directory, error))?;
         let name = entry.file_name();
         if name == ".git" {
             continue;
         }
+        hidden |= name.as_encoded_bytes().starts_with(b".");
         let child_relative = relative.join(&name);
         let path = entry.path();
         let metadata = match fs::metadata(&path) {
@@ -360,6 +391,11 @@ fn collect_project_files(
             ancestors.remove(&canonical);
         }
     }
+    // Looked for only beside a dot name, because this runs for every directory of
+    // the project. No filesystem folds another character to a dot.
+    if hidden {
+        add_agent_files(root, relative, files)?;
+    }
     Ok(())
 }
 
@@ -372,25 +408,68 @@ fn add_trust_files(
     files: &mut Vec<String>,
 ) -> Result<(), TrustError> {
     for name in [PROJECT_FILE, "SKILL.md"] {
-        let child_relative = relative.join(name);
-        let path = root.join(&child_relative);
-        match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(content_error(&path, error)),
-        }
-        let text = child_relative.to_str().ok_or_else(|| {
-            TrustError::new(
-                format!(
-                    "the project file {} has a path that is not valid UTF-8",
-                    path.display()
-                ),
-                "rename the project path so its bytes are valid UTF-8",
-            )
-        })?;
-        files.push(text.to_owned());
+        add_file(root, &relative.join(name), files)?;
     }
+    Ok(())
+}
+
+/// Record the agent definitions in the folders directly below one directory. The
+/// folders are opened by name for the reason [`add_trust_files`] gives, and an ending
+/// is matched in any case, so no spelling a loader could accept is missed.
+fn add_agent_files(
+    root: &Path,
+    relative: &Path,
+    files: &mut Vec<String>,
+) -> Result<(), TrustError> {
+    for parent in AGENT_PARENTS {
+        let folder = relative.join(parent).join("agents");
+        let path = root.join(&folder);
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(content_error(&path, error)),
+        };
+        for entry in entries {
+            let name = entry
+                .map_err(|error| content_error(&path, error))?
+                .file_name();
+            if Path::new(&name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+            {
+                add_file(root, &folder.join(name), files)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Record the file at `relative`, unless there is none.
+fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<(), TrustError> {
+    let path = root.join(relative);
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(content_error(&path, error)),
+    }
+    let text = relative.to_str().ok_or_else(|| {
+        TrustError::new(
+            format!(
+                "the project file {} has a path that is not valid UTF-8",
+                path.display()
+            ),
+            "rename the project path so its bytes are valid UTF-8",
+        )
+    })?;
+    files.push(text.to_owned());
     Ok(())
 }
 

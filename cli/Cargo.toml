@@ -55,6 +55,7 @@ jiff.workspace = true
 lexopt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "signal", "io-std", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
@@ -64,7 +65,6 @@ nix = { workspace = true, features = ["user"] }
 [dev-dependencies]
 insta.workspace = true
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

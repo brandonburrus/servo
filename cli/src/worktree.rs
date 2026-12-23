@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    PluginSettings, ProjectContent, ProjectRoot, TRUST_FILE, TrustError, TrustStore,
+    PluginSettings, ProjectContent, ProjectRoot, ProjectTrust, TRUST_FILE, TrustError, TrustStore,
 };
 use servo_agent_plugin_worktree::git;
 use servo_agent_plugin_worktree::{ID, Settings};
@@ -303,8 +303,7 @@ impl Worktrees {
         let root = self.root()?;
         // Read before anything is created: a trust store that cannot be read
         // fails closed, and it should fail before it leaves a checkout behind.
-        let source_content = ProjectContent::resolve(source).map_err(trust_fail)?;
-        let trusted = self.trust.status(&source_content).map_err(trust_fail)?;
+        let trust = self.source_trust(source)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let prefix = self
@@ -312,27 +311,48 @@ impl Worktrees {
             .as_ref()
             .map_or("", |settings| settings.default_prefix.as_str());
         let created = git::add(source, &root, name, prefix).map_err(refused)?;
-        // Written either way, so a grant an earlier worktree at this path left in
-        // the store is replaced rather than inherited.
-        let set = ProjectContent::resolve(&created.path).and_then(|target| {
-            if trusted && target.digest() == source_content.digest() {
-                self.trust.grant(&target)
-            } else {
-                self.trust.revoke(target.root())
-            }
-        });
-        if let Err(error) = set {
+        if let Err(fail) = self.inherit_trust(&trust, &created.path) {
             self.discard(source, &created);
-            return Err(Fail::new(
-                format!(
-                    "the worktree at {} could not be trusted, so it was removed: {}",
-                    created.path.display(),
-                    error.problem()
-                ),
-                error.hint(),
-            ));
+            return Err(fail);
         }
         Ok(Made { created })
+    }
+
+    /// Whether the project `source` is in is trusted, and for which content.
+    pub(crate) fn source_trust(&self, source: &Path) -> Result<ProjectTrust, Fail> {
+        ProjectTrust::resolve(source, &self.trust).map_err(trust_fail)
+    }
+
+    /// Trust the worktree at `path` when its source is trusted for the same content.
+    /// A failure is said as if the caller removes the worktree, which it has to.
+    pub(crate) fn inherit_trust(&self, source: &ProjectTrust, path: &Path) -> Result<(), Fail> {
+        // Written either way, so a grant an earlier worktree at this path left in
+        // the store is replaced rather than inherited.
+        ProjectContent::resolve(path)
+            .and_then(|target| {
+                if source.is_trusted() && target.digest() == source.content().digest() {
+                    self.trust.grant(&target)
+                } else {
+                    self.trust.revoke(target.root())
+                }
+            })
+            .map(drop)
+            .map_err(|error| {
+                Fail::new(
+                    format!(
+                        "the worktree at {} could not be trusted, so it was removed: {}",
+                        path.display(),
+                        error.problem()
+                    ),
+                    error.hint(),
+                )
+            })
+    }
+
+    /// Forget the trust of a worktree that is gone. A decision that cannot be taken
+    /// back covers only the content it was made for.
+    pub(crate) fn forget_trust(&self, root: &ProjectRoot) {
+        let _ = self.trust.revoke(root);
     }
 
     /// Remove a worktree [`git::add`] just created and its branch, on a
@@ -362,7 +382,7 @@ impl Worktrees {
     }
 
     /// The directory worktrees are created under.
-    fn root(&self) -> Result<PathBuf, Fail> {
+    pub(crate) fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
         settings
             .root_dir(self.home.as_deref(), &self.servo_home)
@@ -398,7 +418,7 @@ fn trust_fail(error: TrustError) -> Fail {
 }
 
 /// A git refusal as the command line prints it.
-fn refused(refusal: git::Refusal) -> Fail {
+pub(crate) fn refused(refusal: git::Refusal) -> Fail {
     let hint = refusal
         .hint
         .unwrap_or_else(|| "check the repository with git worktree list".to_owned());

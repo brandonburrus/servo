@@ -702,38 +702,10 @@ impl Prepared {
         boundary: &servo_agent_core::RedactionBoundary,
         read_only: bool,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
-        let mode = self.config.sandbox.mode.as_str();
-        let Some(registered) = self.plugins.executor(mode) else {
-            let available: Vec<&str> = self
-                .plugins
-                .contributions()
-                .executors()
-                .iter()
-                .map(|registered| registered.item().id())
-                .collect();
-            return Err(Fail::new(
-                format!("this build has no executor for {mode}"),
-                format!("set sandbox.mode to one of: {}", available.join(", ")),
-            ));
-        };
-        if let Err(reason) = registered.item().availability() {
-            return Err(Fail::new(
-                format!("the {mode} sandbox executor is unavailable: {reason}"),
-                format!(
-                    "fix that requirement or set sandbox.mode to {}",
-                    DEFAULT_SANDBOX_MODE
-                ),
-            ));
-        }
         let context = self
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_read_only(read_only);
-        registered.item().create(&context).map_err(|error| {
-            Fail::new(
-                format!("the {mode} sandbox executor could not start: {error}"),
-                "check the sandbox settings and the session directory",
-            )
-        })
+        create_executor(&self.plugins, &self.config.sandbox.mode, &context)
     }
 
     /// Whether the executor `sandbox.mode` names can keep a session from writing to
@@ -801,6 +773,41 @@ impl Prepared {
         .with_audit(audit)
         .with_redactor(Some(redactor))
     }
+}
+
+/// The executor `plugins` registered for `mode`, checked for availability.
+pub(crate) fn create_executor(
+    plugins: &PluginSet,
+    mode: &str,
+    context: &servo_agent_sdk::ExecutorContext,
+) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
+    let Some(registered) = plugins.executor(mode) else {
+        let available: Vec<&str> = plugins
+            .contributions()
+            .executors()
+            .iter()
+            .map(|registered| registered.item().id())
+            .collect();
+        return Err(Fail::new(
+            format!("this build has no executor for {mode}"),
+            format!("set sandbox.mode to one of: {}", available.join(", ")),
+        ));
+    };
+    if let Err(reason) = registered.item().availability() {
+        return Err(Fail::new(
+            format!("the {mode} sandbox executor is unavailable: {reason}"),
+            format!(
+                "fix that requirement or set sandbox.mode to {}",
+                DEFAULT_SANDBOX_MODE
+            ),
+        ));
+    }
+    registered.item().create(context).map_err(|error| {
+        Fail::new(
+            format!("the {mode} sandbox executor could not start: {error}"),
+            "check the sandbox settings and the session directory",
+        )
+    })
 }
 
 /// The host's redaction boundary as the executor-facing trait.

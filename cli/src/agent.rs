@@ -7,6 +7,8 @@
 //! runs under the sandbox settings of the run, so a config in the directory it works
 //! in cannot give it more than the session that started it has.
 
+mod worktree;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,8 +16,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use servo_agent_core::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, DiscardEvents, Emitter, FANOUT_CAPACITY,
-    Fanout, LOGGING_WARNING_CODE, LockedDir, OpenSession, OpenedAgent, ResumeFindings,
-    SandboxConfig, SessionStore, StoreError, TELEMETRY_WARNING_CODE,
+    Fanout, LOGGING_WARNING_CODE, LockedDir, OpenSession, OpenedAgent, ProjectConfigPolicy,
+    ResumeFindings, SandboxConfig, SessionStore, StoreError, TELEMETRY_WARNING_CODE,
 };
 use servo_agent_sdk::{
     ChildSpawnSpec, Command, CommandIo, CommandSpec, Error, EventPayload, Invocation,
@@ -134,7 +136,8 @@ impl Command for Withheld {
 }
 
 impl ChildSessions {
-    /// The directory an agent works in: its worktree, or the one its parent works in.
+    /// The directory an agent works in when it has no worktree of its own, and is
+    /// started from when it has.
     fn agent_dir(&self, request: &ChildRequest<'_>) -> PathBuf {
         resolved(&request.spec.cwd.clone().map_or_else(
             || request.parent_cwd.to_path_buf(),
@@ -152,13 +155,21 @@ impl ChildSessions {
 
     /// The config, model and plugins of an agent in `dir`, under the run's sandbox.
     fn prepare_in(&self, request: &ChildRequest<'_>, dir: &Path) -> Result<app::Prepared, Fail> {
-        let mut prepared = self.prepare_child(request, dir)?;
+        // The files a worktree lacks can cost it the trust its source has. It then goes
+        // on without what trust allows, where a person's own run would stop to say so.
+        let policy = match self.policy {
+            ProjectConfigPolicy::RequireTrust if request.spec.worktree => {
+                ProjectConfigPolicy::SkipUntrusted
+            }
+            policy => policy,
+        };
+        let mut prepared = self.prepare_child(request, dir, policy)?;
         prepared.config.sandbox = self.run_sandbox();
         Ok(prepared)
     }
 
     /// Refuse what can be refused about an agent before it is queued.
-    pub(crate) fn check_agent(&self, request: &ChildRequest<'_>) -> Result<AgentSetup, Fail> {
+    pub(crate) async fn check_agent(&self, request: &ChildRequest<'_>) -> Result<AgentSetup, Fail> {
         let spec = request.spec;
         let dir = self.agent_dir(request);
         if !dir.is_dir() {
@@ -172,6 +183,12 @@ impl ChildSessions {
             return Err(Fail::new(
                 "a copy of this conversation keeps its model, effort and instructions",
                 "drop --fork, or drop --agent, --model and --effort",
+            ));
+        }
+        if spec.worktree && spec.read_only {
+            return Err(Fail::new(
+                "an agent with a worktree of its own writes to it, so it cannot be read-only",
+                "drop --worktree or --read-only",
             ));
         }
         let prepared = self.prepare_in(request, &dir)?;
@@ -193,6 +210,19 @@ impl ChildSessions {
                 ));
             }
             setup.unenforced = true;
+        }
+        // Last, because it leaves something behind.
+        if spec.worktree {
+            let label = spec
+                .label
+                .as_ref()
+                .or(spec.definition.as_ref().map(|definition| &definition.name))
+                .map(|label| request.parent_redaction.redact_text(label));
+            let (worktree, notes) = self
+                .start_worktree(&dir, request.parent_cwd, label, &request.parent)
+                .await?;
+            setup.worktree = worktree;
+            setup.notes = notes;
         }
         Ok(setup)
     }
@@ -261,7 +291,10 @@ impl ChildSessions {
     ) -> Result<OpenedAgent, Fail> {
         let request = &open.child;
         let recorded = open.recorded;
-        let dir = self.agent_dir(request);
+        let (dir, made) = match &recorded.worktree {
+            Some(worktree) => self.open_worktree(worktree).await?,
+            None => (self.agent_dir(request), false),
+        };
         if !dir.is_dir() {
             return Err(Fail::new(
                 format!("the directory {} is gone", dir.display()),
@@ -367,11 +400,18 @@ impl ChildSessions {
         );
         // A copy of the conversation is under its parent's prompt, which says nothing
         // about being an agent. One that is only being continued has read it already.
-        let notes = if recorded.fork && open.session.is_none() {
+        let mut notes = if recorded.fork && open.session.is_none() {
             vec![place.about]
         } else {
             Vec::new()
         };
+        if made && open.session.is_some() {
+            notes.push(
+                "Your worktree was removed after you ended and has been made again from your \
+                 branch. Files that git ignores are gone from it."
+                    .to_owned(),
+            );
+        }
         let session = match findings {
             Some(findings) => {
                 let session = plan.resume(&log, findings);
@@ -394,12 +434,16 @@ impl ChildSessions {
         session: &SessionId,
         spec: &ChildSpawnSpec,
     ) -> Result<(), Fail> {
-        if spec.worktree.is_none()
-            && let Some(cwd) = &spec.cwd
-            && !Path::new(cwd).is_dir()
+        let needed = match &spec.worktree {
+            // The worktree itself is made again from its branch.
+            Some(worktree) => Some(&worktree.source),
+            None => spec.cwd.as_ref(),
+        };
+        if let Some(dir) = needed
+            && !Path::new(dir).is_dir()
         {
             return Err(Fail::new(
-                format!("the directory {cwd} is gone"),
+                format!("the directory {dir} is gone"),
                 "start a new agent in a directory that exists",
             ));
         }

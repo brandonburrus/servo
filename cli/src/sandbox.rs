@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_core::{ConfigOverride, SandboxSetup, Sources, load_sandbox_config};
+use servo_agent_core::{ConfigOverride, SandboxConfig, SandboxSetup, Sources, load_sandbox_config};
 use servo_agent_sdk::{PriceTable, SandboxPosture};
 
 use crate::args::Fail;
@@ -47,43 +47,50 @@ fn report_for(verb: &Verb, sources: &Sources) -> Result<Report, Fail> {
         verb.needs.plugin_set()?,
     )
     .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
-    let servo_home = sources
-        .servo_home()
-        .map(|home| crate::sessions::absolute_home(&home))
-        .transpose()
-        .map_err(|error| {
-            Fail::new(
-                format!("the servo home directory could not be resolved: {error}"),
-                "set SERVO_HOME to a directory servo may write to",
-            )
-        })?;
-    let user_home = crate::app::user_home(&sources.env);
-    let user_config = sources
-        .user_config
-        .as_ref()
-        .map(|path| crate::sessions::absolute_home(path))
-        .transpose()
-        .map_err(|error| {
-            Fail::new(
-                format!("the user config path could not be resolved: {error}"),
-                "set SERVO_CONFIG to a path servo may read",
-            )
-        })?;
     let mode = setup.sandbox.mode.clone();
-    let paths = StatusPaths {
-        servo_home,
-        user_home,
-        user_config,
-        cwd: sources.cwd.clone(),
-    };
+    let paths = SandboxPaths::of(sources)?;
     Ok(describe(&mode, &setup, &set, &paths))
 }
 
-struct StatusPaths {
-    servo_home: Option<PathBuf>,
-    user_home: Option<PathBuf>,
-    user_config: Option<PathBuf>,
-    cwd: PathBuf,
+/// The paths a sandbox is built around when no session is open.
+#[derive(Clone, Debug)]
+pub(crate) struct SandboxPaths {
+    pub(crate) servo_home: Option<PathBuf>,
+    pub(crate) user_home: Option<PathBuf>,
+    pub(crate) user_config: Option<PathBuf>,
+    pub(crate) cwd: PathBuf,
+}
+
+impl SandboxPaths {
+    pub(crate) fn of(sources: &Sources) -> Result<Self, Fail> {
+        let servo_home = sources
+            .servo_home()
+            .map(|home| crate::sessions::absolute_home(&home))
+            .transpose()
+            .map_err(|error| {
+                Fail::new(
+                    format!("the servo home directory could not be resolved: {error}"),
+                    "set SERVO_HOME to a directory servo may write to",
+                )
+            })?;
+        let user_config = sources
+            .user_config
+            .as_ref()
+            .map(|path| crate::sessions::absolute_home(path))
+            .transpose()
+            .map_err(|error| {
+                Fail::new(
+                    format!("the user config path could not be resolved: {error}"),
+                    "set SERVO_CONFIG to a path servo may read",
+                )
+            })?;
+        Ok(Self {
+            servo_home,
+            user_home: crate::app::user_home(&sources.env),
+            user_config,
+            cwd: sources.cwd.clone(),
+        })
+    }
 }
 
 struct Report {
@@ -98,7 +105,7 @@ fn describe(
     mode: &str,
     setup: &SandboxSetup,
     set: &servo_agent_core::PluginSet,
-    paths: &StatusPaths,
+    paths: &SandboxPaths,
 ) -> Report {
     let available_executors: Vec<String> = set
         .contributions()
@@ -125,7 +132,7 @@ fn describe(
             network: setup.sandbox.network.clone(),
         };
     }
-    let context = status_context(setup, paths);
+    let context = context(&setup.sandbox, paths);
     let (posture, reason) = match registered.item().posture(&context) {
         Ok(posture) => (Some(posture), None),
         Err(error) => (
@@ -146,8 +153,11 @@ fn describe(
     }
 }
 
-/// The read-only context `servo sandbox status` asks a factory about.
-fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk::ExecutorContext {
+/// The context of an executor for commands in `paths.cwd` that belong to no session.
+pub(crate) fn context(
+    sandbox: &SandboxConfig,
+    paths: &SandboxPaths,
+) -> servo_agent_sdk::ExecutorContext {
     let audit_path = paths
         .servo_home
         .as_ref()
@@ -161,9 +171,9 @@ fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk:
     )
     .with_read_deny(servo_agent_sdk::resolve_read_deny(
         paths.user_home.as_deref(),
-        &setup.sandbox.read_deny,
+        &sandbox.read_deny,
     ))
-    .with_policy(setup.sandbox.network.clone())
+    .with_policy(sandbox.network.clone())
     .with_audit_path(audit_path)
 }
 

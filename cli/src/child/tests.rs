@@ -1044,7 +1044,7 @@ fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
             let request = factory.request(&spec, &redaction, &[]);
             let unlimited = factory
                 .host
-                .prepare_child(&request, &factory.project)
+                .prepare_child(&request, &factory.project, factory.host.policy)
                 .expect("prepared");
             let gates = |child| {
                 unlimited
