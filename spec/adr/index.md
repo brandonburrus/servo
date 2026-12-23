@@ -80,3 +80,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
 | 0074 | [A person's command carries no agent marker, and the session learns by name a secret the CLI prints](0074-person-commands-and-learned-secrets.md) | Accepted, amends 0030 | 2026-12-23 |
 | 0075 | [The manual is built into the binary from the site's own pages](0075-the-manual-is-built-in.md) | Accepted | 2026-12-23 |
+| 0076 | [The system prompt states nothing that changes by itself](0076-the-prompt-states-nothing-that-changes-by-itself.md) | Accepted | 2026-12-23 |

@@ -13,10 +13,10 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts, FrontendServices,
-    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PageRow, PickItem, PluginApply,
-    PluginContributionsListing, PluginListing, PluginToggle, PromptReport, PromptSize,
-    ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta, SlashCommand,
-    SlashCommandEntry, ThemeList, TurnReason,
+    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PagePart, PageRow, PickItem,
+    PluginApply, PluginContributionsListing, PluginListing, PluginToggle, PromptReport,
+    PromptSection, PromptSize, ReasoningInfo, ReloadReport, Result, SessionHandle, SessionMeta,
+    SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -1238,7 +1238,7 @@ impl SlashCommand for SystemPrompt {
     ) -> Result<()> {
         let report = session.system_prompt().await?;
         services
-            .page(Page::text("System prompt", prompt_page(&report)))
+            .page(Page::parts("System prompt", prompt_page(&report)))
             .await
     }
 }
@@ -1346,8 +1346,9 @@ fn records_text(message: &InspectedMessage, unread: Option<&str>) -> String {
 }
 
 /// What the page `/system-prompt` opens says: how big the prompt is and where the
-/// size comes from, then the prompt as the model reads it.
-fn prompt_page(report: &PromptReport) -> String {
+/// size comes from, then, between two lines, the prompt as the model reads it with
+/// each contribution's block named.
+fn prompt_page(report: &PromptReport) -> Vec<PagePart> {
     let mut text = format!(
         "Prompt  ~{} tokens · base ~{} of {} · warning limit {}\n",
         report.total_tokens,
@@ -1377,9 +1378,43 @@ fn prompt_page(report: &PromptReport) -> String {
         true => text.push_str("  None: this session sends the prompt alone\n"),
         false => sizes(&mut text, &report.tools, width),
     }
-    text.push_str("\nThe prompt, exactly as the model reads it\n\n");
-    text.push_str(&report.text);
-    text
+    text.push_str("\nThe prompt, exactly as the model reads it");
+    let mut parts = vec![PagePart::Note { text }, PagePart::Rule];
+    parts.extend(
+        pieces(&report.text, &report.sections)
+            .into_iter()
+            .map(|(id, text)| PagePart::Text {
+                text: text.to_owned(),
+                marker: id.map(|id| format!("[{id}]")),
+            }),
+    );
+    parts.push(PagePart::Rule);
+    parts
+}
+
+/// `text` cut before each of `sections`, each piece with the id of its section:
+/// one under the other they are the lines of `text` again. Sections that do not
+/// each begin a line of it, in order, name nothing. `servo session inspect` has
+/// its own copy, because this crate depends on the SDK alone.
+fn pieces<'a>(text: &'a str, sections: &'a [PromptSection]) -> Vec<(Option<&'a str>, &'a str)> {
+    let whole = vec![(None, text)];
+    let mut pieces = Vec::with_capacity(sections.len() + 1);
+    let (mut from, mut id) = (0, None);
+    for section in sections {
+        if section.start > from || id.is_some() {
+            let before = text.get(from..section.start);
+            let Some(before) = before.and_then(|piece| piece.strip_suffix('\n')) else {
+                return whole;
+            };
+            pieces.push((id, before));
+        }
+        (from, id) = (section.start, Some(section.id.as_str()));
+    }
+    let Some(rest) = text.get(from..) else {
+        return whole;
+    };
+    pieces.push((id, rest));
+    pieces
 }
 
 /// One line per part, its name at the left in `width` cells and what it costs in

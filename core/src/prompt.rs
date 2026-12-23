@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::PromptEnv;
-use servo_agent_sdk::{Contributions, InstructionSource, PromptBlock, PromptContribution};
+use servo_agent_sdk::{
+    Contributions, InstructionSource, PromptBlock, PromptContribution, PromptSection,
+};
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
 ///
@@ -49,7 +51,7 @@ const CLOSING: &str = "When the task is complete, reply with an overview summary
 /// The most bytes of workspace path the environment block prints, ellipsis included.
 ///
 /// The base prompt budget is fixed while a valid checkout path is not, so the one
-/// variable part is bounded: with the rest of the base at 197 bytes a 120-byte
+/// variable part is bounded: with the rest of the base at 164 bytes a 120-byte
 /// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
 const CWD_MAX_BYTES: usize = 120;
 
@@ -105,6 +107,7 @@ pub struct Size {
 pub struct Prompt {
     text: String,
     sizes: Vec<Size>,
+    sections: Vec<PromptSection>,
     sources: Vec<InstructionSource>,
     system_prompt_warn_limit: u64,
 }
@@ -120,6 +123,12 @@ impl Prompt {
         &self.sizes
     }
 
+    /// Where each block stands in [`text`](Self::text), in order, without the
+    /// blank lines that join them.
+    pub fn sections(&self) -> &[PromptSection] {
+        &self.sections
+    }
+
     /// Instruction files loaded into the prompt, in render order, without contents.
     pub fn sources(&self) -> &[InstructionSource] {
         &self.sources
@@ -130,14 +139,56 @@ impl Prompt {
     ///
     /// The per-contribution breakdown stays as rendered, because a rewrite of
     /// the whole text cannot attribute its change to one contribution; the
-    /// total and budget checks derive from the new text.
+    /// total and budget checks derive from the new text. The sections are
+    /// dropped: their ranges were measured on the old one.
     #[must_use]
     pub fn with_text(&self, text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             sizes: self.sizes.clone(),
+            sections: Vec::new(),
             sources: self.sources.clone(),
             system_prompt_warn_limit: self.system_prompt_warn_limit,
+        }
+    }
+
+    /// [`with_text`](Self::with_text) of this text passed through `rewrite`,
+    /// keeping the sections.
+    ///
+    /// The text is always the whole of it rewritten at once, so the rewrite sees
+    /// no less than it would on a request. The ranges are found again by
+    /// rewriting each block and each join alone. Where those do not add up to the
+    /// whole, because a match straddled two of them, no range can be trusted and
+    /// none is kept. The line the pattern redactor adds to a string it changed
+    /// belongs to no block, so it is left out of that sum.
+    #[must_use]
+    pub(crate) fn rewritten(&self, rewrite: impl Fn(&mut String)) -> Self {
+        let rewritten = |piece: &str| {
+            let mut after = piece.to_owned();
+            rewrite(&mut after);
+            let kept = unannounced(piece, &after).len();
+            after.truncate(kept);
+            after
+        };
+        let mut text = self.text.clone();
+        rewrite(&mut text);
+        let mut pieced = String::new();
+        let mut sections = Vec::with_capacity(self.sections.len());
+        let mut at = 0;
+        for section in &self.sections {
+            pieced.push_str(&rewritten(&self.text[at..section.start]));
+            let start = pieced.len();
+            pieced.push_str(&rewritten(&self.text[section.start..section.end]));
+            sections.push(PromptSection::new(&section.id, start, pieced.len()));
+            at = section.end;
+        }
+        pieced.push_str(&rewritten(&self.text[at..]));
+        if pieced != unannounced(&self.text, &text) {
+            sections.clear();
+        }
+        Self {
+            sections,
+            ..self.with_text(text)
         }
     }
 
@@ -193,6 +244,24 @@ impl Prompt {
     }
 }
 
+/// `after`, a rewrite of `before`, without the line the pattern redactor appends
+/// to a string it changed. The line comes last, so every range before it holds.
+fn unannounced<'a>(before: &str, after: &'a str) -> &'a str {
+    if before == after {
+        return after;
+    }
+    match after.rsplit_once("\n[redacted ") {
+        Some((body, count))
+            if count
+                .strip_suffix(" secret(s)]")
+                .is_some_and(|count| count.parse::<usize>().is_ok()) =>
+        {
+            body
+        }
+        _ => after,
+    }
+}
+
 pub use servo_agent_sdk::estimate_tokens;
 
 /// The base prompt, as a contribution core registers.
@@ -218,11 +287,10 @@ impl PromptContribution for Base {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
+            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}",
             env.os,
             env.arch,
-            clip_cwd(&env.workspace_root),
-            env.date
+            clip_cwd(&env.workspace_root)
         )))
     }
 }
@@ -324,6 +392,7 @@ pub async fn render_with(
 
     let mut text = String::new();
     let mut sizes: Vec<Size> = Vec::new();
+    let mut sections = Vec::new();
     for block in &blocks {
         let separator = if text.is_empty() { 0 } else { 2 };
         if separator > 0 {
@@ -331,6 +400,10 @@ pub async fn render_with(
         }
         let start = text.len();
         text.push_str(&block.text);
+        // A block with nothing in it has no lines to name.
+        if !block.text.is_empty() {
+            sections.push(PromptSection::new(&block.id, start, text.len()));
+        }
         // The separator belongs to the block it introduces, so every byte is
         // counted exactly once.
         push_size(&mut sizes, &block.id, text.len() - start + separator);
@@ -340,11 +413,17 @@ pub async fn render_with(
     let separator = if text.is_empty() { 0 } else { 2 };
     text.push_str(&"\n\n"[..separator]);
     text.push_str(CLOSING);
+    sections.push(PromptSection::new(
+        CORE_BASE,
+        text.len() - CLOSING.len(),
+        text.len(),
+    ));
     push_size(&mut sizes, CORE_BASE, CLOSING.len() + separator);
 
     Prompt {
         text,
         sizes,
+        sections,
         sources,
         system_prompt_warn_limit,
     }

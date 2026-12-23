@@ -264,6 +264,12 @@ fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
         rules < hello && rules < delegate,
         "the plugin's prompt block must come before the command index: {stdout}"
     );
+    // A pipe gets the report at 80 columns: the prompt between two lines, each
+    // block named.
+    assert!(stdout.starts_with(&"─".repeat(80)), "{stdout}");
+    for name in ["[core.base]", "[hello.rules]", "[core.index]"] {
+        assert!(stdout.contains(name), "{name} is missing: {stdout}");
+    }
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 

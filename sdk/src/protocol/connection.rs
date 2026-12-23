@@ -18,7 +18,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::{
-    CommandDoc, Page, PageContent, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo, Switched,
+    CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
+    Switched,
 };
 use crate::manager::Presentation;
 use crate::protocol::{
@@ -1082,6 +1083,9 @@ impl ShowPage {
     pub fn new(page_id: u64, page: &Page) -> Self {
         let content = match &page.content {
             PageContent::Text(text) => ShownContent::Text { text: text.clone() },
+            PageContent::Parts(parts) => ShownContent::Parts {
+                parts: parts.clone(),
+            },
             PageContent::Table { columns, rows } => ShownContent::Table {
                 columns: columns.clone(),
                 rows: rows
@@ -1109,6 +1113,9 @@ impl ShowPage {
 pub enum ShownContent {
     Text {
         text: String,
+    },
+    Parts {
+        parts: Vec<PagePart>,
     },
     Table {
         columns: Vec<String>,

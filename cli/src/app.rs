@@ -18,7 +18,7 @@ use servo_agent_core::{
     Emitter, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
     ProjectConfigPolicy, ProjectContent, Prompt, PromptSetup, RedactionBoundary, Shell,
     ShellSettings, Sources, TrustStore, TuiConfig, load_prompt_config, load_tui_config, render,
-    render_with, today,
+    render_with,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
@@ -469,7 +469,7 @@ fn render_for(
 /// What a prompt is filled in with: the machine it renders on, and the directory
 /// the session it belongs to runs in.
 fn env_for(cwd: &str) -> PromptEnv {
-    PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today())
+    PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd)
 }
 
 impl Prepared {
