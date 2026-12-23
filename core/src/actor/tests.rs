@@ -1118,6 +1118,8 @@ async fn a_hosted_handle_is_a_name_for_a_session_and_not_a_way_into_it() {
 /// answers, one that never does until it is cancelled, and one that unwinds
 /// the way a plugin bug does.
 mod through_a_driver {
+    use servo_agent_sdk::TextDelta;
+
     use std::collections::VecDeque;
     use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1237,9 +1239,7 @@ mod through_a_driver {
                 Some(Reply::Gated(gate)) => {
                     gate.notified().await;
                     Ok(Box::pin(futures::stream::iter(vec![
-                        Ok(ModelDelta::Text {
-                            text: "ok".to_owned(),
-                        }),
+                        Ok(ModelDelta::Text(TextDelta::new("ok"))),
                         Ok(ModelDelta::Finish {
                             finish_reason: FinishReason::new(FinishReason::STOP),
                             usage: Usage::default(),
@@ -1252,9 +1252,7 @@ mod through_a_driver {
                     "the script ran out".to_owned(),
                 )),
                 Some(Reply::Answers) => Ok(Box::pin(futures::stream::iter(vec![
-                    Ok(ModelDelta::Text {
-                        text: "ok".to_owned(),
-                    }),
+                    Ok(ModelDelta::Text(TextDelta::new("ok"))),
                     Ok(ModelDelta::Finish {
                         finish_reason: FinishReason::new(FinishReason::STOP),
                         usage: Usage::default(),
@@ -1274,9 +1272,7 @@ mod through_a_driver {
                     }),
                 ]))),
                 Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
-                    Ok(ModelDelta::Text {
-                        text: "half an answer".to_owned(),
-                    }),
+                    Ok(ModelDelta::Text(TextDelta::new("half an answer"))),
                     Err(servo_agent_sdk::Error::Other("the stream broke".to_owned())),
                 ]))),
             }

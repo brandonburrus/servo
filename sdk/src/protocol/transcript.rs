@@ -952,9 +952,13 @@ fn safe_blocks(blocks: Vec<AssistantBlock>) -> Vec<AssistantBlock> {
     blocks
         .into_iter()
         .map(|block| match block {
-            AssistantBlock::Text { text } => AssistantBlock::text(safe_string(text)),
-            AssistantBlock::Reasoning { text, opaque } => {
-                AssistantBlock::reasoning(safe_string(text), opaque)
+            AssistantBlock::Text(mut block) => {
+                safe(&mut block.text);
+                AssistantBlock::Text(block)
+            }
+            AssistantBlock::Reasoning(mut block) => {
+                safe(&mut block.text);
+                AssistantBlock::Reasoning(block)
             }
             AssistantBlock::ToolCall(call) => AssistantBlock::ToolCall(safe_call(call)),
         })

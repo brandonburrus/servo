@@ -1,3 +1,4 @@
+use servo_agent_sdk::{ReasoningDelta, TextDelta};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -2076,7 +2077,7 @@ impl Provider for Answers {
     ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
         let text = self.reply.clone().unwrap_or_else(|| "ok".to_owned());
         Ok(Box::pin(futures::stream::iter(vec![
-            Ok(ModelDelta::Text { text }),
+            Ok(ModelDelta::Text(TextDelta::new(text))),
             Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: Usage::default(),
@@ -2326,9 +2327,7 @@ async fn a_provider_prepare_failure_is_redacted_before_the_first_round() {
 async fn cancelling_while_the_provider_prepares_leaves_no_user_message() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    let provider = Plays::gated([vec![Ok(ModelDelta::Text {
-        text: "never sent".to_owned(),
-    })]]);
+    let provider = Plays::gated([vec![Ok(ModelDelta::Text(TextDelta::new("never sent")))]]);
     let mut session = session_with(&cwd, &keeps, provider.clone());
     let cancel = CancellationToken::new();
     let mut sending = Box::pin(session.send("hello", &cancel));
@@ -3182,14 +3181,11 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = String::new();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (vec![call()])
@@ -3222,14 +3218,11 @@ fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = String::new();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (vec![call()])
@@ -3643,9 +3636,7 @@ impl Provider for CallsOnce {
             ]
         } else {
             vec![
-                Ok(ModelDelta::Text {
-                    text: "done".to_owned(),
-                }),
+                Ok(ModelDelta::Text(TextDelta::new("done"))),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
@@ -3703,9 +3694,7 @@ impl Provider for ReusesTheId {
             ]
         } else {
             vec![
-                Ok(ModelDelta::Text {
-                    text: "done".to_owned(),
-                }),
+                Ok(ModelDelta::Text(TextDelta::new("done"))),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
@@ -3968,14 +3957,11 @@ async fn an_abandoned_turn_answers_the_calls_nobody_reached() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = String::new();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (calls)
@@ -4248,9 +4234,7 @@ impl Provider for Gated {
 
 fn saying(text: &str, reason: &str) -> Vec<super::Result<ModelDelta>> {
     vec![
-        Ok(ModelDelta::Text {
-            text: text.to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new(text.to_owned()))),
         finishing(reason),
     ]
 }
@@ -5031,12 +5015,7 @@ async fn a_command_a_turn_ran_is_recorded_with_what_it_wrote() {
 async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    let mut first = vec![Ok(ModelDelta::Reasoning {
-        text: "look first".to_owned(),
-        opaque: None,
-        details: None,
-        field: None,
-    })];
+    let mut first = vec![Ok(ModelDelta::Reasoning(ReasoningDelta::new("look first")))];
     first.extend(running("printf 'ran'"));
     let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
     let mut session = session_with(&cwd, &keeps, provider.clone());
@@ -5094,21 +5073,13 @@ async fn a_reply_records_its_structured_thought_and_who_served_it() {
     let first = serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0});
     let second = serde_json::json!({"type": "reasoning.text", "text": "b", "index": 1});
     let provider = Plays::new([vec![
-        Ok(ModelDelta::Reasoning {
-            text: "a".to_owned(),
-            opaque: None,
-            details: Some(vec![first.clone()]),
-            field: None,
-        }),
-        Ok(ModelDelta::Reasoning {
-            text: "b".to_owned(),
-            opaque: None,
-            details: Some(vec![second.clone()]),
-            field: None,
-        }),
-        Ok(ModelDelta::Text {
-            text: "done".to_owned(),
-        }),
+        Ok(ModelDelta::Reasoning(
+            ReasoningDelta::new("a").with_details(Some(vec![first.clone()])),
+        )),
+        Ok(ModelDelta::Reasoning(
+            ReasoningDelta::new("b").with_details(Some(vec![second.clone()])),
+        )),
+        Ok(ModelDelta::Text(TextDelta::new("done"))),
         Ok(ModelDelta::Served(servo_agent_sdk::ServedBy::new(
             Some("gpt-5-2025-08-07".to_owned()),
             Some("fp_1".to_owned()),
@@ -5157,15 +5128,8 @@ async fn a_reply_that_names_neither_records_neither() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let provider = Plays::new([vec![
-        Ok(ModelDelta::Reasoning {
-            text: "plain".to_owned(),
-            opaque: None,
-            details: None,
-            field: None,
-        }),
-        Ok(ModelDelta::Text {
-            text: "done".to_owned(),
-        }),
+        Ok(ModelDelta::Reasoning(ReasoningDelta::new("plain"))),
+        Ok(ModelDelta::Text(TextDelta::new("done"))),
         finishing(FinishReason::STOP),
     ]]);
     let mut session = session_with(&cwd, &keeps, provider);
@@ -5192,19 +5156,14 @@ async fn structured_thought_is_redacted_before_the_log_and_the_transcript_keep_i
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let provider = Plays::new([vec![
-        Ok(ModelDelta::Reasoning {
-            text: "plain".to_owned(),
-            opaque: None,
-            details: Some(vec![serde_json::json!({
+        Ok(ModelDelta::Reasoning(
+            ReasoningDelta::new("plain").with_details(Some(vec![serde_json::json!({
                 "type": "reasoning.text",
                 "index": 0,
                 "text": "session-secret thought",
-            })]),
-            field: None,
-        }),
-        Ok(ModelDelta::Text {
-            text: "done".to_owned(),
-        }),
+            })])),
+        )),
+        Ok(ModelDelta::Text(TextDelta::new("done"))),
         finishing(FinishReason::STOP),
     ]]);
     let mut session = session_with(&cwd, &keeps, provider);
@@ -5472,27 +5431,16 @@ fn thought_of(reply: &super::Reply) -> String {
 #[test]
 fn a_reply_keeps_the_last_served_and_every_fragment_of_details_in_order() {
     let mut reply = super::Reply::default();
-    reply.apply(ModelDelta::Reasoning {
-        text: "a".to_owned(),
-        opaque: None,
-        details: Some(vec![serde_json::json!({"n": 1})]),
-        field: None,
-    });
-    reply.apply(ModelDelta::Reasoning {
-        text: "b".to_owned(),
-        opaque: None,
-        details: None,
-        field: None,
-    });
-    reply.apply(ModelDelta::Reasoning {
-        text: "c".to_owned(),
-        opaque: None,
-        details: Some(vec![
+    reply.apply(ModelDelta::Reasoning(
+        ReasoningDelta::new("a").with_details(Some(vec![serde_json::json!({"n": 1})])),
+    ));
+    reply.apply(ModelDelta::Reasoning(ReasoningDelta::new("b")));
+    reply.apply(ModelDelta::Reasoning(
+        ReasoningDelta::new("c").with_details(Some(vec![
             serde_json::json!({"n": 2}),
             serde_json::json!({"n": 3}),
-        ]),
-        field: None,
-    });
+        ])),
+    ));
     assert_eq!(thought_of(&reply), "abc");
     assert_eq!(
         reply.reasoning_details,
@@ -5528,12 +5476,9 @@ fn a_reply_merges_streamed_details_of_one_thought_into_the_whole_entry() {
     let text = |text: &str, signature: serde_json::Value| serde_json::json!({"type": "reasoning.text", "text": text, "signature": signature, "index": 0});
     let mut reply = super::Reply::default();
     for (fragment, signature) in [("one ", serde_json::Value::Null), ("two", "sig".into())] {
-        reply.apply(ModelDelta::Reasoning {
-            text: String::new(),
-            opaque: None,
-            details: Some(vec![text(fragment, signature)]),
-            field: None,
-        });
+        reply.apply(ModelDelta::Reasoning(
+            ReasoningDelta::new(String::new()).with_details(Some(vec![text(fragment, signature)])),
+        ));
     }
     assert_eq!(thought_of(&reply), "");
     assert_eq!(
@@ -5547,21 +5492,12 @@ fn a_reply_merges_streamed_details_of_one_thought_into_the_whole_entry() {
 #[test]
 fn a_delta_with_details_and_no_text_draws_no_thought() {
     let req_id = servo_agent_sdk::ReqId::from("req_1");
-    let only_details = ModelDelta::Reasoning {
-        text: String::new(),
-        opaque: None,
-        details: Some(vec![
+    let only_details =
+        ModelDelta::Reasoning(ReasoningDelta::new(String::new()).with_details(Some(vec![
             serde_json::json!({"type": "reasoning.encrypted", "data": "d"}),
-        ]),
-        field: None,
-    };
+        ])));
     assert_eq!(super::delta_event(&req_id, &only_details), None);
-    let spoken = ModelDelta::Reasoning {
-        text: "hm".to_owned(),
-        opaque: None,
-        details: None,
-        field: None,
-    };
+    let spoken = ModelDelta::Reasoning(ReasoningDelta::new("hm"));
     assert!(matches!(
         super::delta_event(&req_id, &spoken),
         Some(servo_agent_sdk::TransientPayload::ModelDelta { reasoning: Some(text), .. }) if text == "hm"
@@ -5582,27 +5518,17 @@ async fn a_thought_is_timed_across_the_window_it_spans() {
         // cannot land inside the range the assertion allows.
         (
             std::time::Duration::from_millis(220),
-            Ok(ModelDelta::Reasoning {
-                text: "look first".to_owned(),
-                opaque: None,
-                details: None,
-                field: None,
-            }),
+            Ok(ModelDelta::Reasoning(ReasoningDelta::new("look first"))),
         ),
         (
             std::time::Duration::from_millis(60),
-            Ok(ModelDelta::Reasoning {
-                text: " then look again".to_owned(),
-                opaque: None,
-                details: None,
-                field: None,
-            }),
+            Ok(ModelDelta::Reasoning(ReasoningDelta::new(
+                " then look again",
+            ))),
         ),
         (
             std::time::Duration::from_millis(0),
-            Ok(ModelDelta::Text {
-                text: "done".to_owned(),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new("done"))),
         ),
         (
             std::time::Duration::from_millis(0),
@@ -6647,9 +6573,7 @@ fn messages_of(warnings: &[(String, String)], code: &str) -> Vec<String> {
 /// `fingerprint`, either of which a gateway may leave out.
 fn served_reply(model: Option<&str>, fingerprint: Option<&str>) -> Vec<super::Result<ModelDelta>> {
     vec![
-        Ok(ModelDelta::Text {
-            text: "an answer".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("an answer"))),
         Ok(ModelDelta::Served(servo_agent_sdk::ServedBy::new(
             model.map(str::to_owned),
             fingerprint.map(str::to_owned),
@@ -7127,11 +7051,7 @@ async fn a_reload_forgets_the_last_fingerprint() {
 async fn a_reply_that_never_says_why_it_stopped_is_retried_and_then_fails_the_turn() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    let cut_short = || {
-        vec![Ok(ModelDelta::Text {
-            text: "half a thought".to_owned(),
-        })]
-    };
+    let cut_short = || vec![Ok(ModelDelta::Text(TextDelta::new("half a thought")))];
     let provider = Plays::new([
         cut_short(),
         cut_short(),
@@ -7217,9 +7137,9 @@ async fn a_turn_cancelled_while_the_model_is_talking_keeps_what_it_said() {
                 move |_cx: &mut std::task::Context<'_>| {
                     if !said {
                         said = true;
-                        return std::task::Poll::Ready(Some(Ok(ModelDelta::Text {
-                            text: "half a".to_owned(),
-                        })));
+                        return std::task::Poll::Ready(Some(Ok(ModelDelta::Text(TextDelta::new(
+                            "half a",
+                        )))));
                     }
                     // The person stopped the turn while the model was still
                     // talking, so nothing more will arrive.
@@ -7599,14 +7519,11 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = String::new();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (vec![ToolCall::new(
@@ -8326,9 +8243,7 @@ async fn the_served_names_and_the_ending_are_redacted_like_the_rest_of_a_reply()
     config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
     let reply = |fingerprint: &str| {
         vec![
-            Ok(ModelDelta::Text {
-                text: "ok".to_owned(),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new("ok"))),
             Ok(ModelDelta::Served(servo_agent_sdk::ServedBy::new(
                 Some("session-secret-model".to_owned()),
                 Some(fingerprint.to_owned()),
@@ -8414,12 +8329,9 @@ async fn a_reply_is_marked_only_when_all_its_thought_arrived_as_reasoning() {
         let mut reply: Vec<super::Result<ModelDelta>> = fragments
             .iter()
             .map(|(text, field)| {
-                Ok(ModelDelta::Reasoning {
-                    text: (*text).to_owned(),
-                    opaque: None,
-                    details: None,
-                    field: *field,
-                })
+                Ok(ModelDelta::Reasoning(
+                    ReasoningDelta::new((*text).to_owned()).with_field(*field),
+                ))
             })
             .collect();
         reply.extend(saying("done", FinishReason::STOP));
@@ -8463,15 +8375,10 @@ async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
     config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
     let provider = Plays::new([
         vec![
-            Ok(ModelDelta::Reasoning {
-                text: "session-secret thought".to_owned(),
-                opaque: None,
-                details: None,
-                field: None,
-            }),
-            Ok(ModelDelta::Text {
-                text: "session-secret answer".to_owned(),
-            }),
+            Ok(ModelDelta::Reasoning(ReasoningDelta::new(
+                "session-secret thought",
+            ))),
+            Ok(ModelDelta::Text(TextDelta::new("session-secret answer"))),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::from("call_1")),
@@ -8604,12 +8511,8 @@ async fn a_secret_split_across_reply_deltas_is_redacted_before_it_is_streamed() 
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let provider = Plays::new([vec![
-        Ok(ModelDelta::Text {
-            text: "session-".to_owned(),
-        }),
-        Ok(ModelDelta::Text {
-            text: "secret answer".to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new("session-"))),
+        Ok(ModelDelta::Text(TextDelta::new("secret answer"))),
         finishing(FinishReason::STOP),
     ]]);
     let mut session = session_with(&cwd, &keeps, provider);
@@ -8652,12 +8555,8 @@ async fn a_redactor_that_streams_emits_safe_deltas_before_the_reply_ends() {
     let provider = Gated::new(
         released,
         vec![vec![
-            Ok(ModelDelta::Text {
-                text: "Hello there ".to_owned(),
-            }),
-            Ok(ModelDelta::Text {
-                text: "session-secret answer".to_owned(),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new("Hello there "))),
+            Ok(ModelDelta::Text(TextDelta::new("session-secret answer"))),
             finishing(FinishReason::STOP),
         ]],
     );
@@ -8867,15 +8766,10 @@ async fn held_reasoning_tail_flushes_before_answer_text() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
     let provider = Plays::new([vec![
-        Ok(ModelDelta::Reasoning {
-            text: "thinking session-".to_owned(),
-            opaque: None,
-            details: None,
-            field: None,
-        }),
-        Ok(ModelDelta::Text {
-            text: "answer".to_owned(),
-        }),
+        Ok(ModelDelta::Reasoning(ReasoningDelta::new(
+            "thinking session-",
+        ))),
+        Ok(ModelDelta::Text(TextDelta::new("answer"))),
         finishing(FinishReason::STOP),
     ]]);
     let mut session = session_with(&cwd, &keeps, provider);
@@ -8915,9 +8809,7 @@ async fn held_text_flushes_before_tool_metadata() {
     let keeps = Keeps::default();
     let provider = Plays::new([
         vec![
-            Ok(ModelDelta::Text {
-                text: "Answer session-".to_owned(),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new("Answer session-"))),
             Ok(ModelDelta::ToolCall {
                 index: 0,
                 id: Some(CallId::from("call_1")),
@@ -12104,9 +11996,7 @@ async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_
 /// A reply that says `text` and reports `input_tokens` for its request.
 fn saying_with_usage(text: &str, input_tokens: u64) -> Vec<super::Result<ModelDelta>> {
     vec![
-        Ok(ModelDelta::Text {
-            text: text.to_owned(),
-        }),
+        Ok(ModelDelta::Text(TextDelta::new(text.to_owned()))),
         Ok(ModelDelta::Finish {
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::new(input_tokens, 1, None, None),
@@ -14230,4 +14120,224 @@ async fn a_reload_that_brings_a_redactor_reaches_later_job_logs() {
     session.reload().await.expect("the reload succeeds");
 
     assert_eq!(job_log_of(&session, cwd.path()).await, "[redacted]\n");
+}
+
+fn signed(signature: &str) -> Option<servo_agent_sdk::ProviderOpaque> {
+    Some(servo_agent_sdk::ProviderOpaque::new(serde_json::json!(
+        signature
+    )))
+}
+
+fn thinking(block: u32, text: &str, signature: Option<&str>) -> super::Result<ModelDelta> {
+    Ok(ModelDelta::Reasoning(
+        ReasoningDelta::new(text)
+            .with_block(Some(block))
+            .with_opaque(signature.and_then(signed)),
+    ))
+}
+
+fn answering(block: u32, text: &str) -> super::Result<ModelDelta> {
+    Ok(ModelDelta::Text(
+        TextDelta::new(text).with_block(Some(block)),
+    ))
+}
+
+/// What a surface was streamed: the block each piece names, whether it was a
+/// thought, its words, and the provider data that came with it.
+type Shown = (Option<u32>, bool, String, Option<serde_json::Value>);
+
+fn shown(keeps: &Keeps) -> Vec<Shown> {
+    keeps
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            servo_agent_sdk::EventPayload::Transient(
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    block,
+                    reasoning,
+                    text,
+                    opaque,
+                    ..
+                },
+            ) => {
+                let thought = reasoning.is_some();
+                let words = reasoning.or(text)?;
+                let opaque = opaque
+                    .map(|opaque| serde_json::to_value(opaque).expect("provider data serializes"));
+                Some((block, thought, words, opaque))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+async fn replied(
+    deltas: Vec<super::Result<ModelDelta>>,
+    redaction: Option<crate::plugins::RedactionBoundary>,
+) -> (Keeps, Vec<servo_agent_sdk::AssistantBlock>) {
+    let keeps = Keeps::default();
+    let mut session = session_with(&std::env::temp_dir(), &keeps, Plays::new([deltas]));
+    if let Some(redaction) = redaction {
+        session.set_redaction(redaction);
+    }
+    session
+        .send("answer", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+    let replies = committed_of(&keeps, on_reply);
+    let servo_agent_sdk::EventPayload::ModelResponse { blocks, .. } = &replies[0] else {
+        panic!("one reply: {replies:?}");
+    };
+    let blocks = blocks.clone();
+    (keeps, blocks)
+}
+
+#[tokio::test]
+async fn numbered_pieces_join_their_block_and_keep_its_provider_data() {
+    use servo_agent_sdk::AssistantBlock;
+
+    let (keeps, blocks) = replied(
+        vec![
+            thinking(0, "a", Some("first")),
+            thinking(1, "b", Some("second")),
+            thinking(0, "c", None),
+            Ok(ModelDelta::Text(
+                TextDelta::new("x")
+                    .with_block(Some(2))
+                    .with_opaque(signed("phase")),
+            )),
+            Ok(ModelDelta::Text(TextDelta::new("y"))),
+            answering(3, "z"),
+            finishing(FinishReason::STOP),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        blocks,
+        [
+            AssistantBlock::reasoning("ac", signed("first")),
+            AssistantBlock::reasoning("b", signed("second")),
+            AssistantBlock::Text(
+                servo_agent_sdk::TextBlock::new("xy").with_opaque(signed("phase"))
+            ),
+            AssistantBlock::text("z"),
+        ],
+        "a number joins its block wherever it is, and no number joins the newest"
+    );
+    let numbers: Vec<_> = shown(&keeps)
+        .into_iter()
+        .map(|(block, _, words, _)| (block, words))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            (Some(0), "a".to_owned()),
+            (Some(1), "b".to_owned()),
+            (Some(0), "c".to_owned()),
+            (Some(2), "x".to_owned()),
+            (None, "y".to_owned()),
+            (Some(3), "z".to_owned()),
+        ]
+    );
+}
+
+/// An unnumbered piece after a block of the other kind starts a block, as it
+/// did before pieces could be numbered.
+#[tokio::test]
+async fn an_unnumbered_piece_starts_a_block_after_one_of_the_other_kind() {
+    use servo_agent_sdk::AssistantBlock;
+
+    let (_, blocks) = replied(
+        vec![
+            answering(0, "one"),
+            thinking(1, "hm", None),
+            Ok(ModelDelta::Text(TextDelta::new("two"))),
+            finishing(FinishReason::STOP),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        blocks,
+        [
+            AssistantBlock::text("one"),
+            AssistantBlock::reasoning("hm", None),
+            AssistantBlock::text("two"),
+        ]
+    );
+}
+
+/// The redactor holds back a piece that could be the start of a secret. When
+/// the next block begins, what is held leaves with the block and signature it
+/// belongs to.
+#[tokio::test]
+async fn a_held_tail_and_its_signature_leave_before_the_next_block_streams() {
+    let (keeps, _) = replied(
+        vec![
+            thinking(0, "s", Some("first")),
+            thinking(1, "more", Some("second")),
+            answering(2, "as"),
+            answering(3, "done"),
+            finishing(FinishReason::STOP),
+        ],
+        Some(streaming_test_redaction()),
+    )
+    .await;
+
+    let first = Some(serde_json::json!("first"));
+    let second = Some(serde_json::json!("second"));
+    assert_eq!(
+        shown(&keeps),
+        [
+            (Some(0), true, "s".to_owned(), first),
+            (Some(1), true, "more".to_owned(), second),
+            (Some(2), false, "a".to_owned(), None),
+            (Some(2), false, "s".to_owned(), None),
+            (Some(3), false, "done".to_owned(), None),
+        ]
+    );
+}
+
+/// What was held has been shown by the time the stream left the block, so the
+/// redactor can no longer match across it: the rest of that block is kept off
+/// the live stream rather than shown to complete a secret. The log still has
+/// the whole block, redacted.
+#[tokio::test]
+async fn a_block_cut_short_of_its_held_tail_streams_no_more_of_itself() {
+    use servo_agent_sdk::AssistantBlock;
+
+    let (keeps, blocks) = replied(
+        vec![
+            thinking(0, "session-", None),
+            thinking(1, "ok", None),
+            thinking(0, "secret", None),
+            thinking(1, "!", None),
+            finishing(FinishReason::STOP),
+        ],
+        Some(streaming_test_redaction()),
+    )
+    .await;
+
+    let words: Vec<_> = shown(&keeps)
+        .into_iter()
+        .map(|(block, _, words, _)| (block, words))
+        .collect();
+    assert_eq!(
+        words,
+        [
+            (Some(0), "session-".to_owned()),
+            (Some(1), "ok".to_owned()),
+            (Some(1), "!".to_owned()),
+        ]
+    );
+    assert_eq!(
+        blocks,
+        [
+            AssistantBlock::reasoning("[redacted]", None),
+            AssistantBlock::reasoning("ok!", None),
+        ]
+    );
 }

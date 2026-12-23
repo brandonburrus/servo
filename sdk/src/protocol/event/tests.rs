@@ -373,6 +373,7 @@ fn optional_fields_are_omitted() {
 fn a_delta_of_thought_carries_no_text() {
     let payload = TransientPayload::ModelDelta {
         req_id: ReqId::from("req_1"),
+        block: None,
         reasoning: Some("weighing it".to_owned()),
         text: None,
         tool_call_delta: None,

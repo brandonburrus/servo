@@ -1051,13 +1051,8 @@ fn a_length_is_measured_as_the_text_would_render() {
     };
     let assistant = Message::Assistant {
         blocks: vec![
-            AssistantBlock::Reasoning {
-                text: "thinking".to_owned(),
-                opaque: None,
-            },
-            AssistantBlock::Text {
-                text: "answer".to_owned(),
-            },
+            AssistantBlock::reasoning("thinking", None),
+            AssistantBlock::text("answer"),
             AssistantBlock::ToolCall(ToolCall::new(
                 CallId::from("call_1"),
                 "bash".to_owned(),

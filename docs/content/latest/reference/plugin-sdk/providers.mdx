@@ -92,9 +92,18 @@ configuration would add. An assistant message can carry
 `reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
 assistant message can carry a `name`.
 
+Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
+`ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
+splits a reply into numbered blocks passes the number with `with_block`: pieces of
+one kind with the same number join into one block, even when they are not
+adjacent, and a new number starts a block. An unnumbered piece joins the newest
+block when it is of the same kind. `with_opaque` carries provider data, such as a
+signature, which stays with its block as `TextBlock::opaque` or
+`ReasoningBlock::opaque` and comes back on the next request.
+
 A provider reports what served a reply with one `ModelDelta::Served(ServedBy)` before
 `Finish`, carrying the `model`, `system_fingerprint`, and `service_tier` the
-endpoint named, each optional. A `ModelDelta::Reasoning` can carry the `details` a
+endpoint named, each optional. A `ReasoningDelta` can carry the `details` a
 fragment streamed beside its text, and `field: Some(ReasoningField::Reasoning)` for
 text that arrived under `reasoning` rather than `reasoning_content`, and `Usage` has a `reasoning_tokens` that is a
 part of `output_tokens`, left `None` when the endpoint reports none. A reply that
@@ -202,7 +211,8 @@ as its reply:
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
 use servo_agent_sdk::{
-    Error, FinishReason, ModelDelta, ModelRequest, Provider, Result, Usage, WireRequest,
+    Error, FinishReason, ModelDelta, ModelRequest, Provider, Result, TextDelta, Usage,
+    WireRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -217,7 +227,7 @@ impl Provider for EchoProvider {
     fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
         let body = serde_json::to_vec(request)
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        Ok(WireRequest { body })
+        Ok(WireRequest::new(body))
     }
 
     fn encoder_version(&self) -> u32 {
@@ -231,16 +241,10 @@ impl Provider for EchoProvider {
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let text = String::from_utf8_lossy(&wire.body).into_owned();
         Ok(Box::pin(stream::iter([
-            Ok(ModelDelta::Text { text }),
+            Ok(ModelDelta::Text(TextDelta::new(text))),
             Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
-                usage: Usage {
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    cached_tokens: None,
-                    cache_write_tokens: None,
-                    reasoning_tokens: None,
-                },
+                usage: Usage::default(),
             }),
         ])))
     }

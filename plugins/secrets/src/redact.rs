@@ -127,8 +127,13 @@ impl ModelRequestHook for RedactionHook {
                     }
                     for block in blocks {
                         match block {
-                            servo_agent_sdk::AssistantBlock::Text { text }
-                            | servo_agent_sdk::AssistantBlock::Reasoning { text, .. } => {
+                            servo_agent_sdk::AssistantBlock::Text(servo_agent_sdk::TextBlock {
+                                text,
+                                ..
+                            })
+                            | servo_agent_sdk::AssistantBlock::Reasoning(
+                                servo_agent_sdk::ReasoningBlock { text, .. },
+                            ) => {
                                 let redaction = redactor.redact(text, &known);
                                 if redaction.count > 0 {
                                     *text = redaction.text;

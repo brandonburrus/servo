@@ -269,3 +269,31 @@ fn prices_are_built_from_their_required_fields() {
         (None, Some(1))
     );
 }
+
+#[test]
+fn reply_blocks_and_deltas_are_built_from_their_text() {
+    use servo_agent_sdk::{
+        ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningField, TextBlock, TextDelta,
+    };
+
+    let opaque = Some(ProviderOpaque::new(serde_json::json!("signed")));
+    assert_eq!(
+        TextBlock::new("a").with_opaque(opaque.clone()).opaque,
+        opaque
+    );
+    assert_eq!(
+        ReasoningBlock::new("a").with_opaque(opaque.clone()).text,
+        "a"
+    );
+    let text = TextDelta::new("a")
+        .with_block(Some(1))
+        .with_opaque(opaque.clone());
+    assert_eq!((text.block, text.opaque), (Some(1), opaque.clone()));
+    let thought = ReasoningDelta::new("a")
+        .with_block(Some(2))
+        .with_opaque(opaque)
+        .with_details(Some(Vec::new()))
+        .with_field(Some(ReasoningField::Reasoning));
+    assert_eq!(thought.block, Some(2));
+    assert_eq!(thought.details, Some(Vec::new()));
+}

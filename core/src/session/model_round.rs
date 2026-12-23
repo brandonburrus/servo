@@ -390,7 +390,7 @@ impl<'a> ModelRound<'a> {
             // wait before it started: a surface counting a thought it is
             // watching and a log reporting one that already passed are the
             // same clock, and the window is the number a reader wants.
-            match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+            match (&thinking, matches!(delta, ModelDelta::Reasoning(_))) {
                 (None, true) => thinking = Some(Instant::now()),
                 (Some(since), false) if thought_ms.is_none() => {
                     thought_ms = Some(since.elapsed().as_millis() as u64);
@@ -590,7 +590,7 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             for block in &mut reply.blocks {
                 match block {
-                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text } => {
+                    ReplyBlock::Reasoning { text, .. } | ReplyBlock::Text { text, .. } => {
                         pass.text(text);
                     }
                     ReplyBlock::ToolCall { .. } => {}

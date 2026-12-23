@@ -1,6 +1,7 @@
 //! Frozen encoder version 6: flattens a tool result's text parts into one string
 //! and ignores its error flag, since Chat Completions has no field for either.
 
+use servo_agent_sdk::ReasoningBlock;
 use std::collections::BTreeSet;
 
 use base64::Engine as _;
@@ -204,7 +205,12 @@ fn wire_message(
                 message
                     .blocks()
                     .iter()
-                    .any(|block| matches!(block, AssistantBlock::Reasoning { opaque: None, .. }))
+                    .any(|block| {
+                        matches!(
+                            block,
+                            AssistantBlock::Reasoning(ReasoningBlock { opaque: None, .. })
+                        )
+                    })
                     .then(String::new)
             });
             match dialect.reasoning_echo {

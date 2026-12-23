@@ -1,3 +1,4 @@
+use servo_agent_sdk::TextDelta;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -78,9 +79,7 @@ impl Provider for Echo {
         }
         if asked.starts_with("cut:") {
             return Ok(futures::stream::iter(vec![
-                Ok(ModelDelta::Text {
-                    text: "half a sent".to_owned(),
-                }),
+                Ok(ModelDelta::Text(TextDelta::new("half a sent"))),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::LENGTH),
                     usage: servo_agent_sdk::Usage::default(),
@@ -96,9 +95,7 @@ impl Provider for Echo {
         ] {
             if asked.starts_with(prefix) {
                 return Ok(futures::stream::iter(vec![
-                    Ok(ModelDelta::Text {
-                        text: "I can't help with that".to_owned(),
-                    }),
+                    Ok(ModelDelta::Text(TextDelta::new("I can't help with that"))),
                     Ok(ModelDelta::Finish {
                         finish_reason: FinishReason::new(ending),
                         usage: servo_agent_sdk::Usage::default(),
@@ -108,11 +105,11 @@ impl Provider for Echo {
             }
         }
         if asked.starts_with("partial:") {
-            return Ok(futures::stream::iter(vec![Ok(ModelDelta::Text {
-                text: "half a sent".to_owned(),
-            })])
-            .chain(futures::stream::pending())
-            .boxed());
+            return Ok(
+                futures::stream::iter(vec![Ok(ModelDelta::Text(TextDelta::new("half a sent")))])
+                    .chain(futures::stream::pending())
+                    .boxed(),
+            );
         }
         if asked.starts_with("gate:") {
             PARKED.notify_one();
@@ -131,9 +128,7 @@ impl Provider for Echo {
             std::future::pending::<()>().await;
         }
         Ok(futures::stream::iter(vec![
-            Ok(ModelDelta::Text {
-                text: format!("echo: {asked}"),
-            }),
+            Ok(ModelDelta::Text(TextDelta::new(format!("echo: {asked}")))),
             Ok(ModelDelta::Finish {
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: servo_agent_sdk::Usage::new(0, 0, None, None),
@@ -1810,14 +1805,11 @@ fn a_reply_is_read_from_the_current_turn_only() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = "old".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -1837,14 +1829,11 @@ fn a_reply_is_read_from_the_current_turn_only() {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = "new".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -2435,7 +2424,7 @@ fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
                     let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
                     let text = "running it".to_owned();
                     if !text.is_empty() {
-                        blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                        blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                     }
                     blocks.extend(
                         (vec![servo_agent_sdk::ToolCall::new(

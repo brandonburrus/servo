@@ -7,6 +7,7 @@
 //! title is a label, so a model that is slow, wrong, or unreachable costs the
 //! session nothing but a title: the first line of its first message stays.
 
+use servo_agent_sdk::TextDelta;
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -91,7 +92,7 @@ async fn generate_within(
         let mut said = String::new();
         while let Some(delta) = stream.next().await {
             match delta.map_err(|error| error.to_string())? {
-                ModelDelta::Text { text } => said.push_str(&text),
+                ModelDelta::Text(TextDelta { text, .. }) => said.push_str(&text),
                 // A refusal arrives as text, and its words are not a title. One the
                 // endpoint's filter cut ends `content_filter` instead.
                 ModelDelta::Finish { finish_reason, .. }
@@ -100,9 +101,7 @@ async fn generate_within(
                     return Err("the summarizer declined to give a title".to_owned());
                 }
                 ModelDelta::Finish { .. } => break,
-                ModelDelta::Reasoning { .. }
-                | ModelDelta::Served(_)
-                | ModelDelta::ToolCall { .. } => {}
+                ModelDelta::Reasoning(_) | ModelDelta::Served(_) | ModelDelta::ToolCall { .. } => {}
                 _ => {}
             }
         }

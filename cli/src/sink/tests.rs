@@ -41,6 +41,7 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
 fn delta(text: &str) -> Event {
     Event::transient(TransientPayload::ModelDelta {
         req_id: "req_1".into(),
+        block: None,
         reasoning: None,
         text: Some(text.to_owned()),
         tool_call_delta: None,
@@ -688,14 +689,11 @@ fn responded() -> Event {
                 if let Some(reasoning) = None::<String>
                     && !reasoning.is_empty()
                 {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Reasoning {
-                        text: reasoning,
-                        opaque: None,
-                    });
+                    blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
                 }
                 let text = "Hello again".to_owned();
                 if !text.is_empty() {
-                    blocks.push(servo_agent_sdk::AssistantBlock::Text { text });
+                    blocks.push(servo_agent_sdk::AssistantBlock::text(text));
                 }
                 blocks.extend(
                     (Vec::<servo_agent_sdk::ToolCall>::new())
@@ -1216,6 +1214,7 @@ fn sink(mode: Mode, stream: bool) -> StreamSink {
 fn piece(text: &str) -> Event {
     Event::transient(TransientPayload::ModelDelta {
         req_id: "req_1".into(),
+        block: None,
         reasoning: None,
         text: Some(text.to_owned()),
         tool_call_delta: None,

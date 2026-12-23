@@ -6,6 +6,7 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
+use servo_agent_sdk::TextBlock;
 use std::collections::BTreeMap;
 
 use servo_agent_sdk::{
@@ -51,7 +52,7 @@ fn text_len(message: &Message) -> usize {
         Message::Assistant { blocks, .. } => blocks
             .iter()
             .map(|block| match block {
-                AssistantBlock::Text { text } => text.len(),
+                AssistantBlock::Text(TextBlock { text, .. }) => text.len(),
                 _ => 0,
             })
             .sum(),

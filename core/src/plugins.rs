@@ -13,6 +13,7 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
+use servo_agent_sdk::{ReasoningBlock, TextBlock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -1637,7 +1638,8 @@ impl RedactionPass {
                 changed |= self.details(reasoning_details);
                 for block in blocks {
                     match block {
-                        AssistantBlock::Text { text } | AssistantBlock::Reasoning { text, .. } => {
+                        AssistantBlock::Text(TextBlock { text, .. })
+                        | AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
                             changed |= self.text(text)
                         }
                         AssistantBlock::ToolCall(call) => changed |= self.tool_call(call),
