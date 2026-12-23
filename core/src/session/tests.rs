@@ -14536,3 +14536,24 @@ async fn a_returned_to_block_is_not_streamed_again_while_redaction_is_active() {
 fn thinking_piece(block: u32, text: &str) -> super::Result<ModelDelta> {
     thinking(block, text, None)
 }
+
+/// The endpoint picks the indexes, and one at the end of the range left no
+/// higher number for the call that shared it.
+#[test]
+fn two_calls_that_share_the_last_index_there_is_are_told_apart() {
+    let mut slots = super::ToolCallSlots::default();
+    let mut admitted = |id: &str| {
+        let delta = slots.admit(ModelDelta::ToolCall {
+            index: u32::MAX,
+            id: Some(CallId::from(id.to_owned())),
+            name: None,
+            arguments: None,
+            opaque: None,
+        });
+        let ModelDelta::ToolCall { index, .. } = delta else {
+            panic!("still a call");
+        };
+        index
+    };
+    assert_eq!((admitted("a"), admitted("b")), (u32::MAX, 0));
+}

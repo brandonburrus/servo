@@ -5010,7 +5010,8 @@ impl ToolCallSlots {
                         .next_back()
                         .map_or(0, |max| max.saturating_add(1));
                     while !self.used.insert(candidate) {
-                        candidate = candidate.saturating_add(1);
+                        // Wraps, because an endpoint can use the last index there is.
+                        candidate = candidate.wrapping_add(1);
                     }
                     candidate
                 };
