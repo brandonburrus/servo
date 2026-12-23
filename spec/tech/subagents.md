@@ -194,10 +194,15 @@ When an agent leaves `running` for any other state, its parent is told, once per
   ([ADR-0054](../adr/0054-command-permissions.md)) is not shown it as the owner's words.
 - **`agent run`** prints the answer as command output instead, and nothing else is
   delivered.
-- A stop the parent asked for is not reported back to it.
+- A stop the parent asked for is not reported back to it. An agent that had finished before the
+  stop reached it still delivers its answer.
+- **No words a model chose are in the developer message.** The label is cut to a name of at most 40
+  letters, digits, dots, and underscores with dashes between them, and a message a session further
+  up sent to the agent is mentioned and not quoted.
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that
-completed, it stays until no agent is live and every result has been read. A turn that
+completed, it stays until no agent is live and every result has been read. It takes one turn at
+a time and prints each, so a result that arrives during a turn never hides how that turn ended. A turn that
 failed, was interrupted, or was stopped by a limit or a hook fault ends the run as it does today. Running
 agents are stopped, stderr names them, and the exit code is that turn's.
 
@@ -221,7 +226,8 @@ model needs the command because the sandbox hides session files from it.
 
 - **Depth** counts sessions below the top one. `1` allows no nesting, and `0` turns agents
   off. The largest value is 255, the store's own limit.
-- **`max_running` covers the tree.** The queue is first in, first out.
+- **`max_running` covers the tree.** The queue is first in, first out. The start of an agent
+  records it, so it also holds for agents that are continued after a restart.
 - **An agent that is waiting on its own agents holds no slot.** That is one inside `agent run`, or
   one whose turn has ended while its agents work. One waiting for the owner to answer a
   [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot
@@ -231,7 +237,8 @@ model needs the command because the sandbox hides session files from it.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
-  `limits`. `allow_unenforced_read_only` is user-only.
+  `limits`. `allow_unenforced_read_only` and `global_dirs` are user-only. An agent can start
+  none deeper than its own start allowed, whatever the config of its directory says.
 
 ## Budgets
 
@@ -270,6 +277,11 @@ runs as if the project were not trusted, and `agent start` says which file is mi
 folder inside the project, such as `.husky`, is something it can write. Every git command
 Servo runs for an agent turns hooks, the file-system monitor, and commit signing off.
 
+**What Servo writes to the repository for an agent is written in the sandbox too**: commits,
+branches, and refs. A command can put a link below `.git/refs`, `.git/logs`, or `.git/objects`, and
+git outside the sandbox would write wherever it leads. Reading is done outside, and never fetches
+a missing object, because what fetches it can be a program that the project names.
+
 **Filters stay on, inside the sandbox.** Git also runs the repository's filters, such as Git LFS's,
 when it records files or writes them. Without them, files would be recorded or written wrong. A
 filter can be a script in the project that the model has changed, so recording the parent's
@@ -290,10 +302,13 @@ nothing uncommitted, the agent starts at `HEAD`.
 
   ```
   # started at HEAD
-  git cherry-pick 4be1c02..agents/parser
+  git cherry-pick 4be1c02..9d3f6aa
   # started from uncommitted changes
-  git -C ~/api diff-tree -p --binary 4be1c02 agents/parser | git -C ~/api apply --whitespace=nowarn
+  git -C ~/api diff-tree -p --binary 4be1c02 9d3f6aa | git -C ~/api apply --whitespace=nowarn
   ```
+
+  The commits are named by their whole ids, shortened here. A tag can have the name of the branch
+  or of a short id, and the branch can move after the result was read.
 
   The second form exists because git refuses to cherry-pick onto the files the parent still
   has uncommitted. Applying the difference works there, and leaves the agent's work
@@ -309,10 +324,12 @@ nothing uncommitted, the agent starts at `HEAD`.
   named instead. No commit holds that file, and the owner may have put it there. A folder
   that is ignored as a whole, such as `target/` or `node_modules/`, counts as build output
   and does not keep the worktree.
-- **What the agent started from is kept** when it was a commit of uncommitted changes. It stays
-  under `refs/servo/agents/<session>/` until the parent's session is deleted, also when the
-  branch is removed. The parent goes on editing, so it can be the only copy of what the
-  owner had then.
+- **What the agent started from is kept** under `refs/servo/agents/<session>/<label>` until the
+  parent's session is deleted, also when the branch is removed. The parent goes on editing, so a
+  commit of uncommitted changes can be the only copy of what the owner had then.
+- **That ref also reserves the name.** A stored session still goes by the name of its agent's
+  branch, to continue it or to clean up at its own end. A later agent with the same label gets a
+  number even when the branch is gone, so neither can take the other's worktree.
 - After a crash, the same steps run when the parent is resumed. A worktree is removed only
   once its work is committed. If that fails, it stays and is named.
 
@@ -389,7 +406,8 @@ Read the diff first. Report only problems you can explain with a failing case.
 `.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot` in the project, then under the
 same names in the home directory. Project folders are read only when the project is trusted.
 A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
-folder under one of these names, anywhere in the project, because trust covers only those. A file that cannot be read is a warning
+folder under one of these names, anywhere in the project but `.git`, `worktrees`, and `.worktrees`,
+because trust covers only those. A file that cannot be read is a warning
 naming it, and never stops a session.
 
 **Files written for other tools** use the same shape but not the same fields. No shared

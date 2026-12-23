@@ -115,13 +115,14 @@ When an agent ends, the session that started it is told once:
   name the session.
 
 Nothing is delivered for an agent `agent run` waited on, or for one the session
-stopped itself. `servo run` stays until no agent is working and every answer has
-been read.
+stopped itself before it finished. `servo run` stays until no agent is working and
+every answer has been read, and prints the answer of each of its turns.
 
 ## Worktrees
 
 `--worktree`, or `worktree: true` in a definition, makes a linked git worktree on a
-new branch `agents/<label>`. A taken name gets a number. The worktree goes under
+new branch `agents/<label>`. A name an agent has used before gets a number, even
+when its branch is gone. The worktree goes under
 [`worktree.root`](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
 
 The agent starts from the current state of the checkout: `HEAD`, or a commit of
@@ -237,8 +238,8 @@ program's tools. Use `commands` and `read_only` to restrict an agent.
 | `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
 | `models` | none | Full model names for the short names in definitions. |
 | `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
-| `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. |
-| `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
+| `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. User config only. |
+| `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project except `.git`, `worktrees`, and `.worktrees`, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
 
 A trusted project can only lower `max_depth`, `caution_at`, and `max_running`,
 whether you set them or not. It can lower a limit and add one you did not set. With

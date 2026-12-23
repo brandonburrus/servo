@@ -74,10 +74,11 @@ and the answer comes with the branch and a command that takes only the agent's
 work:
 
 ```text
-git cherry-pick 4be1c02..agents/fix
+git cherry-pick 4be1c02..9d3f6aa
 ```
 
-If your checkout had uncommitted changes, the command uses `git apply` instead,
+Servo prints whole commit IDs, so the command takes exactly what the answer
+describes. If your checkout had uncommitted changes, the command uses `git apply` instead,
 because git refuses to cherry-pick over them. Servo never merges for you.
 
 An agent that changed nothing leaves nothing behind. Otherwise the worktree is
