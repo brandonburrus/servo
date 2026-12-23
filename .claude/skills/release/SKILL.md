@@ -119,11 +119,16 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
      ```
 
    - Add a golden log for `$VERSION`, so later builds keep reading what this
-     release writes. Build the bumped binary, run it headless with its own
-     `HOME`, then resume and rename the session, and copy its `events.jsonl` to
-     `core/tests/fixtures/logs/$VERSION.jsonl` with the session id, paths, and
-     blob hashes replaced by placeholders. Add its test beside the earlier
-     golden log tests in `core/src/store/tests.rs`, then run
+     release writes:
+
+     ```sh
+     cargo build -p servo-agent --locked
+     python3 scripts/record-golden-log.py
+     ```
+
+     The script runs the bumped binary against a scripted local model and writes
+     `core/tests/fixtures/logs/$VERSION.jsonl`. Add that file to `RECORDED_LOGS`
+     in `core/src/store/tests.rs`, then run
      `cargo nextest run -p servo-agent-core --locked -E 'test(golden_log)'`.
      Never edit an earlier release's log.
    - Run `task docs:check`.
