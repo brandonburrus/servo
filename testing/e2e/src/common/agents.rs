@@ -52,6 +52,7 @@ pub fn after(count: usize, reply: Reply) -> Reply {
 }
 
 /// A home of its own and a project beside it. The home is the user's and Servo's both.
+#[derive(Debug)]
 pub struct Workspace {
     _scratch: tempfile::TempDir,
     pub home: PathBuf,
