@@ -227,7 +227,7 @@ fn a_file_ignored_by_a_git_config_kept_elsewhere_is_not_copied() {
 fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
     let workspace = Workspace::repo();
     commit(&workspace, "sub/kept", "kept\n");
-    let start = workspace.git(&["rev-parse", "--short", "HEAD"]);
+    let start = workspace.git(&["rev-parse", "HEAD"]);
     let below = workspace.project.join("sub");
     let work = "echo 1 > one; git add one; \
                 git -c user.name=A -c user.email=a@example.invalid commit -qm 'add one'; \
@@ -246,9 +246,10 @@ fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
         told.answer.contains("\n\nFiles changed:\none\nsub/two\n"),
         "{told:?}"
     );
+    let tip = workspace.git(&["rev-parse", "agents/parser"]);
     assert_eq!(
         told.take(),
-        format!("git cherry-pick {}..agents/parser", start.trim())
+        format!("git cherry-pick {}..{}", start.trim(), tip.trim())
     );
 
     commit(&workspace, "mine", "mine\n");

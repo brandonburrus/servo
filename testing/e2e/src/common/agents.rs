@@ -1,15 +1,19 @@
 //! What tests of agents share: replies for one session among several, a workspace to
 //! run `servo` in, and what a request or a log says.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
 use super::harness;
 use super::mock::Mock;
 use super::scenario::{Reply, ToolCall};
+use super::screen::Screen;
 
 /// A reply that ends its turn with `text`.
 #[must_use]
@@ -67,6 +71,163 @@ pub fn after(count: usize, reply: Reply) -> Reply {
         after_requests: count,
         ..reply
     }
+}
+
+/// Wait until `holds`, looking again every few milliseconds.
+///
+/// # Panics
+///
+/// If it does not within twenty seconds. The message says `what` was waited for.
+pub fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while !holds() {
+        assert!(Instant::now() < give_up, "waited in vain for this: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A `servo` that is still running. One a test is done with is killed.
+#[derive(Debug)]
+pub struct Running(Child);
+
+impl Running {
+    /// The id of its process.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// End it with `SIGKILL`, so that it settles nothing.
+    pub fn kill(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `servo` in a terminal, for what only a person at one sees or does. It is killed
+/// when a test is done with it.
+pub struct Terminal {
+    servo: Box<dyn portable_pty::Child + Send + Sync>,
+    keys: Box<dyn Write + Send>,
+    screen: Arc<Mutex<Screen>>,
+    /// The terminal goes away with this.
+    _master: Box<dyn portable_pty::MasterPty + Send>,
+}
+
+impl Terminal {
+    fn start(command: &Command) -> Self {
+        let (rows, cols) = (40, 120);
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("a terminal");
+        let mut inside = CommandBuilder::new(command.get_program());
+        inside.args(command.get_args());
+        inside.cwd(command.get_current_dir().expect("a directory"));
+        inside.env_clear();
+        for (name, value) in command.get_envs() {
+            inside.env(name, value.unwrap_or_default());
+        }
+        inside.env("TERM", "xterm-256color");
+        let servo = pair.slave.spawn_command(inside).expect("servo starts");
+        let mut written = pair.master.try_clone_reader().expect("a reader");
+        let screen = Arc::new(Mutex::new(Screen::new(cols.into(), rows.into())));
+        let shown = Arc::clone(&screen);
+        std::thread::spawn(move || {
+            let (mut buffer, mut held) = ([0; 4096], Vec::new());
+            while let Ok(read @ 1..) = written.read(&mut buffer) {
+                held.extend_from_slice(&buffer[..read]);
+                // A read can end inside a character, whose rest is in the next one.
+                let whole = match std::str::from_utf8(&held) {
+                    Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                    _ => held.len(),
+                };
+                let text: Vec<u8> = held.drain(..whole).collect();
+                locked(&shown).feed(&String::from_utf8_lossy(&text));
+            }
+        });
+        Self {
+            servo,
+            keys: pair.master.take_writer().expect("a keyboard"),
+            screen,
+            _master: pair.master,
+        }
+    }
+
+    /// What the screen shows.
+    #[must_use]
+    pub fn text(&self) -> String {
+        locked(&self.screen).text()
+    }
+
+    /// Wait until the screen shows `wanted`.
+    ///
+    /// # Panics
+    ///
+    /// If it never does. The message says what it shows.
+    pub fn wait_for(&self, wanted: &str) {
+        let give_up = Instant::now() + Duration::from_secs(20);
+        while !self.text().contains(wanted) {
+            assert!(
+                Instant::now() < give_up,
+                "the screen never showed {wanted:?}:\n{}",
+                self.text()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Type `line` and press Enter.
+    ///
+    /// # Panics
+    ///
+    /// If the terminal is gone.
+    pub fn enter(&mut self, line: &str) {
+        self.keys
+            .write_all(format!("{line}\r").as_bytes())
+            .and_then(|()| self.keys.flush())
+            .expect("the terminal takes keys");
+    }
+
+    /// End it with `SIGKILL`, so that it settles nothing.
+    pub fn kill(self) {
+        drop(self);
+    }
+}
+
+impl std::fmt::Debug for Terminal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Terminal")
+            .field("text", &self.text())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        // The crate's own `kill` asks with a hangup first, which Servo answers by
+        // settling what it has.
+        if let Some(pid) = self.servo.process_id() {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+        let _ = self.servo.wait();
+    }
+}
+
+fn locked(screen: &Mutex<Screen>) -> MutexGuard<'_, Screen> {
+    screen.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A home of its own and a project beside it. The home is the user's and Servo's both.
@@ -217,7 +378,37 @@ impl Workspace {
         output
     }
 
-    /// Every session's log, each as its records in order.
+    /// The same, left running.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot be started.
+    #[must_use]
+    pub fn spawn(&self, mock: &Mock, args: &[&str]) -> Running {
+        let mut command = self.command(mock);
+        command
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Running(command.spawn().expect("servo starts"))
+    }
+
+    /// `servo <args>` in a terminal, once it is ready for a person to type.
+    ///
+    /// # Panics
+    ///
+    /// If it never is.
+    #[must_use]
+    pub fn terminal(&self, mock: &Mock, args: &[&str]) -> Terminal {
+        let mut command = self.command(mock);
+        command.args(args);
+        let terminal = Terminal::start(&command);
+        terminal.wait_for("Shift+Enter Newline");
+        terminal
+    }
+
+    /// Every session's log, each as its records in order. One that is being written is
+    /// read up to its last whole line.
     ///
     /// # Panics
     ///
@@ -234,7 +425,8 @@ impl Workspace {
                 std::fs::read_to_string(log).ok()
             })
             .map(|log| {
-                log.lines()
+                log.split_inclusive('\n')
+                    .filter(|line| line.ends_with('\n'))
                     .map(|line| serde_json::from_str(line).expect("a record"))
                     .collect()
             })
@@ -257,18 +449,19 @@ impl Workspace {
             })
             .unwrap_or_else(|| panic!("no session was given {task:?}"))
     }
-}
 
-/// Wait until `happened`, for as long as a test is given at most.
-///
-/// # Panics
-///
-/// If it never does. The message says `what` was waited for.
-pub fn wait_until(what: &str, happened: impl Fn() -> bool) {
-    let give_up = Instant::now() + Duration::from_secs(20);
-    while !happened() {
-        assert!(Instant::now() < give_up, "{what} never came");
-        std::thread::sleep(Duration::from_millis(5));
+    /// The id of the session that was given `task`.
+    ///
+    /// # Panics
+    ///
+    /// Where [`log_of`](Self::log_of) does.
+    #[must_use]
+    pub fn session_of(&self, task: &str) -> String {
+        self.log_of(task)
+            .first()
+            .and_then(|created| created["session_id"].as_str())
+            .expect("a log starts with its session's id")
+            .to_owned()
     }
 }
 
