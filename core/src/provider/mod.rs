@@ -1,8 +1,11 @@
-//! The encoders for the built-in endpoints. The first one is the only one: the
-//! OpenAI-compatible Chat Completions dialect.
+//! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
+//! dialect and the Anthropic Messages API.
 
 mod chat_completions;
+#[cfg(test)]
+mod golden;
 mod http;
+mod messages;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,7 +22,7 @@ use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderW
 pub use chat_completions::ChatCompletions;
 
 /// The headers `api`'s encoder sets on every request, which config may
-/// therefore not set, and what to say when it tries. Only the built-in answers
+/// therefore not set, and what to say when it tries. Only the built-ins answer
 /// here: a plugin's provider is handed the configured headers and refuses its
 /// own when it is built.
 pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static str) {
@@ -28,6 +31,7 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS,
             chat_completions::OWN_HEADERS_HINT,
         ),
+        MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -98,12 +102,79 @@ impl ProviderFactory for ChatCompletionsFactory {
     }
 
     fn known_encoder_version(&self) -> Option<u32> {
-        Some(ENCODER_VERSION)
+        Some(chat_completions::ENCODER_VERSION)
     }
 }
-pub(crate) use chat_completions::{
-    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
-};
+
+/// The built-in factory for the Anthropic Messages API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MessagesFactory;
+
+impl ProviderFactory for MessagesFactory {
+    fn api(&self) -> &str {
+        MESSAGES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.anthropic.com/v1".to_owned()),
+            key: KeySource::Env("ANTHROPIC_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(messages::Messages::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(messages::encoder::ENCODER_VERSION)
+    }
+}
+
+pub(crate) use chat_completions::EncodeError;
+#[cfg(test)]
+pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
+
+/// Encode a request with one historical version of an API's encoder.
+pub(crate) type EncodeAt = fn(
+    u32,
+    &str,
+    &serde_json::Map<String, serde_json::Value>,
+    &servo_agent_sdk::ModelRequest,
+) -> std::result::Result<servo_agent_sdk::WireRequest, EncodeError>;
+
+/// The frozen encoders this build has for one API.
+#[derive(Clone, Copy)]
+pub(crate) struct FrozenEncoders {
+    /// The version new requests are written with.
+    pub(crate) current: u32,
+    pub(crate) supported: &'static [u32],
+    pub(crate) encode_at: EncodeAt,
+}
+
+/// The encoders that can rebuild a stored request `api` wrote. A plugin's
+/// provider has none here.
+pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
+    match api {
+        crate::config::DEFAULT_API => Some(FrozenEncoders {
+            current: chat_completions::ENCODER_VERSION,
+            supported: chat_completions::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: chat_completions::encode_body_at,
+        }),
+        MESSAGES_API => Some(FrozenEncoders {
+            current: messages::encoder::ENCODER_VERSION,
+            supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: messages::encoder::encode_body_at,
+        }),
+        _ => None,
+    }
+}
 
 /// Run a plugin provider factory against `endpoint` for `model`.
 ///
@@ -305,6 +376,9 @@ impl ConfiguredProviders {
     ) -> Result<Arc<dyn ProviderFactory>> {
         if endpoint.api == crate::config::DEFAULT_API {
             chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
+        }
+        if endpoint.api == MESSAGES_API {
+            messages::refuse_removed_params(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

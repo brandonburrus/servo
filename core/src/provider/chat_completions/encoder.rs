@@ -27,10 +27,6 @@ pub(crate) enum EncodeError {
     Encode(Error),
 }
 
-pub(crate) fn supports_version(version: u32) -> bool {
-    SUPPORTED_ENCODER_VERSIONS.contains(&version)
-}
-
 pub(crate) fn encode_body(
     model: &str,
     extra_body: &Map<String, Value>,

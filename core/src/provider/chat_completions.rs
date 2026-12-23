@@ -33,7 +33,6 @@ mod encoder;
 pub(crate) use encoder::MAX_CACHE_MARKERS;
 pub(crate) use encoder::{
     ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body, encode_body_at,
-    supports_version,
 };
 
 /// The headers this provider sets on every request. A request carries exactly
@@ -175,7 +174,7 @@ pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> 
 /// `null` is a knob unset, as it is for the discarded answers above. The two
 /// output limits are checked over the merged body, since the legacy one may come
 /// from either place and OpenAI rejects a request that names both.
-fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
+pub(super) fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
     let set = |key: &str| params.get(key).filter(|value| !value.is_null());
     let bad = |key: &str, want: &str| {
         Err(Error::Invalid(format!(

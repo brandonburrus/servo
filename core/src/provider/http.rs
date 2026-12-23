@@ -29,6 +29,12 @@ pub(super) trait Decoder: Default + Send + 'static {
 
     /// Decode a whole reply that was not streamed.
     fn body(body: &[u8]) -> Result<Vec<ModelDelta>>;
+
+    /// What the body of a failed response said about itself. An API whose errors
+    /// do not carry the codes Servo's rules read adds them here.
+    fn api_error(_status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {
+        api_error_of(body, secrets)
+    }
 }
 
 /// The error for a stream that closed before it said how the reply ended.
@@ -119,7 +125,7 @@ pub(super) async fn send<D: Decoder>(
             },
             retry_after_ms,
             // From the body as sent: redacting it as text can break its JSON.
-            api_error: api_error_of(&raw, secrets),
+            api_error: D::api_error(status.as_u16(), &raw, secrets),
         });
     }
     if !stream {
@@ -669,7 +675,7 @@ pub(super) fn api_error_of(body: &str, secrets: &EndpointSecrets) -> Option<Box<
 
 /// Remove the endpoint's credentials and shared credential patterns from text
 /// an endpoint sent back, before it reaches the transcript or a terminal.
-fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String {
+pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String {
     let sanitized = Redactions::from_values(secrets.values().to_vec()).sanitize(text);
     secrets.scrub(&sanitized)
 }

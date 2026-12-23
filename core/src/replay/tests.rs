@@ -13,7 +13,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::events::{DiscardEvents, Emitter};
 use crate::fold::tool_result_text;
-use crate::provider::ChatCompletions;
+use crate::provider::{ChatCompletions, SUPPORTED_ENCODER_VERSIONS, encode_body_at};
 use crate::retry::RetryPolicy;
 use crate::session::{Session, SessionSettings};
 use crate::store::{BLOBS_DIR, EVENTS_FILE, NewSession};
@@ -1145,7 +1145,7 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
     assert!(
         error
             .to_string()
-            .contains("replay covers only the built-in chat_completions encoder"),
+            .contains("replay covers only the encoders servo is built with"),
         "{error}"
     );
 }

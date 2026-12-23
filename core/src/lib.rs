@@ -107,7 +107,8 @@ pub use prompt::{
     SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
 pub use provider::{
-    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
+    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, MessagesFactory, create_provider,
+    resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

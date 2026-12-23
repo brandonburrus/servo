@@ -6435,7 +6435,7 @@ fn provider_with_header(api: &str, header: &str) -> Result<Config, ConfigError> 
 #[test]
 fn another_apis_provider_may_set_the_headers_chat_completions_sets() {
     for header in ["authorization", "accept", "content-type"] {
-        let config = provider_with_header("messages", header).expect(header);
+        let config = provider_with_header("house", header).expect(header);
         assert_eq!(
             config.providers["gateway"]
                 .headers
@@ -6446,11 +6446,24 @@ fn another_apis_provider_may_set_the_headers_chat_completions_sets() {
     }
 }
 
+/// The key goes in a header of its own on `messages`, and a beta is the person's
+/// to turn on.
+#[test]
+fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
+    for header in ["x-api-key", "anthropic-version", "content-type", "accept"] {
+        let error = provider_with_header("messages", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["anthropic-beta", "authorization"] {
+        provider_with_header("messages", header).expect(header);
+    }
+}
+
 /// A header that frames the connection belongs to the transport, whoever
 /// encodes the request.
 #[test]
 fn a_framing_header_is_refused_for_every_api() {
-    for api in ["messages", "chat_completions"] {
+    for api in ["house", "messages", "chat_completions"] {
         for header in ["connection", "content-length", "host", "transfer-encoding"] {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(
@@ -6459,7 +6472,7 @@ fn a_framing_header_is_refused_for_every_api() {
             );
         }
     }
-    let error = provider_with_header("messages", "Host").expect_err("host");
+    let error = provider_with_header("house", "Host").expect_err("host");
     assert_eq!(
         error.hint(),
         "remove providers.gateway.headers.host; it belongs to the HTTP connection"
