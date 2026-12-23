@@ -19,6 +19,12 @@
   `turn.started`, which a locked keychain holds back, so the wait froze the surface and
   `Waiting for OS Keychain...` never drew. [Surfaces](tech/surfaces.md) and the
   [plugin system](tech/plugin-system.md) now say so.
+- Compaction keeps the conversation by default and summarizes the work between messages. It asks the
+  summarizer directly instead of through a child session
+  ([ADR-0066](adr/0066-compaction-keeps-the-conversation.md)). One summary of everything lost what
+  the person had asked for, and a child put a session id on the screen for one request.
+- Automatic compaction starts at 90% by default, and the context meter warns the model at 85%, so the
+  model can choose what goes first.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

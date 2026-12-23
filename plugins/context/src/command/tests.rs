@@ -198,7 +198,7 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
         "counted in tokens",
         "meter line",
         "each 10% step",
-        "From 90%",
+        "From 85%",
         "pin",
         "drop",
         "summarize",

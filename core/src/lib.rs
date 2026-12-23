@@ -46,6 +46,7 @@ mod response;
 mod retry;
 mod session;
 mod shell;
+mod side_request;
 mod socket;
 mod steer;
 mod store;

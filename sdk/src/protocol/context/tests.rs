@@ -9,6 +9,7 @@ fn a_full_context_report_round_trips() {
             role: String::from("assistant").into(),
             bytes: 12,
             steered: false,
+            tool_calls: true,
         }],
         last_input_tokens: Some(900),
         limit: Some(200_000),
@@ -20,13 +21,14 @@ fn a_full_context_report_round_trips() {
         )],
         prompt_cache: true,
         rejected_for_length: true,
+        measured_edits: 1,
     };
 
     let wire = serde_json::to_value(&info).unwrap();
 
     assert_eq!(
         wire["entries"][0],
-        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "steered": false})
+        serde_json::json!({"id": "m1", "role": "assistant", "bytes": 12, "steered": false, "tool_calls": true})
     );
     assert_eq!(serde_json::from_value::<ContextInfo>(wire).unwrap(), info);
 }

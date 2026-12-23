@@ -128,8 +128,8 @@ async fn jumping_over_steps_announces_once_at_the_percentage_reached() {
 async fn falling_below_half_lets_the_meter_speak_again_on_the_way_back_up() {
     let state = session();
     let ctx = ctx(&state);
-    reply(&state, 6800);
-    assert_eq!(metered(&ctx, output("a")).await.text, "a\n[context 85%]");
+    reply(&state, 6400);
+    assert_eq!(metered(&ctx, output("a")).await.text, "a\n[context 80%]");
     reply(&state, 2000);
     assert_eq!(metered(&ctx, output("b")).await.text, "b");
     reply(&state, 4400);
@@ -164,23 +164,49 @@ fn warning(percent: u64) -> String {
 }
 
 #[tokio::test]
-async fn the_last_plain_percentage_is_eighty_nine() {
+async fn the_last_plain_percentage_is_eighty_four() {
     let state = session();
     let ctx = ctx(&state);
-    reply(&state, 7199);
+    reply(&state, 6799);
 
-    assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 89%]");
+    assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 84%]");
+}
+
+/// The warning is not held back until the next ten: a model already told of 80%
+/// hears it at 85%, and again at 90%.
+#[tokio::test]
+async fn the_warning_is_a_step_of_its_own_between_eighty_and_ninety() {
+    let state = session();
+    let ctx = ctx(&state);
+    reply(&state, 6400);
+    assert_eq!(metered(&ctx, output("a")).await.text, "a\n[context 80%]");
+    reply(&state, 6800);
+    assert_eq!(
+        metered(&ctx, output("b")).await.text,
+        format!("b\n{}", warning(85))
+    );
+    reply(&state, 7120);
+    assert_eq!(
+        metered(&ctx, output("c")).await.text,
+        "c",
+        "89% is the same step"
+    );
+    reply(&state, 7200);
+    assert_eq!(
+        metered(&ctx, output("d")).await.text,
+        format!("d\n{}", warning(90))
+    );
 }
 
 #[tokio::test]
-async fn at_ninety_percent_the_percentage_becomes_a_warning_naming_the_command() {
+async fn at_eighty_five_percent_the_percentage_becomes_a_warning_naming_the_command() {
     let state = session();
     let ctx = ctx(&state);
-    reply(&state, 7200);
+    reply(&state, 6800);
 
     assert_eq!(
         metered(&ctx, output("hi")).await.text,
-        format!("hi\n{}", warning(90))
+        format!("hi\n{}", warning(85))
     );
 }
 
@@ -379,18 +405,18 @@ async fn a_window_that_becomes_unknown_takes_the_old_percentage_with_it() {
 async fn the_meter_is_rearmed_when_the_window_comes_back() {
     let state = session();
     let ctx = ctx(&state);
-    reply(&state, 7000);
-    assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 87%]");
+    reply(&state, 6600);
+    assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 82%]");
 
     set_window(&state, None);
-    reply(&state, 7000);
+    reply(&state, 6600);
     assert_eq!(metered(&ctx, output("gone")).await.text, "gone");
     set_window(&state, Some(8000));
-    reply(&state, 7000);
+    reply(&state, 6600);
 
     assert_eq!(
         metered(&ctx, output("hi")).await.text,
-        "hi\n[context 87%]",
+        "hi\n[context 82%]",
         "a different model's window is a new thing to announce"
     );
 }

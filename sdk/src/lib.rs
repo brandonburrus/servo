@@ -221,7 +221,7 @@ pub use session::{
     Activity, ApprovalReport, ChildSpec, Delivery, EventStream, HistoryPage, InspectedMessage,
     Inspection, ModelInfo, Moment, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
     SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned, StoredRecord, StreamItem,
-    TurnOutcome, WatchFrom, Watched,
+    SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

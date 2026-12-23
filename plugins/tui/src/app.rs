@@ -34,7 +34,7 @@ use crate::menu::{Candidate, Menu};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
-pub(crate) use conversation::Conversation;
+pub(crate) use conversation::{Compactor, Conversation};
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -1054,6 +1054,8 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// A command that can be cancelled is running, and takes every other key.
+    pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1194,6 +1196,7 @@ impl App {
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            cancellable: false,
             scroll: 0,
             bottom: 0,
             window: 0,
