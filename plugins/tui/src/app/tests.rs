@@ -1189,8 +1189,8 @@ fn an_inline_prompt_loads_every_skill_then_its_arguments() {
     assert!(!skill_accepted(&redacted, "fix and review that"));
     assert!(!skill_accepted(&turns[0], "fix and review this"));
 }
-/// The model loads a skill by running `skill load <name>`; only that whole
-/// command is read as one, and only once it has finished being written.
+/// The model loads a skill by running `skill <name>`; only that whole command is
+/// read as one, and only once it has finished being written.
 #[test]
 fn only_the_whole_skill_load_command_is_a_skill_load() {
     let mut app = app();
@@ -1205,28 +1205,24 @@ fn only_the_whole_skill_load_command_is_a_skill_load() {
         tool.state = state;
         tool.skill_load().map(str::to_owned)
     };
+    assert_eq!(read("skill fix", ToolState::Ok).as_deref(), Some("fix"));
     assert_eq!(
-        read("skill load fix", ToolState::Ok).as_deref(),
-        Some("fix")
-    );
-    assert_eq!(
-        read("  skill   load   fix  ", ToolState::Running).as_deref(),
+        read("  skill   fix  ", ToolState::Running).as_deref(),
         Some("fix")
     );
     for command in [
-        "skill load fix && ls",
-        "skill load",
-        "skill load Fix",
-        "skill load fix extra",
-        "skill ls",
-        "echo skill load fix",
-        "skill load fix; skill load other",
-        "skill load $(whoami)",
+        "skill",
+        "skill fix && ls",
+        "skill Fix",
+        "skill fix extra",
+        "echo skill fix",
+        "skill fix; skill other",
+        "skill $(whoami)",
     ] {
         assert_eq!(read(command, ToolState::Ok), None, "{command}");
     }
     assert_eq!(
-        read("skill load fix", ToolState::Composing),
+        read("skill fix", ToolState::Composing),
         None,
         "half a name is not a name"
     );
@@ -1240,10 +1236,10 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
     app.replay([user_said("<skill name=\"fix\">\nbody\n</skill>")], &[]);
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "ok\n"));
-    for item in skill_load_run("c2", "skill load other", 0) {
+    for item in skill_load_run("c2", "skill other", 0) {
         app.apply(item);
     }
-    for item in skill_load_run("c3", "skill load missing", 1) {
+    for item in skill_load_run("c3", "skill missing", 1) {
         app.apply(item);
     }
     let stats = summary_stats(&app.blocks[..3]).expect("something to say");

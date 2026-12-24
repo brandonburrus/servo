@@ -6259,13 +6259,13 @@ fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
         CommandLevel::Output,
     ] {
         let mut done = finished("the skill's whole text\n");
-        done.command = "skill load fix".to_owned();
+        done.command = "skill fix".to_owned();
         let rows = rendered_tool(done, 60, level);
         assert_eq!(rows.len(), 1, "{level:?}: {rows:?}");
         assert!(rows[0].contains("Loaded 1 skill: fix"), "{rows:?}");
     }
     let mut loading = running(0);
-    loading.command = "skill load fix".to_owned();
+    loading.command = "skill fix".to_owned();
     let rows = rendered_tool(loading, 60, CommandLevel::Output);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("Loading 1 skill: fix"), "{rows:?}");
@@ -6276,7 +6276,7 @@ fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
 #[test]
 fn a_skill_load_that_failed_or_was_opened_is_drawn_as_a_command() {
     let mut failed = finished("error: no skill named `fix`\n");
-    failed.command = "skill load fix".to_owned();
+    failed.command = "skill fix".to_owned();
     failed.state = ToolState::Failed;
     failed.exit = Some(1);
     let rows = rendered_tool(failed, 60, CommandLevel::Output).join("\n");
@@ -6284,7 +6284,7 @@ fn a_skill_load_that_failed_or_was_opened_is_drawn_as_a_command() {
     assert!(!rows.contains("Loaded 1 skill"), "{rows}");
 
     let mut opened = finished("the skill's whole text\n");
-    opened.command = "skill load fix".to_owned();
+    opened.command = "skill fix".to_owned();
     opened.expanded = true;
     let rows = rendered_tool(opened, 60, CommandLevel::Output).join("\n");
     assert!(rows.contains("the skill's whole text"), "{rows}");
@@ -6365,7 +6365,7 @@ fn a_settled_tail_thought_folds_into_the_group_summary() {
 fn a_condensed_group_says_how_many_skills_were_loaded() {
     let skill_load = |name: &str| {
         let mut tool = finished("the skill's whole text\n");
-        tool.command = format!("skill load {name}");
+        tool.command = format!("skill {name}");
         Block::Tool(tool)
     };
     let mut blocks = vec![
@@ -6387,7 +6387,7 @@ fn a_condensed_group_says_how_many_skills_were_loaded() {
         "{drawn}"
     );
     assert!(!drawn.contains("the skill's whole text"), "{drawn}");
-    assert!(!drawn.contains("skill load review"), "{drawn}");
+    assert!(!drawn.contains("skill review"), "{drawn}");
 
     // In the full transcript each is a row of its own, so the names show.
     let named = vec![

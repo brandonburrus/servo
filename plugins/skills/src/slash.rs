@@ -92,7 +92,7 @@ fn usage_of(hint: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// The turn sent for `/<skill> <args>`: what `skill load` prints inside a
+/// The turn sent for `/<skill> <args>`: what `skill <name>` prints inside a
 /// `<skill name="...">` tag, then the arguments the person typed.
 ///
 /// The tag is how a surface knows the turn is a skill being loaded, including one

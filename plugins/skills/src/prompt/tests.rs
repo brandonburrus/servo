@@ -34,7 +34,7 @@ async fn each_skill_is_one_line_of_name_and_description() {
     assert_eq!(
         index.render(&env()).await.unwrap().text,
         "Skills are instructions for particular kinds of task. When a task matches one below, run\n\
-             `skill load <name>` before starting and follow it.\n\n\
+             `skill <name>` before starting and follow it.\n\n\
              - alpha: Does alpha.\n\
              - beta: Does beta, over two lines."
     );

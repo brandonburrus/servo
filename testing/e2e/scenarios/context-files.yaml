@@ -4,7 +4,7 @@
 # their directory, once.
 reply:
   - assert:
-      body: "Repository context files.*ROOT-MARKER.*exist in subdirectories.*Repository rules.*ALWAYS-RULE-MARKER"
+      body: "Repository context files.*ROOT-MARKER.*Context files in subdirectories are auto-attached to a bash command's output.*Repository rules.*ALWAYS-RULE-MARKER"
       body_not: "SUB-MARKER|RUST-RULE-MARKER"
     tool_calls:
       - name: bash

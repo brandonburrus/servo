@@ -1337,7 +1337,7 @@ at the size of the band, so the two read as one kind of object.
   background job, or call an MCP tool, background jobs counts successful
   `job start` invocations attached to those successes, questions counts the
   `question.requested` events attached to those successes, skills counts the ones
-  loaded, by slash command or by the model's `skill load`, and MCP tools counts
+  loaded, by slash command or by the model's `skill <name>`, and MCP tools counts
   the successful tool calls of `mcp-<server>` commands attached to those
   successes; when no component is drawable no row is drawn. A failed or unclosed
   `job start` is not counted as a job, and listing a server's tools, `--grep`, and

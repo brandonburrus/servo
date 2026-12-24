@@ -35,10 +35,13 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   drops paths that resolve outside it, `nearest_dir` and `nested_for` never climb
   above it, and config entries are validated as relative with no `..`
   (`check_relative`). A context file is text the model is told to trust.
-- The per-file cap is `Limits`: `max_context_read_tokens` (default 1500, at the
-  spec's `bytes / 4`) and `max_context_read_lines` (default 300), whichever is
-  hit first. `excerpt` reads only the capped prefix, so a huge file costs the
-  same as a small one. Every path that shows file text goes through `Limits`.
+- The per-file cap is `Limits`: `max_context_read_tokens` (default 3500, at the
+  spec's `bytes / 4`, so 14 KB) and `max_context_read_lines` (default 200),
+  whichever is hit first. A cut lands on a line boundary and the footer names the
+  lines shown (`shown 200 of 412 lines`); a single line longer than the whole byte
+  cap is clipped instead and keeps the byte footer. Naming the total lines costs
+  one chunked pass over the file with no bound on reads, only on memory. Every
+  path that shows file text goes through `Limits`.
 - Prompt blocks render once per session, so `render` must be deterministic for a
   given workspace: no clocks, no hash-order iteration (rules are sorted by path).
   The `attached` set is session state, rebuilt on every `model_request` from the

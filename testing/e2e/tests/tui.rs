@@ -1439,7 +1439,7 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// A skill the model loads with `skill load` is one line saying so, in place of the
+/// A skill the model loads with `skill <name>` is one line saying so, in place of the
 /// command and the skill's text, and a group that loaded one says how many.
 #[test]
 fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
@@ -1458,7 +1458,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
             tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
                 name: "bash".to_owned(),
                 arguments: serde_json::json!({
-                    "command": "skill load demo",
+                    "command": "skill demo",
                     "description": "Load the demo skill",
                 }),
             }],
@@ -1487,7 +1487,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
     let shown = surface.screen.text();
     assert!(shown.contains("Loaded 1 skill"), "{shown}");
     assert!(
-        !shown.contains("Do the demo steps.") && !shown.contains("skill load demo"),
+        !shown.contains("Do the demo steps.") && !shown.contains("skill demo"),
         "neither the skill's text nor the command that printed it:\n{shown}"
     );
 

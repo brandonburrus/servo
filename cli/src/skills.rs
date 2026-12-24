@@ -1,7 +1,7 @@
-//! `servo skill`: the `skill` command, run for a person.
+//! `servo skill`: the skill catalog and loader.
 //!
-//! It runs the same command the model reaches through its shim, over the same
-//! catalog, so what a person reads is byte for byte what the model would be given.
+//! It runs over the same catalog the model's `skill` command loads from, so what a
+//! person reads is byte for byte what the model would be given.
 
 use std::io::Write;
 use std::pin::Pin;

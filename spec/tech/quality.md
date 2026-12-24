@@ -56,7 +56,7 @@ records.
 
 The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
-`budgets.system_prompt_warn_limit` (default `4000`) without trimming context.
+`budgets.system_prompt_warn_limit` (default `10000`) without trimming context.
 Wiring the base budget into `task verify` is separate work.
 
 ## Failure Modes
@@ -78,7 +78,7 @@ Wiring the base budget into `task verify` is separate work.
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
-| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
+| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 10000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP exporter down | Exporter error, timeout, or redirect | One bounded warning for the process, and the session continues (`F16`). Export pauses for a second, twice as long after each failure in a row up to a minute, then tries again; spans finished during a pause are dropped. A stalled export never blocks observation; a full queue drops spans. | — |
 | Local log cannot be written | Directory, lock, open, write, rotate, or prune failure | One fixed warning for the process (`logging.file`), and the session, turn, or tool continues (`F104`). The file sink pauses for a second, twice as long after each failure in a row up to a minute, then tries again; lines written during a pause are lost. A lock held past its 100ms wait is one such failure. The warning reaches the session at its next event after the write failed, or prints at exit. | Free space or fix the log path; the sink resumes on its next retry |

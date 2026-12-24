@@ -91,7 +91,7 @@ async fn the_environment_block_lists_one_field_per_line() {
     let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
-            "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n\nWhen the task"
+            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nWhen the task"
         ),
         "{}",
         prompt.text()
@@ -495,7 +495,7 @@ async fn a_rewrite_inside_a_block_keeps_every_range_true() {
     let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     let rewritten = prompt.rewritten(|text| *text = text.replace("aarch64", "[redacted]"));
 
-    assert!(rewritten.text().contains("- arch: [redacted]"));
+    assert!(rewritten.text().contains("- os: macos ([redacted])"));
     let after = blocks(&rewritten);
     assert_eq!(after.len(), prompt.sections().len());
     let joined: Vec<&str> = after.iter().map(|(_, block)| *block).collect();
