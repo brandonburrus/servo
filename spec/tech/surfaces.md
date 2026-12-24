@@ -447,6 +447,40 @@ and each `!` or `/` line goes to the input history, with a feedback message such
 the field with other lines, because the field is read by its first character and would run or send
 all of them as one.
 
+### Work beside the loop
+
+Planned (`F168`). One loop reads every key and draws every frame, and it never waits for the
+harness: that work runs beside it and comes back as an event. A key is on screen within the
+[target](quality.md#performance-targets) while the surface starts and while a command runs.
+
+- **Calls to the session go out in the order they were made**: a steer, an interrupt, an answer to a
+  question, a `!` command, and stopping everything. None of them holds a frame.
+- **An answer belongs to its session.** One for a session that is no longer shown is dropped, except
+  that of its close.
+- **Settling a turn that ended** takes up to two seconds and **leaving** up to 250 ms. Both have a
+  deadline, and frames go on until then.
+- **A slash command or a skill runs on a task of its own**, so one that blocks its thread leaves the
+  screen and the keys working. Placing the session in a worktree, replacing it, and reading how it
+  is to be shown run there too, one at a time.
+- **A new session is made ready out of sight** and then shown in one step. It gets the draft, the
+  input history, the held lines, and what the command printed. The old session is closed after
+  that, and leaving waits for the close.
+- **The line works meanwhile.** One entered while a turn settles, a session is placed, or a command
+  runs is [held](#held-lines). Behind a command that replaces the session, it goes to the new one.
+- **`Ctrl+C` while a command runs** cancels it when the command allows that. Otherwise it clears the
+  draft, and with nothing in the field it asks to leave.
+- **Leaving waits for a command that cannot be cancelled**, because one dropped halfway, such as
+  `/reload` or `/config set`, would leave its work half done.
+- **A picker, an ask, a page, and the keybindings screen** get their keys from the loop, and only
+  those typed after a frame has shown them. An ask and a page give the draft back when they close.
+- **An approval or a question that arrives under one of these** is not drawn until it closes, so an
+  `Enter` meant for a list never grants anything.
+- **A command asks for a frame** and never draws one. What it prints is marked as its own, so that a
+  new session gets that and nothing else.
+- **The terminal is given back before anything is printed to it**, also while a command still runs.
+- **`Ctrl+E` still stops the loop**, because the terminal is the editor's until it closes. Reading
+  the `@` files of a line does too, since their size is limited.
+
 ### Worktree commands
 
 The `worktree` plugin registers two slash commands through the registry, so they
