@@ -379,7 +379,7 @@ fn servos_branches_are_the_marked_ones_and_those_under_the_old_prefix() {
 fn a_deleted_branch_loses_its_mark() {
     let (_temp, repo, root) = tree();
     let created = add(&repo, &root, Some("fix"), "agents").expect("add");
-    remove(&repo, &created.path).unwrap();
+    remove(&repo, &created.path, false).unwrap();
     assert_eq!(delete_branch(&repo, "agents/fix").unwrap(), None);
     assert!(!is_servo_branch(&repo, "agents/fix").unwrap());
 }
@@ -449,11 +449,30 @@ fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
     let (_temp, repo, root) = tree();
     let created = add(&repo, &root, Some("fix"), "agents").expect("add");
     fs::write(created.path.join("scratch"), "x").unwrap();
-    let refused = remove(&repo, &created.path).unwrap_err();
+    let refused = remove(&repo, &created.path, false).unwrap_err();
     assert!(refused.problem.contains("git worktree failed"), "{refused}");
     assert!(created.path.exists());
     fs::remove_file(created.path.join("scratch")).unwrap();
-    remove(&repo, &created.path).expect("remove");
+    remove(&repo, &created.path, false).expect("remove");
+    assert!(!created.path.exists());
+}
+
+#[test]
+fn a_forced_remove_takes_uncommitted_work_but_never_a_locked_worktree() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    fs::write(created.path.join("README"), "edited\n").unwrap();
+    run(
+        &repo,
+        &["worktree", "lock", &created.path.to_string_lossy()],
+    );
+    assert!(remove(&repo, &created.path, true).is_err(), "locked");
+    run(
+        &repo,
+        &["worktree", "unlock", &created.path.to_string_lossy()],
+    );
+    remove(&repo, &created.path, true).expect("forced");
     assert!(!created.path.exists());
 }
 
@@ -461,12 +480,12 @@ fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
 fn a_merged_branch_is_deleted_and_an_unmerged_one_kept() {
     let (_temp, repo, root) = tree();
     let merged = add(&repo, &root, Some("merged"), "agents").expect("add");
-    remove(&repo, &merged.path).unwrap();
+    remove(&repo, &merged.path, false).unwrap();
     assert_eq!(delete_branch(&repo, "agents/merged").unwrap(), None);
 
     let ahead = add(&repo, &root, Some("ahead"), "agents").expect("add");
     commit(&ahead.path, "a.txt", "a\n", "ahead");
-    remove(&repo, &ahead.path).unwrap();
+    remove(&repo, &ahead.path, false).unwrap();
     let kept = delete_branch(&repo, "agents/ahead").unwrap();
     assert!(kept.is_some_and(|why| why.contains("not fully merged")));
 }
@@ -620,4 +639,42 @@ fn switch_refuses_stranded_changes_a_branch_held_elsewhere_and_a_bad_name() {
         refused.problem.contains("not a valid branch name"),
         "{refused}"
     );
+}
+
+#[test]
+fn what_is_not_committed_changes_when_a_file_is_added_or_written() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    assert!(uncommitted(&created.path).unwrap().is_empty());
+
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let before = uncommitted(&created.path).unwrap();
+    assert_eq!(before, uncommitted(&created.path).unwrap());
+    fs::write(created.path.join("scratch"), "longer").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+
+    let before = uncommitted(&created.path).unwrap();
+    fs::write(created.path.join("another"), "x").unwrap();
+    assert_ne!(before, uncommitted(&created.path).unwrap());
+}
+
+#[test]
+fn a_locked_worktree_is_listed_with_its_reason() {
+    let (_temp, repo, root) = tree();
+    let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+    let locked = |repo: &Path| {
+        let entries = list(repo).unwrap();
+        let entry = entries.iter().find(|entry| !entry.main).unwrap().clone();
+        entry.locked
+    };
+    assert_eq!(locked(&repo), None);
+    let path = created.path.to_string_lossy().into_owned();
+    run(&repo, &["worktree", "lock", &path]);
+    assert_eq!(locked(&repo).as_deref(), Some(""));
+    run(&repo, &["worktree", "unlock", &path]);
+    run(
+        &repo,
+        &["worktree", "lock", "--reason", "on a drive", &path],
+    );
+    assert_eq!(locked(&repo).as_deref(), Some("on a drive"));
 }

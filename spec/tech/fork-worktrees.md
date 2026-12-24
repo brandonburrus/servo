@@ -154,7 +154,7 @@ first, and `take` says so when it names the branch.
 ## Cleanup
 
 - **A worktree stays until the owner removes it** with `/worktree rm`, which reports unmerged and
-  uncommitted work first, as today.
+  uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
   when nothing changed since the start, it holds no ignored files, which could be something the
   owner put there, and no other stored session works in it.

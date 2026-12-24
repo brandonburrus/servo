@@ -9,6 +9,7 @@
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -154,13 +155,16 @@ impl Worktrees {
         })
     }
 
-    /// Remove a worktree Servo created at `path`, never forced, then its branch
-    /// when Servo made that too and git agrees it is merged, then its trust.
+    /// Remove a worktree Servo created at `path`, then its branch when Servo
+    /// made that too and git agrees it is merged, then its trust.
     ///
-    /// `holder` names a session working in the worktree, which refuses it.
+    /// `force` deletes uncommitted work with it, which otherwise refuses the
+    /// removal. `holder` names a session working in the worktree, which refuses
+    /// it either way.
     pub(crate) fn remove(
         &self,
         path: &Path,
+        force: bool,
         holder: impl FnOnce(&Path) -> Result<Option<(SessionId, u32)>, Fail>,
     ) -> Result<WorktreeRemoved, Fail> {
         let listed = "run /worktree ls to see the worktrees";
@@ -207,25 +211,44 @@ impl Worktrees {
         if let Some((id, pid)) = holder(&path)? {
             return Err(Fail::new(
                 format!("session {id} (process {pid}) works in {}", path.display()),
-                "close that session first; to remove this session's own worktree, \
-                 switch away with /worktree new or /resume",
+                "close that session first",
             ));
         }
-        let dirty = git::dirty_files(&path, true).map_err(refused)?;
-        if !dirty.is_empty() {
-            return Err(Fail::new(
-                format!(
-                    "{} has changes git would lose: {}",
-                    path.display(),
-                    named_files(&dirty)
-                ),
-                "commit or discard them first",
-            ));
+        if !force {
+            let dirty = git::dirty_files(&path, true).map_err(refused)?;
+            if !dirty.is_empty() {
+                return Err(Fail::new(
+                    format!(
+                        "{} has changes git would lose: {}",
+                        path.display(),
+                        named_files(&dirty)
+                    ),
+                    "commit or discard them first",
+                ));
+            }
         }
         // Resolved while the checkout is still there: the trust identity is the
         // canonical directory, and a directory that is gone has none.
         let trust_root = ProjectRoot::resolve(&path).map_err(trust_fail)?;
-        git::remove(&main, &path).map_err(refused)?;
+        // A process standing in the checkout could read no config and resolve no
+        // relative path once it is gone, as one started inside it does.
+        let standing_in_it = std::env::current_dir()
+            .and_then(fs::canonicalize)
+            .is_ok_and(|cwd| cwd.starts_with(&path));
+        if standing_in_it && let Some(name) = relative_variable(|name| std::env::var_os(name)) {
+            return Err(Fail::new(
+                format!(
+                    "{name} is a relative path, which would name somewhere else once {} is gone",
+                    path.display()
+                ),
+                format!("set {name} to an absolute path and start servo again"),
+            ));
+        }
+        git::remove(&main, &path, force).map_err(refused)?;
+        if standing_in_it {
+            // The main checkout is there: git just ran in it.
+            let _ = std::env::set_current_dir(&main);
+        }
         let branch = checkout.branch().map(str::to_owned);
         // The worktree is already gone, so a git that will not run now keeps the
         // branch rather than failing a removal that happened.
@@ -376,7 +399,7 @@ impl Worktrees {
         // Resolved while the checkout is still there, as `remove` does: a
         // directory that is gone has no trust identity to revoke.
         let trust_root = ProjectRoot::resolve(&created.path).ok();
-        if git::remove(source, &created.path).is_ok() {
+        if git::remove(source, &created.path, false).is_ok() {
             let _ = git::delete_branch(source, &created.branch);
             if let Some(root) = trust_root {
                 let _ = self.trust.revoke(&root);
@@ -390,6 +413,13 @@ impl Worktrees {
         self.root().ok()
     }
 
+    /// Whether `path` is where these settings have Servo create worktrees.
+    pub(crate) fn manages(&self, path: &Path) -> bool {
+        let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.root()
+            .is_ok_and(|root| canonical(path).starts_with(canonical(&root)))
+    }
+
     /// The directory worktrees are created under.
     fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
@@ -397,6 +427,15 @@ impl Worktrees {
             .root_dir(self.home.as_deref(), &self.servo_home)
             .map_err(|error| Fail::new(plain(error), "fix worktree.root in the config"))
     }
+}
+
+/// The first of the variables Servo finds its own files by that is set to a
+/// relative path, which means a place under whichever directory the process
+/// stands in.
+fn relative_variable(var: impl Fn(&str) -> Option<OsString>) -> Option<&'static str> {
+    ["SERVO_HOME", "SERVO_CONFIG"].into_iter().find(|name| {
+        var(name).is_some_and(|value| !value.is_empty() && Path::new(&value).is_relative())
+    })
 }
 
 /// The refusal for asking a disabled plugin for a worktree.
