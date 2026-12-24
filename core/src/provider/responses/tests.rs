@@ -1,0 +1,228 @@
+use std::collections::BTreeMap;
+
+use futures::StreamExt as _;
+use serde_json::json;
+use servo_agent_sdk::{FinishReason, Media, Message, ProviderEndpoint, ProviderFactory as _};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+
+use super::*;
+use crate::config::KeySource;
+use crate::provider::ResponsesFactory;
+
+fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
+    Endpoint {
+        api: RESPONSES_API.to_owned(),
+        base_url: base_url.to_owned(),
+        key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
+        extra_body: extra_body.as_object().expect("an object").clone(),
+        headers: BTreeMap::from([("openai-project".to_owned(), "proj".to_owned())]),
+    }
+}
+
+fn subject(base_url: &str) -> Responses {
+    Responses::with_key(&endpoint(base_url, json!({})), "gpt-test", "sk-test").expect("builds")
+}
+
+fn request(params: Value) -> ModelRequest {
+    ModelRequest::new(
+        "You are servo.".to_owned(),
+        vec![Message::user("hi")],
+        Vec::new(),
+        params.as_object().expect("an object").clone(),
+        None,
+        false,
+        Media::default(),
+    )
+}
+
+/// Answer one request with `status` and `body`, and hand back what was asked.
+async fn serve_once(
+    status: &str,
+    media_type: &str,
+    body: String,
+) -> (String, tokio::task::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let address = listener.local_addr().expect("has an address");
+    let response = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: {media_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accepts");
+        let mut request = Vec::new();
+        // The body is JSON and is sent whole, so it has arrived once it closes.
+        while !request.ends_with(b"}") {
+            assert_ne!(socket.read_buf(&mut request).await.expect("reads"), 0);
+        }
+        // The client may hang up once it has read enough.
+        let _ = socket.write_all(response.as_bytes()).await;
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (format!("http://{address}/v1"), handle)
+}
+
+async fn send(provider: &Responses) -> Result<Vec<Result<ModelDelta>>> {
+    let wire = provider.encode(&request(json!({}))).expect("encodes");
+    let stream = provider.send(wire, CancellationToken::new()).await?;
+    Ok(stream.collect().await)
+}
+
+fn sse(events: &[Value]) -> String {
+    events
+        .iter()
+        .map(|event| {
+            let name = event["type"].as_str().expect("a type");
+            format!("event: {name}\ndata: {event}\n\n")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_request_carries_the_apis_headers_and_its_reply_becomes_deltas() {
+    let body = sse(&[
+        json!({"type": "response.output_text.delta", "output_index": 0, "delta": "hey"}),
+        json!({"type": "response.completed", "response": {"status": "completed"}}),
+    ]);
+    let (base_url, server) = serve_once("200 OK", "text/event-stream", body).await;
+    let deltas = send(&subject(&base_url)).await.expect("sends");
+    assert_eq!(deltas.len(), 2, "{deltas:?}");
+    assert!(matches!(&deltas[0], Ok(ModelDelta::Text(text)) if text.text == "hey"));
+    assert!(
+        matches!(&deltas[1], Ok(ModelDelta::Finish { finish_reason, .. })
+        if finish_reason.as_str() == FinishReason::STOP)
+    );
+    let asked = server.await.expect("served").to_lowercase();
+    assert!(asked.starts_with("post /v1/responses http/1.1"), "{asked}");
+    for header in [
+        "authorization: bearer sk-test",
+        "openai-project: proj",
+        "content-type: application/json",
+        "accept: text/event-stream",
+    ] {
+        assert!(asked.contains(header), "{header} in {asked}");
+    }
+}
+
+/// The last event repeats the whole reply, so it is longer than any before it.
+#[tokio::test]
+async fn an_ending_that_repeats_a_long_reply_is_read() {
+    let encrypted = "x".repeat(2 * http::MAX_EVENT_BYTES);
+    let body = sse(&[json!({"type": "response.completed", "response": {
+        "status": "completed",
+        "output": [{"type": "reasoning", "summary": [], "encrypted_content": encrypted}],
+    }})]);
+    let (base_url, _server) = serve_once("200 OK", "text/event-stream", body).await;
+    let deltas = send(&subject(&base_url)).await.expect("sends");
+    assert!(
+        matches!(&deltas[..], [Ok(ModelDelta::Finish { .. })]),
+        "{deltas:?}"
+    );
+}
+
+#[tokio::test]
+async fn rejected_thinking_is_an_error_the_loop_can_recognize() {
+    let body = json!({"error": {
+        "type": "invalid_request_error", "code": "invalid_encrypted_content", "param": null,
+        "message": "The encrypted content could not be verified. key sk-test",
+    }});
+    let (base_url, _server) =
+        serve_once("400 Bad Request", "application/json", body.to_string()).await;
+    let error = send(&subject(&base_url)).await.expect_err("refused");
+    assert!(error.is_thinking_rejected(), "{error:?}");
+    assert!(!error.is_retryable());
+    assert!(!error.to_string().contains("sk-test"), "{error}");
+}
+
+#[tokio::test]
+async fn a_spent_account_is_not_asked_again_and_a_busy_one_is() {
+    for (code, retried) in [("credit_balance_exhausted", false), ("slow_down", true)] {
+        let body = json!({"error": {"type": "t", "code": code, "message": "no"}});
+        let (base_url, _server) = serve_once(
+            "429 Too Many Requests",
+            "application/json",
+            body.to_string(),
+        )
+        .await;
+        let error = send(&subject(&base_url)).await.expect_err("refused");
+        assert_eq!(error.is_retryable(), retried, "{code}");
+    }
+}
+
+#[test]
+fn what_would_store_the_conversation_or_be_discarded_is_refused_wherever_it_is_set() {
+    for (key, value) in [
+        ("store", json!(true)),
+        ("previous_response_id", json!("resp_1")),
+        ("conversation", json!({"id": "conv_1"})),
+        ("background", json!(true)),
+        ("seed", json!(1)),
+        ("n", json!(2)),
+        ("context_management", json!([{"type": "compaction"}])),
+        ("logprobs", json!(true)),
+        ("top_logprobs", json!(3)),
+    ] {
+        let subject = subject("http://127.0.0.1:1");
+        let error = subject
+            .encode(&request(json!({key: value})))
+            .expect_err("refused");
+        assert!(error.to_string().contains(key), "{error}");
+        let error = Responses::with_key(&endpoint("http://h", json!({key: value})), "m", "k")
+            .expect_err("refused");
+        assert!(error.to_string().contains(key), "{error}");
+        subject
+            .encode(&request(json!({key: null})))
+            .expect("null is the setting unset");
+    }
+    subject("http://127.0.0.1:1")
+        .encode(&request(
+            json!({"store": false, "background": false, "logprobs": false}),
+        ))
+        .expect("asks for nothing");
+}
+
+#[test]
+fn a_setting_with_a_value_the_api_would_refuse_is_refused_here() {
+    for (params, says) in [
+        (json!({"tool_choice": "maybe"}), "tool_choice"),
+        (json!({"max_completion_tokens": 0}), "max_completion_tokens"),
+        (json!({"response_format": {"type": "yaml"}}), "yaml"),
+    ] {
+        let error = subject("http://127.0.0.1:1")
+            .encode(&request(params))
+            .expect_err("refused");
+        assert!(error.to_string().contains(says), "{error}");
+    }
+}
+
+#[test]
+fn printing_the_provider_shows_no_credential() {
+    let mut endpoint = endpoint(
+        "https://user:hunter2@host/v1",
+        json!({"metadata": "private"}),
+    );
+    endpoint
+        .headers
+        .insert("x-team".to_owned(), "team-token".to_owned());
+    let provider = Responses::with_key(&endpoint, "m", "sk-test").expect("builds");
+    let printed = format!("{provider:?}");
+    for secret in ["sk-test", "hunter2", "private", "team-token"] {
+        assert!(!printed.contains(secret), "{printed}");
+    }
+}
+
+#[test]
+fn the_factory_builds_a_provider_that_names_its_api_and_version() {
+    assert_eq!(ResponsesFactory.api(), "responses");
+    let provider = ResponsesFactory
+        .create(
+            &ProviderEndpoint::new("responses".to_owned()).with_api_key(Some("k".to_owned())),
+            "gpt-test",
+        )
+        .expect("builds");
+    assert_eq!(provider.id(), "responses");
+    assert_eq!(
+        Some(provider.encoder_version()),
+        ResponsesFactory.known_encoder_version()
+    );
+}

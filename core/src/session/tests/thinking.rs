@@ -165,6 +165,22 @@ impl Run {
     }
 
     fn on(api: &str, attempts: impl IntoIterator<Item = Attempt>) -> Self {
+        let encoder: Arc<dyn Provider> = if api == "messages" {
+            let endpoint = ProviderEndpoint::new(api).with_api_key(Some("k".to_owned()));
+            crate::MessagesFactory
+                .create(&endpoint, "claude-opus-5-6")
+                .expect("builds")
+        } else {
+            Arc::new(WritesMarked)
+        };
+        Self::encoded_by(api, encoder, attempts)
+    }
+
+    fn encoded_by(
+        api: &str,
+        encoder: Arc<dyn Provider>,
+        attempts: impl IntoIterator<Item = Attempt>,
+    ) -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
         let store = SessionStore::at(dir.path().join("sessions"));
         let open = store
@@ -177,14 +193,6 @@ impl Run {
             })
             .expect("a session directory");
         let open = Arc::new(open);
-        let encoder: Arc<dyn Provider> = if api == "messages" {
-            let endpoint = ProviderEndpoint::new(api).with_api_key(Some("k".to_owned()));
-            crate::MessagesFactory
-                .create(&endpoint, "claude-opus-5-6")
-                .expect("builds")
-        } else {
-            Arc::new(WritesMarked)
-        };
         let provider = Arc::new(Signs {
             encoder,
             attempts: Mutex::new(attempts.into_iter().collect()),
@@ -780,5 +788,116 @@ async fn a_redacted_reply_keeps_only_provider_data_that_signs_nothing() {
                 .collect();
             assert_eq!(signatures, expected, "{api} said {secret}");
         }
+    }
+}
+
+/// The real Responses encoder over a tool loop, a secret learned later, a switch of
+/// model and back, and a resume. Every request is then rebuilt from the log.
+#[tokio::test]
+async fn a_responses_session_sends_each_thought_back_before_what_it_led_to() {
+    let thinks = |name: &str| {
+        let item = json!({"type": "reasoning", "id": name, "encrypted_content": name,
+            "summary": [{"type": "summary_text", "text": 2}]});
+        Ok(ModelDelta::Reasoning(
+            ReasoningDelta::new("hm")
+                .with_block(Some(0))
+                .with_opaque(Some(ProviderOpaque::new(item))),
+        ))
+    };
+    let tells = |text: &str, phase: &str| {
+        Ok(ModelDelta::Text(
+            TextDelta::new(text)
+                .with_block(Some(1))
+                .with_opaque(Some(ProviderOpaque::new(json!({ "phase": phase })))),
+        ))
+    };
+    let answers = |name: &str, text: &str| {
+        vec![
+            thinks(name),
+            tells(text, "final_answer"),
+            Ok(finish(FinishReason::STOP)),
+        ]
+    };
+    let endpoint = ProviderEndpoint::new("responses").with_api_key(Some("k".to_owned()));
+    let encoder = crate::ResponsesFactory
+        .create(&endpoint, "claude-opus-5-6")
+        .expect("builds");
+    let mut run = Run::encoded_by(
+        "responses",
+        encoder,
+        [
+            vec![
+                thinks("a"),
+                tells("looking", "commentary"),
+                Ok(ModelDelta::ToolCall {
+                    index: 2,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                    opaque: None,
+                }),
+                Ok(finish(FinishReason::TOOL_CALLS)),
+            ],
+            answers("b", "the word is swordfish"),
+            answers("c", "c"),
+            answers("d", "d"),
+            answers("e", "e"),
+        ],
+    );
+    let redaction = test_redaction();
+    run.session.set_redaction(redaction.clone());
+    run.say("one").await;
+    redaction.add_seeds(["swordfish"]);
+    run.say("two").await;
+    run.session.settings.model = "another".to_owned();
+    run.say("three").await;
+    run.session.settings.model = "claude-opus-5-6".to_owned();
+    run.resume();
+    run.session.set_redaction(redaction);
+    run.say("four").await;
+
+    let sent: Vec<String> = run
+        .provider
+        .bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| {
+            let items = body["input"].as_array().expect("items");
+            items
+                .iter()
+                .skip(1)
+                .map(|item| match item["type"].as_str().expect("a type") {
+                    "reasoning" => format!("<{}>", item["id"].as_str().expect("an id")),
+                    "function_call" => "call".to_owned(),
+                    "function_call_output" => "output".to_owned(),
+                    _ => item["phase"].as_str().unwrap_or("user").to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let first = "user <a> commentary call output";
+    let first_unread = "user commentary call output";
+    assert_eq!(
+        sent,
+        [
+            "user".to_owned(),
+            first.to_owned(),
+            format!("{first} final_answer user"),
+            format!("{first_unread} final_answer user final_answer user"),
+            format!("{first} final_answer user <c> final_answer user final_answer user"),
+        ]
+    );
+    let requests: Vec<_> = run
+        .events()
+        .iter()
+        .filter(|event| matches!(event.payload, EventPayload::ModelRequest { .. }))
+        .filter_map(Event::seq)
+        .collect();
+    assert_eq!(requests.len(), 5);
+    // Not the fourth: this provider writes one model's name, whatever the session says.
+    for seq in [requests[0], requests[1], requests[2], requests[4]] {
+        crate::replay::replay(&run.store, &run.open.meta().id, seq).expect("rebuilds");
     }
 }

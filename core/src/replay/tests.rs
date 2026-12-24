@@ -1129,7 +1129,7 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
     let seeded = Seeded::new();
     seeded.say("msg_1", "hi");
     let seq = seeded.record(Recipe {
-        api: "responses".to_owned(),
+        api: "a_plugins_api".to_owned(),
         ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
     });
 
@@ -1137,10 +1137,10 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
         .replay(seq)
         .expect_err("an unknown encoder is refused");
     assert!(
-        matches!(&error, ReplayError::NoEncoder { api, .. } if api == "responses"),
+        matches!(&error, ReplayError::NoEncoder { api, .. } if api == "a_plugins_api"),
         "{error:?}"
     );
-    assert!(error.to_string().contains("responses"), "{error}");
+    assert!(error.to_string().contains("a_plugins_api"), "{error}");
     // A plugin's provider may well have sent it, so the refusal must not
     // claim the build cannot encode that api.
     assert!(

@@ -31,6 +31,7 @@ mod encoder;
 
 #[cfg(test)]
 pub(crate) use encoder::MAX_CACHE_MARKERS;
+pub(super) use encoder::make_strict;
 pub(crate) use encoder::{
     ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body, encode_body_at,
 };

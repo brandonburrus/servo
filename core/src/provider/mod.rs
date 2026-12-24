@@ -1,11 +1,12 @@
 //! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
-//! dialect and the Anthropic Messages API.
+//! dialect, the Anthropic Messages API, and the OpenAI Responses API.
 
 mod chat_completions;
 #[cfg(test)]
 mod golden;
 mod http;
 mod messages;
+mod responses;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,6 +33,10 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        RESPONSES_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -197,6 +202,37 @@ impl ProviderFactory for MessagesFactory {
     }
 }
 
+/// The built-in factory for the OpenAI Responses API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResponsesFactory;
+
+impl ProviderFactory for ResponsesFactory {
+    fn api(&self) -> &str {
+        RESPONSES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+            key: KeySource::Env("OPENAI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(responses::Responses::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(responses::encoder::ENCODER_VERSION)
+    }
+}
+
 pub(crate) use chat_completions::EncodeError;
 #[cfg(test)]
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
@@ -231,6 +267,11 @@ pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
             current: messages::encoder::ENCODER_VERSION,
             supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
             encode_at: messages::encoder::encode_body_at,
+        }),
+        RESPONSES_API => Some(FrozenEncoders {
+            current: responses::encoder::ENCODER_VERSION,
+            supported: responses::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: responses::encoder::encode_body_at,
         }),
         _ => None,
     }
@@ -439,6 +480,9 @@ impl ConfiguredProviders {
         }
         if endpoint.api == MESSAGES_API {
             messages::refuse_removed_params(&endpoint.extra_body)?;
+        }
+        if endpoint.api == RESPONSES_API {
+            responses::refuse_unsupported(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

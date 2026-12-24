@@ -740,6 +740,50 @@ fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
     assert_eq!(caching_mode(&model), CacheMode::Prefix);
 }
 
+/// A file that says `markers` on an API without them would read as caching that is
+/// marked, so it is an error wherever it is said.
+#[test]
+fn an_api_without_markers_refuses_the_mode() {
+    let load_with = |provider: serde_json::Value, model: serde_json::Value| {
+        let home = tempfile::tempdir().expect("a temp dir");
+        let path = home.path().join("config.json");
+        let mut openai = json!({"api": "responses", "base_url": "https://x.test/v1",
+            "api_key_env": "K", "models": {"gpt-5": model}});
+        openai["caching"] = provider;
+        let config = json!({"model": {"default": "openai/gpt-5"}, "providers": {"openai": openai}});
+        std::fs::write(&path, config.to_string()).expect("written");
+        load(&Sources::new(home.path()).with_user_config(path), None)
+            .map(|config| caching_mode(&config))
+    };
+    let markers = json!({"mode": "markers"});
+    for (provider, model, key) in [
+        (markers.clone(), json!({}), "providers.openai.caching.mode"),
+        (
+            json!({}),
+            json!({"caching": markers}),
+            "providers.openai.models.gpt-5.caching.mode",
+        ),
+        (
+            json!({"ttl": "1h"}),
+            json!({}),
+            "providers.openai.caching.ttl",
+        ),
+    ] {
+        let error = load_with(provider, model).expect_err("refused").to_string();
+        assert!(
+            error.contains(key) && error.contains("responses"),
+            "{error}"
+        );
+    }
+    let mode = |mode: &str| load_with(json!({"mode": mode}), json!({})).expect("loads");
+    assert_eq!(mode("prefix"), CacheMode::Prefix);
+    assert_eq!(mode("none"), CacheMode::None);
+    assert_eq!(
+        load_with(json!({}), json!({})).expect("loads"),
+        CacheMode::Prefix
+    );
+}
+
 fn cache_ttl(provider: serde_json::Value, model: serde_json::Value) -> Option<CacheTtl> {
     let config = caching_config(provider, model);
     config.reasoning_profile(&config.model).cache_ttl
