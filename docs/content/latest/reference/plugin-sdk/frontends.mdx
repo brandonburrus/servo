@@ -30,6 +30,10 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
     fn cancellable(&self) -> bool { false }
     fn echoed(&self) -> bool { true }
+    async fn completions(&self, args: &str, services: &dyn FrontendServices,
+                         session: Arc<dyn SessionHandle>) -> Vec<Completion> {
+        Vec::new()
+    }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
@@ -39,6 +43,14 @@ pub trait SlashCommand: Send + Sync + 'static {
 conversation, where a typed line goes. A command whose answer is kept out of the
 conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
+
+`completions` offers ways to finish what is typed after the command's name,
+for a frontend that lists them. `args` is that text. A `Completion` is built with
+`Completion::new(value, detail)`, and `with_label` shows something else in place
+of the value. Taking a row replaces everything after the name with `value`. The
+terminal interface asks as the person types, one question at a time, so the
+method must only read: nothing it prints, asks, or switches through `services`
+happens. The default offers nothing.
 
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it
 runs. A frontend awaits a command, so one that waits on something slow would
@@ -505,10 +517,10 @@ running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
 hooks, commands, and context policy as one transaction, commits
 `session.reloaded` on success, and returns `ReloadReport` with the new prompt
 hash/blob, enabled plugins, the names of the rebuilt slash commands, and
-`warnings` as typed `Warning` values (message and required hint) for the person at the surface. The report is serializable data; read
+`warnings` as typed `Warning` values (message and required hint) for the person at the surface. `attention` holds those of them to show even where the rest are not: how commands are confined changed, a setting is ignored, or the reasoning effort was cleared. The report is serializable data; read
 the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
-`with_plugins`, `with_slash_commands`, and `with_warnings`.
+`with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.

@@ -127,6 +127,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Drawing the surface: buffers, layout, and the crossterm backend. `crossterm`
 # is chosen over termion/terminw because it is the one that works on both the
 # targets the release builds, and it is pure Rust like the rest of the stack.
+# The surface carries links in underline colours, a feature `ratatui-crossterm`
+# turns on by default.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 # `libc` only for the `O_NOFOLLOW` value, which differs by architecture.
 libc = "0.2"
@@ -187,6 +189,10 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-fan
 # Wrapping a line needs display width, not char count: a CJK glyph takes two
 # cells, and a table drawn with `chars().count()` is a table drawn crooked.
 unicode-width = "0.2"
+# A `mermaid` fence in a reply is drawn as a diagram. Pinned exactly, because the
+# guard reads the hidden `measure` report to learn whether a label was lost
+# (ADR-0070), and no version promises that report.
+vt-mermaid = { version = "=0.6.1", features = ["measure"] }
 # Scenario files are YAML, so a case can be read and edited without reading Rust,
 # and a test cannot quietly stop describing what its name says. This parser is
 # safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the

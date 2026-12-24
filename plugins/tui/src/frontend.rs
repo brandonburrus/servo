@@ -32,13 +32,14 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
-use crate::app::{Action, App, Block, Compactor};
+use crate::app::{Action, App, Block, Compactor, NoteKind};
 use crate::commands;
 use crate::editor::Edited;
 use crate::history::{self, History};
 use crate::keymap::Keymap;
 use crate::keymap_file;
 use crate::notice;
+use crate::offers::Offers;
 use crate::surface::{Shared, Signals, Tty, terminal_error, tty};
 use crate::terminal::Screen;
 use crate::trace;
@@ -402,6 +403,7 @@ impl Interactive {
             stream,
             monitor,
             reply: Reply::default(),
+            offers: Offers::default(),
             dirty: true,
             arrived: false,
             resized: false,
@@ -431,6 +433,8 @@ struct Attended<'a> {
     /// inside the command that floated it: that command is awaited by the loop,
     /// so the session's events would not be read for as long as the answer took.
     reply: Reply,
+    /// What the command on the line is being asked about its arguments.
+    offers: Offers,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -465,6 +469,7 @@ impl Attended<'_> {
             }
             self.follow_turn().await;
             self.reply.follow(&self.shared);
+            self.follow_offers();
             tokio::select! {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
@@ -507,6 +512,10 @@ impl Attended<'_> {
                     self.shared.app().landed(landed);
                     self.dirty = true;
                 }
+                offered = self.offers.landed(), if self.offers.is_waiting() => {
+                    self.shared.app().offered = offered;
+                    self.dirty = true;
+                }
                 // A turn that could not start, heard here because waiting for it
                 // where it was sent would hold the frame and the keys for as long
                 // as an OS keychain prompt stays up.
@@ -529,6 +538,25 @@ impl Attended<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Ask the command on the line what finishes its arguments.
+    fn follow_offers(&mut self) {
+        let typed = self
+            .shared
+            .app()
+            .completing()
+            .map(|(name, args)| (name.to_owned(), args.to_owned()));
+        let line = typed.as_ref().map(|(name, args)| (&**name, &**args));
+        self.offers.follow(line, |name, args| {
+            let command = self.shared.find(name)?;
+            Some(crate::offers::ask(
+                command,
+                args.to_owned(),
+                self.shared.reading(),
+                Arc::clone(self.session),
+            ))
+        });
     }
 
     /// Fold one event in without drawing it.
@@ -1199,14 +1227,17 @@ async fn settle_placement(
         }
         Ok(Placed::Kept { note }) => {
             if let Some(note) = note {
-                shared.app().said(&note);
+                shared.app().feedback(note);
             }
             Settled::Kept
         }
         Ok(Placed::Moved { opened, note }) => {
-            // Printed, as `/new` prints what the manager said about opening a
+            // Said, as `/new` says what the manager had to say about opening a
             // session.
-            let mut said = vec![Block::Output(note)];
+            let mut said = vec![Block::Note {
+                kind: NoteKind::Feedback,
+                text: note,
+            }];
             said.extend(opened.warnings.into_iter().map(|warning| Block::Warning {
                 message: warning.message,
                 hint: warning.hint,
@@ -1643,7 +1674,7 @@ async fn cancelled(
                 _ if app.blocks.len() > before => "what it had already said stands",
                 _ => "nothing was changed",
             };
-            app.remark(format!("/{name} was cancelled; {outcome}"));
+            app.feedback(format!("/{name} was cancelled; {outcome}"));
         }
     }
     let moved = match opened {

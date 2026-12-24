@@ -427,3 +427,52 @@ fn an_unclosed_quote_ends_at_the_cursor() {
         "a quote that does close it still ends it"
     );
 }
+
+fn offered(name: &str, values: &[&str]) -> Offered {
+    Offered {
+        name: name.to_owned(),
+        rows: values
+            .iter()
+            .map(|value| Candidate {
+                name: (*value).to_owned(),
+                kind: Kind::Argument,
+                ..Candidate::default()
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_commands_answer_is_listed_under_the_line_that_asked_and_taken_in_place_of_its_arguments() {
+    let offered = offered("help", &["jobs list", "jobs logs"]);
+
+    let menu = Menu::arguments(&offered, "/help jobs l").expect("a list");
+
+    assert_eq!(menu.source, Source::Arguments);
+    let done = menu.completed("/help jobs l").expect("a row");
+    assert_eq!((done.range, done.text.as_str()), (0..12, "/help jobs list"));
+}
+
+#[test]
+fn there_is_no_list_without_something_typed_and_something_left_to_choose() {
+    let offered = offered("help", &["jobs", "jobs logs"]);
+    for line in [
+        "/help",
+        "/help ",
+        "/help jobs",
+        "/other jobs l",
+        "/help jobs\nmore",
+        "help jobs l",
+    ] {
+        assert_eq!(Menu::arguments(&offered, line), None, "{line:?}");
+    }
+    assert_eq!(Menu::arguments(&Offered::default(), "/help j"), None);
+}
+
+#[test]
+fn a_line_past_its_commands_name_gives_the_name_and_what_follows() {
+    assert_eq!(arguments_of("/resume  fix it"), Some(("resume", "fix it")));
+    for line in ["/resume", "/resume   ", "resume fix", "/a b\nc"] {
+        assert_eq!(arguments_of(line), None, "{line:?}");
+    }
+}

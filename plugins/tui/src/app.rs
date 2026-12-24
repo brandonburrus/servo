@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,7 +31,7 @@ use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::mention::{self, Mentioned};
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
@@ -70,9 +71,9 @@ pub(crate) const WHEEL: usize = 2;
 /// harness wake.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
-    /// The machine saying what it did to itself: a session started, a leftover
-    /// command stopped. True, and not news.
-    Remark,
+    /// The harness talking: what a command did or why it did nothing, a session
+    /// started, a leftover command stopped. True, and not news.
+    Feedback,
     /// The surface is asking, and will not go on without an answer.
     Question,
     /// Context was compacted, or the request had nothing to do.
@@ -142,6 +143,10 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
+        /// The stretches of `text` that name a real command or skill, drawn in
+        /// the tone the field gave them. Only a line the surface echoed knows
+        /// which of its bytes were typed, so a line read back from a log has none.
+        marks: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -257,6 +262,9 @@ pub(crate) struct Tool {
     /// Counted when the nested `job start` invocation records a zero exit, so a
     /// failed or unclosed start is not rolled up as a job.
     pub(crate) background_jobs: usize,
+    /// How many MCP tools this call ran cleanly, counted as
+    /// [`Tool::background_jobs`] is.
+    pub(crate) mcp_calls: usize,
 }
 
 /// How a command ended.
@@ -593,6 +601,8 @@ pub(crate) struct Summary {
     pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
+    /// How many MCP tools were called cleanly.
+    pub(crate) mcp_calls: usize,
 }
 
 impl Summary {
@@ -603,6 +613,7 @@ impl Summary {
             || self.questions > 0
             || self.background_jobs > 0
             || self.skills > 0
+            || self.mcp_calls > 0
     }
 }
 
@@ -651,6 +662,10 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 }
                 if tool.background_jobs > 0 {
                     summary.background_jobs += tool.background_jobs;
+                    ordinary = false;
+                }
+                if tool.mcp_calls > 0 {
+                    summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
                 if ordinary {
@@ -1134,6 +1149,8 @@ pub(crate) struct App {
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// What the command on the line offers for its arguments.
+    pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Index,
     /// What the sandbox keeps from commands, which a mention is kept from too.
@@ -1141,6 +1158,9 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
+    /// Where the line just submitted typed the name of a skill, for the row
+    /// that echoes it.
+    skill_marks: Vec<Range<usize>>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1251,9 +1271,11 @@ impl App {
             keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
+            offered: Offered::default(),
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
+            skill_marks: Vec::new(),
             unsent: None,
             workspace: PathBuf::new(),
             scan: None,
@@ -1713,7 +1735,9 @@ impl App {
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
         let mut skills: Vec<String> = Vec::new();
-        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+        self.skill_marks.clear();
+        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            self.skill_marks.push(range);
             if !skills.contains(&name) {
                 skills.push(name);
             }
@@ -1869,12 +1893,37 @@ impl App {
     /// The line a prompt sent for a command, with the files it named shown beside it.
     pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
+        // A line that opens with a slash is a command, and only its name is one:
+        // what follows are its arguments, which load no skill of their own.
+        let marks = match line.starts_with('/') {
+            true => self.command_name(line),
+            false => std::mem::take(&mut self.skill_marks),
+        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
             files,
             attachments: Vec::new(),
+            marks,
         });
+    }
+
+    /// The stretch of `line` that names a command or a skill this build has, or
+    /// nothing for a name it does not.
+    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        let name = &line[1..end];
+        let named = self.candidates.iter().any(|candidate| {
+            candidate.name.eq_ignore_ascii_case(name)
+                || candidate
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(name))
+        });
+        match named && !name.is_empty() {
+            true => vec![Range { start: 0, end }],
+            false => Vec::new(),
+        }
     }
 
     /// Drop what was said about a line that will never become a user message.
@@ -2338,7 +2387,8 @@ impl App {
             &self.files,
             self.input.text(),
             self.input.cursor(),
-        )?;
+        )
+        .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
@@ -2355,6 +2405,17 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// The command and its arguments as typed, for the surface to ask the
+    /// command about. A pasted line names no command.
+    pub(crate) fn completing(&self) -> Option<(&str, &str)> {
+        crate::menu::arguments_of(self.input.text()).filter(|_| self.input.typed_at(0))
+    }
+
+    /// Whether a row of the list has been moved to since the line last changed.
+    fn walked(&self) -> bool {
+        self.walk.is_some_and(|(at, ..)| at == self.input.edits())
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2411,7 +2472,14 @@ impl App {
                 // whole one closes it — so taking a row finishes the picked one. A
                 // line that already names its command has no list to take the key,
                 // and runs.
-                Some(KeyAction::Complete) if rows => {
+                // A command's arguments may be what was meant as typed, so the
+                // key that sends a line sends it until a row has been moved to.
+                Some(KeyAction::Complete)
+                    if rows
+                        && !(menu.source == Source::Arguments
+                            && !self.walked()
+                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
+                {
                     self.complete();
                     return Action::None;
                 }

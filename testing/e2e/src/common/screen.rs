@@ -8,7 +8,8 @@
 //!
 //! Only what `crossterm` and `ratatui` emit is handled: cursor position and
 //! movement, erasing, and the private modes that switch the alternate screen on
-//! and off. Anything else is skipped rather than guessed at.
+//! and off. An `OSC` command is consumed whole. Anything else is skipped rather
+//! than guessed at.
 
 use unicode_width::UnicodeWidthChar;
 
@@ -74,7 +75,25 @@ impl Screen {
                         self.pending.push('\u{1b}');
                         return;
                     };
-                    if next == '[' {
+                    // An operating system command, such as the link around a word:
+                    // it draws nothing, and ends at `BEL` or `ESC \`.
+                    if next == ']' {
+                        let mut command = String::new();
+                        let mut done = false;
+                        while let Some(ch) = rest.next() {
+                            if ch == '\u{7}' || (ch == '\u{1b}' && rest.next_if_eq(&'\\').is_some())
+                            {
+                                done = true;
+                                break;
+                            }
+                            command.push(ch);
+                        }
+                        if !done {
+                            self.pending.push_str("\u{1b}]");
+                            self.pending.push_str(&command);
+                            return;
+                        }
+                    } else if next == '[' {
                         let mut params = String::new();
                         let mut done = false;
                         for ch in rest.by_ref() {

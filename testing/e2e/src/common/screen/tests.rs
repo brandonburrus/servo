@@ -38,3 +38,14 @@ fn a_private_mode_is_not_a_position() {
     screen.feed("\u{1b}[?1049habc");
     assert_eq!(screen.text(), "abc");
 }
+
+#[test]
+fn a_link_draws_its_word_and_not_its_target_however_the_write_is_split() {
+    let written = "\u{1b}]8;id=1;https://example.com\u{1b}\\a\u{1b}]8;;\u{7}b";
+    for cut in (1..written.len()).filter(|cut| written.is_char_boundary(*cut)) {
+        let mut screen = Screen::new(10, 1);
+        screen.feed(&written[..cut]);
+        screen.feed(&written[cut..]);
+        assert_eq!(screen.text(), "ab", "cut at {cut}");
+    }
+}
