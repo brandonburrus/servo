@@ -97,7 +97,7 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 
 A `.servo.json` that sets plugin or built-in entries needs your trust first.
 Trust covers one project root together with the contents of its `.servo.json`,
-`SKILL.md`, and [agent definition](/docs/use/agents/#save-a-kind-of-agent) files.
+`SKILL.md`, and [agent definition](/docs/customize/agents/) files.
 Editing, checking out, or pulling a change to any of them
 ends the grant, and Servo asks again. That includes a change Servo writes for
 you into the project's config.
@@ -148,6 +148,8 @@ main checkout's. When one does not, Servo names it. See
 - **Skills**: a project's skills are read only after the grant. An untrusted
   project's skills are counted and never opened. See
   [Skills](/docs/customize/skills/).
+- **Custom agents**: a project's agent definition files are read only after the
+  grant. See [Custom Agents](/docs/customize/agents/#share-one-with-a-project).
 
 Only a person can grant or revoke trust. `servo trust` is hidden from the model's
 help and refused in commands the model runs.

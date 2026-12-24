@@ -20,6 +20,7 @@ export const pageIcons: Record<string, IconName> = {
   'customize/choose-your-approach': 'pencil-ruler',
   'customize/instructions': 'files',
   'customize/skills': 'scroll-text',
+  'customize/agents': 'bot-plus',
   'customize/mcp': 'brand-mcp',
   'customize/hooks': 'square-arrow-right-exit',
   'customize/plugins': 'toy-brick',

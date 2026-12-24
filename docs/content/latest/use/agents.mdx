@@ -106,36 +106,18 @@ is only told not to write. Lists then mark it `read-only (not enforced)`.
 MCP tools run outside the sandbox. A read-only agent can call only the tools that
 their server tags as read-only.
 
-## Save a kind of agent
+## Save a setup you use often
 
-A definition is a Markdown file that sets up an agent you use often. Save this as
-`~/.servo/agents/reviewer.md`:
+When you keep asking for the same kind of agent, put its instructions, model, and
+limits in a file and start it by name:
 
-```markdown title="~/.servo/agents/reviewer.md"
----
-name: reviewer
-description: Reviews a diff for bugs. Use after a change is complete.
-read_only: true
-limits: { requests: 40 }
----
-
-Read the diff first. Report only problems you can explain with a failing case.
+```text
+agent start --agent reviewer "Review this branch."
 ```
 
-Start a new session or run `/reload`, and the model sees the name and description.
-It can then start one with `agent start --agent reviewer "Review this branch."`.
-The text under the frontmatter becomes the agent's instructions.
-
-A project can keep definitions in `.servo/agents/`. Servo reads those only after
-you [trust the project](/docs/customize/configuration-and-trust/). Files you wrote
-for Claude Code, Gemini, OpenCode, or Copilot load from their own `agents/`
-folders, and Servo names the fields it does not use.
-
-`servo run` can follow a definition too, which suits a script or a CI job:
-
-```sh
-servo run --agent reviewer "Review the changes since main."
-```
+[Custom Agents](/docs/customize/agents/) shows how to write one, share it with a
+project, and use the files you already have for Claude Code, Gemini, OpenCode, or
+Copilot.
 
 ## Limits
 
@@ -166,10 +148,10 @@ limit of its own, with `--max-requests`, `--max-tokens`, or `--max-cost`.
 - Answers arrive by themselves, and `/agents` shows, messages, and stops agents.
 - `--worktree` keeps an agent's changes on a branch until you take them.
 - `--read-only` removes write access to the project, enforced by the sandbox.
-- A definition file saves a setup under a name, for agents and for `servo run`.
+- A [custom agent](/docs/customize/agents/) saves a setup under a name.
 
 ## Next
 
-- [Agents reference](/reference/built-in-plugins/agents/)
+- [Custom Agents](/docs/customize/agents/)
 - [Worktrees](/docs/use/worktrees/)
-- [Budgets](/docs/use/budgets/)
+- [Agents reference](/reference/built-in-plugins/agents/)
