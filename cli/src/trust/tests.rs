@@ -574,3 +574,41 @@ fn the_reason_a_worktree_is_asked_about_leaves_the_keys_in_view() {
     let why = detail.split_once(" (").expect("why").1;
     assert!(why.chars().count() < 260, "{detail}");
 }
+
+/// The warning after declining is made of the skipped keys, and names what would have run
+/// a program as the question does, however the file spells the names around it.
+#[test]
+fn the_warning_for_skipped_keys_names_what_starts_programs_among_dotted_names() {
+    let handlers = (0..8)
+        .map(|n| format!(r#""handlers.{n}": 1"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let config = format!(r#"{{"hooks": {{{handlers}}}, "mcp": {{"servers": {{}}}}}}"#);
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"model":{"default":"openai/gpt-5"},"providers":{"openai":{"base_url":"u","api_key_env":"K"}},"trust":{"deny_behavior":"no_config"}}"#,
+        ),
+        (".git/HEAD", ""),
+        (".servo.json", &config),
+    ]);
+    let question = inspect_with(&sources_in(&dir))
+        .expect("inspected")
+        .expect("an untrusted config asks");
+
+    let Decision::Continue {
+        warning: Some(warning),
+        ..
+    } = question.answer(false).expect("answered")
+    else {
+        panic!("no_config continues with a warning");
+    };
+
+    assert!(
+        warning
+            .message
+            .contains("skipped config keys mcp.servers, "),
+        "{}",
+        warning.message
+    );
+}

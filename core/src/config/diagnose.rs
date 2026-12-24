@@ -15,8 +15,8 @@ use super::files::{self, Origins};
 use super::model::ResolvedModel;
 use super::{
     ConfigError, KeySource, OVERRIDE_SOURCE, ProjectConfigPolicy, ProjectTrustGate, ProviderConfig,
-    Sources, collect_leaf_keys, env_model, extract, model, narrow_project_bash,
-    narrow_project_sandbox, overridden_keys, override_layer, trust_error,
+    Sources, env_model, extract, leaf_paths, model, narrow_project_bash, narrow_project_sandbox,
+    overridden_keys, override_layer, trust_error,
 };
 
 /// What became of one candidate configuration source.
@@ -150,14 +150,13 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     }
 
     let mut project_layers = Vec::new();
-    let mut gated_keys: Vec<String> = Vec::new();
+    let mut gated_keys: Vec<Vec<String>> = Vec::new();
     for path in sources.project_files() {
         match files::read_project_layer(&path) {
             Ok(Some(layer)) => {
                 for key in &layer.gated {
-                    let display = key.join(".");
-                    if !gated_keys.contains(&display) {
-                        gated_keys.push(display);
+                    if !gated_keys.contains(key) {
+                        gated_keys.push(key.clone());
                     }
                 }
                 let index = diagnosis.layers.len();
@@ -202,17 +201,13 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 let root = review.content().root().clone();
                 let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
                 if ignore_all {
-                    let mut keys = Vec::new();
-                    for (_, layer) in &project_layers {
-                        collect_leaf_keys(&layer.value, "", &mut keys);
-                    }
-                    keys.sort();
-                    keys.dedup();
+                    let keys = leaf_paths(project_layers.iter().map(|(_, layer)| &layer.value));
+                    let gate = ProjectTrustGate::from_paths(root, keys);
                     for (index, _) in project_layers {
                         diagnosis.layers[index].state = ConfigLayerState::SkippedUntrusted;
-                        diagnosis.layers[index].skipped_keys = keys.clone();
+                        diagnosis.layers[index].skipped_keys = gate.keys().to_vec();
                     }
-                    diagnosis.skipped.push(ProjectTrustGate::new(root, keys));
+                    diagnosis.skipped.push(gate);
                     project_layers = Vec::new();
                 } else {
                     for (index, layer) in &mut project_layers {
@@ -226,7 +221,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                     }
                     diagnosis
                         .skipped
-                        .push(ProjectTrustGate::new(root, gated_keys));
+                        .push(ProjectTrustGate::from_paths(root, gated_keys));
                 }
             }
             Err(error) => {

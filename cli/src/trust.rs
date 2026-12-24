@@ -172,20 +172,16 @@ fn decline(
         TrustDenyBehavior::Quit => Ok(Decision::Quit),
         TrustDenyBehavior::NoConfig => {
             let loaded = read_under(sources, policy)?;
-            let mut listed = Vec::new();
+            let mut listed = ProjectTrustGate::new(root.clone(), Vec::new());
             for gate in loaded.skipped() {
-                for key in gate.keys() {
-                    if !listed.contains(key) {
-                        listed.push(key.clone());
-                    }
-                }
+                listed.add(gate);
             }
-            let warning = if listed.is_empty() {
+            let warning = if listed.keys().is_empty() {
                 format!("project {root} is not trusted")
             } else {
                 format!(
                     "project {root} is not trusted: skipped config keys {}",
-                    ProjectTrustGate::new(root.clone(), listed).named_keys()
+                    listed.named_keys()
                 )
             };
             Ok(Decision::Continue {

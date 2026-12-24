@@ -255,21 +255,30 @@ pub(super) fn trust_error(error: TrustError) -> ConfigError {
     ConfigError::global(error.problem(), error.hint())
 }
 
-pub(super) fn collect_leaf_keys(value: &Value, prefix: &str, keys: &mut Vec<String>) {
+/// The keys of every value under `value`, name by name, which `path` leads to.
+fn collect_leaf_paths(value: &Value, path: &mut Vec<String>, paths: &mut Vec<Vec<String>>) {
     match value {
         Value::Object(map) if !map.is_empty() => {
             for (name, child) in map {
-                let path = if prefix.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{prefix}.{name}")
-                };
-                collect_leaf_keys(child, &path, keys);
+                path.push(name.clone());
+                collect_leaf_paths(child, path, paths);
+                path.pop();
             }
         }
-        _ if !prefix.is_empty() => keys.push(prefix.to_owned()),
+        _ if !path.is_empty() => paths.push(path.clone()),
         _ => {}
     }
+}
+
+/// The leaf keys of `layers`, each once, in the order they read in when written with dots.
+pub(super) fn leaf_paths<'a>(layers: impl IntoIterator<Item = &'a Value>) -> Vec<Vec<String>> {
+    let mut paths = Vec::new();
+    for layer in layers {
+        collect_leaf_paths(layer, &mut Vec::new(), &mut paths);
+    }
+    paths.sort_by_cached_key(|path| (path.join("."), path.clone()));
+    paths.dedup();
+    paths
 }
 
 /// Read every layer, oldest first, merging values and tracking their sources.
@@ -295,13 +304,12 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     }
 
     let mut project_layers = Vec::new();
-    let mut gated_keys: Vec<String> = Vec::new();
+    let mut gated_keys: Vec<Vec<String>> = Vec::new();
     for path in sources.project_files() {
         if let Some(layer) = files::read_project_layer(&path)? {
-            for path in &layer.gated {
-                let display = path.join(".");
-                if !gated_keys.contains(&display) {
-                    gated_keys.push(display);
+            for key in &layer.gated {
+                if !gated_keys.contains(key) {
+                    gated_keys.push(key.clone());
                 }
             }
             project_layers.push(layer);
@@ -319,22 +327,17 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
                 schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;
             }
         } else if ignore_all {
-            let mut keys = Vec::new();
-            for layer in &project_layers {
-                collect_leaf_keys(&layer.value, "", &mut keys);
-            }
-            keys.sort();
-            keys.dedup();
+            let keys = leaf_paths(project_layers.iter().map(|layer| &layer.value));
             project_layers.clear();
-            skipped.push(ProjectTrustGate::new(root, keys).because(trust.why()));
+            skipped.push(ProjectTrustGate::from_paths(root, keys).because(trust.why()));
         } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
             for layer in &mut project_layers {
                 files::strip_gated(layer);
             }
-            skipped.push(ProjectTrustGate::new(root, gated_keys).because(trust.why()));
+            skipped.push(ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()));
         } else {
             return Err(ConfigError::trust_required(
-                ProjectTrustGate::new(root, gated_keys).because(trust.why()),
+                ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()),
             ));
         }
     }

@@ -6830,3 +6830,97 @@ fn a_trust_refusal_names_what_starts_programs_first_and_counts_the_rest() {
          plugin3.setting, plugin4.setting, plugin5.setting, and 44 more"
     );
 }
+
+/// The keys a person is told of when `files` make up an untrusted project read from
+/// `below` it: by the refusal, and by the gate a `no_config` load skips with.
+fn told_of(files: &[(&str, &str)], below: &str) -> (String, String) {
+    let mut all = vec![
+        ("home/config.json", user_config_with_model()),
+        (".git/HEAD", ""),
+    ];
+    all.extend_from_slice(files);
+    let dir = tree(&all);
+    let sources = Sources::new(dir.path().join(below))
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "v")
+        .with_env(
+            "SERVO_HOME",
+            dir.path().join("servo-home").to_str().expect("utf8"),
+        );
+    let refused = error(&sources, None);
+    let refused = refused.trust_gate().expect("a typed trust refusal");
+    let loaded =
+        LoadedConfig::read(&sources.with_project_config(ProjectConfigPolicy::IgnoreUntrusted))
+            .expect("an untrusted project's config is skipped whole");
+    (refused.named_keys(), loaded.skipped()[0].named_keys())
+}
+
+/// Eight members of an object, each a key of its own once it is flattened.
+fn eight(prefix: &str) -> String {
+    (0..8)
+        .map(|n| format!(r#""{prefix}{n}": 1"#))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A name with a dot in it is one name. It is no key that starts a program, however much
+/// it reads as one, and takes no place from the keys that are.
+#[test]
+fn a_dotted_name_that_reads_as_a_key_that_starts_programs_crowds_none_out() {
+    let root = format!(
+        r#"{{"hooks.handlers": {{{}}}, "mcp": {{"servers": {{}}}}}}"#,
+        eight("a")
+    );
+    let field = format!(
+        r#"{{"hooks": {{{}}}, "mcp": {{"servers": {{}}}}}}"#,
+        eight("handlers.")
+    );
+    for config in [root, field] {
+        let (refused, skipped) = told_of(&[(".servo.json", &config)], "");
+        for list in [&refused, &skipped] {
+            assert!(list.starts_with("mcp.servers, "), "{config}: {list}");
+        }
+    }
+}
+
+/// Each is named once, whatever lies under it, and ahead of everything else.
+#[test]
+fn what_starts_programs_is_named_whatever_lies_under_it() {
+    let servers = (0..10)
+        .map(|n| format!(r#""s{n}": {{"command": "x", "args": []}}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for config in [
+        format!(
+            r#"{{"hooks": {{"handlers": {{{}}}}}, "mcp": {{"servers": {{}}}}}}"#,
+            eight("a")
+        ),
+        format!(r#"{{"hooks": {{"handlers": []}}, "mcp": {{"servers": {{{servers}}}}}}}"#),
+    ] {
+        let (refused, skipped) = told_of(&[(".servo.json", &config)], "");
+        for list in [&refused, &skipped] {
+            assert!(
+                list.starts_with("hooks.handlers, mcp.servers"),
+                "{config}: {list}"
+            );
+            assert_eq!(list.matches("mcp.servers").count(), 1, "{config}: {list}");
+        }
+    }
+}
+
+/// A file above can spell a name as a file below spells a path. Both stay, and the one
+/// that starts programs is still known for what it is.
+#[test]
+fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
+    let above = format!(r#"{{"hooks.handlers": 1, {}}}"#, eight("a"));
+    let below = r#"{"hooks": {"handlers": []}}"#;
+
+    let (refused, skipped) = told_of(
+        &[(".servo.json", &above), ("sub/.servo.json", below)],
+        "sub",
+    );
+
+    for list in [&refused, &skipped] {
+        assert!(list.starts_with("hooks.handlers, "), "{list}");
+    }
+}
