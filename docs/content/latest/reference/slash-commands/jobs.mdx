@@ -11,7 +11,7 @@ plugin is enabled. It never starts a job: the model starts jobs with the `job`
 command.
 
 ```text
-/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]
+/jobs [list [--only agents|commands] | logs <id> [--tail N | --from BYTE] | kill <id>]
 ```
 
 In the `/help` listing the argument hint is shortened to `/jobs [cmd]`;
@@ -21,7 +21,8 @@ With no arguments, `/jobs` lists the session's jobs.
 
 ## Listing jobs
 
-`/jobs list` prints a Markdown table with one row per job:
+`/jobs list` prints a Markdown table with one row per job. `--only agents` or
+`--only commands` shows one kind.
 
 | ID | Name | Status | Kind | Age | Log | Notes |
 |---|---|---|---|---|---|---|
@@ -38,7 +39,8 @@ With no arguments, `/jobs` lists the session's jobs.
   `unverified: <reason>` when the job's process group cannot be confirmed. For an
   agent it says when it is read-only. `-` when nothing applies.
 
-With no jobs, it prints `No background jobs`.
+With no jobs, it prints `No background jobs`. With `--only`, it names the kind instead:
+`No agents` or `No background commands`.
 
 ## Reading a log
 
@@ -79,6 +81,6 @@ Errors and displayed text are redacted before they are printed.
 
 ## Related
 
-- [Background jobs](/docs/use/background-jobs/) explains the lifecycle.
+- [Background jobs guide](/docs/use/background-jobs/)
 - [Jobs plugin](/reference/built-in-plugins/jobs/)
 - [Slash commands](/reference/slash-commands/)
