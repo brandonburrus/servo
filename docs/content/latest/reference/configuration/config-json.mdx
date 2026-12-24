@@ -85,7 +85,7 @@ The published file describes the latest release.
 | `$schema` | No | string | none |
 | `model` | No | object of roles | `default` required after overrides |
 | `providers` | Partly; see below | object keyed by provider name | none built in |
-| `budgets` | No | object | `system_prompt_warn_limit: 4000` |
+| `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
@@ -511,7 +511,7 @@ beside `caching.mode` on a provider and under a model:
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `system_prompt_warn_limit` | No | integer | `4000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
+| `system_prompt_warn_limit` | No | integer | `10000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
 
 {/* /config */}
 
@@ -938,8 +938,8 @@ project `.servo.json` may set the block only after the project root is trusted.
 |---|---|---|---|
 | `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
-| `max_context_read_tokens` | integer | `1500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
-| `max_context_read_lines` | integer | `300` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
+| `max_context_read_tokens` | integer | `3500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
+| `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
 | `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |
 | `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
@@ -1174,7 +1174,7 @@ left out below except where shown for the host-owned keys they still accept.
   "providers": {},
 
   "budgets": {
-    "system_prompt_warn_limit": 4000
+    "system_prompt_warn_limit": 10000
   },
 
   "sandbox": {
@@ -1246,8 +1246,8 @@ left out below except where shown for the host-owned keys they still accept.
   "context_files": {
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
-    "max_context_read_tokens": 1500,
-    "max_context_read_lines": 300,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
     "rule_files": {
       "enabled": true,
       "directories": [".cursor/rules"]

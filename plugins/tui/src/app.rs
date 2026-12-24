@@ -318,19 +318,17 @@ impl Tool {
 
     /// The skill this command loaded, when loading one is all it did.
     ///
-    /// The model loads a skill by running `skill load <name>`, and what that
-    /// prints is the skill's text. Only the whole command is read that way: a line
-    /// that does anything else besides, or names something that is not a skill's
-    /// name, is an ordinary command, so what it printed is never hidden by a guess.
-    /// A call still being written is never read, because half a name is a name.
+    /// The model loads a skill by running `skill <name>`, and what that prints is
+    /// the skill's text. Only the whole command is read that way: a line that does
+    /// anything else besides, or names something that is not a skill's name, is an
+    /// ordinary command, so what it printed is never hidden by a guess. A call still
+    /// being written is never read, because half a name is a name.
     pub(crate) fn skill_load(&self) -> Option<&str> {
         if self.state == ToolState::Composing {
             return None;
         }
         let mut words = self.command.split_whitespace();
-        let (Some("skill"), Some("load"), Some(name), None) =
-            (words.next(), words.next(), words.next(), words.next())
-        else {
+        let (Some("skill"), Some(name), None) = (words.next(), words.next(), words.next()) else {
             return None;
         };
         is_skill_name(name).then_some(name)

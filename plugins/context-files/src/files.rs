@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 /// estimate, and a line count, whichever is hit first.
 ///
 /// One file cannot crowd the system prompt out of the context window, and a file
-/// of very short lines cannot either.
+/// of very short lines cannot either. The byte cap is the guard for a line far
+/// longer than prose; the line cap normally decides, and the cut lands on a line
+/// boundary unless the first line alone is longer than the byte cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
     pub(crate) bytes: usize,
@@ -39,44 +41,94 @@ const SCAN_LIMIT: usize = 20_000;
 
 const SKIPPED_DIRS: [&str; 2] = ["target", "node_modules"];
 
+/// How many bytes are read at a time while a file is scanned.
+const CHUNK: usize = 8 * 1024;
+
 /// The start of a text within [`Limits`], and how long the whole of it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Excerpt {
     pub(crate) text: String,
+    /// The whole text's length in bytes.
     pub(crate) total: u64,
+    /// How the excerpt stops short of the whole text, or `None` when it is whole.
+    pub(crate) cut: Option<Cut>,
+}
+
+/// How an excerpt stops short, which decides the footer that names the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// Whole lines were kept: `shown` of the text's `total` lines are in it.
+    Lines { shown: u64, total: u64 },
+    /// The first line alone was longer than the byte cap, so it was cut mid-line.
+    Bytes { shown: u64, total: u64 },
 }
 
 impl Excerpt {
+    /// Whether the excerpt is only the start of the text.
+    pub(crate) fn truncated(&self) -> bool {
+        self.cut.is_some()
+    }
+
     /// The text under a header, with a footer saying where the rest is when it was cut.
     pub(crate) fn render(&self, label: &str) -> String {
         let mut out = self.text.trim_end().to_owned();
-        if (self.text.len() as u64) < self.total {
-            out.push_str(&format!(
-                "\n[truncated: shown {} of {} bytes; read {label} for the rest]",
-                self.text.len(),
-                self.total
-            ));
+        match self.cut {
+            Some(Cut::Lines { shown, total }) => out.push_str(&format!(
+                "\n[truncated: shown {shown} of {total} lines; read {label} for the rest]"
+            )),
+            Some(Cut::Bytes { shown, total }) => out.push_str(&format!(
+                "\n[truncated: shown {shown} of {total} bytes; read {label} for the rest]"
+            )),
+            None => {}
         }
         out
     }
 }
 
+/// How many lines `bytes` holds: one per newline, plus a last one when the text
+/// does not end in a newline.
+fn lines_of(bytes: &[u8]) -> u64 {
+    let newlines = bytes.iter().filter(|&&byte| byte == b'\n').count() as u64;
+    newlines + u64::from(!bytes.is_empty() && !bytes.ends_with(b"\n"))
+}
+
 /// Cap a text already in memory, cutting on a line and a character boundary.
 #[cfg(test)]
 pub(crate) fn cap(text: &str, limits: Limits) -> Excerpt {
-    cap_of(text, limits, text.len() as u64)
+    cap_of(text, limits, text.len() as u64, lines_of(text.as_bytes()))
 }
 
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_excerpt(text: &str, tokens: usize, lines: usize, label: &str) -> String {
-    cap_of(text, Limits::new(tokens, lines), text.len() as u64).render(label)
+    cap_of(
+        text,
+        Limits::new(tokens, lines),
+        text.len() as u64,
+        lines_of(text.as_bytes()),
+    )
+    .render(label)
 }
 
-/// [`cap`] for a text that is itself only the start of something `total` bytes long.
-pub(crate) fn cap_of(text: &str, limits: Limits, total: u64) -> Excerpt {
+/// [`cap`] for a text that is itself only the start of something `total` bytes and
+/// `total_lines` lines long.
+pub(crate) fn cap_of(text: &str, limits: Limits, total: u64, total_lines: u64) -> Excerpt {
+    let clipped = clip(text, limits);
+    let cut = if clipped.byte_cut {
+        Some(Cut::Bytes {
+            shown: clipped.text.len() as u64,
+            total,
+        })
+    } else {
+        let shown = lines_of(clipped.text.as_bytes());
+        (shown < total_lines).then_some(Cut::Lines {
+            shown,
+            total: total_lines,
+        })
+    };
     Excerpt {
-        text: clip(text, limits),
+        text: clipped.text,
         total,
+        cut,
     }
 }
 
@@ -92,55 +144,196 @@ pub(crate) fn contained(root: &Path, path: &Path) -> bool {
     }
 }
 
-/// At most `max` bytes from the start of a text file, and the file's whole length.
+/// `bytes` as text, trimming an incomplete character at a cut and refusing
+/// anything else that is not UTF-8.
+fn decode(mut bytes: Vec<u8>, truncated: bool) -> Option<String> {
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(_) => bytes.len(),
+        // An incomplete character at the cut is fine; at the end of the file it is not text.
+        Err(error) if error.error_len().is_none() && truncated => error.valid_up_to(),
+        Err(_) => return None,
+    };
+    bytes.truncate(valid);
+    String::from_utf8(bytes).ok()
+}
+
+/// At most `max` bytes from the start of a text file, the file's whole length,
+/// and how many lines it has.
 ///
-/// Cut on a character boundary. `None` when it is missing, not a file, or not text.
-pub(crate) fn read_prefix(path: &Path, max: usize) -> Option<(String, u64)> {
+/// A cut prefix ends on a line boundary, so a rule's body never ends in half a
+/// line. `None` when the file is missing, not a file, or not text.
+pub(crate) fn read_prefix(path: &Path, max: usize) -> Option<(String, u64, u64)> {
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let total = meta.len();
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(max as u64 + 4)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let mut newlines = bytes.iter().filter(|&&byte| byte == b'\n').count() as u64;
+    let mut last = bytes.last().copied();
+    let cut = total > max as u64;
+    if cut {
+        // The rest of the file is counted for its lines and then let go.
+        let mut rest = [0u8; CHUNK];
+        loop {
+            let read = file.read(&mut rest).ok()?;
+            if read == 0 {
+                break;
+            }
+            newlines += rest[..read].iter().filter(|&&byte| byte == b'\n').count() as u64;
+            last = Some(rest[read - 1]);
+        }
+        bytes.truncate(max);
+        // A prefix that stops mid-line gives back only the lines it completed.
+        match bytes.iter().rposition(|&byte| byte == b'\n') {
+            Some(end) => bytes.truncate(end + 1),
+            None => bytes.clear(),
+        }
+    }
+    let text = decode(bytes, cut)?;
+    let lines = newlines + u64::from(last.is_some_and(|byte| byte != b'\n'));
+    Some((text, total, lines))
+}
+
+/// A clipped start of `text`, and whether the byte cap split its first line.
+struct Clipped {
+    text: String,
+    byte_cut: bool,
+}
+
+/// The first `limits.lines` lines of `text`, then at most `limits.bytes` bytes of
+/// those, ending on a line boundary unless the first line alone is longer than
+/// the byte cap.
+fn clip(text: &str, limits: Limits) -> Clipped {
+    let mut end = 0;
+    let mut taken = 0;
+    for line in text.split_inclusive('\n') {
+        if taken == limits.lines {
+            break;
+        }
+        let next = end + line.len();
+        if next <= limits.bytes {
+            end = next;
+            taken += 1;
+            continue;
+        }
+        if line.ends_with('\n') && next - 1 <= limits.bytes {
+            // The line's own text fits under the cap; its newline does not.
+            end = next - 1;
+            taken += 1;
+        }
+        break;
+    }
+    if taken == 0 && !text.is_empty() {
+        let mut cut = limits.bytes.min(text.len());
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        return Clipped {
+            text: text[..cut].to_owned(),
+            byte_cut: true,
+        };
+    }
+    Clipped {
+        text: text[..end].to_owned(),
+        byte_cut: false,
+    }
+}
+
+/// The start of a file, or `None` when it is missing, not a file, or not text.
+///
+/// The file is read once in chunks, so memory is the excerpt and one chunk. The
+/// read covers the whole file because the footer names how many lines it has.
+pub(crate) fn excerpt(path: &Path, limits: Limits) -> Option<Excerpt> {
     let file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
     }
-    let mut bytes = Vec::new();
-    file.take(max as u64 + 4).read_to_end(&mut bytes).ok()?;
-    if bytes.contains(&0) {
-        return None;
+    scan(file, limits, meta.len())
+}
+
+/// The start of `file` within `limits`, given that the file is `total` bytes long.
+fn scan(mut file: File, limits: Limits, total: u64) -> Option<Excerpt> {
+    let cap = limits.bytes;
+    let mut excerpt: Vec<u8> = Vec::new();
+    let mut line_start = 0;
+    let mut complete = 0u64;
+    let mut filling = true;
+    let mut byte_cut = false;
+    let mut newlines = 0u64;
+    let mut scanned = 0u64;
+    let mut last = None;
+    let mut buf = [0u8; CHUNK];
+    loop {
+        let read = file.read(&mut buf).ok()?;
+        if read == 0 {
+            break;
+        }
+        for &byte in &buf[..read] {
+            scanned += 1;
+            // A NUL where a small file's prefix would reach is not text.
+            if scanned <= cap as u64 + 4 && byte == 0 {
+                return None;
+            }
+            if byte == b'\n' {
+                newlines += 1;
+            }
+            last = Some(byte);
+            if !filling {
+                continue;
+            }
+            if byte == b'\n' {
+                if excerpt.len() < cap {
+                    excerpt.push(byte);
+                    line_start = excerpt.len();
+                    complete += 1;
+                    if complete == limits.lines as u64 {
+                        filling = false;
+                    }
+                } else {
+                    // The line's own text filled the cap; the newline is past it.
+                    filling = false;
+                }
+            } else if excerpt.len() < cap {
+                excerpt.push(byte);
+            } else {
+                // This line runs past the cap, so it is not a whole line to show.
+                if complete == 0 {
+                    byte_cut = true;
+                } else {
+                    excerpt.truncate(line_start);
+                }
+                filling = false;
+            }
+        }
     }
-    let total = meta.len();
-    if total > max as u64 {
-        bytes.truncate(max);
-    }
-    let valid = match std::str::from_utf8(&bytes) {
-        Ok(_) => bytes.len(),
-        // An incomplete character at the cut is fine; at the end of the file it is not text.
-        Err(error) if error.error_len().is_none() && total > max as u64 => error.valid_up_to(),
-        Err(_) => return None,
+    let total_lines = newlines + u64::from(last.is_some_and(|byte| byte != b'\n'));
+    let truncated = (excerpt.len() as u64) < total;
+    let text = decode(excerpt, truncated)?;
+    let shown = lines_of(text.as_bytes());
+    let cut = if byte_cut {
+        Some(Cut::Bytes {
+            shown: text.len() as u64,
+            total,
+        })
+    } else if shown < total_lines {
+        Some(Cut::Lines {
+            shown,
+            total: total_lines,
+        })
+    } else {
+        None
     };
-    bytes.truncate(valid);
-    Some((String::from_utf8(bytes).ok()?, total))
-}
-
-/// The first `limits.lines` lines of `text`, then at most `limits.bytes` bytes of
-/// those, cut on a character boundary.
-fn clip(text: &str, limits: Limits) -> String {
-    let mut end = 0;
-    for line in text.split_inclusive('\n').take(limits.lines) {
-        end += line.len();
-    }
-    end = end.min(limits.bytes);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
-/// The start of a file, or `None` when it is missing, not a file, or not text.
-///
-/// Only the capped prefix is read, so a multi-gigabyte `AGENTS.md` costs what a
-/// small one does.
-pub(crate) fn excerpt(path: &Path, limits: Limits) -> Option<Excerpt> {
-    let (text, total) = read_prefix(path, limits.bytes)?;
-    Some(cap_of(&text, limits, total))
+    Some(Excerpt { text, total, cut })
 }
 
 /// The root files that exist, in list order, as `(label, excerpt)`.
@@ -168,8 +361,7 @@ pub(crate) fn root_files(root: &Path, names: &[String], limits: Limits) -> Vec<(
         }
         // Only a whole file can be the same instruction as another: two files that
         // merely start alike differ in what the model is told to go and read.
-        let complete = excerpt.text.len() as u64 == excerpt.total;
-        if complete && !texts.insert(excerpt.text.clone()) {
+        if !excerpt.truncated() && !texts.insert(excerpt.text.clone()) {
             continue;
         }
         found.push((name.clone(), excerpt));

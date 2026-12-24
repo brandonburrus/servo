@@ -229,7 +229,7 @@ without a warning. Asking for one by name, as in `--agent notes` for `notes.md`,
 refused with the reason. A broken file still has its `name`, so a later file with the
 same one is not used in its place. A file that cannot be read at all is a warning.
 
-The skills are the ones the agent could load itself with `skill load`, from the
+The skills are the ones the agent could load itself with `skill <name>`, from the
 directory it works in, and they come before the instructions in its prompt. A skill
 with `disable-model-invocation: true` is not loaded. Each skill that could not be
 loaded is named on standard error by `agent start` and `agent run`, and in a warning by

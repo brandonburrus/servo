@@ -13,7 +13,7 @@ const ORDER: i32 = 110;
 
 const INTRODUCTION: &str = "\
 Skills are instructions for particular kinds of task. When a task matches one below, run
-`skill load <name>` before starting and follow it.";
+`skill <name>` before starting and follow it.";
 
 /// The block, or nothing when there is no skill to name.
 ///

@@ -200,7 +200,9 @@ impl ToolAfterHook for Attach {
             .into_iter()
             .filter_map(|candidate| {
                 let excerpt = match candidate.rule {
-                    Some(rule) => files::cap_of(&rule.body, self.0.limits, rule.body_total),
+                    Some(rule) => {
+                        files::cap_of(&rule.body, self.0.limits, rule.body_total, rule.body_lines)
+                    }
                     None => files::contained(root, candidate.path())
                         .then(|| files::excerpt(candidate.path(), self.0.limits))
                         .flatten()?,

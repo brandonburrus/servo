@@ -11,17 +11,44 @@ fn a_short_file_is_read_whole() {
     fs::write(dir.path().join("AGENTS.md"), "be brief\n").unwrap();
     let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
     assert_eq!(excerpt.total, 9);
+    assert_eq!(excerpt.cut, None);
     assert_eq!(excerpt.render("AGENTS.md"), "be brief");
 }
 
 #[test]
-fn a_long_file_is_cut_with_a_footer_naming_it() {
+fn a_file_of_long_lines_is_cut_by_the_line_count() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("AGENTS.md"), "x".repeat(7000)).unwrap();
+    let text: String = (1..=250).map(|n| format!("line {n}\n")).collect();
+    fs::write(dir.path().join("AGENTS.md"), &text).unwrap();
+    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+    assert_eq!(lines_of(excerpt.text.as_bytes()), 200);
+    let shown = excerpt.render("AGENTS.md");
+    assert!(
+        shown.ends_with("[truncated: shown 200 of 250 lines; read AGENTS.md for the rest]"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_single_long_line_is_cut_by_bytes_and_keeps_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("AGENTS.md"), "x".repeat(20_000)).unwrap();
     let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
     assert_eq!(excerpt.text.len(), Limits::default().bytes);
     let shown = excerpt.render("AGENTS.md");
-    assert!(shown.ends_with("[truncated: shown 6000 of 7000 bytes; read AGENTS.md for the rest]"));
+    assert!(
+        shown.ends_with("[truncated: shown 14000 of 20000 bytes; read AGENTS.md for the rest]"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_byte_cut_between_lines_drops_the_partial_line() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("AGENTS.md"), "aaa\nbbb\nccc\n").unwrap();
+    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1, 100)).unwrap();
+    assert_eq!(excerpt.text, "aaa\n");
+    assert_eq!(excerpt.cut, Some(Cut::Lines { shown: 1, total: 3 }));
 }
 
 #[test]
@@ -30,10 +57,11 @@ fn the_cut_never_splits_a_character() {
     // 'é' is two bytes, so a cap at an odd offset lands inside one.
     let text = format!("a{}", "é".repeat(4000));
     fs::write(dir.path().join("AGENTS.md"), &text).unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
-    assert!(excerpt.text.len() <= Limits::default().bytes);
-    assert!(excerpt.text.ends_with('é'));
-    let capped = cap(&text, Limits::default());
+    let limits = Limits::new(2, 500);
+    let excerpt = excerpt(&dir.path().join("AGENTS.md"), limits).unwrap();
+    assert!(excerpt.text.len() <= limits.bytes);
+    assert_eq!(excerpt.text, "aééé");
+    let capped = cap(&text, limits);
     assert_eq!(capped, excerpt);
 }
 
@@ -61,7 +89,7 @@ fn the_line_limit_cuts_a_file_of_short_lines_before_the_token_limit_does() {
     assert!(
         excerpt
             .render("AGENTS.md")
-            .contains("[truncated: shown 20 of 200 bytes")
+            .contains("[truncated: shown 10 of 100 lines; read AGENTS.md for the rest]")
     );
     let capped = cap(&"b\n".repeat(100), Limits::new(1500, 3));
     assert_eq!(capped.text, "b\nb\nb\n");
@@ -202,7 +230,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
     /// Capping never splits a character or exceeds the byte and line limits,
-    /// and rendering adds the footer exactly when the excerpt was cut short.
+    /// cuts on a line boundary unless the first line alone is longer than the
+    /// byte cap, and renders the footer that matches the cut.
     #[test]
     fn capping_arbitrary_text_respects_limits_and_renders_a_footer(
         text in "[a-zA-Z0-9 \\n\\té😀]{0,300}",
@@ -214,30 +243,47 @@ proptest! {
         let capped = cap(&text, limits);
         prop_assert!(text.starts_with(&capped.text));
         prop_assert!(capped.text.len() <= limits.bytes);
-        let kept_lines = capped.text.split_inclusive('\n').count();
-        prop_assert!(kept_lines <= limits.lines);
+        let total_lines = lines_of(text.as_bytes());
+        let shown_lines = lines_of(capped.text.as_bytes());
+        prop_assert!(shown_lines <= limits.lines as u64);
         prop_assert_eq!(capped.total, text.len() as u64);
         let rendered = capped.render("AGENTS.md");
-        if (capped.text.len() as u64) < capped.total {
-            let footer = format!(
-                "[truncated: shown {} of {} bytes; read AGENTS.md for the rest]",
-                capped.text.len(),
-                capped.total
-            );
-            prop_assert!(rendered.ends_with(&footer));
-        } else {
-            prop_assert_eq!(rendered, capped.text.trim_end());
+        match capped.cut {
+            Some(Cut::Lines { shown, total }) => {
+                prop_assert_eq!(shown, shown_lines);
+                prop_assert_eq!(total, total_lines);
+                prop_assert!(shown < total);
+                prop_assert_eq!(
+                    rendered,
+                    format!(
+                        "{}\n[truncated: shown {shown} of {total} lines; read AGENTS.md for the rest]",
+                        capped.text.trim_end()
+                    )
+                );
+            }
+            Some(Cut::Bytes { shown, total }) => {
+                prop_assert_eq!(shown, capped.text.len() as u64);
+                prop_assert_eq!(total, text.len() as u64);
+                prop_assert!(shown < total);
+                prop_assert_eq!(
+                    rendered,
+                    format!(
+                        "{}\n[truncated: shown {shown} of {total} bytes; read AGENTS.md for the rest]",
+                        capped.text.trim_end()
+                    )
+                );
+            }
+            None => {
+                prop_assert_eq!(shown_lines, total_lines);
+                prop_assert_eq!(rendered, capped.text.trim_end());
+            }
         }
 
-        let whole = cap_of(&text, limits, text.len() as u64 + extra);
-        let whole_rendered = whole.render("sub/AGENTS.md");
+        let prefixed = cap_of(&text, limits, text.len() as u64 + extra, total_lines + extra);
+        let prefixed_rendered = prefixed.render("sub/AGENTS.md");
         if extra > 0 {
-            let footer = format!(
-                "[truncated: shown {} of {} bytes; read sub/AGENTS.md for the rest]",
-                whole.text.len(),
-                whole.total
-            );
-            prop_assert!(whole_rendered.ends_with(&footer));
+            prop_assert!(prefixed_rendered.contains("[truncated: shown "));
+            prop_assert!(prefixed_rendered.ends_with("read sub/AGENTS.md for the rest]"));
         }
     }
 }

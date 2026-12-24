@@ -443,7 +443,7 @@ other tools live in the same folders. `--agent` with the name of such a file is 
 what is wrong with it. A file that gives a name and is broken otherwise keeps that name from the
 files after it, so a project's `read_only: ture` never starts the user's agent of the same name.
 
-**Skills** are what `skill load <name>` prints, in the same `<skill>` block that `/<name>`
+**Skills** are what `skill <name>` prints, in the same `<skill>` block that `/<name>`
 sends, and go before the instructions, which speak of them as what is above. They are the ones
 the agent could load itself: found from the directory it works in, the project's only when it is
 trusted, and without those that `disable-model-invocation` holds back. The start records their

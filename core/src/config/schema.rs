@@ -573,7 +573,7 @@ const BUDGETS: Node = Node::Object(&[entry(
     Project,
     Reload,
     doc(
-        Json("4000"),
+        Json("10000"),
         "Estimated-token threshold for a soft warning naming the top prompt contributors. \
          `0` is rejected. The session still starts and the prompt is not trimmed.",
     ),
@@ -1612,7 +1612,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              command and args directly (F53 / S142)",
         ),
         "prompt" => Some(
-            "renamed to budgets.system_prompt_warn_limit (default 4000); remove the old \
+            "renamed to budgets.system_prompt_warn_limit (default 10000); remove the old \
              prompt block",
         ),
         "log" => Some("logging replaced log; the old log root was removed from the spec"),

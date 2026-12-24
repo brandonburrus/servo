@@ -11,6 +11,7 @@ fn matches(text: &str, kind: Kind, path: &str) -> bool {
         mode,
         body,
         body_total: 0,
+        body_lines: 0,
     }
     .matches(path)
 }

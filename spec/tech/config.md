@@ -57,7 +57,7 @@ The following minimal file loads as written against the current build:
   },
   "sandbox": { "mode": "none" },
   "permissions": { "approval": { "headless": "never" } },
-  "budgets": { "system_prompt_warn_limit": 4000 },
+  "budgets": { "system_prompt_warn_limit": 10000 },
   // A built-in theme name, or the stem of a file in ~/.servo/themes/. User-only.
   "theme": "dark",
   "bash": {
@@ -154,7 +154,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
-- **Budgets.** `budgets.system_prompt_warn_limit` (default `4000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
+- **Budgets.** `budgets.system_prompt_warn_limit` (default `10000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
 - **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
   available when `/usr/bin/sandbox-exec` exists) or `none` (default elsewhere).
   `sandbox.network` is `{ mode, allow, deny }`: `mode` is `off` (alias `deny`),
@@ -644,7 +644,7 @@ owning roadmap item; they are not accepted early.
     }
   },
 
-  "budgets": { "system_prompt_warn_limit": 4000 },
+  "budgets": { "system_prompt_warn_limit": 10000 },
 
   "bash": {
     "default_timeout_s": 120,
@@ -716,8 +716,8 @@ owning roadmap item; they are not accepted early.
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
     // Per-file read limits; the first reached applies. Tokens are bytes / 4.
-    "max_context_read_tokens": 1500,
-    "max_context_read_lines": 300,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
     // Cursor-style *.mdc rules (S469) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
@@ -823,7 +823,7 @@ Future domains, owned by existing roadmap slices, are:
   the build naming the key),
   `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
   `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`
-  (integers of at least 1; the per-file read limits, defaults 1500 and 300),
+  (integers of at least 1; the per-file read limits, defaults 3500 and 200),
   `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
   keys are refused, `directories` replaces its default list, each directory is
   scanned recursively, and a missing directory is not an error), and

@@ -2,7 +2,7 @@ use std::fs;
 
 use super::*;
 use crate::catalog::{Catalog, Scope, Skill};
-use crate::command::{Audience, SkillCommand};
+use crate::command::{Audience, Form, SkillCommand};
 
 fn command(root: &std::path::Path) -> SkillCommand {
     let skill = |name: &str, text: &str| {
@@ -24,7 +24,7 @@ fn command(root: &std::path::Path) -> SkillCommand {
         ],
         ..Catalog::default()
     };
-    SkillCommand::new(Arc::new(catalog), Audience::Model)
+    SkillCommand::new(Arc::new(catalog), Audience::Model, Form::Model)
 }
 
 #[tokio::test]

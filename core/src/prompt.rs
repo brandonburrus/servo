@@ -23,7 +23,7 @@ use servo_agent_sdk::{
 pub const BASE_PROMPT_MAX_TOKENS: u64 = 100;
 
 /// What `budgets.system_prompt_warn_limit` defaults to.
-pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 4000;
+pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 10000;
 
 /// What a person can do about a prompt over `budgets.system_prompt_warn_limit`.
 pub const SYSTEM_PROMPT_WARN_HINT: &str = "lower budgets.system_prompt_warn_limit or reduce the size of the prompt contributors, then restart servo";
@@ -287,7 +287,7 @@ impl PromptContribution for Base {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}",
+            "{INTRODUCTION}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
             env.os,
             env.arch,
             clip_cwd(&env.workspace_root)

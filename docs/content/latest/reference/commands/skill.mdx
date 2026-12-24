@@ -5,9 +5,9 @@ order: 30
 ---
 
 `servo skill` shows the [skills](/reference/built-in-plugins/skills/) a session
-started in the current directory would have. It runs the same `skill` command
-the model runs through `bash`, over the same list, so what you read is what the
-model would be given.
+started in the current directory would have. It loads from the same list the
+model's `skill <name>` command uses, so what you read is what the model would be
+given.
 
 ## Synopsis
 
@@ -61,21 +61,21 @@ With no skills it prints `no skills found` and the directories it searched.
 
 Prints the skill's first 200 lines, its directory, and the other files it
 carries, in the format described under
-[`skill load`](/reference/built-in-plugins/skills/#skill-load). It loads any
+[`skill <name>`](/reference/built-in-plugins/skills/#skill-name). It loads any
 skill, including one held back from the model. An unknown name exits 1:
 
 ```text
-error: no skill named `nope`
-hint: `skill ls` lists the skills this session can load
+error: no skill named nope
+hint: servo skill ls lists the skills this session can load
 ```
 
 ## Notes
 
 - Skills are found from the current directory, so run it in the project you
   mean.
-- Inside a bash tool call (`SERVO_BASH`) it answers as the model's own `skill`
-  command does: skills held back from the model are not listed and do not load.
-  Run from your terminal it shows and loads everything.
+- Inside a bash tool call (`SERVO_BASH`) it lists and loads as the model may:
+  skills held back from the model are not listed and do not load. Run from your
+  terminal it shows and loads everything.
 - With the `skills` plugin off, it exits 2 and says to run
   `servo plugin enable skills`.
 

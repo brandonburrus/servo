@@ -36,9 +36,9 @@ const DEFAULT_FILES: [&str; 5] = [
     ".github/copilot-instructions.md",
 ];
 /// One file's share of the prompt, in the spec's `bytes / 4` tokens.
-pub(crate) const DEFAULT_MAX_TOKENS: usize = 1500;
-/// A second bound for files of very short lines, which few tokens can still make long.
-pub(crate) const DEFAULT_MAX_LINES: usize = 300;
+pub(crate) const DEFAULT_MAX_TOKENS: usize = 3500;
+/// The line bound: `AGENTS.md` sized files are cut by lines, not by tokens.
+pub(crate) const DEFAULT_MAX_LINES: usize = 200;
 const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
 
@@ -102,10 +102,10 @@ struct Settings {
     files: Option<Vec<String>>,
     /// Read a subdirectory's context files when a command works there. Default: true.
     read_nested: Option<bool>,
-    /// The most of one file that is read, in estimated tokens. Default: 1500.
+    /// The most of one file that is read, in estimated tokens. Default: 3500.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     max_context_read_tokens: Option<usize>,
-    /// The most lines of one file that are read. Default: 300.
+    /// The most lines of one file that are read. Default: 200.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     max_context_read_lines: Option<usize>,
     /// Cursor-style rule files. Their folders default to `.cursor/rules`.

@@ -2,7 +2,7 @@
 # sandbox the manual reads and the session names itself (F150).
 reply:
   - assert:
-      body: "- servo: Use to look up how Servo works"
+      body: "- servo: Introspect, discover, and manage the servo harness you're running in"
     tool_calls:
       - name: bash
         arguments:

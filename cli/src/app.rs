@@ -444,10 +444,7 @@ pub(crate) fn with_program(mut index: Vec<IndexEntry>) -> Vec<IndexEntry> {
     let program = plugins::program();
     index.push(IndexEntry::new(
         program,
-        format!(
-            "Use to look up how Servo works (`{program} docs`, `{program} docs --grep <text>`) \
-             or to name this session (`{program} session rename --current <name>`)."
-        ),
+        "Introspect, discover, and manage the servo harness you're running in.",
     ));
     index
 }

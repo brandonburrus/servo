@@ -11,7 +11,7 @@ use tokio::io::AsyncWrite;
 
 use crate::slash::wrapped;
 
-/// What `command`, the `skill` command of a session, loads as `name`, in the same
+/// What `command`, the `skill` command the model has in a session, loads as `name`, in the same
 /// `<skill>` block that `/<name>` sends.
 ///
 /// It goes through the command so that a session is given what it could have loaded
@@ -23,7 +23,7 @@ use crate::slash::wrapped;
 /// Why the skill could not be loaded, as a phrase.
 pub async fn preload(command: &dyn Command, name: &str) -> Result<String, String> {
     let (out, err) = (Capture::default(), Capture::default());
-    let argv = vec!["load".to_owned(), name.to_owned()];
+    let argv = vec![name.to_owned()];
     let code = command
         .invoke(
             Invocation::new(argv, PathBuf::new()),
