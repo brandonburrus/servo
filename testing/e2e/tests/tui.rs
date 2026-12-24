@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use servo_agent_e2e::common::agents::{self, Workspace, runs, to, told};
+use servo_agent_e2e::common::agents::{self, Workspace, never, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -6111,6 +6111,150 @@ fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
     let stopped = count();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(count(), stopped, "the command outlived the process");
+}
+
+/// Leave a surface with a key, and wait until the terminal is the person's again, with
+/// the process still there.
+fn leave_with_work_under_way(surface: &mut Surface) {
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    let deadline = Instant::now() + PATIENCE;
+    while surface.screen.alternate() {
+        assert!(Instant::now() < deadline, "the terminal was not given back");
+        surface.settle(Duration::from_millis(10));
+    }
+    let exited = surface.child.try_wait().expect("the child's status");
+    assert!(exited.is_none(), "it is still at work: {exited:?}");
+}
+
+/// Signal `surface`, or type a key at it: Ctrl+C is a signal again once the terminal is
+/// out of its raw mode.
+fn stop_waiting(surface: &mut Surface, stop: &str) {
+    match stop.starts_with('-') {
+        true => signal(surface, stop),
+        false => surface.type_at(stop),
+    }
+}
+
+/// Nothing is on screen while the process deletes what a crashed run left, so a wait that
+/// is long enough to notice says what it is for and how to end it, and ends at the next
+/// signal. Nobody has to send one: left alone it sees the work through.
+#[test]
+fn a_long_wait_after_leaving_says_what_it_is_for_and_ends_at_a_second_signal() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = Workspace::repo();
+    let mock = Mock::start(vec![never()]);
+    let running = workspace.spawn(&mock, &["run", "--no-session", "greet"]);
+    agents::wait_until("the run asks the model", || mock.received() == 1);
+    running.kill();
+    assert_eq!(workspace.logs().len(), 1);
+
+    // A git that takes until the test says so to look for what the run's agents held.
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let go_on = tools.path().join("go-on");
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("sh runs");
+    let script = tools.path().join("git");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *refs/servo/agents/*)\nn=0\n\
+             while [ ! -e '{}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done;; esac\n\
+             exec '{}' \"$@\"\n",
+            go_on.display(),
+            String::from_utf8_lossy(&real.stdout).trim()
+        ),
+    )
+    .expect("a tool");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    for stop in ["\u{3}", "-TERM", "-HUP", ""] {
+        let mut surface = Surface::start_env(
+            "servo",
+            &workspace.project,
+            &workspace.home,
+            &[],
+            &mock,
+            |command| {
+                command.env("SERVO_HOME", &workspace.home);
+                command.env("PATH", &path);
+            },
+        );
+        leave_with_work_under_way(&mut surface);
+        surface.wait_for("servo is still cleaning up after an earlier run");
+        surface.wait_for("press Ctrl+C to stop waiting");
+        if stop.is_empty() {
+            std::fs::write(&go_on, "").expect("a file");
+            assert_eq!(surface.wait_for_exit(), 0);
+            assert!(workspace.logs().is_empty(), "the run is deleted");
+        } else {
+            stop_waiting(&mut surface, stop);
+            assert_eq!(surface.wait_for_exit(), 3, "{stop:?}");
+            assert_eq!(workspace.logs().len(), 1, "it is left to the next start");
+        }
+    }
+}
+
+/// A session half open can only be put away once it is open, so leaving then waits for
+/// it: seen through it is closed, and at a second signal the wait is over.
+#[test]
+fn leaving_while_the_session_opens_says_so_and_ends_at_a_second_signal() {
+    for stop in ["\u{3}", "-TERM", ""] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        // Instructions that take until the test says so to open.
+        let instructions = scratch.path().join("AGENTS.md");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&instructions)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        let mock = Mock::start(Vec::new());
+        let mut surface = Surface::start(scratch.path(), &mock);
+        surface.wait_for("Opening the session");
+        leave_with_work_under_way(&mut surface);
+        surface.wait_for("servo is still closing the session you left");
+        surface.wait_for("press Ctrl+C to stop waiting");
+        if stop.is_empty() {
+            // Who opens a pipe waits for its other end, and that is all it waits for here.
+            let other_end = std::fs::OpenOptions::new().write(true).open(&instructions);
+            drop(other_end.expect("it is being read"));
+            assert_eq!(surface.wait_for_exit(), 0);
+        } else {
+            stop_waiting(&mut surface, stop);
+            assert_eq!(surface.wait_for_exit(), 3, "{stop:?}");
+        }
+    }
+}
+
+/// Trust that was given is written down whether or not the person stays for it.
+#[test]
+fn leaving_while_a_trust_answer_is_written_says_so_and_sees_it_through() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project.join(".git")] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    let store = Unsettled::at(&home);
+    surface.trust_the_project();
+    let pipe = store.asked();
+
+    leave_with_work_under_way(&mut surface);
+    surface.wait_for("servo is still acting on your trust answer");
+    surface.wait_for("press Ctrl+C to stop waiting");
+    store.settle(pipe);
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(store.granted());
 }
 
 /// A fake clipboard tool on the path, named for the platform the test runs on.

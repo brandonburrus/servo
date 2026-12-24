@@ -43,8 +43,10 @@ mod verbs;
 mod version;
 mod worktree;
 
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
@@ -462,9 +464,39 @@ struct Leftovers<'a>(&'a manager::Manager);
 
 impl Drop for Leftovers<'_> {
     fn drop(&mut self) {
-        unsaved::say(self.0.sweep_once());
-        self.0.settle_leftovers_once();
+        see_out("cleaning up after an earlier run", || {
+            unsaved::say(self.0.sweep_once());
+            self.0.settle_leftovers_once();
+        });
     }
+}
+
+/// How long a wait with nothing on screen goes on before the person is told of it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Do `work` for somebody who has left the surface, and say that servo is still doing
+/// `what` once that has taken long enough to wonder at.
+///
+/// A termination signal ends the process: the surface's handlers are what one meets now,
+/// and with the surface gone nobody listens to them.
+fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
+    // A runtime of its own, since ending the surface's is one of the things waited for.
+    let beside = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build();
+    if let Ok(beside) = &beside {
+        beside.spawn(run::exit_on_signal());
+        beside.spawn(async move {
+            tokio::time::sleep(PATIENCE).await;
+            // Not `eprintln`, which panics once the terminal is gone.
+            let _ = writeln!(
+                std::io::stderr(),
+                "servo is still {what}; press Ctrl+C to stop waiting"
+            );
+        });
+    }
+    work()
 }
 
 /// Run `frontend` on `manager` until the person leaves it, and end `runtime`.
@@ -498,6 +530,8 @@ fn attend(
     // nothing else there, and settling can take as long as the project is large.
     if manager.is_settling() {
         runtime.shutdown_background();
+    } else {
+        see_out("finishing work like a config write", || drop(runtime));
     }
     ran
 }

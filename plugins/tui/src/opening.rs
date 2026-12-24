@@ -8,10 +8,12 @@
 //!
 //! A line sent meanwhile is held ([`crate::held`]) until the session is there to take it.
 
-use std::io;
+use std::io::{self, Write as _};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crossterm::event::Event as Input;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened, PromptAdornment,
     Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer, StartupQuestion,
@@ -154,6 +156,8 @@ pub(crate) async fn begin(
     if let Ok(Over::Came(Ok(Some(ready)))) = over {
         return Ok(Ended::Ready(ready));
     }
+    // Before the terminal is given back, because from then on Ctrl+C is a signal.
+    let again = SignalWatcher::install();
     shared.give_back().await;
     let (reason, ended) = match over {
         Ok(Over::Came(came)) => return came.map(|_| Ended::Left(0)),
@@ -161,7 +165,7 @@ pub(crate) async fn begin(
         Ok(Over::Signalled) => (TurnReason::Interrupted, None),
         Err(error) => (TurnReason::Error, Some(error)),
     };
-    let code = work.abandon(caps, reason).await;
+    let code = work.abandon(caps, reason, again).await;
     match ended {
         Some(error) => Err(error),
         None => Ok(Ended::Left(code)),
@@ -204,7 +208,10 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         app.asking(question);
                         asked = Some(answer);
                     }
-                    News::Settled => doing = "Opening the session",
+                    News::Settled => {
+                        doing = "Opening the session";
+                        work.settled = true;
+                    }
                 }
                 dirty = true;
             }
@@ -280,20 +287,25 @@ pub(crate) async fn without_terminal(
     error: Error,
 ) -> Result<u8> {
     let mut work = Work::begin(caps.clone(), start, Vec::new());
-    let (reason, ended) = tokio::select! {
-        biased;
-        () = signals.shutdown() => (TurnReason::Interrupted, None),
-        done = &mut work.done => match came(done)? {
-            Some(ready) => {
-                ready.close(&caps, TurnReason::Error).await;
-                return Err(error);
-            }
-            None => return Ok(0),
-        },
-        // There is nobody to ask.
-        Some(News::Asked(..)) = work.news.recv() => (TurnReason::Error, Some(error)),
+    let (reason, ended) = loop {
+        tokio::select! {
+            biased;
+            () = signals.shutdown() => break (TurnReason::Interrupted, None),
+            done = &mut work.done => match came(done)? {
+                Some(ready) => {
+                    ready.close(&caps, TurnReason::Error).await;
+                    return Err(error);
+                }
+                None => return Ok(0),
+            },
+            Some(news) = work.news.recv() => match news {
+                // There is nobody to ask.
+                News::Asked(..) => break (TurnReason::Error, Some(error)),
+                News::Settled => work.settled = true,
+            },
+        }
     };
-    let code = work.abandon(&caps, reason).await;
+    let code = work.abandon(&caps, reason, SignalWatcher::install()).await;
     match ended {
         Some(error) => Err(error),
         None => Ok(code),
@@ -315,6 +327,8 @@ struct Work {
     awaited: oneshot::Sender<()>,
     /// No session when the person was not there, or chose, to have one.
     done: JoinHandle<Result<Option<Box<Ready>>>>,
+    /// Whether it has said that the project is settled, after which it opens the session.
+    settled: bool,
 }
 
 impl Work {
@@ -325,6 +339,7 @@ impl Work {
             news,
             awaited,
             done: tokio::spawn(prepare(caps, start, warnings, tell, left)),
+            settled: false,
         }
     }
 
@@ -332,12 +347,62 @@ impl Work {
     ///
     /// What is being opened can only be put away once it is open, so that is waited for.
     /// Why it did not open is no news to somebody who no longer wants it.
-    async fn abandon(self, caps: &Capabilities, reason: TurnReason) -> u8 {
+    async fn abandon(
+        self,
+        caps: &Capabilities,
+        reason: TurnReason,
+        again: Option<SignalWatcher>,
+    ) -> u8 {
         drop(self.awaited);
-        match came(self.done.await) {
-            Ok(Some(ready)) => ready.close(caps, reason).await,
-            Ok(None) | Err(_) => exit_code(reason),
+        let what = match self.settled {
+            true => "closing the session you left",
+            false => "acting on your trust answer",
+        };
+        see_out(what, again, async {
+            match came(self.done.await) {
+                Ok(Some(ready)) => ready.close(caps, reason).await,
+                Ok(None) | Err(_) => exit_code(reason),
+            }
+        })
+        .await
+    }
+}
+
+/// How long a wait with nothing on screen goes on before the person is told of it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Do `work` for somebody who has left, and say that servo is still doing `what` once
+/// that has taken long enough to wonder at.
+///
+/// The next signal `again` hears ends the process, as a second one ends `servo run`:
+/// nobody reads [`Signals`] any more, and what a signal does by itself is gone with it.
+async fn see_out<T>(
+    what: &str,
+    mut again: Option<SignalWatcher>,
+    work: impl Future<Output = T>,
+) -> T {
+    let told = async {
+        tokio::time::sleep(PATIENCE).await;
+        // Not `eprintln`, which panics once the terminal is gone.
+        let _ = writeln!(
+            io::stderr(),
+            "servo is still {what}; press Ctrl+C to stop waiting"
+        );
+        std::future::pending().await
+    };
+    let stopped = async {
+        if let Some(again) = &mut again
+            && again.recv().await.is_some()
+        {
+            std::process::exit(exit_code(TurnReason::Interrupted).into());
         }
+        std::future::pending().await
+    };
+    tokio::select! {
+        biased;
+        done = work => done,
+        done = stopped => done,
+        done = told => done,
     }
 }
 

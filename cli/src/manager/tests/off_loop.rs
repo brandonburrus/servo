@@ -708,6 +708,66 @@ fn a_surface_that_is_left_waits_for_no_more_than_the_leftover_pass() {
     );
 }
 
+/// A frontend that is left in the middle of writing a setting.
+struct Writing(
+    std::sync::Mutex<Option<oneshot::Receiver<()>>>,
+    mpsc::Sender<()>,
+);
+
+#[async_trait]
+impl Frontend for Writing {
+    fn id(&self) -> &str {
+        "tui"
+    }
+
+    async fn run(&self, host: FrontendHost, _: FrontendStart) -> Result<u8> {
+        let begun = self
+            .0
+            .lock()
+            .expect("not poisoned")
+            .take()
+            .expect("one run");
+        let config = host.config().expect("a surface's host");
+        tokio::select! {
+            biased;
+            _ = config.config_set("tui.bash_verbosity", "output") => panic!("it was written"),
+            begun = begun => begun.expect("a read"),
+        }
+        let _ = self.1.send(());
+        Ok(0)
+    }
+}
+
+/// Leaving gives up nothing the person asked to have written.
+#[test]
+fn a_surface_that_is_left_waits_for_a_setting_to_be_written() {
+    in_throwaway_home(
+        "manager::tests::off_loop::a_surface_that_is_left_waits_for_a_setting_to_be_written",
+        &[],
+        |root| {
+            let config = root.join("home/.servo/config.json");
+            fs::write(&config, crate::assemble::tests::CONFIG).expect("a config");
+            let Stalled { reading, release } = stall(&config);
+            let (gone, left) = mpsc::channel();
+            let frontend = Writing(std::sync::Mutex::new(Some(reading)), gone);
+            let run = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+                let manager = Arc::new(for_surface(None));
+                crate::attend(runtime, &manager, &frontend, FrontendStart::default())
+            });
+            left.recv_timeout(Duration::from_secs(5)).expect("left");
+
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!run.is_finished(), "it ended with the write under way");
+
+            release.send(()).expect("still reading");
+            assert_eq!(run.join().expect("no panic"), Ok(0));
+            let written = fs::read_to_string(&config).expect("the config");
+            assert!(written.contains("bash_verbosity"), "{written}");
+        },
+    );
+}
+
 /// The answer reads the config again, and walks the project a second time to do it.
 #[test]
 fn answering_the_startup_question_leaves_the_thread_free() {
