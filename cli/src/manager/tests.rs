@@ -6,6 +6,8 @@ use servo_agent_sdk::EventPayload;
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
+mod off_loop;
+
 fn tempdir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "servo-manager-{}-{:?}",
@@ -247,26 +249,11 @@ fn a_file_is_not_a_directory_this_process_can_use() {
 /// poisoned; the manager says so rather than handing a broken lock out.
 #[test]
 fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
-    let sessions = Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        closed: std::sync::Mutex::default(),
-    };
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let panicked = std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let _held = sessions.open.lock().expect("the registry");
+                let _held = sessions.inner.open.lock().expect("the registry");
                 panic!("a frontend panicked with the registry held");
             })
             .join()
@@ -290,22 +277,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
     let store = SessionStore::new(dir.path().join("store"));
     let open = Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
-    let sessions = Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        closed: std::sync::Mutex::default(),
-    };
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let settled = Settled {
         store,
         left_behind: Vec::new(),
@@ -754,22 +726,7 @@ fn the_models_default_is_not_carried_as_an_override() {
 
 /// A manager with nothing open, on no directory of its own.
 fn manager() -> Manager {
-    Manager {
-        open: Mutex::new(BTreeMap::new()),
-        telemetry: crate::telemetry::TelemetryCell::new(),
-        logging: crate::logging::LoggingCell::new(),
-        policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
-        startup: Mutex::new(None),
-        startup_load: Mutex::new(None),
-        cwd: None,
-        frontend: None,
-        overrides: Vec::new(),
-        announced: Mutex::new(BTreeSet::new()),
-        run_as: None,
-        at_once: false,
-        refreshes: Mutex::new(Vec::new()),
-        closed: std::sync::Mutex::default(),
-    }
+    Manager::with_policy(ProjectConfigPolicy::RequireTrust)
 }
 
 /// A session `sessions` opened in `dir`, with its first prompt deferred as
@@ -1680,10 +1637,15 @@ async fn a_worktree_setting_written_before_the_first_send_decides_it() {
         ("false", true, "worktree", false),
         ("false", true, "theme", true),
     ] {
-        let mut sessions = manager();
         // An override beats every config file, so what is read again is this.
-        sessions.overrides =
-            vec![ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override")];
+        let auto = ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override");
+        let sessions = Manager::with_startup(
+            None,
+            ProjectConfigPolicy::RequireTrust,
+            None,
+            None,
+            vec![auto],
+        );
         let opened = open_in(
             &sessions,
             &dir,

@@ -60,8 +60,19 @@ pub(crate) const NO_SESSION: &str = "no session to resume";
 /// The process's one manager.
 ///
 /// Two sessions open at once are two sessions, not two harnesses, so a frontend
-/// shares this rather than building one per surface.
+/// shares this rather than building one per surface. A clone is the same manager,
+/// for work that outlives the call that asked for it.
+#[derive(Clone)]
 pub(crate) struct Manager {
+    inner: Arc<Inner>,
+    /// Whether `Auto` is settled before a session is stored.
+    at_once: bool,
+    /// The definition the session it opens follows.
+    run_as: Option<Arc<ChildSpec>>,
+}
+
+/// What every clone of a [`Manager`] shares.
+struct Inner {
     /// What closing each session this manager opened and has not closed takes.
     ///
     /// A `SessionHandle` cannot be ended from the outside — that is the point of
@@ -97,10 +108,6 @@ pub(crate) struct Manager {
     announced: Mutex<BTreeSet<String>>,
     /// The catalog refreshes the sessions started, for an owner that ends.
     refreshes: Mutex<Vec<JoinHandle<()>>>,
-    /// Whether `Auto` is settled before a session is stored.
-    at_once: bool,
-    /// The definition the session it opens follows.
-    run_as: Option<Arc<ChildSpec>>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
     /// again does nothing but wait for the first: a command that removes its own
     /// session's worktree closes it before the surface showing it does.
@@ -238,30 +245,50 @@ impl Manager {
         Self {
             at_once: false,
             run_as: None,
-            closed: Mutex::new(Vec::new()),
-            open: Mutex::new(BTreeMap::new()),
-            telemetry: TelemetryCell::new(),
-            logging: LoggingCell::new(),
-            policy: Mutex::new(policy),
-            startup: Mutex::new(question),
-            startup_load: Mutex::new(None),
-            cwd,
-            frontend,
-            overrides,
-            announced: Mutex::new(BTreeSet::new()),
-            refreshes: Mutex::new(Vec::new()),
+            inner: Arc::new(Inner {
+                closed: Mutex::new(Vec::new()),
+                open: Mutex::new(BTreeMap::new()),
+                telemetry: TelemetryCell::new(),
+                logging: LoggingCell::new(),
+                policy: Mutex::new(policy),
+                startup: Mutex::new(question),
+                startup_load: Mutex::new(None),
+                cwd,
+                frontend,
+                overrides,
+                announced: Mutex::new(BTreeSet::new()),
+                refreshes: Mutex::new(Vec::new()),
+            }),
         }
+    }
+
+    /// Run `work` on the blocking pool. A frontend awaits these calls on the task
+    /// that draws and reads keys, and `work` can walk a whole project to decide on
+    /// trust.
+    ///
+    /// Work that has started runs to its end even when the caller is dropped, so a
+    /// write takes everything that has to follow it into the same `work`.
+    async fn on_blocking_pool<T: Send + 'static>(
+        &self,
+        what: &str,
+        work: impl FnOnce(&Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let manager = self.clone();
+        tokio::task::spawn_blocking(move || work(&manager))
+            .await
+            .map_err(|error| Error::Other(format!("{what} did not finish: {error}")))?
     }
 
     /// The directory the surface reads its settings from, unless that was a
     /// worktree since removed.
     fn surface_dir(&self) -> Option<PathBuf> {
-        self.cwd.clone().filter(|dir| dir.is_dir())
+        self.inner.cwd.clone().filter(|dir| dir.is_dir())
     }
 
     /// The same manager, opening its first session with what startup loaded.
     pub(crate) fn holding(self, startup: app::Startup) -> Self {
         *self
+            .inner
             .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(startup);
@@ -270,7 +297,8 @@ impl Manager {
 
     /// What startup loaded, once: whatever asks after reads the files.
     fn take_startup(&self) -> Option<app::Startup> {
-        self.startup_load
+        self.inner
+            .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
@@ -292,6 +320,7 @@ impl Manager {
 
     fn policy(&self) -> ProjectConfigPolicy {
         *self
+            .inner
             .policy
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -343,8 +372,8 @@ impl Manager {
             asks: open.asks,
             owner_questions: open.owner_questions,
             approve: open.approval,
-            telemetry: self.telemetry.clone(),
-            logging: self.logging.clone(),
+            telemetry: self.inner.telemetry.clone(),
+            logging: self.inner.logging.clone(),
             policy: self.policy(),
             run_as: self.run_as.clone(),
         })
@@ -358,6 +387,7 @@ impl Manager {
     /// The process-wide warnings that have not been reported yet, each once.
     fn unannounced(&self, warnings: Vec<Warning>) -> Vec<Warning> {
         let said = self
+            .inner
             .announced
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
@@ -421,7 +451,8 @@ impl Manager {
         );
         // Only a session that opened has said them: an open that failed leaves them
         // for the next.
-        self.announced
+        self.inner
+            .announced
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .extend(
@@ -453,14 +484,16 @@ impl Manager {
     }
 
     fn closed(&self) -> MutexGuard<'_, Vec<Closing>> {
-        self.closed
+        self.inner
+            .closed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The sessions this manager is driving, or the reason it stopped.
     fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Registered>>> {
-        self.open
+        self.inner
+            .open
             .lock()
             .map_err(|_| Error::Other("the session registry was poisoned".to_owned()))
     }
@@ -584,9 +617,9 @@ impl Manager {
             .map(|(_, workspace, _)| workspace.clone())
             .or_else(|| self.surface_dir());
         let policy = self.policy();
-        let frontend = self.frontend.clone();
+        let frontend = self.inner.frontend.clone();
         let (sources, setup, set) =
-            app::load_at(cwd.as_deref(), policy, Load::Listing, &self.overrides)?;
+            app::load_at(cwd.as_deref(), policy, Load::Listing, &self.inner.overrides)?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -648,7 +681,7 @@ impl Manager {
     /// The sources a config command reads and writes: the user file this process
     /// resolved, whatever workspace the surface is in.
     fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
-        Ok(servo_agent_core::Sources::from_process()?.with_overrides(&self.overrides))
+        Ok(servo_agent_core::Sources::from_process()?.with_overrides(&self.inner.overrides))
     }
 
     /// One config write, with `<id>.disabled` toggled for `session` when there is
@@ -841,22 +874,23 @@ impl Manager {
             open,
             ..
         } = opts;
-        // A new worktree branches from the directory asked for, or else from the
-        // one this surface started in.
-        let asked = match &worktree {
-            WorktreeChoice::New(_) => asked.or_else(|| self.surface_dir()),
-            _ => asked,
-        };
-        let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
+        let branching = matches!(worktree, WorktreeChoice::New(_));
         let policy = self.policy();
         let prepare_model = model.clone();
-        let overrides = self.overrides.clone();
-        let again = self.overrides.clone();
-        let startup = self.take_startup();
+        let again = self.inner.overrides.clone();
+        let manager = self.clone();
         // The store's opening, the config load, the key resolution, and the
         // session's directory are all filesystem work; a current-thread runtime
         // has no other thread to drive the frontend while they run.
         let (opening, prepared) = tokio::task::spawn_blocking(move || {
+            // A new worktree branches from the directory asked for, or else from
+            // the one this surface started in.
+            let asked = match branching {
+                true => asked.or_else(|| manager.surface_dir()),
+                false => asked,
+            };
+            let here = named(asked.as_deref()).map_err(Unopened::Manager)?;
+            let startup = manager.take_startup();
             let opening = match opening {
                 Some(opening) => opening,
                 None => assemble::opening(None, here.as_deref()).map_err(Unopened::Store)?,
@@ -866,7 +900,7 @@ impl Manager {
                 prepare_model.as_deref(),
                 here.as_deref(),
                 policy,
-                &overrides,
+                &manager.inner.overrides,
             )
             .map_err(Unopened::Failed)?;
             Ok::<_, Unopened>((opening, prepared))
@@ -893,7 +927,7 @@ impl Manager {
         said: Option<fn(&Warning)>,
     ) -> std::result::Result<Assembled, Unopened> {
         let policy = self.policy();
-        let overrides = self.overrides.clone();
+        let overrides = self.inner.overrides.clone();
         let startup = self.take_startup();
         self.resume_opened(opening, open, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
@@ -1022,7 +1056,9 @@ impl Sessions for Manager {
                 ));
             }
         };
-        let here = workspace(&cwd)?;
+        let here = self
+            .on_blocking_pool("the resume", move |_| workspace(&cwd))
+            .await?;
         let opening = assemble::opening_without_blocking(Some(request), Some(here)).await?;
         Ok(self.resume_in(opening, model, open, None).await?.into())
     }
@@ -1045,16 +1081,16 @@ impl Sessions for Manager {
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
-        let (store, _) = sessions::store().map_err(failed)?;
         // A fork copies files, which may be large, so it runs where a blocking
         // copy cannot stall the surface that asked for it.
-        tokio::task::spawn_blocking(move || {
-            let source = store.resolve(&opts.source)?;
-            store.fork(&source, opts.turn)
+        self.on_blocking_pool("the fork", move |_| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            store
+                .resolve(&opts.source)
+                .and_then(|source| store.fork(&source, opts.turn))
+                .map_err(|error| failed(sessions::fail(error)))
         })
         .await
-        .map_err(|error| Error::Other(format!("the fork did not finish: {error}")))?
-        .map_err(|error| failed(sessions::fail(error)))
     }
 
     fn models(&self) -> Vec<String> {
@@ -1092,7 +1128,8 @@ impl Sessions for Manager {
 #[async_trait]
 impl SessionControl for Manager {
     fn startup_question(&self) -> Option<StartupQuestion> {
-        self.startup
+        self.inner
+            .startup
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
@@ -1100,38 +1137,45 @@ impl SessionControl for Manager {
     }
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
-        let Some(question) = self
-            .startup
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        else {
-            return Ok(StartupAnswer::proceed());
-        };
-        let decision = question.answer(accept).map_err(failed)?;
-        let (config, warning) = match decision {
-            trust::Decision::Quit => return Ok(StartupAnswer::stop()),
-            trust::Decision::Continue { loaded, warning } => (*loaded, warning),
-        };
-        let setup = config.prompt_setup();
-        let plugins =
-            plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
-                .map_err(|error| failed(app::fail_plugin(error)))?;
-        *self
-            .policy
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
-        let answer = StartupAnswer::proceed()
-            .with_warnings(warning.into_iter().collect())
-            .with_commands(Some(plugins::commands(&plugins)))
-            .with_prompt_adornments(Some(plugins::adornments(&plugins)))
-            .with_statuses(Some(plugins::statuses(&plugins)))
-            .with_presentation(Some(presentation_of(&setup.tui)));
-        *self
-            .startup_load
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(app::Startup { config, plugins });
-        Ok(answer)
+        self.on_blocking_pool("the startup answer", move |manager| {
+            let Some(question) = manager
+                .inner
+                .startup
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take()
+            else {
+                return Ok(StartupAnswer::proceed());
+            };
+            let decision = question.answer(accept).map_err(failed)?;
+            let (config, warning) = match decision {
+                trust::Decision::Quit => return Ok(StartupAnswer::stop()),
+                trust::Decision::Continue { loaded, warning } => (*loaded, warning),
+            };
+            let setup = config.prompt_setup();
+            let plugins =
+                plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
+                    .map_err(|error| failed(app::fail_plugin(error)))?;
+            *manager
+                .inner
+                .policy
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
+            let answer = StartupAnswer::proceed()
+                .with_warnings(warning.into_iter().collect())
+                .with_commands(Some(plugins::commands(&plugins)))
+                .with_prompt_adornments(Some(plugins::adornments(&plugins)))
+                .with_statuses(Some(plugins::statuses(&plugins)))
+                .with_presentation(Some(presentation_of(&setup.tui)));
+            *manager
+                .inner
+                .startup_load
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) =
+                Some(app::Startup { config, plugins });
+            Ok(answer)
+        })
+        .await
     }
 
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
@@ -1162,7 +1206,7 @@ impl SessionSurfaces for Manager {
         presentation_of(&app::tui_at_policy(
             Some(cwd),
             self.policy(),
-            &self.overrides,
+            &self.inner.overrides,
         ))
     }
 
@@ -1218,14 +1262,17 @@ impl SessionSurfaces for Manager {
 #[async_trait]
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
-        let (_, _, set) = app::load_at(
-            self.surface_dir().as_deref(),
-            self.policy(),
-            Load::Listing,
-            &self.overrides,
-        )
-        .map_err(failed)?;
-        Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+        self.on_blocking_pool("the plugin listing", |manager| {
+            let (_, _, set) = app::load_at(
+                manager.surface_dir().as_deref(),
+                manager.policy(),
+                Load::Listing,
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+        })
+        .await
     }
 
     async fn set_plugin_enabled(
@@ -1233,7 +1280,11 @@ impl PluginAdmin for Manager {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
-        self.toggle_plugin(None, name, enabled)
+        let name = name.to_owned();
+        self.on_blocking_pool("the plugin change", move |manager| {
+            manager.toggle_plugin(None, &name, enabled)
+        })
+        .await
     }
 
     async fn set_plugin_enabled_for_session(
@@ -1242,44 +1293,67 @@ impl PluginAdmin for Manager {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
-        self.toggle_plugin(Some(session), name, enabled)
+        let (session, name) = (Arc::clone(session), name.to_owned());
+        self.on_blocking_pool("the plugin change", move |manager| {
+            manager.toggle_plugin(Some(&session), &name, enabled)
+        })
+        .await
     }
 
     async fn edit_plugin_setting(
         &self,
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
-        let sources = app::sources_at(
-            self.surface_dir().as_deref(),
-            self.policy(),
-            &self.overrides,
-        )
-        .map_err(failed)?;
-        servo_agent_core::edit_plugin_setting(&sources, edit)
-            .map_err(|error| failed(app::fail_from(error)))
+        let edit = edit.clone();
+        self.on_blocking_pool("the setting edit", move |manager| {
+            let sources = app::sources_at(
+                manager.surface_dir().as_deref(),
+                manager.policy(),
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            servo_agent_core::edit_plugin_setting(&sources, &edit)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
     }
 }
 
 #[async_trait]
 impl ConfigAdmin for Manager {
     async fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::entries(&sources).map_err(failed)
+        self.on_blocking_pool("the config listing", |manager| {
+            let sources = manager.config_sources().map_err(failed)?;
+            config::entries(&sources).map_err(failed)
+        })
+        .await
     }
 
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::get(&sources, key).map_err(failed)
+        let key = key.to_owned();
+        self.on_blocking_pool("the config read", move |manager| {
+            let sources = manager.config_sources().map_err(failed)?;
+            config::get(&sources, &key).map_err(failed)
+        })
+        .await
     }
 
     async fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(None, |sources, toggle| {
-            config::set(sources, key, value, toggle)
+        let (key, value) = (key.to_owned(), value.to_owned());
+        self.on_blocking_pool("the config write", move |manager| {
+            manager.write_config(None, |sources, toggle| {
+                config::set(sources, &key, &value, toggle)
+            })
         })
+        .await
     }
 
     async fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
+        let key = key.to_owned();
+        self.on_blocking_pool("the config write", move |manager| {
+            manager.write_config(None, |sources, toggle| config::unset(sources, &key, toggle))
+        })
+        .await
     }
 
     async fn config_set_for_session(
@@ -1288,12 +1362,18 @@ impl ConfigAdmin for Manager {
         key: &str,
         value: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        let change = self.write_config(Some(session), |sources, toggle| {
-            config::set(sources, key, value, toggle)
-        })?;
-        self.resettle(session, &change.key)
-            .map_err(|error| saved_only(&change.key, &error))?;
-        Ok(change)
+        let session = Arc::clone(session);
+        let (key, value) = (key.to_owned(), value.to_owned());
+        self.on_blocking_pool("the config write", move |manager| {
+            let change = manager.write_config(Some(&session), |sources, toggle| {
+                config::set(sources, &key, &value, toggle)
+            })?;
+            manager
+                .resettle(&session, &change.key)
+                .map_err(|error| saved_only(&change.key, &error))?;
+            Ok(change)
+        })
+        .await
     }
 
     async fn config_unset_for_session(
@@ -1301,56 +1381,67 @@ impl ConfigAdmin for Manager {
         session: &Arc<dyn SessionHandle>,
         key: &str,
     ) -> Result<servo_agent_sdk::ConfigChange> {
-        let change = self.write_config(Some(session), |sources, toggle| {
-            config::unset(sources, key, toggle)
-        })?;
-        self.resettle(session, &change.key)
-            .map_err(|error| saved_only(&change.key, &error))?;
-        Ok(change)
+        let (session, key) = (Arc::clone(session), key.to_owned());
+        self.on_blocking_pool("the config write", move |manager| {
+            let change = manager.write_config(Some(&session), |sources, toggle| {
+                config::unset(sources, &key, toggle)
+            })?;
+            manager
+                .resettle(&session, &change.key)
+                .map_err(|error| saved_only(&change.key, &error))?;
+            Ok(change)
+        })
+        .await
     }
 }
 
 #[async_trait]
 impl ThemeAdmin for Manager {
     async fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
-        let sources = self.config_sources().map_err(failed)?;
-        Ok(servo_agent_core::list_themes(&sources))
+        self.on_blocking_pool("the theme listing", |manager| {
+            let sources = manager.config_sources().map_err(failed)?;
+            Ok(servo_agent_core::list_themes(&sources))
+        })
+        .await
     }
 
     async fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
-        let sources = self.config_sources().map_err(failed)?;
-        servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
+        let name = name.to_owned();
+        self.on_blocking_pool("the theme read", move |manager| {
+            let sources = manager.config_sources().map_err(failed)?;
+            servo_agent_core::load_theme(&sources, &name).map_err(|error| failed(error.into()))
+        })
+        .await
     }
 }
 
 #[async_trait]
 impl WorktreeAdmin for Manager {
     async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved> {
-        // Read from the worktree being removed, not from the surface's own
-        // starting directory: a session a `/resume` switched to may be a
-        // different project's, with its own `worktree.root`. One whose project
-        // file was edited or deleted no longer says where Servo made it, so the
-        // main checkout is asked when the worktree's own settings do not.
-        let own = self.worktrees(path);
-        let worktrees = match own {
-            Ok(own) if own.manages(path) => own,
-            own => servo_agent_plugin_worktree::git::Checkout::detect(path)
-                .and_then(|checkout| checkout.main())
-                .and_then(|main| self.worktrees(&main).ok())
-                .filter(|main| main.manages(path))
-                .map_or(own, Ok)
-                .map_err(failed)?,
-        };
-        let (store, _) = sessions::store().map_err(failed)?;
-        let live = self.live()?;
         let path = path.to_path_buf();
-        // git runs on the blocking pool, off the thread driving the sessions.
-        tokio::task::spawn_blocking(move || {
-            worktrees.remove(&path, force, |path| holder_of(&store, &live, path))
+        self.on_blocking_pool("the worktree removal", move |manager| {
+            // Read from the worktree being removed, not from the surface's own
+            // starting directory: a session a `/resume` switched to may be a
+            // different project's, with its own `worktree.root`. One whose project
+            // file was edited or deleted no longer says where Servo made it, so the
+            // main checkout is asked when the worktree's own settings do not.
+            let own = manager.worktrees(&path);
+            let worktrees = match own {
+                Ok(own) if own.manages(&path) => own,
+                own => servo_agent_plugin_worktree::git::Checkout::detect(&path)
+                    .and_then(|checkout| checkout.main())
+                    .and_then(|main| manager.worktrees(&main).ok())
+                    .filter(|main| main.manages(&path))
+                    .map_or(own, Ok)
+                    .map_err(failed)?,
+            };
+            let (store, _) = sessions::store().map_err(failed)?;
+            let live = manager.live()?;
+            worktrees
+                .remove(&path, force, |path| holder_of(&store, &live, path))
+                .map_err(refusal)
         })
         .await
-        .map_err(|error| Error::Other(format!("the worktree removal did not finish: {error}")))?
-        .map_err(refusal)
     }
 }
 
@@ -1358,7 +1449,7 @@ impl Manager {
     /// The worktree settings of `dir`'s project, read without resolving a
     /// provider key: removing a checkout needs no model.
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
-        let sources = app::sources_at(Some(dir), self.policy(), &self.overrides)?;
+        let sources = app::sources_at(Some(dir), self.policy(), &self.inner.overrides)?;
         let loaded = LoadedConfig::read(&sources).map_err(app::fail_from)?;
         let setup = loaded.prompt_setup();
         let set = plugins::register(
@@ -1393,14 +1484,28 @@ impl Manager {
         if key != "worktree" && !key.starts_with("worktree.") {
             return Ok(());
         }
-        let Some(mut deferred) = self.take_deferred(session)? else {
+        // It stays recorded while the settings are read: a first send that does not
+        // wait for them goes where the ones it has say.
+        let Some(source) = self.with_deferred(session, |deferred| deferred.source.clone())? else {
             return Ok(());
         };
-        let read = self
-            .worktrees(&deferred.source)
-            .map(|worktrees| deferred.worktrees = worktrees);
-        self.restore_deferred(session, deferred)?;
-        read.map_err(failed)
+        let worktrees = self.worktrees(&source).map_err(failed)?;
+        self.with_deferred(session, |deferred| deferred.worktrees = worktrees)?;
+        Ok(())
+    }
+
+    /// Read or change the deferral recorded for `session`, when it still has one.
+    fn with_deferred<T>(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        with: impl FnOnce(&mut Deferred) -> T,
+    ) -> Result<Option<T>> {
+        Ok(self
+            .registry()?
+            .get_mut(&session.id())
+            .filter(|registered| registered.holds(session))
+            .and_then(|registered| registered.deferred.as_mut())
+            .map(with))
     }
 
     /// The deferral recorded for `session`, taken so only one send can act on it.
