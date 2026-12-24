@@ -146,7 +146,7 @@ and `decision` roles stay where they are.
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
-| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
+| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched, except the few that the section on each API below names. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
@@ -252,7 +252,8 @@ The same settings apply as for `chat_completions`, with these differences:
   mode `VALIDATED` in place of `AUTO`, and leaves the tool schemas as they are.
 - **Extra body**: `cachedContent`, `continuationToken`, and a
   `generationConfig.candidateCount` above 1 are refused. `"stream": false` asks for
-  whole replies.
+  whole replies. Keys that only `chat_completions` has, such as `n` and `logprobs`, are
+  not refused by Servo but sent as they are.
 - **Files**: images, PDFs, and audio are sent.
 - `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 
@@ -381,6 +382,8 @@ A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
 
 `models.<id>.request` sets the knobs Servo sends with every request to that model.
 An absent key sends nothing, and a knob here wins over the same key in `extra_body`.
+The table gives the field on `chat_completions`; the other APIs have their own names
+and limits, described in their sections above.
 
 | Key | Values | Wire field |
 |---|---|---|
@@ -433,14 +436,15 @@ delete that file. A value that is not
 one of the forms above is refused with its path. Naming both `max_tokens` and
 `max_completion_tokens` in a request is refused, since the endpoint rejects it.
 
-Servo reads one text answer, so a request that would be paid for and thrown away is
-refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
+Servo reads one text answer, so on `chat_completions` a request that would be paid for
+and thrown away is refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
 `logprobs` set to `true`, `top_logprobs`, `modalities`, `audio`, and
 `web_search_options`. `extra_body` is checked when the session starts and at a
 model switch, before any key is read, and the merged request body is checked
 again, so a configured value cannot slip past it.
 
-The resolved role, echo shape, and strict tool schemas are recorded on `model.request` whenever any is off its default, so
+The resolved role, echo shape, strict tools, and Google's newer form of a structured
+answer are recorded on `model.request` whenever any is off its default, so
 `servo session inspect request` encodes the same bytes without reading your config
 or the catalog.
 

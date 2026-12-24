@@ -141,8 +141,8 @@ intact record from an edited one.
   `reasoning_effort` when none is asked for. Version `5` refuses a request with
   `n` above 1, and version `6` writes a tool result's text parts as one
   flattened string, ignoring its error flag. A request written in a non-default
-  dialect (the `developer` system role, another reasoning echo shape, or strict
-  tool schemas) records it as `dialect`, and the request knobs of a model's
+  dialect (the `developer` system role, another reasoning echo shape, strict
+  tools, or Google's newer form of a structured answer) records it as `dialect`, and the request knobs of a model's
   `request` object are in `params`, so the replay needs neither your config nor
   the models.dev cache.
 
