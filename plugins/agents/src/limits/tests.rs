@@ -57,9 +57,6 @@ fn what_is_not_a_limit_is_refused_by_key_and_value() {
 
 #[test]
 fn an_amount_too_small_to_count_is_not_a_limit_of_nothing() {
-    assert_eq!(micros(0.000_000_1), Some(1));
-    assert_eq!(micros(1e300), Some(u64::MAX));
-    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(micros(bad), None, "{bad}");
-    }
+    let limits = read("limits", &json!({"cost": 0.000_000_1})).unwrap();
+    assert_eq!(limits.cost_micros, Some(1));
 }

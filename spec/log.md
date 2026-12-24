@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 
+- `servo run` takes `--max-requests`, `--max-tokens`, and `--max-cost`, which cover what that run
+  spends and nothing from before it (`S290`,
+  [visibility](tech/visibility.md#limits)).
 - `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
   The new `run.result` event ends the log and `--json`, with its sequence and time like every
   committed event ([visibility](tech/visibility.md#structured-answers)).

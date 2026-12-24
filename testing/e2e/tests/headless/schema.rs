@@ -134,16 +134,18 @@ fn models_dev() -> String {
 #[test]
 fn the_first_run_on_a_machine_waits_for_what_the_catalog_says() {
     let url = models_dev();
-    let workspace = workspace();
-    workspace.configure(&json!({"session": {"auto_title": false}}));
-    let answer = "{\"severity\":\"low\"}";
-    let mock = Mock::start(vec![says(answer)]);
-    let mut command = workspace.command(&mock);
-    command.env("SERVO_MODELS_DEV_URL", &url);
-    command.arg("run").args(&RUN[1..]);
-    let output = command.output().expect("servo runs");
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(stdout(&output), format!("{answer}\n"));
+    for flags in [["--output-schema", "schema.json"], ["--max-cost", "5"]] {
+        let workspace = workspace();
+        workspace.configure(&json!({"session": {"auto_title": false}}));
+        let answer = "{\"severity\":\"low\"}";
+        let mock = Mock::start(vec![says(answer)]);
+        let mut command = workspace.command(&mock);
+        command.env("SERVO_MODELS_DEV_URL", &url);
+        command.arg("run").args(flags).arg("rate it");
+        let output = command.output().expect("servo runs");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(stdout(&output), format!("{answer}\n"));
+    }
 }
 
 #[test]

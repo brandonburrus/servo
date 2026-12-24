@@ -40,6 +40,8 @@ pub(crate) enum Role {
         owner: bool,
         /// The definition the whole run follows, when it was started as one.
         run_as: Option<RunAs>,
+        /// Whether the run was given limits of its own.
+        limited: bool,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -78,7 +80,14 @@ impl Role {
 
     /// Whether it can be held to limits its own config does not have.
     pub(crate) fn held(&self) -> bool {
-        !matches!(self, Self::Top { run_as: None, .. })
+        !matches!(
+            self,
+            Self::Top {
+                run_as: None,
+                limited: false,
+                ..
+            }
+        )
     }
 
     pub(crate) fn keeps(&self, name: &str) -> bool {
@@ -102,6 +111,7 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
+                ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
                 run_as: Some(run_as),

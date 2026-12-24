@@ -24,7 +24,7 @@ use crate::frontend::{
     CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
 };
 use crate::protocol::{
-    ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, TurnReason,
+    ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
 };
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
@@ -135,6 +135,9 @@ pub struct OpenOptions {
     /// The JSON Schema the session's own answers have to fit. The sessions below it
     /// answer it in words, so it is never asked of them.
     pub output_schema: Option<serde_json::Map<String, serde_json::Value>>,
+    /// What the session and everything below it may spend while it is open. What it had
+    /// used before does not count.
+    pub limits: SpendLimits,
 }
 
 impl fmt::Debug for OpenOptions {
@@ -148,6 +151,7 @@ impl fmt::Debug for OpenOptions {
             .field("attachments", &self.attachments)
             .field("forward", &self.forward.is_some())
             .field("output_schema", &self.output_schema)
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -171,6 +175,7 @@ impl OpenOptions {
             attachments: Vec::new(),
             forward: None,
             output_schema: None,
+            limits: SpendLimits::default(),
         }
     }
 
@@ -232,6 +237,7 @@ impl OpenOptions {
     with_fields!(
         with_asks => asks: bool,
         with_owner_questions => owner_questions: bool,
+        with_limits => limits: SpendLimits,
     );
 }
 

@@ -175,3 +175,66 @@ async fn nothing_is_fetched_for_a_fact_that_is_stated_or_not_needed() {
     after_asking(model(dir.path(), None, None), &url, OpenOptions::headless()).await;
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
+
+fn limited(limits: SpendLimits) -> OpenOptions {
+    OpenOptions::headless().with_limits(limits)
+}
+
+fn costing(micros: u64) -> OpenOptions {
+    limited(SpendLimits::default().with_cost_micros(Some(micros)))
+}
+
+#[test]
+fn a_cost_limit_needs_a_known_price_and_a_free_model_has_one() {
+    let dir = tempfile::tempdir().expect("temp");
+    let unpriced = model(dir.path(), None, None);
+    let refused = check(&unpriced, &costing(1))
+        .expect_err("refused")
+        .message();
+    assert!(refused.contains("p/m has no known price"), "{refused}");
+    assert!(refused.contains("config-json/#pricing"), "{refused}");
+    assert!(missing(&unpriced, &costing(1)));
+    let counts = SpendLimits::default()
+        .with_requests(Some(1))
+        .with_tokens(Some(1));
+    assert!(check(&unpriced, &limited(counts)).is_ok());
+    assert!(!missing(&unpriced, &limited(counts)));
+
+    let config = json!({
+        "model": {"default": "p/m"},
+        "providers": {"p": {
+            "base_url": "https://api.example.test/v1",
+            "api_key_env": "PATH",
+            "pricing": {"input_per_mtok": 0, "output_per_mtok": 0},
+        }},
+    });
+    let free = prepared_with(dir.path(), &config.to_string());
+    assert!(check(&free, &costing(1)).is_ok());
+}
+
+#[test]
+fn a_limit_is_refused_by_its_flag_when_the_budgeting_plugin_is_off() {
+    let dir = tempfile::tempdir().expect("temp");
+    let config = json!({
+        "model": {"default": "p/m"},
+        "providers": {"p": {"base_url": "https://api.example.test/v1", "api_key_env": "PATH"}},
+        "budgeting": {"disabled": true},
+    });
+    let off = prepared_with(dir.path(), &config.to_string());
+    let none = SpendLimits::default();
+    for (limits, flag) in [
+        (none.with_requests(Some(1)), "--max-requests"),
+        (none.with_tokens(Some(1)), "--max-tokens"),
+        (none.with_cost_micros(Some(1)), "--max-cost"),
+    ] {
+        let refused = check(&off, &limited(limits))
+            .expect_err("refused")
+            .message();
+        assert!(
+            refused.contains(&format!("{flag} cannot be used")),
+            "{refused}"
+        );
+        assert!(refused.contains("budgeting plugin"), "{refused}");
+    }
+    assert!(check(&off, &OpenOptions::headless()).is_ok());
+}

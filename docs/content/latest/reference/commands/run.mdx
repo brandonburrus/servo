@@ -27,6 +27,7 @@ servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 servo run --attach standup.mp3 "list the action items"
 servo run --agent reviewer "review the changes since main"
+servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
 servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 ```
 
@@ -46,6 +47,9 @@ servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
+| `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
+| `--max-tokens <n>` | Stop after this many input and output tokens. |
+| `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
 | `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
 
 ## Attach files
@@ -142,8 +146,8 @@ instructions, skills, model, effort, commands, limits, and `read_only` or `workt
 session is an ordinary one and not an agent, so it has no parent and can start
 agents of its own when its commands include `agent`.
 
-Flags given here win over the definition: `--model`, `--effort`, `--worktree`, and
-`--no-worktree`. A definition's `limits` apply beside those in your config, and
+Flags given here win over the definition: `--model`, `--effort`, `--worktree`,
+`--no-worktree`, and the `--max-*` limits. A definition's `limits` apply beside those in your config, and
 the run exits `4` when one of them stops it. `agents.limits` is for agents only
 and does not apply.
 
@@ -159,6 +163,33 @@ It is a usage error, exit `2` with nothing sent, when:
 
 A session does not remember its definition. Pass `--agent` again when you resume
 one. The session keeps the directory it was started in.
+
+## Limit what a run spends
+
+`--max-requests`, `--max-tokens`, and `--max-cost` stop the run with exit code `4` at
+whichever is reached first. Counts are whole numbers of at least 1, and a cost is above
+0 in US dollars.
+
+```sh
+servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
+```
+
+The limits cover this run and the [agents](/docs/use/agents/) it starts. When you resume
+a session, what it used before does not count. Limits under
+[`budgeting.limits`](/docs/use/budgets/) still apply beside them, and those count the
+whole session. With `--agent`, a flag replaces the definition's limit of the same kind.
+
+A run can use more tokens or cost than its limit, because a reply's size is known only
+once it arrives. [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail)
+lists what is not counted.
+
+The run exits `2` before anything is sent when:
+
+- the `budgeting` plugin is disabled;
+- `--max-cost` is given and the model has no
+  [known price](/reference/configuration/config-json/#pricing). An agent that uses such a
+  model is stopped before its first request;
+- a flag is given twice.
 
 ## Get the answer as JSON
 
@@ -258,7 +289,8 @@ A turn a limit stopped exits `4`, whichever plugin set the limit, and
 `servo run` says why on stderr whatever `--quiet` or `--json` asks for: an
 `Error:` line with the plugin's reason, then a `Hint:` line with its advice. For
 a [budget](/docs/use/budgets/) the hint says to raise or remove the limit under
-`budgeting.limits` and resume the session with `servo run -r`.
+`budgeting.limits` and resume the session with `servo run -r`. For a `--max-*` flag it
+says to run again with a higher one.
 
 When the session's log could not be read, the budget's `Error:` line says
 `budget cannot be checked` and the hint says to check the log or remove the

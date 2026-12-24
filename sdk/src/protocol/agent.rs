@@ -174,6 +174,44 @@ impl SpendLimits {
         }
     }
 
+    /// Read the count limit written as the option `name`.
+    ///
+    /// # Errors
+    ///
+    /// Anything but a whole number of at least 1, in words for whoever typed it.
+    pub fn parse_count(name: &str, value: &str) -> Result<u64, String> {
+        value
+            .parse()
+            .ok()
+            .filter(|count| *count >= 1)
+            .ok_or_else(|| format!("{name} is {value}, which is not a whole number of at least 1"))
+    }
+
+    /// Read the cost limit written as the option `name` in US dollars, as the
+    /// millionths it is kept in.
+    ///
+    /// # Errors
+    ///
+    /// Anything but an amount above 0, in words for whoever typed it.
+    pub fn parse_cost(name: &str, value: &str) -> Result<u64, String> {
+        value
+            .parse()
+            .ok()
+            .and_then(Self::micros_from_usd)
+            .ok_or_else(|| {
+                format!("{name} is {value}, which is not an amount of US dollars above 0")
+            })
+    }
+
+    /// US dollars as the millionths a limit is kept in, or `None` for what is not an
+    /// amount above 0. Never 0: an amount too small to count still means that something
+    /// may be spent.
+    #[must_use]
+    pub fn micros_from_usd(usd: f64) -> Option<u64> {
+        // A float cast saturates, and nothing here is negative or NaN.
+        (usd.is_finite() && usd > 0.0).then(|| ((usd * 1e6).round() as u64).max(1))
+    }
+
     #[must_use]
     pub fn with_requests(mut self, requests: Option<u64>) -> Self {
         self.requests = requests;

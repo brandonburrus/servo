@@ -115,13 +115,33 @@ pub struct SpendLimit {
     pub above: Option<SessionId>,
     /// Whether it was given where that session was started, rather than in its config.
     pub given: bool,
+    /// Whether it is on what this process's run spends, so what was used before the
+    /// run does not count toward it.
+    pub run: bool,
     pub cap: SpendCap,
 }
 
 impl SpendLimit {
     #[must_use]
     pub const fn new(above: Option<SessionId>, given: bool, cap: SpendCap) -> Self {
-        Self { above, given, cap }
+        Self {
+            above,
+            given,
+            run: false,
+            cap,
+        }
+    }
+
+    /// A limit on what one run spends. `above` is the session the run is of, when that
+    /// is one above the session that asks.
+    #[must_use]
+    pub const fn for_run(above: Option<SessionId>, cap: SpendCap) -> Self {
+        Self {
+            above,
+            given: false,
+            run: true,
+            cap,
+        }
     }
 
     /// The first of requests, tokens, and cost that `used` has used up.
@@ -180,6 +200,7 @@ impl SpendLimit {
             estimated,
             above: self.above.clone(),
             given: self.given,
+            run: self.run,
         }
     }
 }
@@ -195,8 +216,8 @@ pub enum SpendKind {
 
 /// A limit that leaves no room for another request.
 ///
-/// It prints as how much of the limit is used, and whose limit it is when that is a
-/// session above the one that asked.
+/// It prints as how much of the limit is used, and whose limit it is when that is the
+/// run's or a session's above the one that asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LimitReached {
@@ -210,6 +231,8 @@ pub struct LimitReached {
     pub above: Option<SessionId>,
     /// See [`SpendLimit::given`].
     pub given: bool,
+    /// See [`SpendLimit::run`].
+    pub run: bool,
 }
 
 impl fmt::Display for LimitReached {
@@ -245,6 +268,7 @@ impl fmt::Display for LimitReached {
             ),
         }?;
         match &self.above {
+            _ if self.run => f.write_str(", the limit on this run"),
             Some(above) => write!(f, ", the limit on session {above} above"),
             None => Ok(()),
         }

@@ -130,3 +130,47 @@ fn a_limit_left_out_comes_from_the_next_one() {
     assert!(SpendLimits::default().is_empty());
     assert!(!own.is_empty());
 }
+
+#[test]
+fn a_count_option_is_a_whole_number_of_at_least_one() {
+    assert_eq!(SpendLimits::parse_count("--max-requests", "1"), Ok(1));
+    assert_eq!(
+        SpendLimits::parse_count("--max-tokens", "18446744073709551615"),
+        Ok(u64::MAX)
+    );
+    for bad in ["0", "-1", "1.5", "1k", "", "18446744073709551616"] {
+        assert_eq!(
+            SpendLimits::parse_count("--max-requests", bad),
+            Err(format!(
+                "--max-requests is {bad}, which is not a whole number of at least 1"
+            ))
+        );
+    }
+}
+
+#[test]
+fn a_cost_option_is_read_in_dollars_and_kept_in_millionths() {
+    let cost = |value| SpendLimits::parse_cost("--max-cost", value);
+    assert_eq!(cost("2"), Ok(2_000_000));
+    assert_eq!(cost("0.5"), Ok(500_000));
+    assert_eq!(cost("0.0000001"), Ok(1), "never a limit of nothing");
+    assert_eq!(cost("1e300"), Ok(u64::MAX));
+    for bad in ["0", "-1", "inf", "NaN", "$5", ""] {
+        assert_eq!(
+            cost(bad),
+            Err(format!(
+                "--max-cost is {bad}, which is not an amount of US dollars above 0"
+            ))
+        );
+    }
+}
+
+#[test]
+fn an_amount_too_small_to_count_is_not_a_limit_of_nothing() {
+    assert_eq!(SpendLimits::micros_from_usd(1.5), Some(1_500_000));
+    assert_eq!(SpendLimits::micros_from_usd(0.000_000_1), Some(1));
+    assert_eq!(SpendLimits::micros_from_usd(1e300), Some(u64::MAX));
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(SpendLimits::micros_from_usd(bad), None, "{bad}");
+    }
+}

@@ -23,7 +23,8 @@ use servo_agent_core::{
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, ReasoningEffort, SessionId, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, ReasoningEffort, SessionId, SpendLimits,
+    Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
@@ -597,6 +598,8 @@ pub(crate) struct Request {
     pub(crate) params: Map<String, Value>,
     /// The JSON Schema this session's answers have to fit.
     pub(crate) output_schema: Option<Map<String, Value>>,
+    /// What this run may spend, whatever the session had used before.
+    pub(crate) limits: SpendLimits,
     /// The explicit effort override a flag or surface asked for.
     pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
@@ -756,6 +759,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         descendants,
         mut params,
         output_schema,
+        limits,
         effort,
         forward,
         telemetry: telemetry_cell,
@@ -821,6 +825,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         None => crate::plan::Role::Top {
             owner: owner_questions,
             run_as: run_as_role,
+            limited: !limits.is_empty(),
         },
     };
 
@@ -831,10 +836,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         ..Place::default()
     };
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
-    if let Some(limits) = given.or(run_as.map(|spec| spec.limits)) {
-        child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
-        place.tree.join(&open.meta().id, None, limits.into());
+    if let Some(given) = given.or(run_as.map(|spec| spec.limits)) {
+        child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
+        place.tree.join(&open.meta().id, None, given.into());
     }
+    place.tree.limit_run(&open.meta().id, limits.into());
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.

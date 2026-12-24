@@ -2,4 +2,5 @@
 
 #![cfg(unix)]
 
+mod limits;
 mod schema;

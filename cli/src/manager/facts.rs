@@ -3,7 +3,7 @@
 
 use std::time::SystemTime;
 
-use servo_agent_sdk::OpenOptions;
+use servo_agent_sdk::{OpenOptions, SpendLimits};
 
 use crate::app::Prepared;
 use crate::args::Fail;
@@ -14,13 +14,21 @@ pub(super) fn check(prepared: &Prepared, open: &OpenOptions) -> Result<(), Fail>
     if open.output_schema.is_some() {
         structured_output(prepared)?;
     }
-    Ok(())
+    spending(prepared, open.limits)
 }
 
 /// Whether a flag needs a fact about the model that nothing states.
 fn missing(prepared: &Prepared, open: &OpenOptions) -> bool {
     let config = &prepared.config;
-    open.output_schema.is_some() && config.structured_output(&config.model).is_none()
+    (open.output_schema.is_some() && config.structured_output(&config.model).is_none())
+        || (open.limits.cost_micros.is_some() && !priced(prepared))
+}
+
+/// Whether anything says what the model charges.
+fn priced(prepared: &Prepared) -> bool {
+    let model = &prepared.config.model;
+    let prices = prepared.config.price_table();
+    prices.get(&model.provider, &model.id).is_some()
 }
 
 /// `prepared`, or what `again` makes of it once the models.dev catalog has been
@@ -45,6 +53,41 @@ pub(super) fn informed(
         // What is missing stays missing, and the check says so.
         Err(_) => Ok(prepared),
     }
+}
+
+/// Refuse limits nothing would keep.
+fn spending(prepared: &Prepared, limits: SpendLimits) -> Result<(), Fail> {
+    let flag = match limits {
+        SpendLimits {
+            requests: Some(_), ..
+        } => "--max-requests",
+        SpendLimits {
+            tokens: Some(_), ..
+        } => "--max-tokens",
+        SpendLimits {
+            cost_micros: Some(_),
+            ..
+        } => "--max-cost",
+        _ => return Ok(()),
+    };
+    if prepared.plugins.spend_cap().is_none() {
+        return Err(Fail::new(
+            format!("{flag} cannot be used: the budgeting plugin keeps it, and it is disabled"),
+            format!("enable the budgeting plugin, or run without {flag}"),
+        ));
+    }
+    if limits.cost_micros.is_some() && !priced(prepared) {
+        let model = &prepared.config.model;
+        return Err(Fail::new(
+            format!(
+                "--max-cost cannot be used: {}/{} has no known price",
+                model.provider, model.id
+            ),
+            "choose another model with -m, or set a price for this one, as \
+             https://getservo.dev/reference/configuration/config-json/#pricing says",
+        ));
+    }
+    Ok(())
 }
 
 fn structured_output(prepared: &Prepared) -> Result<(), Fail> {

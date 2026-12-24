@@ -925,6 +925,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
             output_schema: None,
+            limits: SpendLimits::default(),
         })
     );
 }
@@ -1451,6 +1452,7 @@ fn run_help_names_every_exit_code_a_run_can_give() {
         "2 on a usage or config problem",
         "3 when interrupted",
         "4 when a budget limit stopped the turn",
+        "6 when the answer does not fit --output-schema",
     ] {
         assert!(
             exits.contains(code),
@@ -2396,4 +2398,61 @@ fn an_output_schema_is_refused_twice_without_a_file_or_beside_a_task_on_stdin() 
         refusal(&["run", "--output-schema", "-", "-"]),
         "the task and the schema cannot both come from stdin"
     );
+}
+
+#[test]
+fn a_run_takes_one_limit_of_each_kind() {
+    let limits = run_of(&[
+        "run",
+        "--max-requests",
+        "20",
+        "--max-tokens=5000",
+        "--max-cost",
+        "0.50",
+        "do it",
+    ])
+    .limits;
+    let wanted = SpendLimits::default()
+        .with_requests(Some(20))
+        .with_tokens(Some(5000))
+        .with_cost_micros(Some(500_000));
+    assert_eq!(limits, wanted);
+    assert!(run_of(&["run", "do it"]).limits.is_empty());
+}
+
+#[test]
+fn a_limit_that_is_none_or_given_twice_is_refused() {
+    let refusal = |argv: &[&str]| parse_args(argv).unwrap_err().to_string();
+    for (flag, values, what) in [
+        (
+            "--max-requests",
+            ["0", "1.5", "-1", "many"],
+            "a whole number of at least 1",
+        ),
+        (
+            "--max-tokens",
+            ["0", "1.5", "-1", "many"],
+            "a whole number of at least 1",
+        ),
+        (
+            "--max-cost",
+            ["0", "-1", "NaN", "$5"],
+            "an amount of US dollars above 0",
+        ),
+    ] {
+        for value in values {
+            assert_eq!(
+                refusal(&["run", &format!("{flag}={value}"), "x"]),
+                format!("{flag} is {value}, which is not {what}")
+            );
+        }
+        assert_eq!(
+            refusal(&["run", "x", flag]),
+            format!("{flag} takes an amount")
+        );
+        assert_eq!(
+            refusal(&["run", flag, "1", flag, "2", "x"]),
+            "a run has one limit of each kind"
+        );
+    }
 }

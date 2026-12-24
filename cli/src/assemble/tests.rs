@@ -111,6 +111,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         prepared,
         params: serde_json::Map::new(),
         output_schema: None,
+        limits: servo_agent_sdk::SpendLimits::default(),
         effort: None,
         forward: Arc::new(DiscardEvents),
         asks: false,

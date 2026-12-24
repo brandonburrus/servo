@@ -15,7 +15,7 @@ use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::WorktreeChoice;
-use servo_agent_sdk::{CommandLevel, ReasoningEffort};
+use servo_agent_sdk::{CommandLevel, ReasoningEffort, SpendLimits};
 
 use crate::answer::SchemaSource;
 use crate::style;
@@ -433,6 +433,8 @@ pub(crate) struct RunArgs {
     pub attach: Vec<PathBuf>,
     /// `--output-schema`: the JSON Schema the answer has to fit.
     pub output_schema: Option<SchemaSource>,
+    /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
+    pub limits: SpendLimits,
 }
 
 /// Which session `--resume` continues.
@@ -687,6 +689,33 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
     }
 }
 
+/// The value of the limit `name`, as `parse` reads it.
+fn limit(
+    parser: &mut lexopt::Parser,
+    name: &'static str,
+    parse: fn(&str, &str) -> Result<u64, String>,
+) -> Result<u64, Fail> {
+    let hint = if name == "--max-cost" {
+        "pass US dollars, such as --max-cost 0.50".to_owned()
+    } else {
+        format!("pass a whole number, such as {name} 20")
+    };
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new(format!("{name} takes an amount"), hint.clone()))?;
+    parse(name, &value.to_string_lossy()).map_err(|problem| Fail::new(problem, hint))
+}
+
+fn set_limit(limit: &mut Option<u64>, name: &str, value: u64) -> Result<(), Fail> {
+    if limit.replace(value).is_some() {
+        return Err(Fail::new(
+            "a run has one limit of each kind",
+            format!("pass {name} only once"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = RunArgs {
@@ -703,6 +732,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
         output_schema: None,
+        limits: SpendLimits::default(),
     };
     while let Some(arg) = parser.next()? {
         match arg {
@@ -734,6 +764,18 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                         "pass --output-schema only once",
                     ));
                 }
+            }
+            Long("max-requests") => {
+                let requests = limit(parser, "--max-requests", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.requests, "--max-requests", requests)?;
+            }
+            Long("max-tokens") => {
+                let tokens = limit(parser, "--max-tokens", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.tokens, "--max-tokens", tokens)?;
+            }
+            Long("max-cost") => {
+                let micros = limit(parser, "--max-cost", SpendLimits::parse_cost)?;
+                set_limit(&mut args.limits.cost_micros, "--max-cost", micros)?;
             }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -1797,6 +1839,12 @@ Options:
                         stdin: the model is asked to follow it, and the answer
                         is checked and printed as JSON. The model has to support
                         structured output
+      --max-requests <n>
+                        Stop after this many model requests
+      --max-tokens <n>  Stop after this many input and output tokens
+      --max-cost <usd>  Stop after this many US dollars, such as 0.50. The limits
+                        cover this run and the agents it starts, and nothing the
+                        session used before
       --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)

@@ -1,4 +1,4 @@
-//! What an agent may spend, as config, a definition, and an option each write it.
+//! What an agent may spend, as config and a definition each write it.
 
 use serde_json::Value;
 use servo_agent_sdk::SpendLimits;
@@ -18,7 +18,8 @@ pub(crate) fn read(key: &str, value: &Value) -> Result<SpendLimits, String> {
             "requests" => limits.requests = Some(count(&key, value)?),
             "tokens" => limits.tokens = Some(count(&key, value)?),
             "cost" => {
-                limits.cost_micros = Some(value.as_f64().and_then(micros).ok_or_else(|| {
+                let micros = value.as_f64().and_then(SpendLimits::micros_from_usd);
+                limits.cost_micros = Some(micros.ok_or_else(|| {
                     format!("{key} is {value}, which is not a limit; use a number above 0")
                 })?);
             }
@@ -37,13 +38,6 @@ pub(crate) fn count(key: &str, value: &Value) -> Result<u64, String> {
     value.as_u64().filter(|count| *count >= 1).ok_or_else(|| {
         format!("{key} is {value}, which is not a limit; use a whole number of at least 1")
     })
-}
-
-/// US dollars as the millionths a limit is kept in, and never 0: an amount too small
-/// to count still means that something may be spent.
-pub(crate) fn micros(usd: f64) -> Option<u64> {
-    // A float cast saturates, and nothing here is negative or NaN.
-    (usd.is_finite() && usd > 0.0).then(|| ((usd * 1e6).round() as u64).max(1))
 }
 
 #[cfg(test)]

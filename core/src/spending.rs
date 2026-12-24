@@ -151,9 +151,10 @@ pub(crate) async fn count_unread(tree: &Tree, top: &SessionId) -> Result<()> {
 }
 
 /// [`count_unread`] for everything a limit on `session` covers. With no limit nothing
-/// is read.
+/// is read, and a limit on the run needs no log: what one holds from before the run is
+/// not the run's, so a log that cannot be read is no reason to stop it.
 pub(crate) async fn count_limited(tree: &Tree, session: &SessionId) -> Result<()> {
-    match tree.limits(session).last() {
+    match tree.limits(session).iter().rfind(|limit| !limit.run) {
         Some(highest) => count_unread(tree, highest.above.as_ref().unwrap_or(session)).await,
         None => Ok(()),
     }

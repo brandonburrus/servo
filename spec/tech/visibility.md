@@ -255,14 +255,20 @@ command-line program cannot send them under its own name.
 ### Limits
 
 `servo run` takes `--max-requests <n>`, `--max-tokens <n>`, and `--max-cost <usd>`, with the
-meaning they have on [`agent start`](subagents.md#the-agent-command).
+meaning they have on [`agent start`](subagents.md#the-agent-command). Giving one twice exits
+`2`.
 
 - They cover what **this run** spends, its agents included. On a resumed session, what came
-  before does not count.
+  before does not count, so a log of it that cannot be read does not stop the run.
 - Limits from config still apply, and the first one reached stops the run, with exit code `4`.
+  With `--agent`, a flag replaces the definition's limit of the same kind.
 - They need the `budgeting` plugin, and are refused without it. `--max-cost` is refused when
-  the run's model has no known price, with the same link as `/cost`. If an agent then uses
-  such a model, that request is stopped, as a configured cost limit does today.
+  the run's model has no known price, with the same link as `/cost`, once a models.dev catalog
+  that is due to be fetched has been. If an agent then uses such a model, that request is
+  stopped, as a configured cost limit does today.
+- Requests are exact. Tokens and cost can pass a limit by what the requests in flight use, as
+  configured ones can. The request for a session's title is not counted, and a `servo run` that
+  the model starts has limits of its own.
 
 ### Structured answers
 

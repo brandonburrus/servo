@@ -66,6 +66,7 @@ pub(crate) async fn run(
         worktree,
         attach,
         output_schema,
+        limits,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
@@ -107,6 +108,17 @@ pub(crate) async fn run(
             worktree = defined_worktree(&spec, worktree, access)?;
             model = spec.model.take();
             effort = effort.or(spec.effort.take());
+            // A flag stands in for the definition's limit of the same kind, as it does
+            // for an agent. The others stay.
+            for (flag, defined) in [
+                (limits.requests, &mut spec.limits.requests),
+                (limits.tokens, &mut spec.limits.tokens),
+                (limits.cost_micros, &mut spec.limits.cost_micros),
+            ] {
+                if flag.is_some() {
+                    *defined = None;
+                }
+            }
             Some(spec)
         }
         None => None,
@@ -117,6 +129,7 @@ pub(crate) async fn run(
     let relay = Arc::new(RelaySink::default());
     let mut open = OpenOptions::headless()
         .with_params(params)
+        .with_limits(limits)
         .with_attachments(attachments.clone())
         .with_forward(relay.clone());
     if let Some(effort) = effort {

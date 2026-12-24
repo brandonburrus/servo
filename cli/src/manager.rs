@@ -338,6 +338,7 @@ impl Manager {
             descendants,
             params: open.params,
             output_schema: open.output_schema,
+            limits: open.limits,
             effort: open.effort,
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded unless the caller asked for it.
