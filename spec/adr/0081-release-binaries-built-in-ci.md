@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0081: Release binaries are built in CI and updates are checked by checksum"
 description: A workflow started by the release tag builds and attests the binaries into a draft release that the release skill checks and publishes, and servo update trusts the release's own checksums, with no signing key.
 tags: [spec, adr, release, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0081: Release binaries are built in CI and updates are checked by checksum
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0014](0014-local-releases-with-the-release-skill.md)

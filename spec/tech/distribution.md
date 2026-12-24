@@ -9,12 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Distribution and updates
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
 
 Today `cargo install servo-agent` is the only way to get Servo. It needs a Rust toolchain and takes
 minutes to compile. This adds binaries to each release, a script that installs one, and a command
 that replaces it with a newer one. `cargo install` stays.
+
+The owner approved the file names, the release order, the commands, flags, and exit codes, the config
+key, and the messages below. A change to one goes back to the owner before it is built.
 
 ## What a release holds
 

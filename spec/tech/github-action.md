@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # GitHub Action
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F156`, no priority set) · **Decisions**: [ADR-0051](../adr/0051-stop-kind-and-plugin-cli-verbs.md), [ADR-0081](../adr/0081-release-binaries-built-in-ci.md)
 
 `servo run` already works in a workflow, but everyone has to install Servo, pass a key, read exit
@@ -18,6 +18,8 @@ three and has safe defaults for the fourth. It runs a task the workflow's author
 more.
 
 A point marked † is not stated in GitHub's documentation, and is checked on a real run before release.
+
+The owner approved the inputs, the outputs, who may start a run, and how work gets back. A change to one goes back to the owner before it is built.
 
 ## Using it
 
