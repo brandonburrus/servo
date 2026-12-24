@@ -16,7 +16,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S582** — Switch between sessions without stopping one or asking, and open the screen from plain `servo` when `tui.start` says so.
   - [ ] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [ ] **S584** — Start a session in the background from the screen, in this folder or another.
-- [ ] **F94 — Session preferences** (M11) (P2) (after `S40`, `F87`, `F92`)
+- [ ] **F94 — Session preferences** (M11) (P2) (after `S40`, `F87`, `F92`) ([spec](../../tech/session-preferences.md))
   - [ ] **S301** — Show effective delivery and reasoning values as read-only when sourced from configuration.
   - [ ] **S302** — Report which session values changed and when they take effect.
 - [ ] **F26 — Interactive inspection and controls** (M12) (P2) ([page](../../../plugins/tui/src/pager.rs), [prompt report](../../../core/src/session.rs), [inspection](../../../core/src/inspect.rs), [E2E](../../../testing/e2e/tests/tui.rs))
@@ -24,11 +24,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S72** — Show background job state in a prompt adornment while running and offer force-stop when idle. ([view](../../../plugins/tui/src/view.rs), [test](../../../plugins/tui/src/view.rs))
   - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
   - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
-  - [ ] **S229** — Attach an image from the TUI, pasted or named by path, and show what will be submitted with the next turn (after `F14`).
+  - [ ] **S229** — Attach an image from the TUI, pasted or named by path, and show what will be submitted with the next turn (after `F14`). ([spec](../../tech/terminal-attachments.md))
   - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
   - [x] **S331** — `/inspect` opens a page listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to the records about it (its own, each call's start and end, the commands those invoked, their approvals, and the context edits naming it), each as the log's own line, verbatim and untruncated except that a character a terminal would act on, or that draws as nothing, is shown spelled out, and a missing record or a damaged log is reported rather than rendered empty (after `F22`).
-  - [ ] **S332** — Allow `/inspect` to drop, summarize, or pin messages through context edits with prompt-size preview.
-  - [ ] **S333** — Keep pruning changes to the model view only, replaying identically and refusing required-event removal.
+  - [ ] **S332** — Allow `/inspect` to drop, summarize, or pin messages through context edits with prompt-size preview. ([spec](../../tech/inspect-editing.md))
+  - [ ] **S333** — Keep pruning changes to the model view only, replaying identically and refusing required-event removal. ([spec](../../tech/inspect-editing.md))
 - [ ] **F116 — Plan mode (deferred)**
   - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
 - [ ] **F115 — Diff review (proposed)** (M14) (P3) (after `F125`)
@@ -36,7 +36,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F93 — Keybindings** (M12) (P2) ([keymap](../../../plugins/tui/src/keymap.rs), [loader and writer](../../../plugins/tui/src/keymap_file.rs), [screen](../../../plugins/tui/src/keybinds.rs), [docs](../../../docs/content/latest/reference/configuration/keybinds.mdx))
   - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))
   - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](../../tech/surfaces.md#tui-keymap))
-  - [ ] **S300** — Offer vim-style modal editing in the prompt field.
+  - [ ] **S300** — Offer vim-style modal editing in the prompt field. ([spec](../../tech/vim-editing.md))
+- [ ] **F155 — Configurable title and status rows** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
+  - [ ] **S706** — Lay out the title row and the status row from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of named components, with today's rows as the default.
+  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, `jobs`, and `mode` components, each drawing nothing when it has nothing to show.
+  - [ ] **S708** — Run a program as a component, given the session's state as JSON and never run while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
+  - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
+  - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
 - [ ] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications))
   - [ ] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front.
   - [ ] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule.

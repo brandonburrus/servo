@@ -133,6 +133,7 @@ Every open feature, by priority, with deferred ones last:
 | [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
+| [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F66](roadmap/open/e07-desktop.md) | Shared desktop sessions | P3 | M14 | `F65` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F65` |
 | [F68](roadmap/open/e07-desktop.md) | Extensions and canvases | P3 | M14 | `F66` |
@@ -172,7 +173,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [9](roadmap/open/e01-core.md) | [25](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [12](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [9](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [10](roadmap/open/e03-tui.md) | [16](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [6](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [10](roadmap/open/e05-plugins.md) | [13](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
