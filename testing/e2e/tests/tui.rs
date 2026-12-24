@@ -2328,7 +2328,10 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
 
-    surface.type_at("/help rese");
+    // `resu` begins `resume`. A line no row begins with would only complete if Tab
+    // landed before its own, empty answer replaced the rows for a shorter one.
+    surface.type_at("/help resu");
+    surface.wait_for("/help resu");
     surface.wait_for("Arguments");
     surface.type_at("\t");
     surface.wait_for("/help resume");
@@ -4793,6 +4796,15 @@ fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
     )
     .expect("a tool");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    // A new executable's first run is slow on macOS, and on a busy machine can
+    // outlast what the app gives a clipboard tool. Spend that run where nothing is
+    // timing it.
+    let warmed = std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("the tool runs");
+    assert!(warmed.success(), "the tool failed: {warmed}");
+    std::fs::remove_file(&copied).expect("what that run wrote");
     (name, copied)
 }
 
