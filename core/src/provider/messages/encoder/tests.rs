@@ -175,6 +175,21 @@ fn effort_and_schema_share_output_config_with_the_endpoints_own() {
 }
 
 #[test]
+fn a_configured_reasoning_effort_is_never_sent() {
+    let extra = json!({"reasoning_effort": "low"});
+    let mut req = request(vec![user("hi")]);
+    let body = body_for("claude", extra.clone(), &req);
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+    assert!(body.get("output_config").is_none(), "{body}");
+
+    req.params = params(json!({"reasoning_effort": "medium"}));
+    req.reasoning_effort = Some(ReasoningEffort::parse("high").expect("effort"));
+    let body = body_for("claude", extra, &req);
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+    assert_eq!(body["output_config"], json!({"effort": "high"}));
+}
+
+#[test]
 fn a_null_or_text_format_turns_off_the_endpoints_own() {
     let mut req = request(vec![user("hi")]);
     let extra = json!({"output_config": {"format": {"type": "json_schema", "schema": {}}}});

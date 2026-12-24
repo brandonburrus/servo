@@ -128,6 +128,8 @@ fn output_config(
         }
         None => Map::new(),
     };
+    // The name Chat Completions has for it, which this API refuses.
+    body.remove("reasoning_effort");
     match &req.reasoning_effort {
         Some(effort) => config.insert("effort".to_owned(), json!(effort.as_str())),
         None => config.remove("effort"),
