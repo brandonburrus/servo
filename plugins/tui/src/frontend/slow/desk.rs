@@ -136,6 +136,15 @@ impl Desk {
         self
     }
 
+    /// The same for a session that says nothing of the commands it runs.
+    pub(super) async fn opened_without_a_word_of_commands(self) -> Self {
+        self.gates.hold(Call::Shell);
+        let desk = self.opened().await;
+        *desk.session().tree.exits.lock().expect("not poisoned") = None;
+        desk.gates.let_go(Call::Shell);
+        desk
+    }
+
     fn start(clock: Clock) -> Self {
         let gates = Arc::new(Gates::default());
         gates.hold(Call::Open);
@@ -385,6 +394,15 @@ impl Desk {
     /// the prompt.
     pub(super) async fn lands_once(&self, text: &str) {
         self.says_once(text).await;
+        self.keeps_what_was_typed();
+    }
+
+    /// Wait until `did` is what went through, and see that nothing goes through again.
+    pub(super) async fn does_once(&self, did: &[&str]) {
+        self.until(&format!("{did:?}"), |desk| desk.host.did() == did)
+            .await;
+        self.settles().await;
+        assert_eq!(self.host.did(), did);
         self.keeps_what_was_typed();
     }
 

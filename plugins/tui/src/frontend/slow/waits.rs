@@ -1,4 +1,8 @@
-//! The waits that are no [`Action`](crate::app::Action) of their own.
+//! The waits that are no [`Action`](crate::app::Action) of their own: the work behind a
+//! command, the place of a session, a switch to another one, a turn settling, and leaving.
+
+use crossterm::event::KeyCode;
+use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
 use super::command::OFFERED;
 use super::desk::{Desk, TYPED};
@@ -44,4 +48,143 @@ async fn an_answer_kept_for_good_does_not_hold_the_surface() {
         "{did:?}"
     );
     desk.keeps_what_was_typed();
+}
+
+/// The prompt goes to the session it was moved to, and the one it was typed in is put
+/// away.
+#[tokio::test(start_paused = true)]
+async fn moving_a_session_to_its_place_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    *desk.host.moves.lock().expect("not poisoned") = true;
+    desk.gates.hold(Call::Close);
+    desk.sends("fix it");
+    desk.stays_up_during(Call::Close).await;
+
+    desk.gates.let_go(Call::Close);
+    desk.lands_once("fix it").await;
+    let mut did = desk.host.did();
+    did.sort();
+    assert_eq!(did, ["close session-0", "send fix it"]);
+    assert!(*desk.host.session(1).tree.turn.borrow());
+}
+
+/// Hold the surface to the rule while `call` of a switch is stuck, and see that the switch
+/// is made after it.
+async fn switches_past(call: Call, desk: Desk) {
+    desk.stays_up_during(call).await;
+
+    desk.gates.let_go(call);
+    desk.does_once(&["close session-0"]).await;
+    // Said to the new session, which is the one on screen.
+    desk.press(KeyCode::Enter);
+    desk.until("a prompt", |desk| desk.host.did().len() >= 2)
+        .await;
+    assert!(*desk.host.session(1).tree.turn.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_the_previous_session_does_not_hold_the_surface() {
+    switches_past(Call::Close, Desk::stuck_on(Call::Close).await).await;
+}
+
+/// The switch is over once the new session is up, whatever the old one still does.
+#[tokio::test(start_paused = true)]
+async fn a_prompt_goes_to_the_new_session_while_the_previous_one_closes() {
+    let desk = Desk::stuck_on(Call::Close).await;
+    desk.sends("fix it");
+    desk.until("the prompt sent", |desk| desk.host.did() == ["send fix it"])
+        .await;
+
+    desk.gates.let_go(Call::Close);
+    desk.until("the close", |desk| desk.host.did().len() >= 2)
+        .await;
+    desk.settles().await;
+    assert_eq!(desk.host.did(), ["send fix it", "close session-0"]);
+}
+
+/// The session is idle and its log never said that the turn ended, so the surface waits
+/// for a while for the rest of it.
+#[tokio::test(start_paused = true)]
+async fn a_turn_whose_ending_is_missing_does_not_hold_the_surface() {
+    let desk = Desk::in_a_turn().await;
+    desk.session().tree.turn.send_replace(false);
+    desk.stays_up("a turn whose ending does not come").await;
+
+    desk.until("an idle prompt", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.does_once(&["send fix it"]).await;
+}
+
+/// The same for a turn the session cannot say anything of.
+#[tokio::test(start_paused = true)]
+async fn a_turn_nothing_is_known_of_does_not_hold_the_surface() {
+    let desk = Desk::in_a_turn().await;
+    desk.gates.refuse(Call::Outcome, "the session is gone");
+    desk.session().tree.turn.send_replace(false);
+    desk.stays_up("a turn nothing is known of").await;
+
+    desk.until("an idle prompt", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.does_once(&["send fix it"]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn asking_for_the_mode_after_a_turn_does_not_hold_the_surface() {
+    let desk = Desk::in_a_turn().await;
+    desk.gates.hold(Call::Permissions);
+    desk.session().tree.finish_turn(TurnReason::Completed);
+    desk.stays_up_during(Call::Permissions).await;
+
+    desk.gates.let_go(Call::Permissions);
+    desk.until("an idle prompt", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.does_once(&["send fix it"]).await;
+}
+
+/// The mode was set where this surface did not see it.
+#[tokio::test(start_paused = true)]
+async fn asking_for_a_mode_that_changed_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Permissions);
+    let mode = PermissionMode::Manual;
+    *desk.session().mode.lock().expect("not poisoned") = mode;
+    desk.commits(CommittedPayload::PermissionModeChanged { mode });
+    desk.stays_up_during(Call::Permissions).await;
+
+    desk.gates.let_go(Call::Permissions);
+    desk.lands_once("Manual permissions").await;
+}
+
+/// The prompt was held behind a command, and waits to hear how that one ended.
+#[tokio::test(start_paused = true)]
+async fn a_line_held_behind_a_silent_command_does_not_hold_the_surface() {
+    let desk = Desk::opening();
+    desk.sends("!make all");
+    desk.sends("fix it");
+    desk.until("the held lines", |desk| {
+        desk.shared.app().waiting.texts().count() == 2
+    })
+    .await;
+    let desk = desk.opened_without_a_word_of_commands().await;
+    desk.until("the command", |desk| !desk.host.did().is_empty())
+        .await;
+    desk.stays_up("a command nothing is said of").await;
+
+    desk.until("the prompt back", |desk| {
+        desk.shared.app().input.text().contains("fix it")
+    })
+    .await;
+    desk.settles().await;
+    assert_eq!(desk.host.did(), ["run make all"]);
+    assert_eq!(desk.shared.app().input.text().matches(TYPED).count(), 1);
+}
+
+/// A session that never says that it is idle has something going, which is asked about.
+#[tokio::test(start_paused = true)]
+async fn leaving_a_session_that_says_nothing_asks_once_and_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Outcome).await;
+    desk.stays_up_during(Call::Outcome).await;
+
+    desk.lands_once("Still running: 1 turn").await;
+    assert!(!desk.has_ended());
 }
