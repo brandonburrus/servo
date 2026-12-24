@@ -1,4 +1,4 @@
-use servo_agent_sdk::{SessionId, SessionStatus};
+use crate::{SessionId, SessionStatus};
 
 use super::*;
 

@@ -82,6 +82,8 @@ mod provider;
 #[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
+pub mod resume;
+#[cfg(feature = "plugin")]
 mod sandbox;
 #[cfg(feature = "schema")]
 mod schema;
