@@ -107,7 +107,7 @@ impl ExecutorFactory for MacosExecutorFactory {
         ));
         #[cfg(unix)]
         {
-            let layout = Layout::from_context(context);
+            let layout = layout(context)?;
             let broker = if context.policy.mode == NetworkMode::Allowlist {
                 let audit_path = context.audit_path.clone().or_else(|| {
                     resolved_servo_home(context)
@@ -148,7 +148,7 @@ impl ExecutorFactory for MacosExecutorFactory {
                 reason.message()
             ))
         })?;
-        let layout = Layout::from_context(context);
+        let layout = layout(context)?;
         Ok(SandboxPosture::new(
             EXECUTOR_ID.to_owned(),
             true,
@@ -163,6 +163,22 @@ impl ExecutorFactory for MacosExecutorFactory {
             true,
             0,
         ))
+    }
+}
+
+/// The paths the session's profiles name, refused when its directory has become a
+/// way to somewhere else.
+fn layout(context: &ExecutorContext) -> Result<Layout> {
+    let layout = Layout::from_context(context);
+    match &layout.redirected {
+        Some(target) => Err(Error::Invalid(format!(
+            "{} now leads through a link to {}, where its commands would write. Remove the \
+             link if you did not make it. If you moved the directory, start a new session \
+             where it is now",
+            context.workspace.display(),
+            target.display(),
+        ))),
+        None => Ok(layout),
     }
 }
 

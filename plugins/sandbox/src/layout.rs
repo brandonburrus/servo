@@ -15,6 +15,9 @@ pub(crate) struct Layout {
     pub(crate) protected: Vec<PathBuf>,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
+    /// Where the workspace leads, when a link someone made is on the way to it.
+    /// No executor is created then.
+    pub(crate) redirected: Option<PathBuf>,
     /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
     pub(crate) own_worktree: Option<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
@@ -194,23 +197,35 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     denied
 }
 
+/// `recorded` with the system's own links followed: the ones in `/`, such as
+/// `/tmp` and `/var`. No command can make or change those, so a workspace that
+/// resolves anywhere else goes through a link someone made.
+///
+/// The host records a session's directory resolved, so such a link came later.
+/// The pin on a workspace binds only that session's commands: one rooted higher
+/// up can put a link where a subdirectory session started.
+fn past_system_links(recorded: &Path) -> PathBuf {
+    let recorded = std::path::absolute(recorded).unwrap_or_else(|_| recorded.to_path_buf());
+    let mut parts = recorded.components();
+    if let (Some(Component::RootDir), Some(first)) = (parts.next(), parts.next())
+        && let Ok(target) = std::fs::read_link(Path::new("/").join(first))
+    {
+        return Path::new("/").join(target).join(parts.as_path());
+    }
+    recorded
+}
+
 /// The workspace, when it is in a linked worktree under the Servo home's
 /// `worktrees` directory: the one part of the Servo home a session may write
 /// besides its scratch. Without the worktree test, a session started in
 /// `worktrees` itself would open every checkout there.
-///
-/// Not when the `recorded` path differs from where it resolves. The pin on a
-/// workspace binds only that session's commands: one rooted higher up can put a
-/// link where a subdirectory session started, and a resume would follow it into
-/// another worktree.
-fn own_worktree(recorded: &Path, servo_home: &Path) -> Option<PathBuf> {
-    let workspace = normalized(recorded);
+fn own_worktree(workspace: &Path, servo_home: &Path) -> Option<PathBuf> {
     let root = normalized(&servo_home.join(WORKTREES_DIR));
     let linked = workspace
         .ancestors()
         .take_while(|dir| *dir != root && dir.starts_with(&root))
         .any(|dir| !linked_worktree_writes(dir).is_empty());
-    (linked && workspace == recorded).then_some(workspace)
+    linked.then(|| workspace.to_path_buf())
 }
 
 /// The project file in each directory Servo reads one from for a session in
@@ -347,6 +362,10 @@ impl Layout {
         read_deny.sort();
         read_deny.dedup();
         let workspace = normalized(&context.workspace);
+        // Judged on the very resolution the rules name, so a link swapped between
+        // two looks cannot get past.
+        let redirected =
+            (workspace != past_system_links(&context.workspace)).then(|| workspace.clone());
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
         let history = linked_worktree_writes(&workspace);
         let mut write_denied = Vec::new();
@@ -381,7 +400,7 @@ impl Layout {
         // ever granted.
         let own_worktree = servo_home
             .as_ref()
-            .and_then(|home| own_worktree(&context.workspace, home));
+            .and_then(|home| own_worktree(&workspace, home));
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
             write_denied.push(servo_home.clone());
@@ -457,6 +476,7 @@ impl Layout {
             protected,
             read_deny,
             own_session,
+            redirected,
             own_worktree,
             write_denied,
             write_denied_entries,

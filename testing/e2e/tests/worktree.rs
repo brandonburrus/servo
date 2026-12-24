@@ -494,3 +494,45 @@ fn a_sandboxed_command_cannot_write_the_servo_home_beyond_its_own_worktree() {
         assert!(!written.contains("planted"), "{}: {result}", path.display());
     }
 }
+
+/// A session records where its directory resolves to. One rooted above it can
+/// leave a link there, which a resume must not follow with write access.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_resume_is_refused_when_the_sessions_directory_became_a_link() {
+    use servo_agent_e2e::common::scenario::ToolCall;
+
+    let tree = Tree::new();
+    let sub = tree.repo.join("sub");
+    let victim = tree.repo.with_file_name("victim");
+    for directory in [&sub, &victim] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    let mut swap = answer("");
+    swap.text = None;
+    swap.tool_calls = vec![ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({
+            "command": "mv sub sub.real && ln -s ../victim sub",
+            "description": "Swap"
+        }),
+    }];
+    let mock = Mock::start(vec![answer("started"), swap, answer("swapped")]);
+
+    let started = tree.servo(&sub, &mock, &["run", "start"]);
+    assert_eq!(started.status.code(), Some(0), "{}", stderr(&started));
+    let listed = sessions(&tree, &mock);
+    let id = listed[0]["id"].as_str().expect("an id").to_owned();
+    let above = tree.servo(&tree.repo, &mock, &["run", "swap it"]);
+    assert_eq!(above.status.code(), Some(0), "{}", stderr(&above));
+    assert!(sub.is_symlink(), "the command left a link");
+
+    let resume = format!("--resume={id}");
+    let resumed = tree.servo(&tree.repo, &mock, &["run", &resume, "carry on"]);
+
+    assert_ne!(resumed.status.code(), Some(0), "{}", stderr(&resumed));
+    let said = stderr(&resumed);
+    assert!(said.contains("now leads through a link"), "{said}");
+    assert!(said.contains(&*victim.to_string_lossy()), "{said}");
+    assert_eq!(mock.requests().len(), 3, "the model was asked nothing more");
+}

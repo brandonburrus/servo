@@ -98,8 +98,13 @@ The worktree exception applies when the working directory is in a linked worktre
 under `<servo_home>/worktrees` that its repository points back at. It covers the
 working directory only, and the protections on that directory still hold. A
 linked worktree anywhere else in the Servo home, and the `worktrees` folders
-above one, stay read-only. So does a resumed session's directory when a symbolic
-link has since taken its place.
+above one, stay read-only.
+
+Servo will not resume or reload a session when a symbolic link has taken the place
+of its directory or a folder above it, because commands would then write wherever
+the link leads. Links in `/`, such as `/tmp` and `/var`, do not count. Remove a
+link you did not make. If you moved the directory yourself, start a new session
+where it is now.
 
 Writes to Git metadata (`config`, `config.worktree`, `hooks`, and `commondir`)
 are denied under every granted root's `.git` entries, nested repositories and
