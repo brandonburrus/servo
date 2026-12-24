@@ -1,0 +1,139 @@
+---
+title: Managing Sessions
+description: "Resume, fork, rename, and inspect the conversations Servo saves."
+order: 10
+---
+
+A session is one conversation in one working directory. Servo saves it as you
+work, so you can close the terminal and pick up later with the earlier
+conversation intact. This page covers finding, resuming, naming, and branching
+sessions.
+
+## Resume a session
+
+Leave a session with `/quit` or `Ctrl+C`. From the same project folder, reopen
+the most recent session you started:
+
+```sh
+servo session resume
+```
+
+Use an ID to resume a specific session:
+
+```sh
+servo session resume <id>
+```
+
+A resumed session opens in its stored working directory. That may differ from
+the folder where you ran the command, and the stored path may no longer exist
+if you moved or removed it.
+
+The prompt continues the earlier conversation, with its next message becoming
+the next turn.
+
+## Run one-shot tasks against a session
+
+`servo run` resumes without opening the terminal interface:
+
+```sh
+servo run --resume "Now run the failing test by itself."
+servo run --resume=<id> "Try the other approach."
+```
+
+Without an ID, `--resume` picks the latest session you started in the working
+directory. Sessions Servo creates on its own are not picked without an ID, and
+`servo session ls` still lists them.
+
+## List and name sessions
+
+List sessions for the current directory, or every directory:
+
+```sh
+servo session ls
+servo session ls --all
+```
+
+A new session is titled from its first message. Set `session.auto_title` to
+`false` in [`config.json`](/reference/configuration/config-json/#session) to
+turn titles off.
+
+Give a session your own name with `/rename <name>` in the terminal interface, or
+from the shell when nothing is running:
+
+```sh
+servo session rename <id> <name>
+```
+
+A name you give is kept across resumes and forks and is never replaced by a
+generated one. It is one line, cut to 60 characters. Renaming does not change
+the session's last-turn date.
+
+## Fork a session
+
+A fork is a new session that copies another up to a finished turn. Use it to try
+another direction without changing the original.
+
+```sh
+servo session fork <id>
+servo session fork <id> --at 2
+```
+
+Turns count from 1 in the order they ran. The fork keeps the earlier
+conversation, its model and reasoning effort, context edits, and question
+history. A pending question in the copy is marked cancelled. The original is
+untouched and can keep running.
+
+Checkpoints stay with the session that made them, so a fork starts without its
+source's checkpoints. A fork stays in the same directory, is marked as a fork,
+and resumes like any other session.
+
+Only a session you started can be forked.
+
+## Switch models and effort
+
+Use `/model` between turns to switch models while keeping the conversation. Use
+`/effort` to set reasoning effort. Both choices are remembered for the target
+provider and model, and both wait for a running turn to finish or be
+interrupted.
+
+See [Choosing a Model](/docs/use/models/) for what changes when you switch.
+
+## After an interruption
+
+Servo saves completed steps as they happen. A crash or closed terminal leaves
+finished work on disk.
+
+When you reopen the session, Servo marks the unfinished turn as interrupted and
+keeps every completed step. A question still waiting for an answer is marked
+cancelled, and the model is told no answer was given. Commands and background
+jobs that were still running are checked on resume. See
+[How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
+behavior.
+
+## Inspect what the model saw
+
+`servo session inspect` shows the prompt Servo assembled and the requests it
+recorded:
+
+```sh
+servo session inspect --system-prompt
+servo session inspect request <session> <seq>
+servo session inspect response <session> <seq>
+```
+
+The [servo session reference](/reference/commands/session/) covers every flag
+and output field.
+
+## Recap
+
+- `servo session resume` reopens the latest session; pass an ID to choose one.
+- `servo run --resume` continues a session without the terminal interface.
+- `servo session fork <id> --at <turn>` branches from an earlier finished turn.
+- `/model` and `/effort` change the model for the conversation that follows.
+- `servo session inspect` shows the prompt and the recorded requests.
+
+## Next
+
+- [Choosing a Model](/docs/use/models/)
+- [How Sessions Remember](/docs/understand/sessions-and-memory/)
+- [Worktrees](/docs/use/worktrees/)
