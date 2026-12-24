@@ -8122,6 +8122,27 @@ fn the_title_rows_directory_cannot_reorder_or_repaint_the_row() {
     assert_eq!(app.cwd, "/nowhere/plain \u{e9} dir");
 }
 
+/// A repository names its branch too, and the title row shows it beside the directory.
+#[test]
+fn the_title_rows_branch_cannot_reorder_or_repaint_the_row() {
+    let dir = checkout(
+        "hostile",
+        "ref: refs/heads/fix/a\u{202e}txt.exe\u{2066}\u{1b}[31mred\u{7}\n",
+    );
+    let mut app = app();
+
+    app.opened(&dir.display().to_string());
+    assert_eq!(app.branch.as_deref(), Some("fix/atxt.exered"));
+    app.cwd = "~/project".to_owned();
+    let frame = drawn(&mut app, 80, 24);
+    assert!(frame.contains("fix/atxt.exered"), "{frame}");
+
+    std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/caf\u{e9}\u{202d}\n").expect("write");
+    app.read_branch(None);
+    assert_eq!(app.branch.as_deref(), Some("caf\u{e9}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn compaction_progress() -> StreamItem {
     transient(TransientPayload::Progress {
         kind: servo_agent_sdk::NoticeKind::Compaction,

@@ -3300,7 +3300,8 @@ fn branch() -> Option<String> {
     branch_at(&std::env::current_dir().ok()?)
 }
 
-/// The branch the working tree at `dir` is on, when it is a checkout.
+/// The branch the working tree at `dir` is on, when it is a checkout. The repository
+/// names it, so it is cleaned as the directory beside it is.
 fn branch_at(dir: &Path) -> Option<String> {
     for at in dir.ancestors() {
         let dot = at.join(".git");
@@ -3319,7 +3320,7 @@ fn branch_at(dir: &Path) -> Option<String> {
         return head
             .trim()
             .strip_prefix("ref: refs/heads/")
-            .map(str::to_owned);
+            .map(|branch| display_safe(branch).into_owned());
     }
     None
 }
