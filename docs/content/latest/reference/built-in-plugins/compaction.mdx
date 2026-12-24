@@ -124,6 +124,8 @@ the conversation text cannot be run through it.
 - The model is shown each summary as a user message that starts
   `[summary of earlier context]`.
 - The input is held to two bytes for each token of the summarizer's window, and
+- A message, tool call, or result longer than 4,000 characters is cut to its
+  first and last 2,000, so the summarizer sees how a long command ended.
   never less than 8 KiB. Text too large on its own has its middle left out. With
   an unknown window, the summarizer is given everything.
 

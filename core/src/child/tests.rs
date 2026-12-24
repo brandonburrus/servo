@@ -2502,7 +2502,8 @@ async fn a_handle_reads_the_messages_it_names_as_text_with_their_calls_and_resul
 }
 
 /// A message nobody holds is an error rather than silence, and a long result is
-/// shortened so one noisy command cannot fill a summarizer's window alone.
+/// shortened so one noisy command cannot fill a summarizer's window alone. Its end
+/// stays, because that is where a command says how it went.
 #[tokio::test]
 async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
     let dir = tempdir("child-context-text-edge");
@@ -2537,7 +2538,7 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
             Message::Tool {
                 tool_call_id: "call_1".into(),
                 content: vec![ContentPart::Text {
-                    text: "x".repeat(50_000),
+                    text: format!("running\n{}\n1 failed", "x".repeat(50_000)),
                 }],
                 is_error: false,
                 annotations: Vec::new(),
@@ -2560,8 +2561,34 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
         text.contains("[msg_3 developer]\na background job settled"),
         "{text}"
     );
-    assert!(text.contains("more bytes"), "says it cut: {text}");
+    assert!(text.contains("result: running\nx"), "{text}");
+    assert!(text.ends_with("x\n1 failed\n"), "{text}");
+    assert!(text.contains("bytes left out"), "says it cut: {text}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn only_text_over_the_limit_loses_its_middle() {
+    let fits = "x".repeat(super::READ_LIMIT);
+    assert_eq!(super::shortened(&fits), fits);
+
+    let half = "x".repeat(super::READ_LIMIT / 2);
+    assert_eq!(
+        super::shortened(&format!("{half}-{half}")),
+        format!("{half}\n[... 1 bytes left out ...]\n{half}")
+    );
+}
+
+/// The limit counts characters and the note counts bytes, so neither may cut one in
+/// two or mistake one for the other.
+#[test]
+fn text_of_wide_characters_is_cut_between_them() {
+    let half = "é".repeat(super::READ_LIMIT / 2);
+
+    assert_eq!(
+        super::shortened(&format!("{half}日本{half}")),
+        format!("{half}\n[... 6 bytes left out ...]\n{half}")
+    );
 }
 
 /// The transcript the session publishes grows by what it appended, and starts
