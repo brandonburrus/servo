@@ -526,7 +526,10 @@ pub struct StartupQuestion {
     pub detail: String,
     /// The question the choices answer.
     pub question: String,
-    /// The choices, in order; the first is what the surface picks to start with.
+    /// The choices, in order. The first accepts, and taking any other declines.
+    ///
+    /// Open with none marked: the question can come up while the person is typing, and
+    /// a marked choice would take the `Enter` meant for their line.
     pub choices: Vec<String>,
 }
 

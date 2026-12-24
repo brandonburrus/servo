@@ -894,8 +894,13 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// it must commit nothing until it has finished, so that being dropped leaves
     /// things as they were, and it must not read keys of its own (`ask` and `pick`
     /// are for commands that wait on the person). The frontend says the command was
-    /// cancelled and that nothing changed. Defaults to `false`: the command runs to
-    /// the end, as every command did before this existed.
+    /// cancelled, and that nothing changed unless the command had already printed
+    /// something or opened a session. Defaults to `false`: the command runs to the end,
+    /// as every command did before this existed.
+    ///
+    /// A command that answers `true` says that its work failed with
+    /// [`warn`](FrontendServices::warn), so it must not warn when it did what was asked:
+    /// a frontend that holds lines sent behind the command gives them back unsent.
     fn cancellable(&self) -> bool {
         false
     }
