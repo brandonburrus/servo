@@ -706,6 +706,43 @@ fn an_unknown_cache_mode_names_the_key_and_the_modes() {
 }
 
 #[test]
+fn cache_markers_are_refused_where_the_api_has_none() {
+    let load = |provider: serde_json::Value, model: serde_json::Value| {
+        let mut google = json!({"api": "interactions", "base_url": "https://x.test/v1",
+            "api_key_env": "K", "models": {"gemini": model}});
+        for (name, value) in provider.as_object().expect("an object") {
+            google[name] = value.clone();
+        }
+        config_from(json!({
+            "model": {"default": "google/gemini"}, "providers": {"google": google}
+        }))
+    };
+    let caching = json!({"caching": {"mode": "markers"}});
+    for (provider, model, key) in [
+        (caching.clone(), json!({}), "providers.google.caching.mode"),
+        (
+            json!({}),
+            caching,
+            "providers.google.models.gemini.caching.mode",
+        ),
+        (
+            json!({"caching": {"ttl": "1h"}}),
+            json!({}),
+            "providers.google.caching.ttl",
+        ),
+    ] {
+        let error = load(provider, model).expect_err("refused");
+        assert!(error.problem().contains(key), "{error}");
+        assert!(error.problem().contains("api interactions"), "{error}");
+        assert!(error.hint().starts_with("remove it"), "{}", error.hint());
+    }
+    let unset = load(json!({}), json!({})).expect("loads");
+    assert_eq!(caching_mode(&unset), CacheMode::Prefix);
+    let off = load(json!({"caching": {"mode": "none"}}), json!({})).expect("loads");
+    assert_eq!(caching_mode(&off), CacheMode::None);
+}
+
+#[test]
 fn a_cache_mode_must_be_a_string() {
     let error = config_from(json!({
         "model": {"default": "openai/gpt-5"},
@@ -6456,6 +6493,18 @@ fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
     }
     for header in ["anthropic-beta", "authorization"] {
         provider_with_header("messages", header).expect(header);
+    }
+}
+
+/// The key goes in Google's own header, and a revision is the person's to pin.
+#[test]
+fn an_interactions_provider_may_pin_a_revision_and_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("interactions", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["api-revision", "authorization"] {
+        provider_with_header("interactions", header).expect(header);
     }
 }
 

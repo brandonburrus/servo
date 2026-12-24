@@ -24,12 +24,12 @@ use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities, ModelProfile, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
+    ModelProfile, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -151,6 +151,7 @@ fn extract_providers(
             origins,
             &field("caching"),
             &format!("providers.{name}"),
+            &api,
         )?;
         let cache_ttl = extract_cache_ttl(
             value.get("caching"),
@@ -189,11 +190,15 @@ fn extract_providers(
 /// Read a `caching` block: its `mode`, or nothing when the block says none, so
 /// the endpoint's setting (or the default) applies. `owner` names the provider or
 /// model the block sits under, for the message.
+///
+/// Markers are an error on `interactions`, which has none: they would read as
+/// sent and never be.
 fn extract_caching(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
+    api: &str,
 ) -> Result<Option<CacheMode>, ConfigError> {
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
@@ -207,7 +212,7 @@ fn extract_caching(
             "a string",
         ));
     };
-    CacheMode::parse(text).map(Some).ok_or_else(|| {
+    let mode = CacheMode::parse(text).ok_or_else(|| {
         located(
             origins,
             &mode_path,
@@ -217,7 +222,16 @@ fn extract_caching(
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
             ),
         )
-    })
+    })?;
+    if mode == CacheMode::Markers && api == INTERACTIONS_API {
+        return Err(located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
+            "remove it; this api caches a repeated prompt on its own".to_owned(),
+        ));
+    }
+    Ok(Some(mode))
 }
 
 /// Read a `caching` block's `ttl`. Only an API whose cache is marked by the
@@ -530,7 +544,7 @@ fn extract_model(
         &append(model_path, &["pricing"]),
     )?;
     let caching_path = append(model_path, &["caching"]);
-    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {
@@ -985,6 +999,8 @@ fn refuse_undeclared_knobs(
 ///
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
+/// The one exception is a JSON `response_format` on `interactions`: that API takes
+/// it together with tools on only some models, so one of the two has to say so.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
@@ -1012,12 +1028,36 @@ pub(super) fn check_request_against_catalog(
                 } else {
                     None
                 };
-                let Some(lacks) = lacks.filter(|_| declared.is_none_or(|set| !set.contains(&knob)))
-                else {
+                let unstated = provider.api == INTERACTIONS_API
+                    && knob == RequestParam::ResponseFormat
+                    && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
+                    && facts.structured_output.is_none();
+                if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
+                {
                     continue;
-                };
+                }
                 let token = knob.as_str();
                 let model = format!("providers.{provider_name}.models.{id}");
+                // Segments, not a dotted string: an id may hold a dot.
+                let path = ["providers", provider_name, "models", id, "request", token]
+                    .map(str::to_owned)
+                    .to_vec();
+                let Some(lacks) = lacks else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but only some models take it beside \
+                             tools on api {INTERACTIONS_API}, and the models.dev catalog does not \
+                             say that {provider_name}/{id} does"
+                        ),
+                        format!(
+                            "if the model takes it, list {token}, with the model's other request \
+                             knobs, in {model}.capabilities.request_params; otherwise remove \
+                             {model}.request.{token}"
+                        ),
+                    ));
+                };
                 let cached = cache
                     .map(|path| {
                         format!(
@@ -1029,10 +1069,7 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    // Segments, not a dotted string: an id may hold a dot.
-                    &["providers", provider_name, "models", id, "request", token]
-                        .map(str::to_owned)
-                        .to_vec(),
+                    &path,
                     format!(
                         "{model}.request.{token} is set, but the models.dev catalog lists \
                          {provider_name}/{id} without {lacks}"
