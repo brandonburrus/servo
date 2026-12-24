@@ -398,6 +398,8 @@ impl Shared {
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
+                // Last, so whatever was drawn over a link has taken its place.
+                crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
         if let Some(began) = began {
@@ -553,6 +555,14 @@ impl Shared {
             return Vec::new();
         }
         app.blocks.split_off(before)
+    }
+
+    /// What a command completing its arguments reads through.
+    pub(crate) fn reading(&self) -> crate::offers::Reading {
+        crate::offers::Reading {
+            host: self.host.clone(),
+            docs: self.slash_docs(),
+        }
     }
 
     /// The command `name` routes to, by its own name or by an alias.
@@ -890,10 +900,12 @@ impl FrontendServices for Shared {
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
-        if kind == NoticeKind::Compaction {
-            self.app().compacted(Compactor::Command, message);
-            let _ = self.draw();
+        match kind {
+            NoticeKind::Compaction => self.app().compacted(Compactor::Command, message),
+            NoticeKind::Feedback => self.app().feedback(message),
+            _ => return,
         }
+        let _ = self.draw();
     }
 
     fn progress(&self, kind: NoticeKind, message: &str) {
@@ -1186,6 +1198,7 @@ pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> 
                 } else {
                     Kind::Command
                 },
+                label: None,
             };
             (rank, candidate)
         })

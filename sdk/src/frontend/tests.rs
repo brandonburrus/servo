@@ -393,3 +393,14 @@ fn a_switch_request_and_its_answer_cross_a_wire() {
         switched
     );
 }
+
+/// A row shows its value until it is given something else to show.
+#[test]
+fn a_completion_shows_its_value_unless_it_is_given_a_label() {
+    let plain = Completion::new("jobs logs", "Read a log");
+    assert_eq!(
+        (&*plain.value, plain.label.as_deref(), &*plain.detail),
+        ("jobs logs", None, "Read a log")
+    );
+    assert_eq!(plain.with_label("Logs").label.as_deref(), Some("Logs"));
+}

@@ -40,6 +40,9 @@ gotcha there unless it spans files.
 - **Never await `session.send` in the loop.** Send through `Monitor::send`: the
   answer waits for the turn to start, which a locked keychain holds back, and
   awaiting it freezes the frame and the keys.
+- **A link travels as an underline colour** (`links.rs`), which `link` turns into
+  OSC 8 after the frame is drawn. Anything drawn over the transcript without
+  `Clear` must reset `underline_color`, or it inherits the link under it.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
