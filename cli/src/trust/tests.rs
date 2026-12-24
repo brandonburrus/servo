@@ -342,7 +342,7 @@ fn a_security_key_is_a_hard_error_without_a_prompt() {
 /// What a surface does before it draws: it decides on trust, loads the config, and
 /// registers the plugins. Also whether it has a question, and the project's skill.
 fn started(sources: &Sources) -> (bool, bool) {
-    let Inspection { question, loaded } = inspect_with_loaded(sources).expect("inspected");
+    let Inspection { question, loaded } = inspect(sources).expect("inspected");
     let setup = loaded.prompt_setup();
     let plugins = crate::plugins::register(
         &setup.plugins,
@@ -428,7 +428,7 @@ fn a_config_written_while_a_start_reads_is_not_trusted() {
     let sources = checkouts.sources(&checkouts.main());
     let writer = checkouts.plant_during_the_next_read();
 
-    let Inspection { question, loaded } = inspect_with_loaded(&sources).expect("inspected");
+    let Inspection { question, loaded } = inspect(&sources).expect("inspected");
     writer.join().expect("the project changed");
 
     assert!(question.is_some(), "the project is not the one granted");

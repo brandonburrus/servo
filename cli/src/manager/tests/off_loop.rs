@@ -456,6 +456,48 @@ fn a_first_send_during_a_setting_read_still_follows_a_setting() {
     );
 }
 
+/// A frontend draws and reads keys while a large project is walked. Once it has the answer
+/// the work is over, so a command line that waits for the pool waits for nothing.
+#[test]
+fn settling_the_project_leaves_the_thread_free() {
+    on_one_thread(
+        "settling_the_project_leaves_the_thread_free",
+        async |config| {
+            let sessions = for_surface(None);
+            assert!(!sessions.is_settling(), "nobody has asked");
+
+            let step = beside(stall(config), sessions.startup()).await;
+
+            assert!(!sessions.is_settling(), "it has answered");
+            assert!(matches!(step.expect("settled"), StartupStep::Ask(_)));
+        },
+    );
+}
+
+/// This is what tells the command line not to wait: the frontend has gone, and the project
+/// is still being read.
+#[test]
+fn a_start_nobody_waits_for_is_running_until_it_ends() {
+    on_one_thread(
+        "a_start_nobody_waits_for_is_running_until_it_ends",
+        async |config| {
+            let sessions = for_surface(None);
+            let Stalled { reading, release } = stall(config);
+            tokio::select! {
+                biased;
+                _ = sessions.startup() => panic!("nothing else ran while it read"),
+                begun = reading => begun.expect("a read"),
+            }
+
+            assert!(sessions.is_settling());
+
+            release.send(()).expect("still reading");
+            tokio::task::spawn_blocking(|| ()).await.expect("the pool");
+            assert!(!sessions.is_settling());
+        },
+    );
+}
+
 /// The answer reads the config again, and walks the project a second time to do it.
 #[test]
 fn answering_the_startup_question_leaves_the_thread_free() {

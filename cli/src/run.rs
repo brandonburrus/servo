@@ -120,7 +120,7 @@ pub(crate) async fn run(
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager = Manager::with_startup(None, policy, None, None, overrides)
+    let manager = Manager::new(policy, overrides)
         .placing_at_once()
         .running_as(run_as);
     let opened = if resuming {
@@ -261,6 +261,9 @@ const DEFINITIONS: Owner = Owner {
 
 /// The agent definition `name` as this directory has it. `model` is the one the
 /// command line named, which wins.
+///
+/// The session reads the config again, so such a run walks the project twice. Each read
+/// is trusted on its own walk: a config written between them was never judged.
 fn definition(
     name: &str,
     model: Option<String>,

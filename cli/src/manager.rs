@@ -8,23 +8,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
     Attachment, Background, Closer, ConfigOverride, DiscardEvents, LoadedConfig, NewSession,
-    OpenSession, ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
+    OpenSession, ProjectConfigPolicy, SessionStore, Sources, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
     HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin,
     PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo,
     Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    SlashCommandEntry, StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin,
-    WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, ThemeAdmin, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::agent::RunAs;
 use crate::app;
@@ -87,14 +87,20 @@ struct Inner {
     policy: Mutex<ProjectConfigPolicy>,
     /// The startup question the surface still has to ask, and where session
     /// settings are read from when its answer changes them.
-    startup: Mutex<Option<trust::Question>>,
+    question: Mutex<Option<trust::Question>>,
     /// What startup loaded, until a session is opened with it or an edit makes it
     /// old.
     startup_load: Mutex<Option<app::Startup>>,
-    /// Where the surface's session settings come from.
-    cwd: Option<PathBuf>,
-    /// The frontend id this surface started, for plugin runtime refusals.
-    frontend: Option<String>,
+    /// Where the surface's session settings come from, once startup has found that a
+    /// session to bring back is stored somewhere other than here.
+    cwd: OnceLock<PathBuf>,
+    /// What the surface this manager is for was started with, when it is for one.
+    launch: Option<Launch>,
+    /// The one run of startup there is, from when it was asked for.
+    settling: Mutex<Option<AbortHandle>>,
+    /// Why startup failed, for the command line to say: what crosses the plugin API
+    /// has lost which part of it was the hint.
+    unsettled: Mutex<Option<Fail>>,
     /// The command line's `-c` overrides, which every config read is under.
     overrides: Vec<ConfigOverride>,
     /// The warnings about the process, rather than about any one session, that
@@ -112,6 +118,14 @@ struct Inner {
     /// again does nothing but wait for the first: a command that removes its own
     /// session's worktree closes it before the surface showing it does.
     closed: Mutex<Vec<Closing>>,
+}
+
+/// What a surface was started with.
+pub(crate) struct Launch {
+    /// The frontend's id, for plugin runtime refusals.
+    pub(crate) frontend: String,
+    /// The session the command line asked to bring back.
+    pub(crate) resume: Option<ResumeTarget>,
 }
 
 /// A handle being closed, with the lock held until its close has finished.
@@ -231,15 +245,30 @@ impl Manager {
     /// The manager for a test surface that has already chosen how to treat untrusted config.
     #[cfg(test)]
     pub(crate) fn with_policy(policy: ProjectConfigPolicy) -> Self {
-        Self::with_startup(None, policy, None, None, Vec::new())
+        Self::new(policy, Vec::new())
     }
 
-    /// The manager for a surface that must ask `question` before opening.
-    pub(crate) fn with_startup(
-        cwd: Option<PathBuf>,
+    /// The manager for a command that has settled how to treat the project.
+    pub(crate) fn new(policy: ProjectConfigPolicy, overrides: Vec<ConfigOverride>) -> Self {
+        Self::started(policy, None, overrides)
+    }
+
+    /// The manager for a surface, which knows nothing of the project yet:
+    /// [`SessionControl::startup`] settles that.
+    ///
+    /// Until it has, an untrusted project's config is left out of whatever is opened,
+    /// because no one has been asked about it.
+    pub(crate) fn for_surface(launch: Launch, overrides: Vec<ConfigOverride>) -> Self {
+        Self::started(
+            ProjectConfigPolicy::IgnoreUntrusted,
+            Some(launch),
+            overrides,
+        )
+    }
+
+    fn started(
         policy: ProjectConfigPolicy,
-        question: Option<trust::Question>,
-        frontend: Option<String>,
+        launch: Option<Launch>,
         overrides: Vec<ConfigOverride>,
     ) -> Self {
         Self {
@@ -251,10 +280,12 @@ impl Manager {
                 telemetry: TelemetryCell::new(),
                 logging: LoggingCell::new(),
                 policy: Mutex::new(policy),
-                startup: Mutex::new(question),
+                question: Mutex::new(None),
                 startup_load: Mutex::new(None),
-                cwd,
-                frontend,
+                cwd: OnceLock::new(),
+                launch,
+                settling: Mutex::new(None),
+                unsettled: Mutex::new(None),
                 overrides,
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
@@ -274,25 +305,121 @@ impl Manager {
         work: impl FnOnce(&Self) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let manager = self.clone();
-        tokio::task::spawn_blocking(move || work(&manager))
-            .await
-            .map_err(|error| Error::Other(format!("{what} did not finish: {error}")))?
+        finished(what, tokio::task::spawn_blocking(move || work(&manager))).await
     }
 
     /// The directory the surface reads its settings from, unless that was a
     /// worktree since removed.
     fn surface_dir(&self) -> Option<PathBuf> {
-        self.inner.cwd.clone().filter(|dir| dir.is_dir())
+        self.inner.cwd.get().cloned().filter(|dir| dir.is_dir())
     }
 
-    /// The same manager, opening its first session with what startup loaded.
-    pub(crate) fn holding(self, startup: app::Startup) -> Self {
+    /// Settle what [`SessionControl::startup`] is asked for, keeping why it could not be.
+    fn settle(&self) -> Result<StartupStep> {
+        // A resume settles what a killed servo left running before anything that can
+        // fail: a config that will not load must not end the command with those
+        // processes still writing to the workspace. The resume itself is what commits
+        // the verdicts, so this pass only stops what is still running.
+        //
+        // It also says where the session was stored, and that is where the settings
+        // come from: a resume runs in the directory the session was started in, so
+        // resuming project A from project B must read A's config and not B's.
+        let resume = self
+            .inner
+            .launch
+            .as_ref()
+            .and_then(|launch| launch.resume.as_ref());
+        if let Some(at) = resume.and_then(settle_leftovers) {
+            let _ = self.inner.cwd.set(PathBuf::from(at));
+        }
+        app::sources_at(
+            self.inner.cwd.get().map(PathBuf::as_path),
+            ProjectConfigPolicy::RequireTrust,
+            &self.inner.overrides,
+        )
+        .and_then(|sources| self.settle_project(&sources))
+        .map_err(|fail| {
+            let error = failed(fail.clone());
+            *self
+                .inner
+                .unsettled
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(fail);
+            error
+        })
+    }
+
+    /// Decide what the project `sources` name may bring, and load it.
+    ///
+    /// One that has to be asked about is loaded too, without what it may not bring: what
+    /// is wrong with the person's own plugins is said before the question is.
+    fn settle_project(&self, sources: &Sources) -> std::result::Result<StartupStep, Fail> {
+        let trust::Inspection { question, loaded } = trust::inspect(sources)?;
+        let answer = self.start_from(loaded, None)?;
+        let Some(question) = question else {
+            return Ok(StartupStep::Ready(answer));
+        };
+        let ask = question.question();
+        *self
+            .inner
+            .question
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(question);
+        Ok(StartupStep::Ask(ask))
+    }
+
+    /// Open sessions under `config` from here on, the first of them with it, and say what
+    /// that changes for the surface.
+    fn start_from(
+        &self,
+        config: LoadedConfig,
+        warning: Option<Warning>,
+    ) -> std::result::Result<StartupAnswer, Fail> {
+        let setup = config.prompt_setup();
+        // Every program a plugin names has to be able to run, since a session does.
+        let plugins =
+            plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
+                .map_err(app::fail_plugin)?;
+        *self
+            .inner
+            .policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
+        let answer = StartupAnswer::proceed()
+            .with_warnings(warning.into_iter().collect())
+            .with_commands(Some(plugins::commands(&plugins)))
+            .with_prompt_adornments(Some(plugins::adornments(&plugins)))
+            .with_statuses(Some(plugins::statuses(&plugins)))
+            .with_presentation(Some(presentation_of(&setup.tui)));
         *self
             .inner
             .startup_load
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(startup);
-        self
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(app::Startup { config, plugins });
+        Ok(answer)
+    }
+
+    /// Whether startup was asked for and is still running.
+    ///
+    /// The pool marks the work as finished before whoever waits for it hears of it, so a
+    /// frontend that has been given an answer is never taken for one that left without.
+    pub(crate) fn is_settling(&self) -> bool {
+        self.inner
+            .settling
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .is_some_and(|work| !work.is_finished())
+    }
+
+    /// What startup failed on, when that is the failure `error` is.
+    pub(crate) fn unsettled_by(&self, error: &Error) -> Option<Fail> {
+        self.inner
+            .unsettled
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+            .filter(|fail| failed(fail.clone()) == *error)
     }
 
     /// What startup loaded, once: whatever asks after reads the files.
@@ -617,7 +744,11 @@ impl Manager {
             .map(|(_, workspace, _)| workspace.clone())
             .or_else(|| self.surface_dir());
         let policy = self.policy();
-        let frontend = self.inner.frontend.clone();
+        let frontend = self
+            .inner
+            .launch
+            .as_ref()
+            .map(|launch| launch.frontend.clone());
         let (sources, setup, set) =
             app::load_at(cwd.as_deref(), policy, Load::Listing, &self.inner.overrides)?;
         let selected_model = session.map(|handle| handle.model());
@@ -1127,20 +1258,35 @@ impl Sessions for Manager {
 
 #[async_trait]
 impl SessionControl for Manager {
-    fn startup_question(&self) -> Option<StartupQuestion> {
-        self.inner
-            .startup
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .as_ref()
-            .map(trust::Question::question)
+    async fn startup(&self) -> Result<StartupStep> {
+        if self.inner.launch.is_none() {
+            return Ok(StartupStep::Ready(StartupAnswer::proceed()));
+        }
+        let work = {
+            // Held from the look to the write, so of two calls one starts it.
+            let mut settling = self
+                .inner
+                .settling
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if settling.is_some() {
+                return Err(Error::Invalid(
+                    "startup runs once, and was asked for already".to_owned(),
+                ));
+            }
+            let manager = self.clone();
+            let work = tokio::task::spawn_blocking(move || manager.settle());
+            *settling = Some(work.abort_handle());
+            work
+        };
+        finished("the startup", work).await
     }
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
         self.on_blocking_pool("the startup answer", move |manager| {
             let Some(question) = manager
                 .inner
-                .startup
+                .question
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .take()
@@ -1152,28 +1298,7 @@ impl SessionControl for Manager {
                 trust::Decision::Quit => return Ok(StartupAnswer::stop()),
                 trust::Decision::Continue { loaded, warning } => (*loaded, warning),
             };
-            let setup = config.prompt_setup();
-            let plugins =
-                plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
-                    .map_err(|error| failed(app::fail_plugin(error)))?;
-            *manager
-                .inner
-                .policy
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
-            let answer = StartupAnswer::proceed()
-                .with_warnings(warning.into_iter().collect())
-                .with_commands(Some(plugins::commands(&plugins)))
-                .with_prompt_adornments(Some(plugins::adornments(&plugins)))
-                .with_statuses(Some(plugins::statuses(&plugins)))
-                .with_presentation(Some(presentation_of(&setup.tui)));
-            *manager
-                .inner
-                .startup_load
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) =
-                Some(app::Startup { config, plugins });
-            Ok(answer)
+            manager.start_from(config, warning).map_err(failed)
         })
         .await
     }
@@ -1672,6 +1797,12 @@ fn carried_effort(old: &ReasoningInfo, new: &ReasoningInfo) -> Option<String> {
 /// command that prints it still says what to do.
 fn refusal(fail: Fail) -> Error {
     Error::Invalid(fail.message())
+}
+
+/// What `work` came to on the blocking pool, once it has.
+async fn finished<T>(what: &str, work: JoinHandle<Result<T>>) -> Result<T> {
+    work.await
+        .map_err(|error| Error::Other(format!("{what} did not finish: {error}")))?
 }
 
 /// Why a hook did not let an operation continue, if it did not.

@@ -130,7 +130,9 @@ pub struct FrontendStart {
     pub model: Option<String>,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
-    /// How the surface presents the workspace's session.
+    /// How the surface presents a session, as the person set it. A project can set some
+    /// of it too, which comes with the answer to
+    /// [`SessionControl::startup`](crate::SessionControl::startup).
     pub presentation: Presentation,
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
@@ -484,7 +486,7 @@ impl FrontendHost {
         }
     }
 
-    /// Add the lifecycle hooks a startup question and worktree placement need.
+    /// Add the lifecycle hooks startup and worktree placement need.
     #[must_use]
     pub fn with_control(mut self, control: Arc<dyn SessionControl>) -> Self {
         self.control = Some(control);
@@ -565,7 +567,9 @@ pub trait Frontend: Send + Sync + 'static {
     /// Take the slash commands the build registered.
     ///
     /// Called once, before [`run`](Frontend::run), with every command the enabled
-    /// plugins contributed. Registration stays the one place a command is
+    /// plugins contributed under the person's own config, so a surface has a menu while
+    /// it waits for [`SessionControl::startup`](crate::SessionControl::startup), whose
+    /// answer replaces them. Registration stays the one place a command is
     /// declared, so uniqueness and `/help` read the same list whichever surface is
     /// showing it. A surface that never runs `/name` lines can ignore this, which
     /// is why it has a body here.

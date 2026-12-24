@@ -7,6 +7,7 @@ use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
 mod off_loop;
+mod startup;
 
 fn tempdir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -1539,13 +1540,7 @@ fn each_manager_reads_config_under_its_own_overrides() {
     let under = |level: &str| {
         let item = ConfigOverride::parse(&format!("tui.bash_verbosity={level}"))
             .expect("a well-formed override");
-        Manager::with_startup(
-            None,
-            ProjectConfigPolicy::RequireTrust,
-            None,
-            None,
-            vec![item],
-        )
+        Manager::new(ProjectConfigPolicy::RequireTrust, vec![item])
     };
 
     // Neither is the default level.
@@ -1639,13 +1634,7 @@ async fn a_worktree_setting_written_before_the_first_send_decides_it() {
     ] {
         // An override beats every config file, so what is read again is this.
         let auto = ConfigOverride::parse(&format!("worktree.auto={now}")).expect("an override");
-        let sessions = Manager::with_startup(
-            None,
-            ProjectConfigPolicy::RequireTrust,
-            None,
-            None,
-            vec![auto],
-        );
+        let sessions = Manager::new(ProjectConfigPolicy::RequireTrust, vec![auto]);
         let opened = open_in(
             &sessions,
             &dir,
@@ -1782,15 +1771,11 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
 fn holding_a_load(dir: &std::path::Path) -> Manager {
     let sources = servo_agent_core::Sources::new(dir);
     let config = servo_agent_core::LoadedConfig::read(&sources).expect("a config");
-    let setup = config.prompt_setup();
-    let plugins = crate::plugins::register(
-        &setup.plugins,
-        &setup.pricing,
-        &sources,
-        crate::verbs::Load::Full,
-    )
-    .expect("the plugins register");
-    manager().holding(app::Startup { config, plugins })
+    let manager = manager();
+    manager
+        .start_from(config, None)
+        .expect("the plugins register");
+    manager
 }
 
 #[test]
@@ -1872,18 +1857,20 @@ fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
     );
 }
 
+/// A manager for a surface that brings back `resume`, if anything.
+fn for_surface(resume: Option<ResumeTarget>) -> Manager {
+    let frontend = "tui".to_owned();
+    Manager::for_surface(Launch { frontend, resume }, Vec::new())
+}
+
 /// A manager for a surface in the main checkout of `checkouts`, which has to ask.
 fn asking(checkouts: &Checkouts) -> Manager {
-    let question = trust::inspect_with(&checkouts.sources(&checkouts.main()))
-        .expect("inspected")
-        .expect("an untrusted project asks");
-    Manager::with_startup(
-        Some(checkouts.main()),
-        ProjectConfigPolicy::IgnoreUntrusted,
-        Some(question),
-        None,
-        Vec::new(),
-    )
+    let manager = for_surface(None);
+    let step = manager
+        .settle_project(&checkouts.sources(&checkouts.main()))
+        .expect("inspected");
+    assert!(matches!(step, StartupStep::Ask(_)), "{step:?}");
+    manager
 }
 
 /// The commands an answer hands the surface name the project's skill only when the plugins
@@ -1926,6 +1913,8 @@ async fn an_answer_about_a_project_that_has_changed_is_refused() {
 
     assert!(refused.to_string().contains("changed"), "{refused}");
     assert!(checkouts.store().roots().expect("roots").is_empty());
-    assert!(manager.take_startup().is_none());
+    let asked_with = manager.take_startup().expect("what the question waited on");
+    assert!(!has_project_skill(&asked_with.plugins));
+    assert!(!asked_with.config.skipped().is_empty());
     assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
 }

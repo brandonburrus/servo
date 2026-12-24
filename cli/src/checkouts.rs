@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 use servo_agent_core::{PluginSet, ProjectContent, Sources, TrustStore, project_walks};
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, PluginToggle, Registry};
+use servo_agent_sdk::{Manifest, Plugin, PluginConfig, PluginToggle, Registry, SlashCommandEntry};
 
 use crate::args::Fail;
 
@@ -41,10 +41,7 @@ impl Checkouts {
         write(&pointer, &format!("gitdir: {}\n", admin.display()));
         for root in [main, worktree] {
             name_server(&root, "demo");
-            write(
-                &skill(&root),
-                &format!("---\nname: {SKILL}\ndescription: A skill.\n---\nBody.\n"),
-            );
+            hold_skill(&root);
         }
         checkouts
     }
@@ -52,9 +49,17 @@ impl Checkouts {
     /// [`Self::untrusted`], with the main checkout granted.
     pub(crate) fn trusted() -> Self {
         let checkouts = Self::untrusted();
-        let content = ProjectContent::resolve(&checkouts.main()).expect("content");
-        checkouts.store().grant(&content).expect("grant");
+        checkouts.grant_in(&checkouts.home());
         checkouts
+    }
+
+    /// Trust the main checkout in the servo home `home`, for an operation that finds its own
+    /// in the process environment.
+    pub(crate) fn grant_in(&self, home: &Path) {
+        let content = ProjectContent::resolve(&self.main()).expect("content");
+        TrustStore::at(home.join(servo_agent_core::TRUST_FILE))
+            .grant(&content)
+            .expect("grant");
     }
 
     pub(crate) fn main(&self) -> PathBuf {
@@ -134,9 +139,20 @@ impl Checkouts {
 
 /// Whether `plugins` were registered for a project they were told is trusted.
 pub(crate) fn has_project_skill(plugins: &PluginSet) -> bool {
-    crate::plugins::commands(plugins)
-        .iter()
-        .any(|command| command.name() == SKILL)
+    names_project_skill(&crate::plugins::commands(plugins))
+}
+
+/// Whether `commands` come from plugins that were told the project is trusted.
+pub(crate) fn names_project_skill(commands: &[Arc<SlashCommandEntry>]) -> bool {
+    commands.iter().any(|command| command.name() == SKILL)
+}
+
+/// Give the project at `root` the skill a trusted one brings.
+pub(crate) fn hold_skill(root: &Path) {
+    write(
+        &skill(root),
+        &format!("---\nname: {SKILL}\ndescription: A skill.\n---\nBody.\n"),
+    );
 }
 
 /// How a toggle run by [`toggled`] came out.
@@ -225,7 +241,7 @@ fn skill(root: &Path) -> PathBuf {
     root.join(".agents/skills").join(SKILL).join("SKILL.md")
 }
 
-fn write(path: &Path, text: &str) {
+pub(crate) fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
     fs::write(path, text).expect("write");
 }

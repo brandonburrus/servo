@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
-use servo_agent_sdk::{NewSession, SwitchTo, WorktreeChoice};
+use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
 fn note(text: &str) -> Warning {
     Warning::new(text, "check the mentioned path and retry the message")
@@ -929,9 +929,19 @@ struct Where {
     commands: std::sync::Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
     /// The live statuses the opened session reports, if any.
     statuses: std::sync::Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+    /// What settling the project comes to; there is nothing to settle without one.
+    startup: std::sync::Mutex<Option<Result<StartupStep>>>,
 }
 
 impl Where {
+    /// A manager whose project settles as `step`.
+    fn starting(step: Result<StartupStep>) -> Arc<Self> {
+        Arc::new(Self {
+            startup: std::sync::Mutex::new(Some(step)),
+            ..Self::default()
+        })
+    }
+
     /// A manager whose answers to where a session belongs are `answers`.
     fn placing(answers: Vec<Result<Placed>>) -> Arc<Self> {
         let manager = Self::default();
@@ -1017,6 +1027,14 @@ impl Sessions for Where {
 
 #[async_trait]
 impl servo_agent_sdk::SessionControl for Where {
+    async fn startup(&self) -> Result<StartupStep> {
+        self.startup
+            .lock()
+            .expect("the record is not poisoned")
+            .take()
+            .unwrap_or_else(|| Ok(StartupStep::Ready(StartupAnswer::proceed())))
+    }
+
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         *self.asked.lock().expect("the record is not poisoned") += 1;
         self.placements
@@ -2391,6 +2409,33 @@ fn the_surface_names_itself_and_keeps_the_first_commands_it_was_given() {
         Some(1),
         "the first registry is the one it keeps, because a session may already be running against it"
     );
+}
+
+/// What a whole surface ends with, on a manager that says how its project settles.
+async fn run_on(manager: &Arc<Where>) -> Result<u8> {
+    let host = FrontendHost::new(Arc::clone(manager) as Arc<dyn Sessions>)
+        .with_control(Arc::clone(manager) as Arc<dyn SessionControl>);
+    Interactive::default()
+        .run(host, FrontendStart::default())
+        .await
+}
+
+/// The host knows what to say about its own error, so it has to come back as it was.
+#[tokio::test]
+async fn a_project_that_cannot_be_settled_ends_the_surface_with_that_error() {
+    let broken = Error::Other("the config is not JSON (fix it)".to_owned());
+    let manager = Where::starting(Err(broken.clone()));
+
+    assert_eq!(run_on(&manager).await, Err(broken));
+    assert!(manager.created().is_empty(), "no session was opened");
+}
+
+#[tokio::test]
+async fn a_project_that_settles_as_a_stop_ends_the_surface_without_a_session() {
+    let manager = Where::starting(Ok(StartupStep::Ready(StartupAnswer::stop())));
+
+    assert_eq!(run_on(&manager).await, Ok(0));
+    assert!(manager.created().is_empty(), "no session was opened");
 }
 
 /// A command that keeps its line off the screen, as `/btw` does.

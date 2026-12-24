@@ -1106,6 +1106,35 @@ fn termination_signals_restore_the_terminal_and_exit_three() {
     }
 }
 
+/// Settling the project can take as long as the project is large, and whoever asks the
+/// surface to go does not wait for it: here it never ends.
+#[test]
+fn a_termination_signal_does_not_wait_for_the_project_to_be_settled() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let store = scratch.path().join(".servo/trust.json");
+    std::fs::create_dir_all(store.parent().expect("a parent")).expect("a servo home");
+    std::fs::create_dir_all(scratch.path().join(".git")).expect("a git directory");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&store)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    // Opening waits for the read, which then waits for something to be written.
+    let (opened, reading) = mpsc::channel();
+    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(store)));
+    let _unanswered = reading
+        .recv_timeout(PATIENCE)
+        .expect("the project's trust is looked up")
+        .expect("the pipe opens");
+
+    signal(&surface, "-TERM");
+
+    assert_eq!(surface.wait_for_exit(), 3);
+    assert_eq!(surface.printed().trim(), "", "there is nothing to say");
+}
+
 /// An OS signal landing mid-turn stops the turn and closes the session as
 /// interrupted, the same way Ctrl-C does.
 #[test]
@@ -3140,6 +3169,33 @@ fn a_character_split_across_two_reads_comes_back_whole() {
         assert_eq!(text, "▌ 日 ok", "split at {at}");
         assert!(carry.is_empty(), "split at {at} left {carry:?}");
     }
+}
+
+/// The frontend is up before the project's config is read, so what is wrong with it is
+/// said by the command line, once the terminal is the person's again.
+#[test]
+fn a_project_config_that_does_not_load_is_said_in_the_persons_own_terminal() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(project.join(".servo.json"), "{ this is not json").expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+
+    assert_eq!(surface.wait_for_exit(), 2);
+    let printed = surface.printed();
+    assert!(!surface.screen.alternate(), "it wrote:\n{}", surface.raw);
+    // The path in this line can be wider than the screen.
+    assert!(surface.raw.contains("is not valid JSON"), "{printed}");
+    let hint = printed.lines().find(|line| line.starts_with("Hint:"));
+    assert!(
+        hint.is_some_and(|hint| hint.contains("fix the syntax")),
+        "the way to fix it is a line of its own:\n{printed}"
+    );
 }
 
 /// A project whose config sets a plugin key is not trusted until the user says

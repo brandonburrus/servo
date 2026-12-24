@@ -181,7 +181,8 @@ pub use hooks::{
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
     PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
-    StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    StartupAnswer, StartupQuestion, StartupStep, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{

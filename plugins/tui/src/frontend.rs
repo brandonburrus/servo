@@ -27,7 +27,7 @@ use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendHost, FrontendServices,
     FrontendStart, Opened, Placed, PromptAdornment, Result, ResumeOpts, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupQuestion, StartupStep,
     StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
@@ -123,32 +123,42 @@ impl Frontend for Interactive {
         let mut startup_warnings = Vec::new();
         let signals = Signals::install();
         let mut kept_terminal = None;
-        let control = caps.control.clone();
-        if let Some(question) = control
-            .as_deref()
-            .and_then(SessionControl::startup_question)
-        {
-            let Some((accept, kept)) = self
-                .startup(
-                    host.clone(),
-                    &start,
-                    question,
-                    &keymap,
-                    Arc::clone(&signals),
-                )
-                .await?
-            else {
-                return Ok(3);
+        if let Some(control) = caps.control.as_deref() {
+            // It can take seconds, and a signal must not wait for it.
+            let step = tokio::select! {
+                biased;
+                () = signals.shutdown() => return Ok(3),
+                step = control.startup() => step?,
             };
-            kept_terminal = Some(kept);
-            let answer = control
-                .as_deref()
-                .expect("the question came from a control")
-                .answer_startup(accept)
-                .await?;
-            if signals.shutdown_requested() {
-                return Ok(3);
-            }
+            let answer = match step {
+                StartupStep::Ready(answer) => answer,
+                StartupStep::Ask(question) => {
+                    let Some((accept, kept)) = self
+                        .startup(
+                            host.clone(),
+                            &start,
+                            question,
+                            &keymap,
+                            Arc::clone(&signals),
+                        )
+                        .await?
+                    else {
+                        return Ok(3);
+                    };
+                    kept_terminal = Some(kept);
+                    let answer = control.answer_startup(accept).await?;
+                    if signals.shutdown_requested() {
+                        return Ok(3);
+                    }
+                    answer
+                }
+                // It may be something a person has to agree to, so no session is opened.
+                _ => {
+                    return Err(Error::Invalid(
+                        "this surface does not know what the start asks for".to_owned(),
+                    ));
+                }
+            };
             if !answer.proceed {
                 return Ok(0);
             }

@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources,
-    Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
+    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources, Standing,
+    TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
 use servo_agent_sdk::{StartupQuestion, Warning};
@@ -85,29 +85,17 @@ impl Question {
 pub(crate) struct Inspection {
     pub question: Option<Question>,
     /// The workspace config the surface opens with. While a question waits for its
-    /// answer an untrusted project's is ignored, so all the bootstrap can show is safe.
+    /// answer an untrusted project's is ignored, so a session opened before then has none
+    /// of it.
     pub loaded: LoadedConfig,
 }
 
-pub(crate) fn inspect(
-    cwd: Option<&Path>,
-    overrides: &[ConfigOverride],
-) -> Result<Inspection, Fail> {
-    let mut sources = Sources::from_process()
-        .map_err(app::fail_from)?
-        .with_overrides(overrides);
-    if let Some(cwd) = cwd {
-        sources.cwd = cwd.to_path_buf();
-    }
-    inspect_with_loaded(&sources)
-}
-
 #[cfg(test)]
-pub(crate) fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
-    Ok(inspect_with_loaded(sources)?.question)
+fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
+    Ok(inspect(sources)?.question)
 }
 
-fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
+pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
     let mut reviewed = sources.clone();
     match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
