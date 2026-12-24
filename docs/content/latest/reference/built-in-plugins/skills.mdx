@@ -12,16 +12,17 @@ written for another agent loads here as it is.
 
 ## Contributions
 
-- The `skill` command, which the model runs through `bash`: `skill load <name>`
-  prints a skill, and `skill ls` lists them. It is installed only when at least
-  one skill exists, so a session with none spends nothing on it.
+- The `skill` command, which the model runs through `bash`: `skill <name>`
+  prints a skill. It is installed only when at least one skill exists, so a
+  session with none spends nothing on it.
 - A prompt block, `skills.index`, that follows the command index and lists each
   skill as one `- name: description` line. The skill's instructions are not in
   the prompt; the model loads them when a task matches.
 - One slash command per skill, `/<name>`. See
   [Run a skill yourself](#run-a-skill-yourself).
 
-[`servo skill`](/reference/commands/skill/) runs the same command for you.
+[`servo skill`](/reference/commands/skill/) lists skills and loads one from the
+command line.
 
 ## What a skill is
 
@@ -82,9 +83,9 @@ warning that names the count and `servo trust grant`, and the files are never
 opened. See [Configuration and trust](/docs/customize/configuration-and-trust/)
 .
 
-## `skill load`
+## `skill <name>`
 
-`skill load <name>` prints the skill's instructions, then where it lives:
+`skill <name>` prints the skill's instructions, then where it lives:
 
 ```text
 <the first 200 lines of SKILL.md, after the frontmatter>
@@ -109,12 +110,12 @@ exist is decided when the session starts: add, rename, or remove one and run
 
 ## Run a skill yourself
 
-Type `/<name>` in the terminal interface. Servo sends what `skill load <name>`
-prints as your next turn, inside a `<skill name="<name>">` tag, followed by
+Type `/<name>` in the terminal interface. Servo sends what `skill <name>` prints
+as your next turn, inside a `<skill name="<name>">` tag, followed by
 `ARGUMENTS: <args>` when you typed anything after the name. The model gets the
 whole skill; the transcript shows your line and one dim row,
 `Loaded 1 skill: <name>`, and not the skill's text. The same row stands in for a
-`skill load <name>` the model runs itself:
+`skill <name>` the model runs itself:
 
 <Prompt>
   /review the changes on this branch
@@ -153,14 +154,15 @@ on, such as a deploy: the model never offers it, and you run it with `/deploy`.
 Use `user-invocable: false` for background knowledge the model should reach for
 on its own and you would never type.
 
-A held-back skill is not in the prompt, not in the model's `skill ls`, and
-`skill load` refuses it with a pointer to the slash command. That is guidance
-and not a lock: the model can still read the file with a command like `cat`, the
-way it can read anything its commands reach.
+A held-back skill is not in the prompt, and `skill <name>` refuses it with a
+pointer to the slash command. That is guidance and not a lock: the model can
+still read the file with a command like `cat`, the way it can read anything its
+commands reach.
 
 [`servo skill`](/reference/commands/skill/) lists every skill and who may invoke
 it, and loads any of them. A skill with both fields set cannot be run by anyone
-except through `servo skill load`.
+except through `servo skill load`, and the model runs `servo skill ls` or
+`servo skill load <name>` through `bash` for anything else it needs.
 
 ## Configuration
 

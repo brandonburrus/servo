@@ -1997,7 +1997,7 @@ Options:
 pub(crate) const SKILL_LOAD_HELP: &str = "\
 Usage: servo skill load <name>
 
-Print what the model gets from `skill load <name>`: the skill's instructions (the
+Print what the model gets from `skill <name>`: the skill's instructions (the
 first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:
