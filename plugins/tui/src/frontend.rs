@@ -1044,7 +1044,7 @@ impl Attended<'_> {
         // Only a turn still running has an outcome to wait for; waiting on an idle
         // session would wait for a turn that nobody is going to start. Leaving on
         // `/quit` mid-turn waits for nothing either: closing the session cancels the
-        // turn, so waiting here would hold the screen for as long as the reply takes.
+        // turn, so waiting here would hold the process for as long as the reply takes.
         //
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
@@ -1131,7 +1131,7 @@ impl Attended<'_> {
             eprintln!("{}", notice::error(&palette, error));
         }
         for error in &unclosed_before {
-            eprintln!("{}", notice::error(&palette, unclosed(error)));
+            say_unclosed(&palette, unclosed(error));
         }
         Ok(finish(&id, committed, reason, closed.as_ref(), &palette))
     }
@@ -1155,6 +1155,18 @@ async fn outcome_on_leaving(
     tokio::time::timeout(QUIET, session.wait_idle()).await.ok()
 }
 
+/// Print that a session did not close properly, on a terminal that has been given back.
+fn say_unclosed(palette: &Palette, problem: impl std::fmt::Display) {
+    eprintln!("{}", notice::error(palette, problem));
+    eprintln!(
+        "{}",
+        notice::hint(
+            palette,
+            "check that the session directory is writable, then run it again"
+        )
+    );
+}
+
 /// What a surface that has stopped drawing reports, and what the build exits with.
 ///
 /// A close that failed left the log without the `session.ended` a resume reads, so
@@ -1170,19 +1182,9 @@ pub(crate) fn finish(
     palette: &Palette,
 ) -> u8 {
     if let Some(error) = closed {
-        eprintln!(
-            "{}",
-            notice::error(
-                palette,
-                format_args!("the session could not be closed: {error}")
-            )
-        );
-        eprintln!(
-            "{}",
-            notice::hint(
-                palette,
-                "check that the session directory is writable, then run it again"
-            )
+        say_unclosed(
+            palette,
+            format_args!("the session could not be closed: {error}"),
         );
     }
     // A session that committed nothing is one the store discards as it closes, so
