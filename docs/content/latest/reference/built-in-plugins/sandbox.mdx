@@ -50,6 +50,8 @@ The generated profile starts from `(deny default)` and then allows:
   `mach-lookup` allowlist for the system logger, notification center,
   preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
   are readable;
+- looking into processes in the same sandbox only (see
+  [Other processes](#other-processes));
 - network according to `sandbox.network` (below).
 
 Protected paths are denied for read and write. The user's home (`HOME`, falling
@@ -137,6 +139,24 @@ command cannot unlink or replace it.
 `open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
 so commands can resolve host names.
 
+## Other processes
+
+Each command has a sandbox of its own. The profile denies reading process
+arguments and environment (`sysctl-read` of `kern.procargs*`) and process
+details (`process-info-pidinfo`), then allows the second again for processes in
+the same sandbox. Both denies are needed, because macOS answers for the
+arguments when either rule allows.
+
+| From inside a command | Result |
+|---|---|
+| Arguments and environment of a process it started | Readable |
+| Those of Servo, your programs, or another command | Refused |
+| `lsof` and other tools that look into processes | List only what the command started |
+| `netstat -anv` | Still names the process behind a port |
+| `launchctl print` | Refused, so `launchctl setenv` values stay hidden |
+
+`ps` and `top` do not run inside the sandbox, because they are setuid.
+
 ## Denial detection and grants
 
 Every deny rule of a command's profile, `(deny default)` included, carries a
@@ -146,7 +166,8 @@ messages carrying its tag, started before its first command.
 
 After a command fails, the executor causes a tagged refusal of its own and reads
 the stream until that appears, so earlier refusals have been read. Only file and
-network refusals count, and a refused `/dev/tty` does not. In `allowlist` mode,
+network refusals count, and a refused `/dev/tty` does not. A refused process
+lookup is never asked about. In `allowlist` mode,
 the destinations the broker refused are tracked against the command's proxy
 credential and reported without the log.
 

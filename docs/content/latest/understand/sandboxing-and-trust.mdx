@@ -40,6 +40,9 @@ The profile is built around the session:
   writable, and everything else is denied.
 - A command inherits only the environment variables that `sandbox.env_allow`
   names, so the rest of your shell's environment stays with you.
+- A command can read the command line and environment of only the processes it
+  started, so it cannot take a key from Servo or your other programs. Tools such
+  as `lsof` are limited the same way.
 - Git metadata inside the workspace is protected from writes, so a command
   cannot rewrite hooks or configuration that would run later outside the
   sandbox. Nested repositories and linked worktrees follow their own rules.
@@ -149,6 +152,9 @@ run with `!`. It does not confine:
 
 `sandbox.mode: "none"` turns confinement off entirely, though the environment
 filter still applies. That is the default on platforms other than macOS.
+
+The filter only shapes what a command starts with. Without a sandbox, a command
+can still read the environment of your other programs, Servo included.
 
 ## Recap
 

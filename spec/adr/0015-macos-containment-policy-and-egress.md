@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0078](0078-a-command-reads-only-its-own-processes.md)
 
 ## Context
 
@@ -50,8 +51,10 @@ targeted at the same sandbox, `sysctl-read`, a fixed `mach-lookup` allowlist, an
 file reads. The Mach allowlist contains only the system services ordinary tools
 need (logger, notifications, preferences, directory help and Open Directory
 lookups); there is no broad `mach-lookup` allow, so pasteboard and keychain
-services are refused there as well. Protected paths are split by root: the OS
-user home (`HOME`, falling back to the account home when unset or empty)
+services are refused there as well. A command reads the arguments, environment,
+and details of only the processes it started
+([ADR-0078](0078-a-command-reads-only-its-own-processes.md)). Protected paths are
+split by root: the OS user home (`HOME`, falling back to the account home when unset or empty)
 contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home
 (`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`,
 `keybinds.json`, `secrets.json`, `credentials.json`, `trust.json`, `sessions`,

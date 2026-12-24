@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+- A sandboxed command on macOS can no longer read the arguments or environment of a process it did
+  not start, which held Servo's provider keys and a `!` command's token
+  ([ADR-0078](adr/0078-a-command-reads-only-its-own-processes.md)). `lsof` there lists only the command's own processes,
+  and `launchctl print` is refused.
 - `/system-prompt` and `servo session inspect --system-prompt` show the real prompt between two
   lines and name each contribution's block at the right. The page dims everything that is not the
   prompt and keeps the name at the top while a block is scrolled through. The prompt report and

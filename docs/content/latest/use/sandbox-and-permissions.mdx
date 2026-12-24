@@ -28,6 +28,15 @@ By default on macOS, a command can:
   writable.
 - Create processes and signal only processes in the same sandbox.
 
+A command can also read the command line and environment of only the processes
+it started. Keys often sit in another program's environment, including Servo's
+own. `launchctl print`, which shows what `launchctl setenv` stored, is refused.
+
+The same rule limits `lsof` and tools like it. They leave out your own programs
+and anything an earlier command or a background job started, so `lsof` can print
+nothing for a port that is in use. `netstat -anv` still names the process
+listening there.
+
 Protected paths are denied for reading and writing. Your user home protects
 `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
 `~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
@@ -296,6 +305,10 @@ attempt is a configuration error naming the file and key.
   configuration. A project file cannot do this. Disabling the `sandbox` plugin
   while `mode` still resolves to `macos` makes startup fail; set `mode: "none"`
   explicitly to opt out.
+- An unconfined command can read the environment of your other programs, Servo
+  included, so keeping a key out of the command's own environment does not hide
+  it. This covers `mode: "none"`, the default outside macOS, and a rerun you
+  approve to run without the sandbox.
 - Reads are broadly allowed outside the protected and `read_deny` paths, so a
   command can read ordinary files your account can read. The sandbox restricts
   writes, credential and history paths, process signalling, and egress. It is
@@ -313,11 +326,6 @@ attempt is a configuration error naming the file and key.
   a command you run with `!`), is a guardrail rather than a security boundary.
   The executor's confinement and the OS keychain's access controls are the
   boundary.
-- On macOS a sandboxed command can read the environment of your other programs.
-  A model that searches it while one of your `!` commands is running can copy
-  what marks that command as yours. It could then make requests to Servo as you,
-  including testing guesses at a stored secret. [Servo
-  Protocol](/reference/servo-protocol/) describes the mechanism.
 
 ## Recap
 
