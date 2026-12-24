@@ -8,9 +8,10 @@ use serde_json::{Map, Value};
 
 use crate::protocol::{
     AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect,
-    Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, ProviderOpaque, QuestionId,
-    QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage,
-    id_type,
+    Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess,
+    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
+    ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField,
+    ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -188,6 +189,9 @@ impl StopKind {
     pub const LIMIT: &'static str = "limit";
     /// A fail-closed hook faulted, so the host stopped the turn for it.
     pub const HOOK_FAULT: &'static str = "hook_fault";
+    /// A command needed the owner's permission, and the run was told to end
+    /// rather than go on without it.
+    pub const PERMISSION: &'static str = "permission";
 
     #[must_use]
     pub fn new(kind: impl Into<String>) -> Self {
@@ -724,7 +728,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 5;
+pub const EVENT_SCHEMA_VERSION: u32 = 6;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1571,6 +1575,60 @@ event_payload! {
         approval_id: ApprovalId,
         decision: ApprovalDecision,
         by: ApprovalBy,
+    },
+    /// A line needs permission before it runs. Nothing of it has started, unless
+    /// `rerun` says otherwise.
+    PermissionRequested("permission.requested") {
+        permission_id: PermissionId,
+        /// The call the line belongs to. Absent for a Servo command that was
+        /// invoked outside a call the session is still running.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        call_id: Option<CallId>,
+        /// The whole line, after redaction.
+        line: String,
+        /// The commands and files that raised the question. For a line that could
+        /// not be read, the ones that were found in it, which may be none.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        items: Vec<PermissionItem>,
+        /// Why the line could not be read. It can then only be refused or run
+        /// once, because no glob describes it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        unreadable: Option<String>,
+        /// The line already ran once and was stopped at a guarded file, so
+        /// allowing it runs the whole of it again.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        rerun: bool,
+    },
+    /// The answer to one permission question.
+    PermissionResolved("permission.resolved") {
+        permission_id: PermissionId,
+        answer: PermissionDecision,
+        by: ApprovalBy,
+        /// Why it was refused, in the words of whoever refused it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reason: Option<String>,
+    },
+    /// The owner allowed something for the rest of this session.
+    PermissionRemembered("permission.remembered") {
+        kind: PermissionKind,
+        pattern: String,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        access: Option<PermissionAccess>,
+    },
+    /// The owner took back what the session remembered.
+    PermissionForgotten("permission.forgotten") {
+        /// Absent when everything was taken back.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        kind: Option<PermissionKind>,
+        /// Absent when everything was taken back.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        pattern: Option<String>,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        access: Option<PermissionAccess>,
+    },
+    /// The owner chose a permission mode for this session.
+    PermissionModeChanged("permission.mode_changed") {
+        mode: PermissionMode,
     },
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {

@@ -17,11 +17,11 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
-    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin,
-    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    SlashCommandEntry, StartupAnswer, StartupQuestion, StatusContribution, ThemeAdmin,
-    WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
+    StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, Warning};
 use tokio::task::JoinHandle;
@@ -29,7 +29,7 @@ use tokio::task::JoinHandle;
 use crate::agent::RunAs;
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::assemble::{self, Built, Installed, Opening, Request};
+use crate::assemble::{self, Built, Installed, Opening, Request, StartPermissions};
 use crate::child::check_limits_kept;
 use crate::config;
 use crate::logging::LoggingCell;
@@ -100,6 +100,9 @@ pub(crate) struct Manager {
     refreshes: Mutex<Vec<JoinHandle<()>>>,
     /// Whether `Auto` is settled before a session is stored.
     at_once: bool,
+    /// What the command line says about permission, for the first session opened:
+    /// a flag is about the session it was typed for.
+    start_permissions: Mutex<StartPermissions>,
     /// The definition the session it opens follows.
     run_as: Option<Arc<ChildSpec>>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
@@ -262,7 +265,26 @@ impl Manager {
             overrides,
             announced: Mutex::new(BTreeSet::new()),
             refreshes: Mutex::new(Vec::new()),
+            start_permissions: Mutex::default(),
         }
+    }
+
+    /// The same manager, opening its first session under `permissions`.
+    pub(crate) fn permitting(self, permissions: StartPermissions) -> Self {
+        *self
+            .start_permissions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = permissions;
+        self
+    }
+
+    fn start_permissions(&self) -> StartPermissions {
+        std::mem::take(
+            &mut *self
+                .start_permissions
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
     }
 
     /// The directory the surface reads its settings from, unless that was a
@@ -360,6 +382,7 @@ impl Manager {
             logging: self.logging.clone(),
             policy: self.policy(),
             run_as: self.run_as.clone(),
+            permissions: self.start_permissions(),
         })
         .await
         .map_err(Unopened::Failed)?;
@@ -1025,6 +1048,19 @@ impl Manager {
                 "set the reasoning effort again in the new worktree session, then retry",
             ));
         }
+        // The mode the owner chose is this session's and in no config, so the
+        // replacement would otherwise run what the owner asked to see first.
+        if let Some(mode) = chosen_mode(session).await
+            && let Err(error) = opened.session.set_permission_mode(mode).await
+        {
+            opened.warnings.push(Warning::new(
+                format!(
+                    "permission mode {} was not saved in the worktree's session: {error}",
+                    mode.as_str()
+                ),
+                "check it with /permissions before the next message",
+            ));
+        }
         let note = made.lines().join("\n");
         opened.warnings.extend(made.untrusted);
         Ok(Move::Moved {
@@ -1597,6 +1633,12 @@ fn arranged(
             Err(error)
         }
     }
+}
+
+/// The mode the owner chose for a session, apart from what its config says.
+async fn chosen_mode(session: &Arc<dyn SessionHandle>) -> Option<PermissionMode> {
+    let report = session.permissions().await.ok()?;
+    (report.mode_source == PermissionModeSource::Session).then_some(report.mode)
 }
 
 /// The reasoning override a session carries into its replacement, if it had one.

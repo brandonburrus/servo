@@ -27,12 +27,14 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
+use servo_agent_sdk::{PermissionAnswer, PermissionId, PermissionMode, PermissionReport};
 
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Emitter, Fanout, SinkError};
+use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{Ids, LastReply, Session, check_attachments, keep_attachments};
@@ -367,6 +369,7 @@ pub(crate) fn launch(
 ) -> (Started, tokio::task::JoinHandle<Option<Error>>) {
     let ids = session.ids();
     let approvals = session.approvals();
+    let permissions = session.permissions();
     let aside = session.aside_seed();
     let published = session.shared_context().unwrap_or_default();
     let (calls, mailbox) = mpsc::unbounded_channel();
@@ -405,6 +408,7 @@ pub(crate) fn launch(
     };
     let driver_handle = Arc::new(Driven {
         approvals,
+        permissions,
         aside,
         published,
         hosted,
@@ -426,6 +430,9 @@ struct Driven {
     /// Answered here rather than through the mailbox: the turn that asked is
     /// the one holding the session.
     approvals: Arc<Approvals>,
+    /// Changed here for the same reason: a mode chosen while a turn runs applies
+    /// from its next command.
+    permissions: Arc<Permissions>,
     /// What a copy of the session is built from, read here for the same reason.
     aside: AsideSeed,
     /// The same session seen by a command running inside it, which can start
@@ -748,6 +755,35 @@ impl SessionDriver for Driven {
         decision: ApprovalDecision,
     ) -> Result<()> {
         self.approvals.resolve_approval(approval_id, decision)
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        let sandboxed = self
+            .hosted
+            .sandbox()
+            .is_some_and(|posture| posture.sandboxed);
+        Ok(self.permissions.report(sandboxed))
+    }
+
+    // These three are the owner's to make, so a command the model started that
+    // reached back for its own session is refused, as it is for a send.
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        self.permissions.choose(mode)
+    }
+
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
+        reached_itself(&self.hosted.id())?;
+        self.permissions.forget(pattern)
+    }
+
+    async fn resolve_permission(
+        &self,
+        permission_id: &PermissionId,
+        answer: PermissionAnswer,
+    ) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        self.approvals.resolve_permission(permission_id, answer)
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {

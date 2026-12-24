@@ -55,6 +55,15 @@ This setting also lets every command in that session reach the internet.
 [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) explains what the sandbox
 blocks and why.
 
+## When a job needs your permission
+
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) holds
+for a command in the background too. With `"npm install": "ask"`, Servo asks you before
+a job runs `npm install`. A file you already allowed for the session is open to the job.
+
+On macOS, a job that runs into a file you guard with an `ask` entry fails there. Asking
+would mean running the job a second time, which Servo does not do.
+
 ## Check on a job
 
 `/jobs` lists your jobs, each with a number. Use the number to read or stop one:

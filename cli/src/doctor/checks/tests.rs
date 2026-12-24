@@ -20,6 +20,7 @@ fn passing_diagnosis() -> ConfigDiagnosis {
                 key: Some(KeySource::Env("OPENAI_API_KEY".to_owned())),
             }],
             sandbox_mode: "macos".to_owned(),
+            permissions: servo_agent_core::PermissionsConfig::default(),
         }),
         model: Some(ResolvedModel {
             provider: "openai".to_owned(),
@@ -873,4 +874,45 @@ fn the_running_executable_passes_the_install_check() {
         std::env::current_exe().ok().as_deref()
     );
     assert!(facts.size_bytes.expect("size") > 0);
+}
+
+/// A diagnosis whose config guards a file under `sandbox`.
+fn guarding(sandbox: &str) -> ConfigDiagnosis {
+    let mut diagnosis = passing_diagnosis();
+    let settings = diagnosis.settings.as_mut().expect("settings");
+    settings.sandbox_mode = sandbox.to_owned();
+    settings.permissions.mode = servo_agent_sdk::PermissionMode::Manual;
+    settings
+        .permissions
+        .files
+        .push(servo_agent_core::GuardedFile {
+            rule: servo_agent_sdk::FileRule::new(
+                servo_agent_sdk::PathGlob::parse("migrations/**").expect("a glob"),
+                servo_agent_sdk::PermissionAccess::Write,
+                servo_agent_sdk::PermissionVerdict::Ask,
+            ),
+            source: None,
+        });
+    diagnosis
+}
+
+#[test]
+fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() {
+    let plain = permissions_check(&passing_diagnosis());
+    assert_eq!(plain.status, Status::Pass);
+    assert_eq!(plain.summary, "mode all, no entries");
+
+    let held = permissions_check(&guarding("macos"));
+    assert_eq!(held.status, Status::Pass);
+    assert_eq!(held.summary, "mode manual, 0 command entries, 1 file entry");
+    assert_eq!(held.data["files_enforced"], true);
+
+    let words_only = permissions_check(&guarding("none"));
+    assert_eq!(words_only.status, Status::Warn);
+    assert!(words_only.summary.contains("checked in commands only"));
+    assert!(words_only.hint.is_some());
+
+    let mut unread = passing_diagnosis();
+    unread.settings = None;
+    assert_eq!(permissions_check(&unread).status, Status::Skip);
 }

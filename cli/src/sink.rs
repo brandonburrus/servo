@@ -20,11 +20,12 @@ use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Role, Theme};
 use servo_agent_sdk::{
-    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
-    TransientPayload, TurnReason,
+    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, PERMISSIONS_ID, ReapOutcome,
+    SessionId, TransientPayload, TurnReason,
 };
 
 use crate::hint;
+use crate::refused::Refused;
 use crate::style::{self, Ink};
 use crate::table::printable_json;
 
@@ -73,6 +74,9 @@ pub(crate) struct StreamSink {
     replied: AtomicBool,
     /// Set when the endpoint refused the run's first request over its output schema.
     schema_refused: AtomicBool,
+    /// The commands that needed permission nobody could give, for the caller to
+    /// list at the end.
+    refused: Mutex<Refused>,
     /// Set once a piece of the answer has gone to the answer stream, so the turn
     /// ending does not print the whole of it a second time.
     streamed: AtomicBool,
@@ -122,6 +126,7 @@ impl StreamSink {
             cut_short: Mutex::new(None),
             replied: AtomicBool::new(false),
             schema_refused: AtomicBool::new(false),
+            refused: Mutex::default(),
             streamed: AtomicBool::new(false),
             mode,
             whole: false,
@@ -191,6 +196,16 @@ impl StreamSink {
     /// once the turn is over, and the writer may still be behind.
     pub(crate) fn told(&self) -> bool {
         self.told.load(Ordering::Relaxed)
+    }
+
+    /// The commands refused because nobody could give permission, each with what
+    /// asked for it.
+    pub(crate) fn refused(&self) -> Vec<String> {
+        self.refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lines()
+            .to_vec()
     }
 
     /// Why the last turn that failed did, as the session recorded it.
@@ -309,6 +324,10 @@ impl EventSink for StreamSink {
         if matches!(&event.payload, EventPayload::ModelError { .. }) {
             self.told.store(true, Ordering::Relaxed);
         }
+        self.refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .note(&event.payload);
         if let Some(message) = turn_failure(&event) {
             *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
         }
@@ -674,6 +693,13 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     point.as_str()
                 );
                 let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
+            }
+            EventPayload::ToolVetoed { plugin, reason, .. }
+                if plugin == PERMISSIONS_ID && !quiet =>
+            {
+                let reason = servo_agent_sdk::display_safe(reason);
+                let line = format!("not run: {reason}");
+                let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));
             }
             EventPayload::ApprovalRequested { detail, .. } => {
                 self.offered.clone_from(&detail.grant);

@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::{Capabilities, ExecutorContext, HostPort, NetworkMode, NetworkPolicy};
+use servo_agent_sdk::{
+    Capabilities, ExecutorContext, FileAccess, FileRule, HostPort, NetworkMode, NetworkPolicy,
+    PathGlob, PermissionAccess, PermissionVerdict,
+};
 
 use super::*;
 use crate::layout::regex_escape;
@@ -160,6 +163,46 @@ fn the_profile_with_a_granted_folder_matches_its_snapshot() {
     let profile = render(&context, None, None, Some(&grant));
 
     insta::assert_snapshot!("granted_folder", tree.portable(&profile));
+}
+
+#[test]
+fn the_rules_added_for_guarded_files_match_their_snapshot() {
+    let rule = |glob: &str, access, verdict| {
+        FileRule::new(PathGlob::parse(glob).expect("a glob"), access, verdict)
+    };
+    let write = PermissionAccess::Write;
+    let context = ExecutorContext::new(
+        "/zz/work",
+        Some("/zz/home".into()),
+        Some("/zz/home/.servo".into()),
+        None,
+        "/zz/tmp",
+    )
+    .with_file_rules(vec![
+        rule("migrations/**", write, PermissionVerdict::Ask),
+        rule("db/**/*.sql", write, PermissionVerdict::Deny),
+        rule("**/*.pem", PermissionAccess::Read, PermissionVerdict::Deny),
+        rule("**", write, PermissionVerdict::Ask),
+    ]);
+    let layout = Layout::from_context(&context);
+    let files = FileRules::new(&context, &layout).expect("rules");
+    let spec = SpawnSpec::new("bash", "/zz/work");
+    let approved = PathGlob::literal(Path::new("/zz/work/migrations/1.sql"));
+    let approved = FileRule::new(approved, write, PermissionVerdict::Allow);
+    let past = spec
+        .clone()
+        .with_files(FileAccess::enforced(vec![approved]));
+
+    let usual = files.render(&spec, &[], TAG).expect("denies");
+    let approved = files.render(&past, &[], TAG).expect("denies");
+
+    // A letter is spelled in both cases only where file names ignore it.
+    let mut plain = format!("{usual}\nwith a path approved\n\n{approved}");
+    for letter in 'a'..='z' {
+        let both = format!("[{letter}{}]", letter.to_ascii_uppercase());
+        plain = plain.replace(&both, &letter.to_string());
+    }
+    insta::assert_snapshot!("file_rules", plain);
 }
 
 /// The grant names the project, and the rules that refuse it come later.

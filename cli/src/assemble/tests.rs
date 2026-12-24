@@ -121,6 +121,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         logging: crate::logging::LoggingCell::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         run_as: None,
+        permissions: super::StartPermissions::default(),
     }
 }
 
@@ -177,6 +178,7 @@ fn the_flag_outranks_config_and_a_person_outranks_both() {
             headless: configured,
             roots: vec![PathBuf::from("/opt/out")],
             hosts: vec!["example.test".to_owned()],
+            ..PermissionsConfig::default()
         };
         let report = effective_approval(asks, flag, &permissions);
         assert_eq!(report.headless, expected, "{flag:?} {configured:?}");

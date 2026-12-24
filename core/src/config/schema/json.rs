@@ -104,16 +104,22 @@ fn node_schema(node: &Node) -> Value {
             json!({ "type": "array", "items": { "type": "string", "enum": values } })
         }
         Node::Any(form) => form_schema(*form),
-        Node::Object(fields) => {
-            let mut object = object_schema(fields);
-            object["additionalProperties"] = false.into();
-            object
-        }
+        Node::OneOfOrObject(values, fields) => json!({
+            "anyOf": [node_schema(&Node::OneOf(values)), closed_object_schema(fields)]
+        }),
+        Node::Object(fields) => closed_object_schema(fields),
         Node::OpenObject(fields) => object_schema(fields),
         Node::Map(inner) => {
             json!({ "type": "object", "additionalProperties": node_schema(inner) })
         }
     }
+}
+
+/// An object that takes these keys and no other.
+fn closed_object_schema(fields: &[Entry]) -> Value {
+    let mut object = object_schema(fields);
+    object["additionalProperties"] = false.into();
+    object
 }
 
 fn object_schema(fields: &[Entry]) -> Value {

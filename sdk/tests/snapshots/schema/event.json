@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 5,
+          "default": 6,
           "minimum": 0
         },
         "servo_version": {
@@ -1499,6 +1499,173 @@
     {
       "type": "object",
       "properties": {
+        "call_id": {
+          "description": "The call the line belongs to. Absent for a Servo command that was\ninvoked outside a call the session is still running.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "description": "The commands and files that raised the question. For a line that could\nnot be read, the ones that were found in it, which may be none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionItem"
+          }
+        },
+        "line": {
+          "description": "The whole line, after redaction.",
+          "type": "string"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        },
+        "rerun": {
+          "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it again.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.requested"
+        },
+        "unreadable": {
+          "description": "Why the line could not be read. It can then only be refused or run\nonce, because no glob describes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "permission_id",
+        "line"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/PermissionDecision"
+        },
+        "by": {
+          "$ref": "#/$defs/ApprovalBy"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        },
+        "reason": {
+          "description": "Why it was refused, in the words of whoever refused it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "permission_id",
+        "answer",
+        "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.remembered"
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "pattern"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "description": "Absent when everything was taken back.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pattern": {
+          "description": "Absent when everything was taken back.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.forgotten"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.mode_changed"
+        }
+      },
+      "required": [
+        "type",
+        "mode"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "allow_blank": {
           "description": "Whether a free-form answer may be empty or whitespace-only.",
           "type": "boolean"
@@ -2435,6 +2602,10 @@
               "type": "null"
             }
           ]
+        },
+        "guarded": {
+          "description": "One of the denials is a file the owner's entries refuse. A run without the\nsandbox would touch it, so that choice is not on offer either.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2649,6 +2820,217 @@
         "plugin",
         "kind",
         "data"
+      ]
+    },
+    "PermissionAccess": {
+      "description": "What would be done to a file.",
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "PermissionCause": {
+      "description": "Why an item was decided the way it was.",
+      "oneOf": [
+        {
+          "description": "An entry in config matched it.",
+          "type": "object",
+          "properties": {
+            "entry": {
+              "description": "The glob, as it is written.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The file that holds the entry, or `-c`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "entry"
+            }
+          },
+          "required": [
+            "type",
+            "entry"
+          ]
+        },
+        {
+          "description": "No entry matched it, and the mode decided.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "mode"
+            }
+          },
+          "required": [
+            "type",
+            "mode"
+          ]
+        },
+        {
+          "description": "Servo refuses it whatever the entries say, for the reason given.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "guard"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "PermissionDecision": {
+      "description": "How a permission question was answered.",
+      "oneOf": [
+        {
+          "description": "The line does not run.",
+          "type": "string",
+          "const": "deny"
+        },
+        {
+          "description": "This line runs.",
+          "type": "string",
+          "const": "once"
+        },
+        {
+          "description": "It runs, and the session remembers what was allowed.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "It runs, and the user config holds an `allow` entry for it.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
+    },
+    "PermissionId": {
+      "description": "Identifies one permission question, so an answer applies to that question\nand no other.",
+      "type": "string"
+    },
+    "PermissionItem": {
+      "description": "One command in a line, or one file it names, and what was decided about it.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cause": {
+          "$ref": "#/$defs/PermissionCause"
+        },
+        "end": {
+          "description": "Where that part ends.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/PermissionKind"
+        },
+        "path": {
+          "description": "The file, absolute. Absent for a command.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "Where the part that raised it starts in the recorded line, in bytes.\nAbsent when the part is not in the line as written, such as a command\ninside a quoted `bash -c`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "suggested": {
+          "description": "The glob offered for \"this session\" and \"always\". Absent when no glob can\ndescribe the item.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        },
+        "words": {
+          "description": "The command's words with quotes removed. A word that is only known when\nthe line runs, such as `$X`, is `null`. Empty for a file.",
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "verdict",
+        "cause"
+      ]
+    },
+    "PermissionKind": {
+      "description": "What a pattern or an item is about.",
+      "type": "string",
+      "enum": [
+        "command",
+        "file"
+      ]
+    },
+    "PermissionMode": {
+      "description": "What happens to a command that no entry decides.\n\nOrdered from loosest to strictest, so the stricter of two is their maximum.",
+      "oneOf": [
+        {
+          "description": "It runs.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "The owner is asked.",
+          "type": "string",
+          "const": "manual"
+        }
+      ]
+    },
+    "PermissionVerdict": {
+      "description": "What an entry says about what it matches.\n\nOrdered from loosest to strictest: the strictest match wins, whatever order\nthe entries were written in.",
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
       ]
     },
     "PluginRef": {

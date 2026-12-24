@@ -154,6 +154,33 @@ command cannot unlink or replace it.
 `open` mode also allows the macOS DNS socket (`/private/var/run/mDNSResponder`),
 so commands can resolve host names.
 
+### File entries
+
+The profile also denies the files named by the `ask` and `deny` entries of
+[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs),
+so a script that no entry sees cannot reach them either:
+
+- The denies are patterns, so a file made later is covered, and they come after
+  every allow. They add to `sandbox.read_deny` and the protected paths, and
+  remove neither.
+- A matched file cannot be renamed, removed, or hard-linked, and neither can a
+  named folder that leads to it. For `db/**/*.sql`, no folder below `db` can be
+  moved out.
+- A glob that starts with `**` holds in every place the command can write, the
+  session's `tmp/` included. One that names everything, such as `**`, leaves
+  `tmp/` to temporary files.
+- A `read` entry covers what a file holds. Listing its folder still works.
+- A command that runs in another checkout is held to the entries as read from
+  both that checkout and the session's.
+- A file allowed for one line, or for the session, is left out of its `ask` deny
+  for that run. It is never added as an allow, so the rest of the policy still
+  decides.
+- A command typed with `!` runs without these denies.
+
+An entry the sandbox cannot hold, such as one longer than 1024 bytes, stops the
+session from starting with
+`the macos sandbox cannot hold the file rule <glob>: <reason>`.
+
 ## Other processes
 
 Each command has a sandbox of its own. The profile denies reading process
@@ -179,12 +206,12 @@ random tag, which macOS writes to the unified log with each refusal. Each
 session's executor follows one `/usr/bin/log stream` filtered to sandbox
 messages carrying its tag, started before its first command.
 
-After a command fails, the executor causes a tagged refusal of its own and reads
-the stream until that appears, so earlier refusals have been read. Only file and
-network refusals count, and a refused `/dev/tty` does not. A refused process
-lookup is never asked about. In `allowlist` mode,
-the destinations the broker refused are tracked against the command's proxy
-credential and reported without the log.
+After a command fails, or succeeds while an `ask` file entry exists, the executor
+causes a tagged refusal of its own and reads the stream until that appears, so
+earlier refusals have been read. Only file and network refusals count, and a
+refused `/dev/tty` does not. A refused process lookup is never asked about. In
+`allowlist` mode, the destinations the broker refused are tracked against the
+command's proxy credential and reported without the log.
 
 If the log stream cannot be started or stops, the executor emits one `warning`
 with code `sandbox.audit` and reports no kernel refusal for the rest of the
@@ -210,7 +237,8 @@ never granted.
 The process group of a granted command is killed when its shell exits. In the
 terminal interface the approval shows the whole sanitized command in a
 scrollable box and withholds `Run once without the sandbox` until you scroll
-through to its end.
+through to its end. That choice is not offered at all when a file a `deny` entry
+guards is among the refusals.
 [Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
 describes when Servo offers a grant and who answers.
 
@@ -284,7 +312,7 @@ that the harness invokes over its hosted boundary run outside this containment;
 `servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
 no session, so it always reports `escalation_grants: 0`;
 [`/permissions`](/reference/slash-commands/permissions/) lists what a session
-was granted.
+was granted. File entries do not hold for hosted commands.
 
 ## Settings
 

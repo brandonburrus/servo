@@ -143,6 +143,7 @@ Two settings control how many agents there can be:
 |---|---|
 | The model never uses agents | The model decides when an agent is worth starting. Ask for agents in your prompt. |
 | An agent ends with a question | Agents cannot ask you anything while they work. Answer in a message to the agent, and it goes on. |
+| An agent was refused a command | The command needed your permission, and an agent cannot ask for it. See [What agents may run](/docs/use/sandbox-and-permissions/#what-agents-may-run). |
 | A server an agent started is gone | Whatever an agent leaves running stops when the agent ends. Ask for the server in your own session. |
 | An agent is `interrupted` | Servo exited while the agent was working. Agents do not start again by themselves when you [resume](/docs/use/sessions/) the session. Send the agent a message to go on. |
 

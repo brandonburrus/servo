@@ -10,7 +10,7 @@ use tokio::io::AsyncWrite;
 
 use crate::CancellationToken;
 use crate::Result;
-use crate::protocol::{QuestionReply, QuestionRequest};
+use crate::protocol::{CallId, QuestionReply, QuestionRequest};
 use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
@@ -124,6 +124,18 @@ impl CommandSpec {
     }
 }
 
+/// What running a command can change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CommandEffect {
+    /// Nothing beyond the session it runs in, such as reading the context or
+    /// stopping a job the session started.
+    Session,
+    /// Something outside it, or nobody can say.
+    #[default]
+    Acts,
+}
+
 /// A command, hosted in-process and reached through its shim on `PATH`.
 ///
 /// `--help` and `-h` as the only argument never reach [`invoke`](Command::invoke):
@@ -141,6 +153,25 @@ pub trait Command: Send + Sync {
     /// child session's index, shims, and dispatcher.
     fn requires_owner(&self) -> bool {
         false
+    }
+
+    /// Where the command that `argv` starts begins in it, when this one starts
+    /// another: `Some(2)` for `start -- npm install`.
+    ///
+    /// A permission entry for the inner command then holds for it here too. It
+    /// is asked about every call, so it must only read `argv`.
+    fn starts(&self, _argv: &[String]) -> Option<usize> {
+        None
+    }
+
+    /// What running this command with `argv` can change.
+    ///
+    /// In the `manual` permission mode a command that only touches the session
+    /// runs without a question. One that does not say is treated as acting. The
+    /// host asks only when nothing else settled the command, so an answer may
+    /// take a moment, such as connecting to a server to read a tool's tags.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Acts
     }
 
     /// Whether this command keeps to read-only in a session that has no write
@@ -193,6 +224,10 @@ pub struct Invocation {
     pub stdin: Option<Vec<u8>>,
     /// The session this command is running inside, when a session hosts it.
     pub session: Option<Arc<dyn SessionOps>>,
+    /// The `bash` call this was invoked from, while that call is running. A
+    /// command that starts a job passes it on, so what the owner allowed for the
+    /// call holds for the job.
+    pub call_id: Option<CallId>,
     /// Cancelled when the call, connection, or session that is running this
     /// command goes away. A command with child processes stops them itself (or
     /// through its executor) when it observes this.
@@ -239,6 +274,7 @@ impl Invocation {
             env: BTreeMap::new(),
             stdin: None,
             session: None,
+            call_id: None,
             cancel: CancellationToken::new(),
             read_only: false,
             timeout: None,
@@ -290,6 +326,13 @@ impl Invocation {
         self
     }
 
+    /// The `bash` call it was invoked from.
+    #[must_use]
+    pub fn with_call_id(mut self, call_id: Option<CallId>) -> Self {
+        self.call_id = call_id;
+        self
+    }
+
     /// The token that is cancelled when this invocation should stop.
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
@@ -306,13 +349,14 @@ impl fmt::Debug for Invocation {
             .field("env", &self.env)
             .field("stdin", &self.stdin)
             .field("session", &self.session.as_deref())
+            .field("call_id", &self.call_id)
             .field("cancelled", &self.cancel.is_cancelled())
             .field("read_only", &self.read_only)
             .finish()
     }
 }
 
-/// The session handle and cancellation token are context, so two calls that
+/// The session handle, the call, and the cancellation token are context, so two calls that
 /// differ only in them are the same call.
 impl PartialEq for Invocation {
     fn eq(&self, other: &Self) -> bool {

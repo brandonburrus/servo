@@ -184,6 +184,47 @@ fn a_vetoed_call_has_its_record_and_ran_nothing() {
     assert_eq!(kinds(message), [(2, "model.response"), (3, "tool.vetoed")]);
 }
 
+/// A question asked before a call started, and its answer, are about the message
+/// that made the call. A job's is about none.
+#[test]
+fn a_permission_belongs_to_the_message_that_made_the_call() {
+    let asked = |id: &str, call_id: Option<&str>| CommittedPayload::PermissionRequested {
+        permission_id: PermissionId::from(id),
+        call_id: call_id.map(CallId::from),
+        line: "rm x".to_owned(),
+        items: Vec::new(),
+        unreadable: None,
+        rerun: false,
+    };
+    let answered = |id: &str| CommittedPayload::PermissionResolved {
+        permission_id: PermissionId::from(id),
+        answer: servo_agent_sdk::PermissionDecision::Once,
+        by: ApprovalBy::User,
+        reason: None,
+    };
+    let events = vec![
+        committed(1, user("msg_1", "go")),
+        committed(2, response("msg_2", "", vec![call("call_1")], false)),
+        committed(3, asked("perm_1", Some("call_1"))),
+        committed(4, answered("perm_1")),
+        committed(5, started("call_1", "rm x")),
+        committed(6, asked("perm_2", None)),
+        committed(7, answered("perm_2")),
+        committed(8, finished("call_1")),
+    ];
+    let inspection = inspect(&events);
+    assert_eq!(
+        kinds(&inspection.messages[1]),
+        [
+            (2, "model.response"),
+            (3, "permission.requested"),
+            (4, "permission.resolved"),
+            (5, "tool.started"),
+            (8, "tool.finished"),
+        ]
+    );
+}
+
 /// A command a call invoked, and the approval it asked for, are about the message
 /// that made the call, from the request to the decision.
 #[test]

@@ -35,6 +35,7 @@ mod id;
 mod inspect;
 mod logging;
 mod observation;
+mod permissions;
 mod plugins;
 mod prompt;
 mod provider;
@@ -73,20 +74,21 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config,
-    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
-    ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LoadedConfig,
-    LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
-    MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelProfile, ModelRoles,
-    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
-    ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
-    ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile,
-    RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection,
-    SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
-    edit_plugin_setting, in_repository, list_themes, load, load_prompt_config,
-    load_prompt_config_report, load_sandbox_config, load_theme, load_tui_config, load_with,
-    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
+    Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
+    ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
+    GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
+    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
+    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
+    PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
+    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
+    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
+    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
+    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -107,6 +109,7 @@ pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
+pub use permissions::{Inherited, Permissions};
 pub use plugins::{
     CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,

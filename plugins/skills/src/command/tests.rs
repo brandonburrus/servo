@@ -500,3 +500,51 @@ async fn the_listing_carries_the_argument_hint() {
     let value: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["skills"][0]["argument_hint"], "[issue-number]");
 }
+
+#[tokio::test]
+async fn every_form_only_touches_the_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(catalog_of(vec![skill_on_disk(
+        tmp.path(),
+        "deploy",
+        Scope::Project,
+    )]));
+    for (form, lines) in [
+        (
+            Form::Model,
+            vec![
+                vec!["deploy"],
+                vec!["--help"],
+                // Refused when it runs, which prints an error and changes nothing.
+                vec![],
+                vec!["nothing"],
+                vec!["deploy", "extra"],
+            ],
+        ),
+        (
+            Form::Cli,
+            vec![
+                vec![],
+                vec!["ls"],
+                vec!["ls", "--json"],
+                vec!["--json"],
+                vec!["load", "deploy"],
+                vec!["--help"],
+                vec!["load"],
+                vec!["load", "nothing"],
+                vec!["bogus"],
+            ],
+        ),
+    ] {
+        let command = SkillCommand::new(Arc::clone(&catalog), Audience::Model, form);
+        for argv in lines {
+            let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+            assert_eq!(
+                command.effect(&words).await,
+                CommandEffect::Session,
+                "{form:?} {argv:?}"
+            );
+            assert_eq!(command.starts(&words), None, "{form:?} {argv:?}");
+        }
+    }
+}

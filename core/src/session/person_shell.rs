@@ -13,14 +13,13 @@
 //! runs. The sandbox would refuse the read, and in a pipeline that refusal is not
 //! the line's status, so the next program would be handed nothing.
 
-use std::sync::Arc;
-
 use servo_agent_sdk::{
-    ApprovalDecision, CallId, CommittedPayload, Escalation, EventPayload, Grant, MsgId, Result,
+    ApprovalDecision, CallId, CommittedPayload, Escalation, EventPayload, FileAccess, Grant, MsgId,
+    Result,
 };
 use tokio_util::sync::CancellationToken;
 
-use super::escalation::refused_by;
+use super::escalation::{Watch, refused_by};
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
 use crate::shell::ShellCall;
@@ -73,11 +72,9 @@ impl Session {
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
+            .map(|dispatcher| CallScope::for_owner(dispatcher, shell_id, cancel));
 
-        let shell = self
-            .shell
-            .for_person(scope.as_ref().and_then(CallScope::person_token));
+        let shell = self.shell.for_person();
         let mut note = None;
         let mut grant = None;
         let mut withheld = None;
@@ -109,12 +106,12 @@ impl Session {
 
         let pass = self.redaction.pass();
         let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
+        // What the owner typed is theirs to run, so no file entry stops it.
         let call = ShellCall {
-            call_id: shell_id.as_str(),
-            command,
-            dir: None,
-            timeout_s: None,
-            grant: None,
+            files: Some(&FileAccess::Unrestricted),
+            env: scope.as_ref().map(CallScope::env).unwrap_or_default(),
+            root: scope.as_ref().map(CallScope::root),
+            ..ShellCall::new(shell_id.as_str(), command)
         };
         let mut outcome = match withheld {
             Some(why) => Err(why),
@@ -134,9 +131,14 @@ impl Session {
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self
-                .escalate(&shell, call, refused, cancel, &tap, None)
-                .await;
+            let denials = refused.denials.clone();
+            let watch = Watch {
+                shell: &shell,
+                cancel,
+                live: &tap,
+                clock: None,
+            };
+            let escalated = self.escalate(call, refused, &denials, false, watch).await;
             outcome = escalated.outcome.map_err(|error| error.to_string());
             note = Some(escalated.note);
         }

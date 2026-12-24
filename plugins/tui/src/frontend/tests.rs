@@ -3048,6 +3048,7 @@ fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<
         dirty: false,
         arrived: false,
         resized: false,
+        saving: permission::Saving::default(),
     }
 }
 

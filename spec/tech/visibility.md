@@ -291,7 +291,7 @@ from standard input, when the task does not come from there.
   answer that does not fit, a refusal, a cut-off answer, or none ends the run with exit code
   `6`, and stderr has the reasons and then the answer. With `--json` the answer is in
   `run.result` instead. There is no second try. A run that ends
-  `1`, `3`, or `4` is not checked, so exit `0` always means that a fitting answer was printed.
+  `1`, `3`, `4`, or `5` is not checked, so exit `0` always means that a fitting answer was printed.
   When it could not be written to standard output, the run exits `1`.
 - **Standard output holds only the JSON**, as the model wrote it. Control and direction
   characters are written as JSON escapes, so a terminal does not act on them. `--json` leaves

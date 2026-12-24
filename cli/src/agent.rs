@@ -24,8 +24,8 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
-    ChildSpawnSpec, ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Error, EventPayload,
-    Invocation, RegisteredCommand, Result as PluginResult, SessionId, Warning,
+    ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo, CommandSpec,
+    Error, EventPayload, Invocation, RegisteredCommand, Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -239,6 +239,11 @@ impl Command for Withheld {
 
     fn honors_read_only(&self) -> bool {
         true
+    }
+
+    /// It only says why it does nothing, which needs no permission.
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
     }
 
     async fn invoke(&self, _invocation: Invocation, mut io: CommandIo) -> PluginResult<i32> {
@@ -501,6 +506,10 @@ impl ChildSessions {
             children: self.children.clone(),
             policy: self.policy,
             headless: Arc::clone(&self.headless),
+            permissions: crate::plan::SharedPermissions {
+                held: Arc::clone(&self.permissions),
+                own: false,
+            },
             sandbox: Arc::clone(&self.sandbox),
             place: request.place.clone(),
         })?;

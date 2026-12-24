@@ -11,19 +11,20 @@ use tempfile::TempDir;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
-const CHECK_IDS: [&str; 8] = [
+const CHECK_IDS: [&str; 9] = [
     "install",
     "config",
     "plugins",
     "credentials",
     "trust",
+    "permissions",
     "terminal",
     "git",
     "log",
 ];
 
-const CLEAN_STATUSES: [&str; 8] = [
-    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass",
+const CLEAN_STATUSES: [&str; 9] = [
+    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass", "pass",
 ];
 
 fn run(cwd: &Path, mock: &Mock, args: &[&str], env: &[(&str, &str)]) -> Output {

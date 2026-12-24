@@ -45,15 +45,16 @@ pub(crate) fn parse_message(message: &str) -> Option<(String, Denial)> {
     Some((tag.to_owned(), Denial::new(operation, target)))
 }
 
-/// Whether a grant could answer this refusal, leaving out the ones every process
-/// runs into. `bash` opens `/dev/tty` as it starts, so every command is refused
-/// it, and a question about that would offer to lift the sandbox for nothing.
+/// Whether the owner could answer this refusal, leaving out the ones every
+/// process runs into. `bash` opens `/dev/tty` as it starts, so every command is
+/// refused it, and a question about that would offer to lift the sandbox for
+/// nothing.
 pub(crate) fn relevant(denial: &Denial) -> bool {
     let operation = denial.operation.as_str();
     (operation.starts_with("file-write")
         || operation.starts_with("file-read")
-        || operation == "file-clone"
-        || operation.starts_with("network-"))
+        || operation.starts_with("network-")
+        || matches!(operation, "file-link" | "file-clone"))
         && !matches!(
             denial.target.as_str(),
             "/dev/dtracehelper" | "/dev/tty" | "/private/var/run/syslog"

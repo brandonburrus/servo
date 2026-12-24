@@ -24,7 +24,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
 | 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
-| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. A top-level `$schema` string is taken in every config layer for editors: Servo never reads it, no plugin is handed it, and a project's needs no trust (`S604`). The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -56,7 +56,12 @@ The following minimal file loads as written against the current build:
     }
   },
   "sandbox": { "mode": "none" },
-  "permissions": { "approval": { "headless": "never" } },
+  "permissions": {
+    "mode": "all",
+    "commands": { "git push": "ask", "rm": "deny" },
+    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
+    "approval": { "headless": "never" }
+  },
   "budgets": { "system_prompt_warn_limit": 10000 },
   // A built-in theme name, or the stem of a file in ~/.servo/themes/. User-only.
   "theme": "dark",
@@ -150,7 +155,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `TMPDIR` (names the directory the terminal surface writes its `Ctrl+E` draft file in; see [Sessions and storage](sessions.md)), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
-  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN` (one for each call, job, and command a person typed), `SERVO_PERMISSIONS=1` (when the session has permissions to hand to a nested run), `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
@@ -221,10 +226,21 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   same form as `sandbox.network`); an empty list covers nothing, and an open
   network grant is never auto-allowed. `servo run --approve` overrides the
   policy for one run and still uses the configured roots and hosts. Both lists
-  default to empty. Under `permissions`, `permissions.rules` is refused with a
-  hint naming `F38`/`S107`; any other unknown key is refused. Everything under
-  `permissions` is user-only. See
+  default to empty. `permissions.approval` is user-only. See
   [executors](executors.md#escalation-on-denial).
+
+  `permissions.mode` (`all` by default, or `manual`), `permissions.commands` (a map from a
+  command glob to `allow`, `ask`, or `deny`), `permissions.files` (a map from a path glob to one of
+  those, which covers writing, or to `{read, write}`), and `permissions.read_only_commands`
+  (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file
+  and `-c` merge as every other key does. A project's entries are kept beside them with their own
+  source instead of replacing them, so a project's `"rm": "ask"` never replaces the owner's
+  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose a mode
+  at least as strict as the one in force, and turn `read_only_commands` off. Anything looser is a
+  config error naming the file and key, trusted or not, as `sandbox` narrowing is, and the
+  restrictions of an untrusted project apply because they can only tighten. An invalid glob or value
+  is a config error naming the full key. `permissions.rules` is refused with a hint to use
+  `permissions.commands`, and `auto` with one that says it is not available (`F124`).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -262,7 +278,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - anything under `logging`
   - `experimental`
   - anything under `trust`
-  - anything under `permissions`
+  - anything under `permissions.approval`, and anything under `permissions` that loosens it
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
@@ -404,8 +420,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: `permissions.rules` and the `session` keys this build does not read
-  (`session.storage`) get hints naming their owning slices, and
+  it: the `session` keys this build does not read
+  (`session.storage`) get hints naming their owning slices,
   capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
   provider/model `capabilities`, provider/model `pricing`, provider/model
@@ -541,22 +557,6 @@ owning roadmap item; they are not accepted early.
     "default": "openai/gpt-5",
     "summarizer": "openai/gpt-5-mini",
     "decision": "openai/gpt-5-mini"
-  },
-
-  // PLANNED F38/S107 — a project may only restrict. Each key is a command glob
-  // (ADR-0054): it names a command, and anything may follow. The strictest match
-  // wins, subagents inherit it, and nothing here widens sandbox containment.
-  // `approval.headless` already ships. `mode` is "all" (default), "auto", or "manual".
-  "permissions": {
-    "mode": "all",
-    "commands": {
-      "cargo test": "allow",
-      "git push": "ask",
-      "rm": "deny"
-    },
-    // A path glob: a plain value covers writing.
-    "files": { "migrations/**": "ask", "**/*.pem": { "read": "deny", "write": "deny" } },
-    "read_only_commands": true
   },
 
   // Shipped (F27), user-only. A built-in name, or the stem of a file in
@@ -730,13 +730,6 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F38`, [ADR-0054](../adr/0054-command-permissions.md)): `permissions.mode`
-  (`all`, `auto`, `manual`) and `permissions.commands`, a map from a command glob to
-  `allow`, `ask`, or `deny`, where the strictest match wins. `permissions.files` does the
-  same for path globs. Subagents inherit all of it, and none of it widens sandbox
-  containment. [Permissions](permissions.md) is the full contract. A trusted project may add `ask` and `deny` entries or
-  a stricter mode, never an `allow` entry or a looser one. This replaces the planned
-  `permissions.rules` list, which today's build still names in its hint.
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry, described in [voice input](voice.md).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): credential

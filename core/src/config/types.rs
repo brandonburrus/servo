@@ -713,8 +713,8 @@ pub struct TrustConfig {
     pub deny_behavior: TrustDenyBehavior,
 }
 
-/// User-only approval preferences.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Who answers a refused command, and which commands need permission to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionsConfig {
     /// `permissions.approval.headless`: how a request is answered when there is
     /// nobody to ask.
@@ -725,6 +725,52 @@ pub struct PermissionsConfig {
     /// `permissions.approval.hosts`: hosts a headless `always` may grant
     /// network access to. Empty disables automatic network access.
     pub hosts: Vec<String>,
+    /// `permissions.mode`, with a project's stricter one already applied.
+    pub mode: PermissionMode,
+    pub mode_source: PermissionModeSource,
+    /// The strictest mode a project file asks for, and that file, whether or not
+    /// it is the one in force.
+    pub project_mode: Option<(PermissionMode, String)>,
+    /// `permissions.commands`, every layer's entries. A project's stand beside
+    /// the owner's rather than replacing them, so it can never loosen one.
+    pub commands: Vec<CommandRule>,
+    /// `permissions.files`, on the same terms.
+    pub files: Vec<GuardedFile>,
+    /// `permissions.read_only_commands`: whether the built-in list runs without
+    /// a question in `manual`.
+    pub read_only_commands: bool,
+}
+
+impl Default for PermissionsConfig {
+    fn default() -> Self {
+        Self {
+            headless: ApprovalPolicy::default(),
+            roots: Vec::new(),
+            hosts: Vec::new(),
+            mode: PermissionMode::default(),
+            mode_source: PermissionModeSource::Default,
+            project_mode: None,
+            commands: Vec::new(),
+            files: Vec::new(),
+            read_only_commands: true,
+        }
+    }
+}
+
+/// One `permissions.commands` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandRule {
+    pub glob: CommandGlob,
+    pub verdict: PermissionVerdict,
+    /// The file that holds it, or `-c`. Absent for one the owner just added.
+    pub source: Option<String>,
+}
+
+/// One kind of access in a `permissions.files` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuardedFile {
+    pub rule: FileRule,
+    pub source: Option<String>,
 }
 
 /// How a load treats trust-gated project config for an untrusted root.
@@ -774,7 +820,7 @@ pub struct Config {
     /// unset: a model whose `context_window` it does not state, one it states no
     /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
-    /// User-only answers for sessions with nobody to ask.
+    /// Which commands and files need permission, and who answers when nobody can.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
     pub overridden: BTreeSet<Vec<String>>,

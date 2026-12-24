@@ -339,6 +339,18 @@ fn a_run_that_did_not_finish_is_not_checked() {
 }
 
 #[test]
+fn a_run_that_ended_for_want_of_permission_is_not_checked() {
+    let workspace = workspace();
+    let mock = Mock::start(vec![runs("touch made"), says("never asked")]);
+    let mut args = vec!["run", "--permissions", "manual", "--on-ask", "fail"];
+    args.extend(&RUN[1..]);
+    let output = workspace.servo(&mock, &args);
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    assert_eq!(stdout(&output), "");
+    assert!(!kinds(&workspace.log_of("rate it")).contains(&"run.result"));
+}
+
+#[test]
 fn agents_answer_in_words() {
     let mock = Mock::start(vec![
         to("rate it", runs("agent run 'look closely'")),

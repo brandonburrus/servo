@@ -196,6 +196,7 @@ impl SessionStore {
         let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
         let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        let mut pending_permissions: Vec<servo_agent_sdk::PermissionId> = Vec::new();
         let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
@@ -247,6 +248,12 @@ impl SessionStore {
                 EventPayload::QuestionResolved { question_id, .. } => {
                     pending_questions.retain(|open| open != question_id);
                 }
+                EventPayload::PermissionRequested { permission_id, .. } => {
+                    pending_permissions.push(permission_id.clone());
+                }
+                EventPayload::PermissionResolved { permission_id, .. } => {
+                    pending_permissions.retain(|open| open != permission_id);
+                }
                 EventPayload::McpElicitationRequested {
                     server,
                     request_id,
@@ -286,6 +293,33 @@ impl SessionStore {
                     question_id,
                     outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
                 },
+            ));
+            rewritten.push(true);
+        }
+        for permission_id in pending_permissions {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::PermissionResolved {
+                    permission_id,
+                    answer: servo_agent_sdk::PermissionDecision::Deny,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
+                    reason: Some("the session was forked before the owner answered".to_owned()),
+                },
+            ));
+            rewritten.push(true);
+        }
+        // Cut at an earlier turn, the copy can lack a later switch to a stricter
+        // mode, and forking a session must not loosen it.
+        if let Some(mode) =
+            chosen_mode(&read.events).filter(|mode| chosen_mode(kept) != Some(*mode))
+        {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::PermissionModeChanged { mode },
             ));
             rewritten.push(true);
         }
@@ -350,4 +384,9 @@ pub(super) fn publish_fork(
     write_meta(dir, meta)?;
     write_log(dir, records)?;
     sync_dir(dir)
+}
+
+/// The permission mode the owner chose last, if they chose one.
+fn chosen_mode(events: &[Event]) -> Option<servo_agent_sdk::PermissionMode> {
+    crate::permissions::Remembered::from_events(events).mode()
 }

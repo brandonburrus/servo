@@ -13,9 +13,9 @@ transcript for the next model request.
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `5`;
+folded into a later committed event. Schema version for this build is `6`;
 `session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
-reads schema versions 1 through 5 and upgrades older records on read, refuses a
+reads schema versions 1 through 6 and upgrades older records on read, refuses a
 newer schema with an error naming the schema and writer, and treats an
 unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
 Servo when the schema is newer.
@@ -23,7 +23,7 @@ Servo when the schema is newer.
 | Type | Persisted | Fields |
 |---|---|---|
 | `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
-| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 5; the remaining fields are present only when this run differs) |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 6; the remaining fields are present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
@@ -50,6 +50,11 @@ Servo when the schema is newer.
 | `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
+| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once) |
+| `permission.resolved` | Yes | `permission_id`, `answer` (`deny` \| `once` \| `session` \| `always`), `by` (`user` \| `policy` \| `hook`), `reason?` |
+| `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
+| `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
+| `permission.mode_changed` | Yes | `mode` (`all` \| `manual`) |
 | `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple` |
 | `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -147,10 +152,75 @@ or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
 is absent when the command was ended by a signal. Paths and hosts are redacted
 like other recorded text.
 
+`guarded: true` says that one of the denials is a file a `deny` entry in
+`permissions.files` names. A run without the sandbox would touch it, so
+`allow_unsandboxed` is not on offer and is refused. The field is absent
+otherwise.
+
 `by` is `user` when a person answered, including by interrupting, `hook` when a
 `permission_request` handler decided it, and `policy` when the headless policy
 did or when a resume closed a request that was never answered. A build that
 predates these events cannot open a log that holds them.
+
+### Permissions
+
+The `permission.*` events record whether a line may run at all. They are apart
+from `approval.*`, which is about rerunning a command the sandbox refused.
+
+`permission.requested` is recorded before anything on the line starts, unless
+`rerun` says that the line already ran and was stopped at a guarded file. A line
+that an entry refuses outright, or that nothing stands against, records no
+question. `call_id` is absent for a Servo command that was invoked outside a
+running call, such as from a background job.
+
+```json
+{
+  "permission_id": "perm_1",
+  "call_id": "call_2",
+  "line": "cd api && git push origin main",
+  "items": [
+    {
+      "kind": "command",
+      "words": ["git", "push", "origin", "main"],
+      "start": 10,
+      "end": 30,
+      "verdict": "ask",
+      "cause": { "type": "entry", "entry": "git push", "source": "/Users/you/.servo/config.json" },
+      "suggested": "git push"
+    }
+  ]
+}
+```
+
+| `PermissionItem` field | Meaning |
+|---|---|
+| `kind` | `command` or `file`. |
+| `words` | The command's words with quotes removed. A word known only when the line runs is `null`. Absent for a file. |
+| `path`, `access` | The absolute path, and `read` or `write`. Absent for a command. |
+| `start`, `end` | Byte offsets of the part in `line`. Absent when it is not in the line as written, such as a command inside `bash -c`. |
+| `verdict` | `ask` or `deny`. |
+| `cause` | `{"type":"entry","entry","source?"}`, `{"type":"mode","mode","source?"}`, or `{"type":"guard","reason"}` for something Servo refuses whatever the entries say. `source` is a config file or `-c`. |
+| `suggested` | The glob offered for `session` and `always`. Absent when none can describe the item. |
+
+When `unreadable` is present, `items` holds only the parts Servo could still make
+out, which may be none, and the only answers are `deny` and `once`.
+
+`by` is `user` when a person answered, including by interrupting, `hook` when a
+`permission_request` handler did, and `policy` when nobody could be asked or a
+resume or fork closed a question that was never answered. `reason` is the
+refuser's own words.
+
+A `session` answer is followed by one `permission.remembered` for each glob. An
+`always` answer is not, because its entry is in the user config. A resume reads
+the answers and the mode back from these events. A fork keeps the mode and
+leaves out the answers.
+
+A refused line has no `tool.started`. Its `tool.vetoed` has the `plugin`
+`permissions` and the reason the model reads. A refused `rerun` keeps the
+`tool.finished` of the first run, whose output starts with the refusal.
+
+When `servo run --on-ask fail` ends the run, `turn.finished` has
+`stopped_by.plugin` `permissions` and `stopped_by.kind` `permission`.
 
 ### Owner questions
 
@@ -289,6 +359,7 @@ The default `core.identity` view builds the next request in log order:
 | `shell.started` | Nothing; only the end of a command is a message |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes, refused steers, and MCP elicitation records are bookkeeping, not transcript messages |
+| `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | Nothing; a refused call's `tool.vetoed` carries what the model is told |
 | `question.requested`, `question.resolved` | Nothing; the answer and context reach the model only as the hosting command's output, and the question records are kept in the snapshot's `questions`, not messages |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
 | `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |

@@ -12,12 +12,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
-    Completion, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, ForkOpts,
-    FrontendServices, InspectedMessage, Inspection, ListFilter, NetworkGrant, NoticeKind, Page,
-    PagePart, PageRow, PickItem, PluginApply, PluginContributionsListing, PluginListing,
-    PluginToggle, PromptReport, PromptSection, PromptSize, ReasoningInfo, Result, SessionHandle,
-    SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
+    ApprovalDecision, BuildInfo, CommandDoc, Completion, ConfigAdmin, ConfigApply, ConfigChange,
+    ConfigEntry, Error, ForkOpts, FrontendServices, InspectedMessage, Inspection, ListFilter,
+    NoticeKind, Page, PagePart, PageRow, PickItem, PluginApply, PluginContributionsListing,
+    PluginListing, PluginToggle, PromptReport, PromptSection, PromptSize, ReasoningInfo, Result,
+    SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason, Warning,
 };
 
 use crate::clipboard::{self, Copied};
@@ -26,6 +25,7 @@ use crate::keymap::{Key, KeyAction};
 use crate::list;
 use crate::resume::{self, Named};
 use crate::view::{MARK, plain_feedback};
+use permissions::Permissions;
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
@@ -257,6 +257,10 @@ fn shortcut_rows() -> Vec<Shortcut> {
         Shortcut {
             key: key(KeyAction::Edit),
             action: "to edit the prompt in your editor".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::CyclePermissions),
+            action: "to change the permission mode".to_owned(),
         },
         Shortcut {
             key: key(KeyAction::Newline),
@@ -1175,132 +1179,6 @@ impl SlashCommand for Rename {
         }
         Ok(())
     }
-}
-
-/// `/permissions`: who answers for a refused command, and what has been granted.
-struct Permissions;
-
-#[async_trait]
-impl SlashCommand for Permissions {
-    fn name(&self) -> &str {
-        "permissions"
-    }
-
-    fn summary(&self) -> &str {
-        "Show the approval policy and what has been granted"
-    }
-
-    fn details(&self) -> &str {
-        "Reports who is asked when the sandbox refuses a command.\n\n\
-         - Shows the headless policy and every rerun this session was allowed, with what each could reach\n\
-         - Each grant covered one run\n\
-         - Read-only; `ls` and `list` report the same"
-    }
-
-    fn subcommands(&self) -> Vec<CommandDoc> {
-        vec![
-            CommandDoc::new("ls", "Show the approval policy and what has been granted")
-                .with_aliases(vec!["list".to_owned()])
-                .with_details("With no argument, /permissions does the same."),
-        ]
-    }
-
-    async fn run(
-        &self,
-        args: &str,
-        services: &dyn FrontendServices,
-        session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        if !matches!(args.trim(), "" | "ls" | "list") {
-            services.notice(
-                NoticeKind::Feedback,
-                "/permissions takes nothing, ls, or list. It changes nothing.",
-            );
-            return Ok(());
-        }
-        let Some(report) = session.approval_report() else {
-            services.notice(
-                NoticeKind::Feedback,
-                "This session has no approval policy to report.",
-            );
-            return Ok(());
-        };
-        let approvals = session.snapshot().await?.approvals;
-        services.print(&permissions_markdown(report, &approvals));
-        Ok(())
-    }
-}
-
-fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) -> String {
-    let mut text = String::from("| | |\n| - | - |\n");
-    let asked = if report.asks {
-        "you"
-    } else {
-        "the headless policy"
-    };
-    let _ = writeln!(text, "| A refused command asks | {asked} |");
-    let _ = writeln!(text, "| Headless policy | `{}` |", report.headless.as_str());
-    let roots = if report.roots.is_empty() {
-        "none".to_owned()
-    } else {
-        report
-            .roots
-            .iter()
-            .map(|root| format!("`{}`", root.display()))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let _ = writeln!(text, "| Headless write roots | {roots} |");
-    let hosts = if report.hosts.is_empty() {
-        "none".to_owned()
-    } else {
-        report
-            .hosts
-            .iter()
-            .map(|host| format!("`{host}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let _ = writeln!(text, "| Headless hosts | {hosts} |");
-    let mut granted = 0;
-    for record in approvals {
-        let by = match record.resolution {
-            Some((ApprovalDecision::Deny, _)) | None => continue,
-            Some((_, ApprovalBy::User)) => "you",
-            Some((_, ApprovalBy::Policy)) => "policy",
-            Some((_, ApprovalBy::Hook)) => "hook",
-            _ => "unknown",
-        };
-        granted += 1;
-        let extent = match (&record.resolution, &record.detail.grant) {
-            (Some((ApprovalDecision::AllowOnce, _)), Some(grant)) => {
-                let mut parts: Vec<String> = grant
-                    .write
-                    .iter()
-                    .map(|path| format!("write {path}"))
-                    .collect();
-                match &grant.network {
-                    Some(NetworkGrant::Open) => parts.push("network access".to_owned()),
-                    Some(NetworkGrant::Hosts(hosts)) => {
-                        parts.extend(hosts.iter().map(|host| format!("connect to {host}")));
-                    }
-                    None => {}
-                    _ => {}
-                }
-                parts.join(", ")
-            }
-            _ => "no sandbox".to_owned(),
-        };
-        let _ = writeln!(
-            text,
-            "| Granted by {by}, one run | {} |",
-            crate::app::plain(&extent)
-        );
-    }
-    if granted == 0 {
-        let _ = writeln!(text, "| Granted this session | nothing |");
-    }
-    text
 }
 
 /// `/sandbox`: what confines this session's commands right now.
@@ -2538,7 +2416,7 @@ impl SlashCommand for Config {
             ));
         };
         let (verb, rest) = first_word(args);
-        let (key, value) = first_word(rest);
+        let (key, value) = first_key(rest);
         match (verb, key, value) {
             ("" | "ls" | "list", "", "") => {
                 let entries = config.config_list().await?;
@@ -2644,6 +2522,23 @@ fn first_word(text: &str) -> (&str, &str) {
     let text = text.trim();
     text.split_once(char::is_whitespace)
         .map_or((text, ""), |(word, rest)| (word, rest.trim()))
+}
+
+/// The first config key of `text` and the rest of it, trimmed. A part written as a
+/// JSON string can hold spaces, as in `permissions.commands."git push"`.
+fn first_key(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let (mut quoted, mut escaped) = (false, false);
+    let end = text.find(|character: char| {
+        match character {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            space => return !quoted && space.is_whitespace(),
+        }
+        false
+    });
+    end.map_or((text, ""), |end| (&text[..end], text[end..].trim()))
 }
 
 /// `/theme`: the colours the surface is drawn in.
@@ -2882,6 +2777,8 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[servo_agent_sdk::Wa
         services.warn(warning);
     }
 }
+
+mod permissions;
 
 #[cfg(test)]
 mod tests;

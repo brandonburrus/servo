@@ -931,6 +931,31 @@ fn a_refused_command_and_the_policys_answer_are_both_said() {
 }
 
 #[test]
+fn a_command_that_was_not_run_says_so_unless_quiet() {
+    for (quiet, plugin, said) in [
+        (false, "permissions", "not run: `rm` is refused\n"),
+        (true, "permissions", ""),
+        // A plugin says what it wants to say itself.
+        (false, "other", ""),
+    ] {
+        let mut out = writer(Mode::Human {
+            quiet,
+            commands: CommandLevel::Command,
+        });
+        out.event(&Event::committed(
+            1,
+            "2026-01-01T00:00:00Z",
+            CommittedPayload::ToolVetoed {
+                call_id: "call_1".into(),
+                plugin: plugin.to_owned(),
+                reason: "`rm` is refused".to_owned(),
+            },
+        ));
+        assert_eq!(String::from_utf8(out.out).expect("text"), said, "{plugin}");
+    }
+}
+
+#[test]
 fn what_was_granted_is_said_even_when_quiet() {
     let mut out = writer(Mode::Human {
         quiet: true,

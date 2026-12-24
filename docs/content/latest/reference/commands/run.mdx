@@ -48,7 +48,9 @@ servo run --no-session "suggest a name for this branch"
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
-| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
+| `--permissions all\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `--on-ask refuse\|fail` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
@@ -79,6 +81,53 @@ The session keeps a copy of each file, so `--resume` sends it again with every
 later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
 removes secrets from the text of a message, not from a file: a key shown in a
 screenshot, written in a PDF, or said in a recording is sent as it is.
+
+## Commands that need permission
+
+[Permission entries and the mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+apply to a headless run, which has nobody to ask. A command that needs an answer
+is refused before it starts, and so is every other command on its line. The
+model reads why, with the entry or mode behind it, and may go on another way.
+
+stderr shows a `not run:` line for each refusal, which `-q` drops. When the run
+ends, stderr lists the commands that nobody could give permission for, once
+each. `-q` and `--json` keep this list:
+
+```text
+warning: 2 commands needed permission, and nobody could give it:
+  git push origin main ("git push" in /Users/you/.servo/config.json)
+  npm install (permission mode manual)
+Hint: change the entry or mode that asked for it, or start servo without a command to be asked
+```
+
+A command a `deny` entry refuses is not on the list, because permission would not
+have let it run. The exit code stays the turn's.
+
+With `--on-ask fail` the run ends at the first command that needs an answer, with
+exit code `5` and no further model request. A `deny` entry does not end it. A
+[`permission_request` hook](/reference/built-in-plugins/hooks/) in your user
+config can answer in place of a person, and what it answers does not end the run.
+
+When the sandbox stops a command at a file an `ask` entry guards, that needs
+permission too. The command is not run again, and `--approve always` does not
+answer it.
+
+### From a command in a session
+
+A `servo run` that a `bash` call starts takes the calling session's mode,
+entries, and answers. Its own `ask` and `deny` entries, a project's stricter
+mode, and a stricter `--permissions` are added to them. Nothing it sets loosens
+them:
+
+- `--permissions all` under a `manual` session is a usage error, exit `2`.
+- Resuming a session this way runs it under the caller's permissions. Answers
+  given in the resumed session are left out, and the stricter of the two modes
+  holds.
+- When the calling session has permissions to hand on and cannot be reached, the
+  run does not start.
+
+Under the `macos` sandbox such a run does not start at all, because commands
+cannot reach the user config or the Servo home.
 
 ## Refused commands
 
@@ -223,7 +272,7 @@ answer does not fit, was cut off at the output token limit, or is empty, or the 
 refused. Without `--json`, stdout is then empty, and stderr has the reasons followed by
 the answer. Servo does not ask again.
 
-A run that ends with `1`, `3`, or `4` is not checked. Exit code `1` can also mean that
+A run that ends with `1`, `3`, `4`, or `5` is not checked. Exit code `1` can also mean that
 the answer fits but could not be written to stdout.
 
 An answer also does not count when it has a secret Servo knows, which is shown redacted,
@@ -309,7 +358,7 @@ Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
 plain answer stream stays empty. The first event is `session.created` for a new
 or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `5`). `model.error` and `command.reaped` also print a
+stream's `schema_version` (currently `6`). `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
@@ -332,6 +381,9 @@ limits. When a `cost` limit is set on a model with no known price, the same
 prefix names the model and the hint says to price it or remove
 `budgeting.limits.cost`, failing closed before any request.
 
+A turn that `--on-ask fail` stopped exits `5`. Its `Error:` line names the command
+and what asked for permission, and its `Hint:` line says how to allow it.
+
 A turn stopped because a plugin hook failed is a failure and exits `1`, with the
 `Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
 A turn a plugin stopped for any other purpose is not a failure and exits `0`.
@@ -351,6 +403,7 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
 | `4` | A limit stopped the turn. |
+| `5` | A command needed permission, and `--on-ask fail` ended the run. |
 | `6` | The answer does not fit `--output-schema`, or there is none. |
 
 ## Event JSON lines
@@ -370,6 +423,14 @@ the live stream and carry neither `seq` nor `ts`. `model.delta` has `req_id`
 plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta carries.
 The complete vocabulary is on the
 [Servo Events reference](/reference/servo-events/).
+
+A command that needed permission appears as a pair of events. `by: "policy"`
+means nobody could be asked:
+
+```json
+{"seq":9,"ts":"2026-12-15T12:00:03.000Z","type":"permission.requested","permission_id":"perm_1","call_id":"call_2","line":"git push origin main","items":[{"kind":"command","words":["git","push","origin","main"],"start":0,"end":20,"verdict":"ask","cause":{"type":"entry","entry":"git push","source":"/Users/you/.servo/config.json"},"suggested":"git push"}]}
+{"seq":10,"ts":"2026-12-15T12:00:03.001Z","type":"permission.resolved","permission_id":"perm_1","answer":"deny","by":"policy"}
+```
 
 ## Related
 

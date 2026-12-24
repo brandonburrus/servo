@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::cell::LazyCell;
 
 use servo_agent_sdk::{
-    AssistantBlock, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
-    ReapOutcome, SessionId, ToolCall, TurnReason,
+    AssistantBlock, CallId, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
+    PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnReason,
 };
 
 use crate::config::LogLevel;
@@ -681,6 +681,50 @@ impl<'a> Observation<'a> {
                 .log("approval_id", approval_id.as_str())
                 .log("decision", decision.as_str())
                 .log("by", by.as_str()),
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id,
+                line,
+                items,
+                unreadable,
+                rerun,
+            } => new("permission.requested", LogLevel::Info)
+                .log("permission_id", permission_id.as_str())
+                .log("call_id", call_id.as_ref().map(CallId::as_str))
+                .log("items", items.len() as u64)
+                .log("unreadable", unreadable.is_some().then_some(true))
+                .log("rerun", rerun.then_some(true))
+                .content(Some("line"), None, || line.as_str())
+                .content(Some("detail"), None, || serde_json::to_string(items).ok()),
+            EventPayload::PermissionResolved {
+                permission_id,
+                answer,
+                by,
+                reason,
+            } => new("permission.resolved", LogLevel::Info)
+                .log("permission_id", permission_id.as_str())
+                .log("answer", answer.as_str())
+                .log("by", by.as_str())
+                .content(Some("reason"), None, || reason.as_deref()),
+            EventPayload::PermissionRemembered {
+                kind,
+                pattern,
+                access,
+            } => new("permission.remembered", LogLevel::Info)
+                .log("kind", kind.as_str())
+                .log("access", access.map(PermissionAccess::as_str))
+                .content(Some("pattern"), None, || pattern.as_str()),
+            EventPayload::PermissionForgotten {
+                kind,
+                pattern,
+                access,
+            } => new("permission.forgotten", LogLevel::Info)
+                .log("kind", kind.map(PermissionKind::as_str))
+                .log("access", access.map(PermissionAccess::as_str))
+                .content(Some("pattern"), None, || pattern.as_deref()),
+            EventPayload::PermissionModeChanged { mode } => {
+                new("permission.mode_changed", LogLevel::Info).log("mode", mode.as_str())
+            }
             EventPayload::QuestionRequested {
                 question_id,
                 call_id,

@@ -16,15 +16,16 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
-    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, KeySource, LockedDir, OpenSession,
-    PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT, ResponseFormat,
-    ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings, SessionStore,
-    StoreError, StoredKey, StoredLog, TuiConfig, turn_left_open,
+    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
+    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, ReasoningEffort, SessionId, SpendLimits,
-    Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
+    SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
@@ -38,6 +39,7 @@ use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
+use crate::plan::SharedPermissions;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 
@@ -618,6 +620,46 @@ pub(crate) struct Request {
     pub(crate) policy: ProjectConfigPolicy,
     /// The definition a whole run follows.
     pub(crate) run_as: Option<Arc<ChildSpec>>,
+    /// What the command line, and the session that started this process, say about
+    /// permission.
+    pub(crate) permissions: StartPermissions,
+}
+
+/// What was said about permission before a session was opened, over its config.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StartPermissions {
+    /// `--permissions`.
+    pub(crate) mode: Option<PermissionMode>,
+    /// `--on-ask fail`.
+    pub(crate) end_on_ask: bool,
+    /// Whether a command of another session started this run, which may then
+    /// loosen nothing, whether or not that session has permissions to hand on.
+    pub(crate) nested: bool,
+    /// What the calling session allows, when it has any.
+    pub(crate) parent: Option<Inherited>,
+}
+
+impl StartPermissions {
+    /// What decides the session's commands, before its log has been read.
+    fn hold(&self, config: &PermissionsConfig, workspace: &Path) -> Result<Arc<Permissions>, Fail> {
+        let permissions = match &self.parent {
+            Some(parent) => {
+                Permissions::under(parent.clone(), config, workspace).map_err(|error| {
+                    Fail::new(
+                        format!(
+                            "the permissions of the calling session could not be read: {error}"
+                        ),
+                        "run the command again from the session, with the same servo",
+                    )
+                })?
+            }
+            None => Permissions::new(config),
+        };
+        if self.end_on_ask {
+            permissions.end_run_on_ask();
+        }
+        Ok(Arc::new(permissions))
+    }
 }
 
 /// The wiring an open session runs on, as of its build or its last reload.
@@ -769,7 +811,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approve,
         policy,
         run_as,
+        permissions: start,
     } = request;
+    let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
@@ -871,6 +915,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         prepared.policy,
         prepared.overrides.clone(),
         Arc::clone(&headless),
+        Arc::clone(&permissions),
         Arc::clone(&sandbox),
     );
     // After the children have theirs: only this session answers in the schema.
@@ -901,6 +946,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         children: children.clone(),
         policy,
         headless: Arc::clone(&headless),
+        permissions: SharedPermissions {
+            held: Arc::clone(&permissions),
+            own: true,
+        },
         sandbox,
         place,
     })?;
@@ -927,6 +976,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         plan.start()
     };
+    // After the log has said what the session was in, because the flag is newer.
+    if let Some(mode) = start.mode {
+        let chosen = if start.nested {
+            permissions.choose_stricter(mode)
+        } else {
+            permissions.choose(mode)
+        };
+        chosen.map_err(|error| {
+            Fail::new(
+                format!("--permissions {} was refused: {error}", mode.as_str()),
+                "drop the flag, or check that the session directory is writable",
+            )
+        })?;
+    }
     fanout.restore_history(log.events);
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
@@ -993,6 +1056,7 @@ pub(crate) struct CliRefresher {
     pub(crate) approve: Option<ApprovalPolicy>,
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
+    pub(crate) permissions: SharedPermissions,
     /// Read by the agents this run starts.
     pub(crate) sandbox: RunSandbox,
     pub(crate) read_only: bool,
@@ -1039,6 +1103,7 @@ impl SessionRefresher for CliRefresher {
             asks: self.asks,
             approve: self.approve,
             headless: &self.headless,
+            permissions: &self.permissions,
             read_only: self.read_only,
         })?;
         let refreshed = Installed::of(&prepared);
@@ -1090,6 +1155,10 @@ impl SessionRefresher for CliRefresher {
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             approval: Some(wired.approval),
+            permissions: self
+                .permissions
+                .own
+                .then(|| prepared.config.permissions.clone()),
             warnings: wired.warnings,
             ignored: ignored_effort_warnings(&prepared.config.providers),
             on_commit: Some(on_commit),

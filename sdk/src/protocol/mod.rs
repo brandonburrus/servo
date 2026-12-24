@@ -27,6 +27,7 @@ mod event;
 mod hook;
 mod log;
 mod message;
+mod permission;
 mod pick;
 mod plugin_host;
 mod prompt;
@@ -64,6 +65,11 @@ pub use message::{
     AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
     ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
     ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
+};
+pub use permission::{
+    COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess, PermissionCause, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionPattern,
+    PermissionVerdict,
 };
 pub use pick::PickItem;
 pub use plugin_host::{
