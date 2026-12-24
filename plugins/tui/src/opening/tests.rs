@@ -510,6 +510,34 @@ async fn the_task_of_the_command_line_goes_before_what_was_typed() {
     assert_eq!(desk.host.took(), ["the task", "typed"]);
 }
 
+/// The task is the work ahead of the first line that waits, whoever sent it: a command
+/// typed behind it runs once its turn has gone well and comes back when it has not.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_the_task_goes_only_once_its_turn_completes() {
+    for (reason, sent) in [
+        (TurnReason::Completed, vec!["the task", "!make"]),
+        (TurnReason::Interrupted, vec!["the task"]),
+        (TurnReason::Error, vec!["the task"]),
+    ] {
+        let start = FrontendStart::default().with_task(Some("the task".to_owned()));
+        let desk = Desk::with(start);
+        desk.sends("!make");
+        desk.host.goes_on();
+        desk.until("sent", |desk| !desk.host.took().is_empty())
+            .await;
+        settled().await;
+        assert_eq!(desk.host.took(), ["the task"], "the turn is running");
+
+        desk.host.session().finish_turn(reason);
+        settled().await;
+        assert_eq!(desk.host.took(), sent, "{reason:?}");
+        assert_eq!(desk.waiting(), 0, "{reason:?}");
+        let back = desk.shared.app().input.text().to_owned();
+        let kept = if sent.len() == 1 { "!make" } else { "" };
+        assert_eq!(back, kept, "{reason:?}");
+    }
+}
+
 /// The host says what to do about its own error, so it comes back as it was, and what
 /// was sent goes nowhere.
 #[tokio::test(start_paused = true)]

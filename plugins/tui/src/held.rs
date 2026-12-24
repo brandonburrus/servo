@@ -155,11 +155,14 @@ impl Held {
             return None;
         }
         let line = self.lines.pop_front()?;
-        self.out = (!self.lines.is_empty()).then(|| Out {
-            work: line.work(),
-            ending: None,
-        });
+        self.behind(line.work());
         Some(line)
+    }
+
+    /// Have the lines that wait do so for `work`, which has just been started: a line that
+    /// was let go, or the task the surface was started with.
+    pub(crate) fn behind(&mut self, work: Work) {
+        self.out = (!self.lines.is_empty()).then_some(Out { work, ending: None });
     }
 
     /// Whether the line that was let go is over with nothing to say that it went well, so

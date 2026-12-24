@@ -227,6 +227,7 @@ async fn attend(
             let mut app = shared.app();
             app.placed = true;
             app.sent(task.clone());
+            app.waiting.behind(Work::Turn);
         }
         if let Err(error) = monitor.send(session, task.clone(), &task) {
             shared.give_back().await;
