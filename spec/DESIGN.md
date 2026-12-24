@@ -1014,7 +1014,7 @@ arrows, without wrapping.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 49` (the rows matching, of all of them) is held against
+  something is typed, `N of 51` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
@@ -1043,7 +1043,7 @@ arrows, without wrapping.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 49), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 51), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.

@@ -126,8 +126,8 @@ A `-c` override on the command line is the nearest layer of all, in user scope w
 the source `-c`: it wins whole for a name it defines, so it must give a complete
 server entry rather than one field of an existing one.
 
-The plugin reads each layer through `PluginConfig::layers()` rather than the
-merged settings, because core merges objects key by key and a merge would build a
+The plugin reads each layer through `PluginConfig::extension::<Vec<SettingsLayer>>()`
+rather than the merged settings, because core merges objects key by key and a merge would build a
 server neither file wrote.
 
 ## The `mcp-<server>` command
@@ -190,10 +190,16 @@ it does not repeat the flags.
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was
 printed: servers are asked to mirror structured results as text, and printing
-both would spend the context twice. Servo does not answer MCP input requests or
-poll asynchronous task results. A call whose response requires input fails with
-exit code 1 and names the kinds requested (`sampling`, `elicitation`, `roots`,
-or opaque state); a task response fails with the task id and status. Neither is
+both would spend the context twice. A call whose response requires only
+elicitation is answered: each request goes through
+[MCP elicitation](plugin-system.md#hooks), to a hook, the owner, or the no-owner
+policy, and the call is sent again with the answers and the server's state, for at
+most ten rounds. The time the owner takes does not count against the call's
+timeout. Servo does not answer sampling or roots requests, or poll asynchronous
+task results. A call whose response requires any other input, or still requires
+input after the last round, fails with exit code 1 and names the kinds requested
+(`sampling`, `elicitation`, `roots`, or opaque state); a task response fails with
+the task id and status. Neither is
 retried automatically, and a task may still be running on the server. Any
 response variant other than a completed result, input-required, or task fails as
 unrecognized without repeating the call.
@@ -293,9 +299,10 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 - **Reconnect.** A connection that is found closed before a request (the process
   exited or the stream ended while idle) is dropped and made again. A start that
   fails in a way worth retrying (a remote server that is not answering yet) is tried
-  again up to three times, after 0.5, 1, and 2 seconds, then fails the request; the
-  next request starts a fresh cycle, so a server that recovers is picked up without a
-  reload. A tool call that has no result after the server's `timeout_s` (120 seconds
+  again up to three times, after 0.5, 1, and 2 seconds, within 75 seconds for the
+  whole attempt, then fails the request. The failure is remembered for 5 seconds, so
+  callers queued behind it fail at once; a request after that starts a fresh cycle,
+  so a server that recovers is picked up without a reload. A tool call that has no result after the server's `timeout_s` (120 seconds
   unless set) or a tool listing after 60 seconds drops the connecting generation and fails with a reconnect hint. A
   request that is in flight when the connection closes or times out is not repeated,
   because a tool call may already have taken effect: it exits 1 and says to run the
@@ -473,10 +480,10 @@ The plugin uses four additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
-- `PluginConfig::layers()` (with `ConfigScope` and `SettingsLayer`), each file's
-  own settings with its scope and path.
-- `Registry::secrets()` (a `SecretsHandle`), the build's secret store, readable once
-  registration is over.
+- `PluginConfig::extension::<Vec<SettingsLayer>>()` (with `ConfigScope`), each
+  file's own settings with its scope and path.
+- `HostContext::secrets()` (a `SecretsHandle`), the build's secret store, readable
+  once registration is over.
 - `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.

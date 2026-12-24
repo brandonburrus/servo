@@ -18,8 +18,10 @@ A session is a directory and its event log is the truth. `meta.json` is a cache 
 
 The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; a surface in another process uses the same boundary through the [session connection](protocols.md#session-connection) ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
 
-The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
-frontend drives with (`send`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `activity`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
+`SessionHandle` itself declares nothing: it is the name for three traits, each built on the one before. `SessionRef` is what a session is
+(`id`, `depth`, `model`, `cwd`, `dir`, `plugin_dir`, `title`, `activity`, `reasoning`, `approval_report`). `SessionOps` is what a command in a
+session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`). `SessionDriver` is what a
+frontend drives with (`ask`, `send`, `steer`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,

@@ -1,5 +1,17 @@
 # Log
 
+## 2026-12-24
+
+- Corrected the technical specs where the code had moved past them, after a review of every topic
+  spec against the code. No behavior changed. The larger ones: `CommandSpec` has no `kind`, and a
+  hosted or external command is chosen by how it is registered; `user_message` hooks run before
+  `turn_start`; a `permission_request` hook can answer a sandbox rerun (`by: "hook"`); a
+  `content_filter` ending is its own warning and the reply's calls still run; the MCP client answers
+  elicitation; `SessionHandle` is three traits; and `developer.message` carries text. The
+  [providers](tech/providers.md) and [protocols](tech/protocols.md) specs no longer list delivered
+  slices as planned, the plugin table marks the plugins that are not built, and the CLI table gains
+  `servo trust` and `servo mcp approve`.
+
 ## 2026-12-23
 
 - Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a

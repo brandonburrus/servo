@@ -146,13 +146,14 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `SERVO_API_KEY_ENV` | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`); its value names another environment variable, it is not the key itself. |
   | `SERVO_LOG_LEVEL` | Overrides `logging.level` for the local log only. Empty counts as unset; an invalid value is an error. It never affects OTLP or `include_content`. |
   | `SERVO_THEME` | The environment layer of `theme`: names a built-in theme or a file in the themes directory. An empty value counts as unset; an unknown or unloadable name is a configuration error. |
+  | `SERVO_MODELS_DEV_URL` | Replaces the URL the models.dev catalog is fetched from (`https://models.dev/api.json`). An empty value turns the fetch off. |
   | `SERVO_TUI_TRACE` | Names the file that receives TUI frame timings; unset writes nothing. |
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `TMPDIR` (names the directory the terminal surface writes its `Ctrl+E` draft file in; see [Sessions and storage](sessions.md)), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
   Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
-  Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
+  Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile and in the end-to-end harness, where `SERVO_FIXTURE_BIN` and `SERVO_MCP_FIXTURE_BIN` select the fixture build and the MCP fixture server, `SERVO_DOCS_ARCHIVES=0` builds the docs site without its archived editions, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
 - **Budgets.** `budgets.system_prompt_warn_limit` (default `10000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
 - **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
@@ -307,7 +308,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
     removed, and the file and its directory are created when missing. It refuses a
     file that is not valid JSONC without touching it, and what it writes applies
     to the running surface at once. The
-    shape is context (`prompt`, `transcript`, `completion`, `picker`, `approval`),
+    shape is context (`prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`,
+    `question`, `force_stop`),
     then action id, then a key string or an array of them:
     `{ "prompt": { "newline": ["shift+enter", "alt+j"] } }`. An entry replaces that
     action's default keys, `[]` leaves it with none, and an action the file does
@@ -531,9 +533,10 @@ does after the TUI's startup trust question is declined, and project layers reje
 
 ## Future config structure
 
-The shapes below are the agreed target for slices that have not shipped. Keys not
-present in the "Configuration" example above remain rejected with a hint naming the
-owning roadmap item; they are not accepted early.
+The shapes below are the agreed target. A key under a `PLANNED` comment has not
+shipped: it is rejected with a hint naming the owning roadmap item, and is not accepted
+early. A key a comment marks as shipped is read today, and is shown here so the
+planned keys beside it have their place.
 
 ```jsonc
 {
