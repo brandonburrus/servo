@@ -8,7 +8,9 @@
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{Background, SinkError, TuiConfig};
-use servo_agent_sdk::{BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning};
+use servo_agent_sdk::{
+    AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning,
+};
 use tokio::task::JoinHandle;
 
 use super::{Manager, Registered, failed, refusal};
@@ -102,6 +104,16 @@ impl Manager {
         self.registered(session, |registered| registered.background.upgrade())?
     }
 
+    /// Hide the secrets `session` knows in `value`, and say whether it had any.
+    pub(crate) fn redact_json(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        value: &mut serde_json::Value,
+    ) -> bool {
+        self.registered(session, |registered| registered.redaction.clone())
+            .is_some_and(|redaction| redaction.redact_json(value))
+    }
+
     /// Run the turn of `session` that reads what its agents answered.
     pub(crate) fn read_answers(&self, session: &Arc<dyn SessionHandle>) {
         self.registered(session, |registered| registered.closer.read_answers());
@@ -117,18 +129,20 @@ impl Manager {
         self.registered(session, |registered| registered.closer.log_failure())?
     }
 
-    /// Close `session`, and say apart what did not stop and what was not written.
+    /// Close `session`, with the checked answer of its run when it has one, and say
+    /// apart what did not stop and what was not written.
     pub(crate) async fn end(
         &self,
         session: &Arc<dyn SessionHandle>,
         reason: EndReason,
+        answer: Option<AnswerResult>,
     ) -> (Option<Error>, Option<SinkError>) {
         let registered = match self.take(session) {
             Ok(registered) => registered,
             Err(error) => return (Some(error), None),
         };
         let closer = registered.closer;
-        let closed = closer.close(reason).await;
+        let closed = closer.close_with(reason, answer).await;
         let stopping = closed.err().filter(|error| !closer.is_log_failure(error));
         (stopping, closer.log_failure())
     }

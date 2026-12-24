@@ -756,6 +756,9 @@ impl<'a> Observation<'a> {
                     message.as_str()
                 })
                 .content(Some("hint"), None, || hint.as_deref()),
+            EventPayload::RunResult { result } => new("run.result", LogLevel::Info)
+                .log("valid", result.valid)
+                .log("error_count", result.errors.len() as u64),
             _ => return None,
         };
         Some(observation)

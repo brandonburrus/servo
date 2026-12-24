@@ -145,6 +145,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `mcp.elicitation.requested` | yes | `server`, `request_id`, `mode` (`form`\|`url`), `message` (redacted). An MCP server asked the session to elicit input |
 | `mcp.elicitation.resolved` | yes | `server`, `request_id`, `mode`, `action` (`accept`\|`decline`\|`cancel`), `source` (`user`\|`hook`\|`policy`\|`cancel`), `reason?` (for example `no_owner`, `unsupported_mode`, `missing_url`, `invalid_schema`, `unsupported_schema`, `invalid_answer`, `cancelled`) |
 | `plugin.error` | yes | `plugin`, `point`, `message`. Emitted once per plugin per session for the first fault, naming the hook point where it happened and the error, panic, timeout, or invalid answer. |
+| `run.result` | yes | `valid`, then `value` when it is true, or `errors` [{`path`, `message`}] and `answer` when it is false. How the answer of a `servo run --output-schema` that finished fits its schema ([visibility](visibility.md#structured-answers)). The last event before the session closes. `path` is a JSON pointer into the answer, empty for the whole of it. |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
 | `session.notice` | yes | `kind`, `message`. A neutral outcome that needs no action, emitted for example by compaction as `kind: "compaction"`; not a warning, carries no hint, and is not part of the transcript the model sees. `kind` is an open string: a surface renders the kinds it knows (today `compaction`, and `feedback`, a short status for the person) and ignores any other while preserving the value in the log. |
 | `session.progress` | no | `kind`, `message`. Something of a notice kind is running, `compaction` today, until a `session.notice` of the kind or a warning follows. Broadcast only, so a log never says something is still running after a crash. |
@@ -237,6 +238,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `reasoning.changed` | Nothing: reasoning effort is request metadata, not a message. The next request carries it as `model.request.reasoning_effort` when one is in force. |
 | `session.notice` | Nothing: a notice is a surface outcome (a compaction report), not a transcript message and never sent to the model. |
 | `model.side_request` | Nothing: it is what a request apart from the conversation used. What the plugin did with the answer, such as a `context.edit`, is its own event. |
+| `run.result` | Nothing: it judges the last answer, which is already in the transcript. |
 | `session.renamed` | Nothing: a name is the session's label, not a message. |
 
 Text the fold puts in a message, snapshot, warning, or error, and a session's

@@ -172,6 +172,23 @@
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
     },
+    "AnswerError": {
+      "description": "One reason an answer does not fit its schema.",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where in the answer, as a JSON Pointer. Empty for the whole of it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ],
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -2566,6 +2583,41 @@
             "type",
             "kind",
             "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The checked answer of a run: its value, or why it does not fit.",
+          "properties": {
+            "answer": {
+              "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "errors": {
+              "description": "Why it does not fit.",
+              "items": {
+                "$ref": "#/$defs/AnswerError"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "run.result",
+              "type": "string"
+            },
+            "valid": {
+              "description": "Whether the answer fits the schema.",
+              "type": "boolean"
+            },
+            "value": {
+              "description": "The answer, when it fits. An answer of `null` is one too."
+            }
+          },
+          "required": [
+            "type",
+            "valid"
           ],
           "type": "object"
         },

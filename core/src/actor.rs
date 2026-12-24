@@ -16,10 +16,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Activity, AgentInfo, AgentLoad, BackgroundProcesses, BackgroundWakeEvent, CallId, ChildHandle,
-    ChildSpec, Delivery, EndReason, Error, EventStream, HistoryPage, Input, ModelInfo, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, TurnOutcome, WakeTrigger, WatchFrom, Watched,
+    Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
+    ChildHandle, ChildSpec, Delivery, EndReason, Error, EventStream, HistoryPage, Input, ModelInfo,
+    QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
+    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, TurnOutcome, WakeTrigger,
+    WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -82,6 +83,7 @@ enum Call {
     /// End the session, and stop driving it.
     End {
         reason: EndReason,
+        answer: Option<AnswerResult>,
         reply: oneshot::Sender<Result<()>>,
     },
 }
@@ -115,14 +117,27 @@ impl fmt::Debug for Closer {
 impl Closer {
     /// End the session with `reason` and wait for its `session.end` hooks.
     pub async fn close(&self, reason: EndReason) -> Result<()> {
-        let (reply, answer) = oneshot::channel();
+        self.close_with(reason, None).await
+    }
+
+    /// [`close`](Self::close), with the checked answer of the run as the last event of
+    /// the session.
+    pub async fn close_with(&self, reason: EndReason, answer: Option<AnswerResult>) -> Result<()> {
+        let (reply, closed) = oneshot::channel();
         let Some(calls) = self.calls.upgrade() else {
             return Err(Error::Other("the session is no longer running".to_owned()));
         };
-        if calls.send(Call::End { reason, reply }).is_err() {
+        if calls
+            .send(Call::End {
+                reason,
+                answer,
+                reply,
+            })
+            .is_err()
+        {
             return Err(Error::Other("the session is no longer running".to_owned()));
         }
-        answer
+        closed
             .await
             .map_err(|_| Error::Other("the session is no longer running".to_owned()))?
     }
@@ -1394,6 +1409,7 @@ async fn drive(
             session.abandon_turn().await;
             Closing {
                 reason: EndReason::Error,
+                answer: None,
                 // The close that was waiting for the turn went with the unwind,
                 // so it is answered from where it was kept instead: the frontend
                 // that ended the session hears how the teardown went, and does
@@ -1468,6 +1484,7 @@ async fn turns(
                         () = token.cancelled() => {
                             return Closing {
                                 reason: EndReason::Interrupted,
+                                answer: None,
                                 ack: None,
                                 failure: None,
                             };
@@ -1481,6 +1498,7 @@ async fn turns(
                 // Every handle is gone: nothing is left to report an ending to.
                 return Closing {
                     reason: end_reason(last),
+                    answer: None,
                     ack: None,
                     failure: None,
                 };
@@ -1531,6 +1549,7 @@ async fn turns(
                         Err(mpsc::error::TryRecvError::Disconnected) => {
                             return Closing {
                                 reason: end_reason(last),
+                                answer: None,
                                 ack: None,
                                 failure: None,
                             };
@@ -1547,6 +1566,7 @@ async fn turns(
                 last = reason;
                 return Closing {
                     reason: end_reason(last),
+                    answer: None,
                     ack: None,
                     failure: None,
                 };
@@ -1705,6 +1725,7 @@ async fn run(
             }
             return Ran::End(Closing {
                 reason: EndReason::Error,
+                answer: None,
                 ack: owed(mailbox.deferred),
                 failure: Some(error),
             });
@@ -1775,6 +1796,7 @@ async fn run(
     if interrupted {
         return Ran::End(Closing {
             reason: EndReason::Interrupted,
+            answer: None,
             ack: None,
             failure: None,
         });
@@ -1955,6 +1977,7 @@ impl Served {
             Self::End(closing) => Some(closing),
             Self::Gone => Some(Closing {
                 reason: end_reason(last),
+                answer: None,
                 ack: None,
                 failure: None,
             }),
@@ -2116,6 +2139,7 @@ async fn finish_idle(
     if unlogged {
         return Served::End(Closing {
             reason: EndReason::Error,
+            answer: None,
             ack: None,
             failure: None,
         });
@@ -2191,8 +2215,13 @@ async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &Queue) -> S
         }
         // The end itself is run by `end`, which owns the child-first order and is
         // also the path a dropped mailbox takes.
-        Call::End { reason, reply } => Served::End(Closing {
+        Call::End {
             reason,
+            answer,
+            reply,
+        } => Served::End(Closing {
+            reason,
+            answer,
             ack: Some(reply),
             failure: None,
         }),
@@ -2202,6 +2231,8 @@ async fn serve(call: Call, session: &mut Session, ids: &Ids, queue: &Queue) -> S
 /// The end of a session: why it ended, and who is owed the result of the teardown.
 struct Closing {
     reason: EndReason,
+    /// The checked answer of the run that ends with the session.
+    answer: Option<AnswerResult>,
     /// `None` when the mailbox itself closed: the process is ending this session
     /// because every handle on it is gone, so there is no one to report a short
     /// log to.
@@ -2236,7 +2267,14 @@ async fn end(
     for _ in 0..queue.abandon() {
         idle.finish(None);
     }
-    let ended = teardown(&mut session, closing.reason, children, shutdown_children).await;
+    let ended = teardown(
+        &mut session,
+        closing.reason,
+        closing.answer,
+        children,
+        shutdown_children,
+    )
+    .await;
     idle.note_failure(session.log_failure());
     // The session is over, so what a frontend still holds of it -- its read
     // history, and the writer behind the log -- must not outlive it: a retained
@@ -2261,6 +2299,7 @@ async fn end(
 async fn teardown(
     session: &mut Session,
     reason: EndReason,
+    answer: Option<AnswerResult>,
     children: &Children,
     shutdown_children: bool,
 ) -> Result<()> {
@@ -2285,7 +2324,7 @@ async fn teardown(
     // The session stops the commands it hosts itself, before it releases the
     // writer: a command still running when the turn that opened it is over gets
     // to record its `finished`, and one that will not stop is a failure here.
-    failure = failure.or(session.end(reason).await.err());
+    failure = failure.or(session.end_with(reason, answer).await.err());
     if failure.is_none() {
         failure = session.log_failure().map(unlogged);
     }

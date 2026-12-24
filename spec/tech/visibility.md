@@ -270,23 +270,40 @@ meaning they have on [`agent start`](subagents.md#the-agent-command).
 from standard input, when the task does not come from there.
 
 - **Only where the provider enforces it.** The schema goes with every request in the
-  provider's own form, in strict mode. The run is refused before anything is sent when the
-  model is known not to support it, and also when nothing says whether it does. That message
-  names `capabilities.request_params`, where the owner can declare `response_format`.
+  provider's own form, in strict mode, under the name `answer`. The run is refused before
+  anything is stored or sent when the model is known not to support it, and also when nothing
+  says whether it does. A declaration in `capabilities.request_params` decides, and the
+  models.dev catalog where there is none
+  ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
+  where the owner can add `response_format`. When a fact is missing and the catalog is due to
+  be fetched, the run waits for it once, so a first run on a new machine is not refused for
+  nothing.
 - **The last turn's answer is the result.** A run can hold several turns, because an agent's
   result or a job's wake starts one. The schema goes with every request, so earlier answers fit
   it too, but only the last one is checked and printed, once the run is over.
 - **Servo checks the answer anyway**, since a gateway can accept a schema and ignore it. An
-  answer that does not fit, or a refusal, ends the run with exit code `6` and the reasons on
-  stderr. There is no second try.
-- **Standard output holds only the JSON.** With `--json`, the last line is
-  `{"type":"run.result","valid":true,"value":...}`, or `"valid":false` with `"errors"`, a list
-  of a path and a message. The session's log holds the outcome too, so that
+  answer that does not fit, a refusal, a cut-off answer, or none ends the run with exit code
+  `6`, and stderr has the reasons and then the answer. With `--json` the answer is in
+  `run.result` instead. There is no second try. A run that ends
+  `1`, `3`, or `4` is not checked, so exit `0` always means that a fitting answer was printed.
+- **Standard output holds only the JSON**, as the model wrote it. Control and direction
+  characters are written as JSON escapes, so a terminal does not act on them.
+- **`run.result` is the last event** of the log and of `--json`: `valid`, then `value`, or
+  `errors`, a list of a path and a message, and the `answer`
+  ([protocols](protocols.md#event-schema)). The log has it so that
   [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
-- A schema that is not valid, or uses a feature Servo's checker does not know, exits `2`. A
-  provider's strict mode can accept less than JSON Schema does, such as requiring every
-  property. When it rejects the schema, the run exits `2` with the provider's message.
+- A schema that is not valid, uses a feature Servo's checker does not know, or refers to
+  another file or address exits `2`. Servo loads nothing a schema names. A provider's strict
+  mode can accept less than JSON Schema does, such as requiring every property. When it rejects
+  the schema, the run exits `2` with the provider's message: a 400 or 422 before any reply of
+  this run that mentions `response_format` or `schema`.
+- The check has bounds, so that neither the model nor a schema from somewhere else can hang it:
+  a schema of at most 256 KiB, an answer that nests at most 64 levels, and 10 seconds. An answer
+  that has a secret Servo knows does not fit either, and is shown redacted.
+- The keys of the schema are sent in alphabetical order, because Servo sorts JSON to keep
+  requests byte-identical. A model that should reason before it answers needs property names
+  that sort that way.
 
 ### Runs that are not saved
 

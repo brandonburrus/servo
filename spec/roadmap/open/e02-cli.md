@@ -41,7 +41,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F91 — Headless run contract extensions** (M10) (P1) (after `F18`) ([spec](../../tech/visibility.md#headless-runs))
   - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
-  - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
+  - [x] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`)
   - [ ] **S269** — Route bare `servo`, `servo app`, and `servo web` to their surfaces, reporting unavailable surfaces with fixes.
   - [ ] **S358** — Launch the desktop app from `servo app`, reusing the CLI session store and reporting missing dependencies.

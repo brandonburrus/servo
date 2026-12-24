@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-24
+
+- `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
+  The new `run.result` event ends the log and `--json`, with its sequence and time like every
+  committed event ([visibility](tech/visibility.md#structured-answers)).
+
 ## 2026-12-23
 
 - Agents in use (`F54`). `agent wake` says which agents to wait for, and a wake on agents holds

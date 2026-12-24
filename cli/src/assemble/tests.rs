@@ -110,6 +110,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         descendants: Vec::new(),
         prepared,
         params: serde_json::Map::new(),
+        output_schema: None,
         effort: None,
         forward: Arc::new(DiscardEvents),
         asks: false,

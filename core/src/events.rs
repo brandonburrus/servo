@@ -220,7 +220,9 @@ impl Emitter {
         }
     }
 
-    fn commit_durable(&self, payload: CommittedPayload) -> bool {
+    /// Commit an event and nothing on the back of it, for the one that has to be last:
+    /// [`Self::commit`] may follow it with a warning. Returns whether it was written.
+    pub(crate) fn commit_durable(&self, payload: CommittedPayload) -> bool {
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.

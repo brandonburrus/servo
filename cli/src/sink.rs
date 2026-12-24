@@ -67,6 +67,12 @@ pub(crate) struct StreamSink {
     told: AtomicBool,
     /// Why the last turn that failed did, for the caller to say.
     failure: Mutex<Option<String>>,
+    /// Why the last reply is not a whole answer, when it is not one.
+    cut_short: Mutex<Option<&'static str>>,
+    /// Set once the model has answered a request of this run.
+    replied: AtomicBool,
+    /// Set when the endpoint refused the run's first request over its output schema.
+    schema_refused: AtomicBool,
     /// Set once a piece of the answer has gone to the answer stream, so the turn
     /// ending does not print the whole of it a second time.
     streamed: AtomicBool,
@@ -104,6 +110,9 @@ impl StreamSink {
         Self {
             told: AtomicBool::new(false),
             failure: Mutex::new(None),
+            cut_short: Mutex::new(None),
+            replied: AtomicBool::new(false),
+            schema_refused: AtomicBool::new(false),
             streamed: AtomicBool::new(false),
             mode,
             stream,
@@ -157,6 +166,56 @@ impl StreamSink {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Why the last reply is not a whole answer: a refusal, or one that was cut off.
+    /// Its text can still be valid JSON, as `12` is of `123`.
+    pub(crate) fn cut_short(&self) -> Option<&'static str> {
+        *self
+            .cut_short
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the endpoint refused the run's first request over its output schema.
+    /// One it has answered under before is not what a later refusal is about.
+    pub(crate) fn schema_refused(&self) -> bool {
+        self.schema_refused.load(Ordering::Relaxed)
+    }
+
+    /// Keep what the run asks about the model's replies once a turn is over.
+    fn note_reply(&self, payload: &EventPayload) {
+        let cut_short = |why| {
+            *self
+                .cut_short
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = why;
+        };
+        match payload {
+            EventPayload::ModelRequest { .. } => cut_short(None),
+            EventPayload::ModelResponse { .. } => self.replied.store(true, Ordering::Relaxed),
+            EventPayload::Warning { code, .. } => match code.as_str() {
+                "refusal" => cut_short(Some("the model refused to answer")),
+                "content_filter" => {
+                    cut_short(Some("the endpoint's content filter ended the answer"));
+                }
+                "truncated" => {
+                    cut_short(Some("the answer was cut off at the output token limit"));
+                }
+                _ => {}
+            },
+            EventPayload::ModelError {
+                status: Some(400 | 422),
+                message,
+                ..
+            } if !self.replied.load(Ordering::Relaxed) => {
+                let message = message.to_ascii_lowercase();
+                if message.contains("response_format") || message.contains("schema") {
+                    self.schema_refused.store(true, Ordering::Relaxed);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -216,6 +275,7 @@ impl EventSink for StreamSink {
         if let Some(message) = turn_failure(&event) {
             *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
         }
+        self.note_reply(&event.payload);
         if commits(&event) || self.is_streamed_text(&event) {
             // Part of the turn's own record: the frontend gets it however far
             // behind it is, and the turn does not wait for room to be made.

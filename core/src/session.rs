@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
+    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
+    EndReason, Error, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
     NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
     SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
     TurnStartInput, UserMessageInput,
@@ -1812,7 +1812,7 @@ impl Session {
     ///
     /// The live redaction boundary, shared with handles and the host.
     #[must_use]
-    pub(crate) fn redaction(&self) -> RedactionBoundary {
+    pub fn redaction(&self) -> RedactionBoundary {
         self.redaction.clone()
     }
 
@@ -2549,6 +2549,16 @@ impl Session {
     /// any one caller, so a frontend that ends a session by driving one turn and a
     /// driver that ends a child both leave the same record behind.
     pub async fn end(&mut self, reason: EndReason) -> Result<()> {
+        self.end_with(reason, None).await
+    }
+
+    /// [`end`](Self::end), with the checked answer of the run that ends with the session
+    /// as its last event.
+    pub async fn end_with(
+        &mut self,
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+    ) -> Result<()> {
         // Only an announced session is finished for good: one that is closed
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
@@ -2615,6 +2625,11 @@ impl Session {
                 matches!(reason, EndReason::Error) || self.emitter.failure().is_some(),
             )
             .await;
+        // After every step above, since each of them can still write an event.
+        if let Some(result) = answer {
+            self.emitter
+                .commit_durable(CommittedPayload::RunResult { result });
+        }
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process.

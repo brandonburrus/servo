@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Attachment, Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
-    ProjectConfigPolicy, SessionStore, Started, StoredLog, TuiConfig,
+    Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
+    ProjectConfigPolicy, RedactionBoundary, SessionStore, Started, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -43,6 +43,7 @@ use crate::worktree::{Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
+mod facts;
 mod owner;
 
 pub(crate) use owner::{Assembled, Move, Unopened};
@@ -129,6 +130,7 @@ struct Registered {
     deferred: Option<Deferred>,
     /// Weak like the session: only an owner that is still driving it asks.
     background: Weak<Background>,
+    redaction: RedactionBoundary,
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
@@ -320,8 +322,7 @@ impl Manager {
         // A new session was checked before it was stored; a resumed one is
         // checked here, before anything is written to its log.
         if resuming {
-            accepted(&prepared, &open.attachments, self.run_as.as_deref())
-                .map_err(Unopened::Refused)?;
+            accepted(&prepared, &open, self.run_as.as_deref()).map_err(Unopened::Refused)?;
         }
         let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
@@ -336,6 +337,7 @@ impl Manager {
             unsettled,
             descendants,
             params: open.params,
+            output_schema: open.output_schema,
             effort: open.effort,
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded unless the caller asked for it.
@@ -405,6 +407,7 @@ impl Manager {
         let background = session
             .background()
             .map_or_else(Weak::new, |background| Arc::downgrade(&background));
+        let redaction = session.redaction();
         let Started {
             session, closer, ..
         } = servo_agent_core::start(session, hosted, children, fanout);
@@ -417,6 +420,7 @@ impl Manager {
                 installed,
                 deferred,
                 background,
+                redaction,
             },
         );
         // Only a session that opened has said them: an open that failed leaves them
@@ -688,7 +692,6 @@ impl Manager {
             ..
         } = opening;
         // git runs on the blocking pool, off the thread driving the sessions.
-        let attachments = open.attachments.clone();
         let asked = open.clone();
         let at_once = self.at_once;
         let run_as = self.run_as.clone();
@@ -697,10 +700,10 @@ impl Manager {
             // for a session made in one, and a worktree refused here is discarded.
             let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
                 let next = prepare_in(path)?;
-                accepted(&next, &attachments, run_as.as_deref())?;
+                accepted(&next, &asked, run_as.as_deref())?;
                 Ok(next)
             })?;
-            accepted(&arranged.0, &attachments, run_as.as_deref())?;
+            accepted(&arranged.0, &asked, run_as.as_deref())?;
             Ok(arranged)
         })
         .await
@@ -853,6 +856,7 @@ impl Manager {
         let overrides = self.overrides.clone();
         let again = self.overrides.clone();
         let startup = self.take_startup();
+        let asks = open.clone();
         // The store's opening, the config load, the key resolution, and the
         // session's directory are all filesystem work; a current-thread runtime
         // has no other thread to drive the frontend while they run.
@@ -868,6 +872,12 @@ impl Manager {
                 policy,
                 &overrides,
             )
+            .and_then(|prepared| {
+                facts::informed(prepared, &asks, || {
+                    let (model, cwd) = (prepare_model.as_deref(), here.as_deref());
+                    assemble::prepare_with_policy(model, cwd, policy, &overrides)
+                })
+            })
             .map_err(Unopened::Failed)?;
             Ok::<_, Unopened>((opening, prepared))
         })
@@ -895,19 +905,24 @@ impl Manager {
         let policy = self.policy();
         let overrides = self.overrides.clone();
         let startup = self.take_startup();
+        let asks = open.clone();
         self.resume_opened(opening, open, said, move |stored| {
             // The stored provider is what the session resumes on, and a provider
             // that has since been removed or lost its key would fail here: the
             // override is read into the spec so the replacement is chosen before
             // setup.
             let spec = assemble::spec(model.as_deref(), Some(stored));
-            assemble::prepare_opening(
+            let cwd = stored.meta().cwd;
+            let prepared = assemble::prepare_opening(
                 startup,
                 spec.as_deref(),
-                Some(&stored.meta().cwd),
+                Some(&cwd),
                 policy,
                 &overrides,
-            )
+            )?;
+            facts::informed(prepared, &asks, || {
+                assemble::prepare_with_policy(spec.as_deref(), Some(&cwd), policy, &overrides)
+            })
         })
         .await
     }
@@ -1474,19 +1489,20 @@ fn replacement(open: &OpenOptions, path: &Path, model: String, effort: Option<&s
     }
 }
 
-/// Refuse a file of a kind the prepared model is declared not to take, and a
-/// definition this config cannot hold a run to.
+/// Refuse a file of a kind the prepared model is declared not to take, a flag it is not
+/// known to be able to keep, and a definition this config cannot hold a run to.
 fn accepted(
     prepared: &app::Prepared,
-    attachments: &[Attachment],
+    open: &OpenOptions,
     run_as: Option<&ChildSpec>,
 ) -> std::result::Result<(), Fail> {
     run::check_declared_parts(
         &prepared.config.reasoning_profile(&prepared.config.model),
         &prepared.config.model.provider,
         &prepared.config.model.id,
-        attachments,
+        &open.attachments,
     )?;
+    facts::check(prepared, open)?;
     let Some(spec) = run_as else {
         return Ok(());
     };

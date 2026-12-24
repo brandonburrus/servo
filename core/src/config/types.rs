@@ -855,6 +855,29 @@ impl Config {
         echo.is_some() && parts && knobs
     }
 
+    /// Whether `model` takes a JSON Schema in `response_format`: what its
+    /// `request_params` declares, else what the models.dev catalog says. `None` is a
+    /// model neither speaks of.
+    #[must_use]
+    pub fn structured_output(&self, model: &ResolvedModel) -> Option<bool> {
+        let provider = self.providers.get(&model.provider);
+        let declared = provider
+            .and_then(|provider| provider.models.get(&model.id))
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.request_params.as_ref())
+            .or_else(|| {
+                provider.and_then(|provider| provider.capabilities.request_params.as_ref())
+            });
+        match declared {
+            Some(declared) => Some(declared.contains(&RequestParam::ResponseFormat)),
+            None => {
+                self.catalog
+                    .facts(&model.provider, &model.id)
+                    .structured_output
+            }
+        }
+    }
+
     /// What every model costs: the prices and cache rates the config states, and
     /// the models.dev cache's for a model the config does not price, for plugins
     /// to cost a session by.

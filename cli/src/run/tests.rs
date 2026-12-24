@@ -20,11 +20,11 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Heard, Pending, StoreError, check_declared_parts, command_level,
-    defined_worktree, encode_pending, end_reason, exit_code, failure_lines, merge_verdict,
-    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
-    report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
-    worktree_choice,
+    AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, Pending,
+    StoreError, check_declared_parts, checked, command_level, defined_worktree, encode_pending,
+    end_reason, exit_code, failure_lines, merge_verdict, misfit_lines, on_ctrl_c, pending_outcomes,
+    read_attachment, read_attachments, read_task, reconcile, report_teardown_failure, same_pid,
+    split_pending, stop_lines, torn_log_warning, worktree_choice,
 };
 use servo_agent_sdk::TurnReason;
 
@@ -1136,7 +1136,7 @@ impl Held {
             session: &self.session,
             sink: &self.sink,
             cancel: &self.cancel,
-            json: true,
+            draws: false,
         }
     }
 
@@ -1157,7 +1157,7 @@ impl Held {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), hears, waiting),
+                .hold(Input::new("do it"), hears, waiting, &mut String::new()),
         )
         .await
         .expect("the conversation ends")
@@ -1602,4 +1602,74 @@ fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
         let settled = defined_worktree(spec, choice.clone(), access);
         assert_eq!(settled.ok(), expected, "{choice:?} for {access:?}");
     }
+}
+
+fn schema_for(value: &serde_json::Value) -> AnswerSchema {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("schema.json");
+    fs::write(&path, value.to_string()).expect("a schema");
+    AnswerSchema::read(&crate::answer::SchemaSource::File(path))
+        .unwrap_or_else(|fail| panic!("{fail}"))
+}
+
+#[test]
+fn a_misfit_is_said_with_its_reasons_and_the_answer() {
+    let result = AnswerResult::misfit(
+        vec![AnswerError::new("/n", "want number\u{1b}[31m")],
+        "{\"n\": \"x\u{202e}\"}",
+    );
+    let lines = misfit_lines(&result, false);
+    assert!(lines[0].contains("the answer does not fit --output-schema"));
+    assert_eq!(lines[1], "  at /n: want number");
+    assert_eq!(lines[2..], ["the answer was:", "{\"n\": \"x\"}"]);
+    assert_eq!(
+        misfit_lines(&result, true).len(),
+        2,
+        "the log on stdout has the answer"
+    );
+    let silent = AnswerResult::misfit(vec![AnswerError::new("", "nothing")], "");
+    assert_eq!(misfit_lines(&silent, false).len(), 2);
+    assert!(misfit_lines(&AnswerResult::fits(true.into()), false).is_empty());
+}
+
+/// `12` is a number, and so is what is left of `123` when it is cut off.
+#[tokio::test]
+async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
+    use servo_agent_core::EventSink as _;
+    let schema = schema_for(&serde_json::json!({"type": "integer"}));
+    let (url, _) = model(Vec::new());
+    let held = Held::on(&url).await;
+    assert!(checked(&schema, "12", &held.sink, |_| false).valid);
+
+    let truncated = servo_agent_sdk::CommittedPayload::Warning {
+        code: "truncated".to_owned(),
+        message: "the reply was cut off".to_owned(),
+        hint: None,
+    };
+    held.sink
+        .write(servo_agent_sdk::Event::committed(1, "now", truncated))
+        .expect("written");
+    let result = checked(&schema, "12", &held.sink, |_| false);
+    assert!(!result.valid);
+    assert_eq!(result.answer.as_deref(), Some("12"));
+}
+
+/// The value is what the log and `--json` get, and there an escaped secret is plain.
+#[tokio::test]
+async fn an_answer_with_a_secret_is_none_and_does_not_show_it() {
+    let schema = schema_for(&serde_json::json!({"type": "object"}));
+    let (url, _) = model(Vec::new());
+    let held = Held::on(&url).await;
+    let redact = |value: &mut serde_json::Value| {
+        let had = value["key"] == "p\"w";
+        if had {
+            value["key"] = "[redacted]".into();
+        }
+        had
+    };
+    let result = checked(&schema, r#"{"key":"p\"w"}"#, &held.sink, redact);
+    assert!(!result.valid);
+    assert_eq!(result.answer.as_deref(), Some(r#"{"key":"[redacted]"}"#));
+    assert!(result.errors[0].message.contains("a secret"));
+    assert!(checked(&schema, r#"{"key":"plain"}"#, &held.sink, redact).valid);
 }

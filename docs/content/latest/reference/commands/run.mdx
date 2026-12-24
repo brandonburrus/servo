@@ -27,6 +27,7 @@ servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 servo run --attach standup.mp3 "list the action items"
 servo run --agent reviewer "review the changes since main"
+servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 ```
 
 ## Options
@@ -45,6 +46,7 @@ servo run --agent reviewer "review the changes since main"
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
+| `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
 
 ## Attach files
 
@@ -158,6 +160,61 @@ It is a usage error, exit `2` with nothing sent, when:
 A session does not remember its definition. Pass `--agent` again when you resume
 one. The session keeps the directory it was started in.
 
+## Get the answer as JSON
+
+`--output-schema <file>` holds the answer to a [JSON Schema](https://json-schema.org),
+so a script can read it without parsing prose. Given this `severity.json`:
+
+```json
+{
+  "type": "object",
+  "properties": { "severity": { "enum": ["low", "high"] } },
+  "required": ["severity"],
+  "additionalProperties": false
+}
+```
+
+the run prints the JSON and nothing else on stdout:
+
+```sh
+servo run --output-schema severity.json "how severe is the bug in issue.txt?" | jq -r .severity
+```
+
+Servo sends the schema with every request, for the provider to enforce, and checks
+the final answer itself. A run can take several turns, and only the last answer is
+checked and printed. The schema replaces a `response_format` from your config for this
+run, and agents the run starts do not get it.
+
+Exit code `0` means a fitting answer was printed. Exit code `6` means there is none: the
+answer does not fit, was cut off at the output token limit, or is empty, or the model
+refused. Stdout is then empty, and stderr has the reasons followed by the answer. Servo
+does not ask again. A run that ends with `1`, `3`, or `4` is not checked.
+
+An answer also does not count when it has a secret Servo knows, which is shown redacted,
+when it nests more than 64 levels, or when checking it takes more than 10 seconds.
+
+With `--json`, the last event on stdout is [`run.result`](/reference/servo-events/). It
+has the value, or the reasons and the answer that did not fit.
+
+The model must be known to support structured output. Servo looks for
+`response_format` in
+[`capabilities.request_params`](/reference/configuration/config-json/#dialect-and-request-knobs),
+and in the models.dev catalog when that key is not set. Otherwise the run exits `2`
+before anything is sent.
+
+These also exit `2`:
+
+- a schema that is not JSON or not a valid JSON Schema;
+- a schema whose `$ref` points to another file or address, because Servo loads neither;
+- a schema the provider rejects on the first request. Strict modes often accept less
+  than JSON Schema does, and may want every property listed in `required`;
+- `--output-schema -` when the task is `-` too;
+- a schema larger than 256 KiB.
+
+Servo sends the schema's keys in alphabetical order, and a model tends to write
+properties in the order it was sent. If it should reason before it answers, choose
+names that sort that way, such as `analysis` before `verdict`.
+
 ## Agents the run starts
 
 A run whose model starts [agents](/docs/use/agents/) goes on until none of them is
@@ -228,6 +285,7 @@ line on stderr, which `-q` keeps and `--json` keeps off stdout.
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C` or a termination signal). |
 | `4` | A limit stopped the turn. |
+| `6` | The answer does not fit `--output-schema`, or there is none. |
 
 ## Event JSON lines
 

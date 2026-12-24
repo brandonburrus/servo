@@ -1730,11 +1730,11 @@ async fn an_owner_ends_its_session_once_and_hears_how() {
     let sessions = manager();
     let session = opened_session(&sessions, &dir).await;
 
-    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed).await;
+    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed, None).await;
     assert_eq!(stopping, None);
     assert!(unwritten.is_none(), "{unwritten:?}");
 
-    let (stopping, _) = sessions.end(&session, EndReason::Completed).await;
+    let (stopping, _) = sessions.end(&session, EndReason::Completed, None).await;
     let stopping = stopping.expect("nothing left to close");
     assert!(
         stopping.to_string().contains("not one this manager opened"),

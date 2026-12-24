@@ -924,6 +924,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             approve: None,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
+            output_schema: None,
         })
     );
 }
@@ -2365,4 +2366,34 @@ fn the_mcp_help_pages_read_as_written() {
         pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
     }
     insta::assert_snapshot!(pages);
+}
+
+#[test]
+fn an_output_schema_comes_from_a_file_or_from_stdin() {
+    let source = |argv: &[&str]| run_of(argv).output_schema;
+    let file = Some(SchemaSource::File(PathBuf::from("s.json")));
+    assert_eq!(source(&["run", "--output-schema", "s.json", "do it"]), file);
+    assert_eq!(source(&["run", "do it", "--output-schema=s.json"]), file);
+    assert_eq!(
+        source(&["run", "--output-schema", "-", "do it"]),
+        Some(SchemaSource::Stdin)
+    );
+    assert_eq!(source(&["run", "do it"]), None);
+}
+
+#[test]
+fn an_output_schema_is_refused_twice_without_a_file_or_beside_a_task_on_stdin() {
+    let refusal = |argv: &[&str]| parse_args(argv).unwrap_err().to_string();
+    assert_eq!(
+        refusal(&["run", "--output-schema", "a", "--output-schema", "b", "x"]),
+        "an answer is held to one schema"
+    );
+    assert_eq!(
+        refusal(&["run", "x", "--output-schema"]),
+        "--output-schema takes a file"
+    );
+    assert_eq!(
+        refusal(&["run", "--output-schema", "-", "-"]),
+        "the task and the schema cannot both come from stdin"
+    );
 }

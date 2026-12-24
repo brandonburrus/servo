@@ -399,7 +399,9 @@ default model: `context_window`, `pricing`, `capabilities.reasoning.echo`,
 `request_params` that names it. A value the cache already supplies is refreshed
 once it goes stale. A catalog that cannot be reached is also tried once a day
 and not by every session. The task never delays or fails a turn, and what it
-fetches is read by the next session. A response is read as it arrives and
+fetches is read by the next session. The exception is a run with
+[`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model has no
+known support for it: that run waits for the catalog before it starts. A response is read as it arrives and
 refused past 16 MiB.
 
 A cache written before prices or capability facts were cached lacks them, so it

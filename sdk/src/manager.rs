@@ -132,6 +132,9 @@ pub struct OpenOptions {
     pub attachments: Vec<Attachment>,
     /// Another sink for the session's events, beyond the store's log.
     pub forward: Option<Arc<dyn EventSink>>,
+    /// The JSON Schema the session's own answers have to fit. The sessions below it
+    /// answer it in words, so it is never asked of them.
+    pub output_schema: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl fmt::Debug for OpenOptions {
@@ -144,6 +147,7 @@ impl fmt::Debug for OpenOptions {
             .field("effort", &self.effort)
             .field("attachments", &self.attachments)
             .field("forward", &self.forward.is_some())
+            .field("output_schema", &self.output_schema)
             .finish()
     }
 }
@@ -166,6 +170,7 @@ impl OpenOptions {
             effort: None,
             attachments: Vec::new(),
             forward: None,
+            output_schema: None,
         }
     }
 
@@ -211,6 +216,16 @@ impl OpenOptions {
     #[must_use]
     pub fn with_forward(mut self, forward: Arc<dyn EventSink>) -> Self {
         self.forward = Some(forward);
+        self
+    }
+
+    /// The same options, holding the session's answers to `schema`.
+    #[must_use]
+    pub fn with_output_schema(
+        mut self,
+        schema: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        self.output_schema = Some(schema);
         self
     }
 

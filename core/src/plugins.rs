@@ -1348,6 +1348,11 @@ impl RedactionBoundary {
         redacted
     }
 
+    /// Redact every string of `value`, keys included, and say whether any changed.
+    pub fn redact_json(&self, value: &mut serde_json::Value) -> bool {
+        self.pass().is_some_and(|pass| pass.json_strings(value))
+    }
+
     /// Redact a rendered system prompt before it is stored, hashed, or cited.
     ///
     /// Returning a prompt with the redacted text keeps the stored blob, the

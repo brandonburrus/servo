@@ -17,6 +17,7 @@ use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
+use crate::answer::SchemaSource;
 use crate::style;
 use crate::verbs;
 
@@ -430,6 +431,8 @@ pub(crate) struct RunArgs {
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
+    /// `--output-schema`: the JSON Schema the answer has to fit.
+    pub output_schema: Option<SchemaSource>,
 }
 
 /// Which session `--resume` continues.
@@ -699,6 +702,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         approve: None,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
+        output_schema: None,
     };
     while let Some(arg) = parser.next()? {
         match arg {
@@ -711,6 +715,25 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?;
                 args.attach.push(PathBuf::from(value));
+            }
+            Long("output-schema") => {
+                let value = parser.value().map_err(|_| {
+                    Fail::new(
+                        "--output-schema takes a file",
+                        "pass the path of a JSON Schema, or - to read it from stdin",
+                    )
+                })?;
+                let source = if value == "-" {
+                    SchemaSource::Stdin
+                } else {
+                    SchemaSource::File(PathBuf::from(value))
+                };
+                if args.output_schema.replace(source).is_some() {
+                    return Err(Fail::new(
+                        "an answer is held to one schema",
+                        "pass --output-schema only once",
+                    ));
+                }
             }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -846,6 +869,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         return Err(Fail::new(
             "--worktree cannot be used with --resume",
             "a resumed session keeps the directory it was started in; drop --worktree",
+        ));
+    }
+    if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
+        return Err(Fail::new(
+            "the task and the schema cannot both come from stdin",
+            "pass the task as an argument, or the schema as a file",
         ));
     }
     Ok(Command::Run(args))
@@ -1763,6 +1792,11 @@ Options:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
+  --output-schema <file|->
+                        Hold the answer to a JSON Schema, read from a file or
+                        stdin: the model is asked to follow it, and the answer
+                        is checked and printed as JSON. The model has to support
+                        structured output
       --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)
@@ -1789,7 +1823,8 @@ Options:
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
 completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
-interrupted, and 4 when a budget limit stopped the turn.
+interrupted, 4 when a budget limit stopped the turn, and 6 when the answer does
+not fit --output-schema.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\

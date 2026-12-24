@@ -14,6 +14,7 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{ConfigOverride, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
+use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
@@ -23,6 +24,7 @@ use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
+use crate::answer::AnswerSchema;
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
 use crate::assemble;
@@ -30,6 +32,7 @@ use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
+use crate::table::printable_json;
 use crate::verbs::{Load, Owner, Verb};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
@@ -62,6 +65,7 @@ pub(crate) async fn run(
         approve,
         worktree,
         attach,
+        output_schema,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
@@ -89,6 +93,7 @@ pub(crate) async fn run(
     }
     let resuming = opening.locked.is_some();
     let task = read_task(task)?;
+    let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
@@ -116,6 +121,9 @@ pub(crate) async fn run(
         .with_forward(relay.clone());
     if let Some(effort) = effort {
         open = open.with_effort(effort);
+    }
+    if let Some(schema) = &schema {
+        open = open.with_output_schema(schema.schema().clone());
     }
     if let Some(policy) = approve {
         open = open.with_approval(policy);
@@ -162,7 +170,9 @@ pub(crate) async fn run(
             commands: command_level(commands, &tui),
         }
     };
-    let sink = Arc::new(StreamSink::new(mode, !no_stream, hint, &tui.theme));
+    // An answer that has to be checked is not drawn before it has been.
+    let stream = !no_stream && schema.is_none();
+    let sink = Arc::new(StreamSink::new(mode, stream, hint, &tui.theme));
     relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
@@ -194,15 +204,46 @@ pub(crate) async fn run(
         session: &session,
         sink: &sink,
         cancel: &cancel,
-        json,
+        draws: !json && schema.is_none(),
     };
-    let finished = conversation
+    let mut answer = String::new();
+    let mut finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
             &mut hears,
             || background.as_ref().is_some_and(|b| b.has_more_to_say()),
+            &mut answer,
         )
         .await;
+    let result = match &schema {
+        Some(schema) if finished.code == 0 => {
+            let result = checked(schema, &answer, &sink, |value| {
+                manager.redact_json(&session, value)
+            });
+            if !json && result.valid {
+                sink.answer(printable_json(answer.trim().to_owned()));
+            }
+            for line in misfit_lines(&result, json) {
+                eprintln!("{line}");
+            }
+            if !result.valid {
+                finished.code = MISFIT;
+            }
+            Some(result)
+        }
+        Some(_) if finished.code == 1 && sink.schema_refused() => {
+            eprintln!(
+                "{}",
+                style::hint(
+                    "the endpoint did not take the --output-schema; leave out what it names, \
+                     or choose another model with -m"
+                )
+            );
+            finished.code = 2;
+            None
+        }
+        _ => None,
+    };
     if let Some(background) = &background {
         background.set_wake_listener(None);
     }
@@ -224,7 +265,7 @@ pub(crate) async fn run(
     // would not stop is this run's record being short too. `end` writes as well,
     // so a sink that took everything until now can still fail here, and the exit
     // code is the last place a run can say its record is short.
-    let (stopping, log_failure) = manager.end(&session, finished.reason).await;
+    let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
     Ok(report_teardown_failure(
@@ -321,7 +362,8 @@ struct Conversation<'a> {
     session: &'a Arc<dyn SessionHandle>,
     sink: &'a StreamSink,
     cancel: &'a CancellationToken,
-    json: bool,
+    /// Whether each turn's answer is printed as the turn ends.
+    draws: bool,
 }
 
 /// How often an interrupt is asked again while a turn has not ended.
@@ -333,12 +375,14 @@ const LOOK_AGAIN: Duration = Duration::from_millis(100);
 impl Conversation<'_> {
     /// Hold the task's turn, then a developer turn for each settled job and each agent's
     /// answer that `hears` brings, until a turn does not finish of its own accord or
-    /// nothing the session started is `waiting` to be heard.
+    /// nothing the session started is `waiting` to be heard. `answer` is left with what
+    /// the last of them said.
     async fn hold(
         &self,
         task: Input,
         hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
+        answer: &mut String,
     ) -> Finished {
         let mut next = Some(task);
         let mut finished = Finished {
@@ -379,9 +423,10 @@ impl Conversation<'_> {
                 held => return self.failed(held.err()),
             };
             seen = Some(turn.turn_id.clone());
-            if !self.json {
+            if self.draws {
                 print_answer(&turn.text, self.sink);
             }
+            answer.clone_from(&turn.text);
             for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
                 eprintln!("{line}");
             }
@@ -890,6 +935,62 @@ fn print_answer(answer: &str, sink: &StreamSink) {
         // the thread that owns the stream, and the answer belongs after it.
         sink.answer(answer.to_owned());
     }
+}
+
+/// The exit code of a run whose answer does not fit its schema.
+const MISFIT: u8 = 6;
+
+/// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
+/// text happens to parse as.
+///
+/// The text went through redaction as the model wrote it, where a secret can be spelled
+/// with escapes. `redact` hides those in the value and says whether there were any.
+fn checked(
+    schema: &AnswerSchema,
+    answer: &str,
+    sink: &StreamSink,
+    redact: impl Fn(&mut serde_json::Value) -> bool,
+) -> AnswerResult {
+    if let Ok(mut value) = serde_json::from_str(answer)
+        && redact(&mut value)
+    {
+        let why = "it has a secret, which Servo does not print";
+        return AnswerResult::misfit(vec![AnswerError::new("", why)], value.to_string());
+    }
+    let checked = match sink.cut_short() {
+        Some(why) => Err(vec![AnswerError::new("", why)]),
+        None => schema.check(answer),
+    };
+    match checked {
+        Ok(value) => AnswerResult::fits(value),
+        Err(errors) => AnswerResult::misfit(errors, answer),
+    }
+}
+
+/// What to say about an answer that does not fit: why, then the answer itself, unless
+/// the log on stdout has it.
+fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
+    if result.valid {
+        return Vec::new();
+    }
+    let mut lines = vec![style::error("the answer does not fit --output-schema")];
+    // Both quote the model.
+    let safe = |text: &str| servo_agent_sdk::display_safe(text).into_owned();
+    lines.extend(
+        result
+            .errors
+            .iter()
+            .map(|error| format!("  {}", safe(&error.to_string()))),
+    );
+    if let Some(answer) = result
+        .answer
+        .as_deref()
+        .filter(|text| !json && !text.is_empty())
+    {
+        lines.push("the answer was:".to_owned());
+        lines.push(safe(answer));
+    }
+    lines
 }
 
 /// How a log the sink would not take is put to the person running it.
