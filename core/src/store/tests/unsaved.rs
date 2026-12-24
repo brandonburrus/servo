@@ -96,15 +96,11 @@ fn every_session_below_an_unsaved_run_names_the_run_at_the_top() {
     let forked = store.fork_below(&top, 1).expect("a forked child").id;
     let below_forked = store.fork_below(&forked, 2).expect("one below it").id;
 
-    for id in [&child, &grandchild, &forked, &below_forked] {
-        assert_eq!(
-            marker(&store.dir(id).expect("a path"))
-                .as_deref()
-                .map(str::trim),
-            Some(top.as_str()),
-            "{id}"
-        );
-    }
+    let named = [&child, &grandchild, &forked, &below_forked].map(|id| {
+        let marker = marker(&store.dir(id).expect("a path")).expect("a marker");
+        marker.trim() == top.as_str()
+    });
+    assert_eq!(named, [true; 4], "child, grandchild, forked, below forked");
 }
 
 /// A child made without the marker its parent has would outlive a run that was to
