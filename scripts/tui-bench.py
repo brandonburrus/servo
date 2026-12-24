@@ -6,9 +6,10 @@ The surface writes one line per frame to the file `SERVO_TUI_TRACE` names, so th
 latencies are the surface's own. Each line says when the frame landed on the wall
 clock, which is the same clock this harness reads, so cold start is the gap
 between spawning the binary and that stamp rather than the moment a poll noticed
-the line: config load, the session open, the log replay, and the render are all in
-it, and none of the harness's own latency is. The first line that says `ready=true`
-is timed the same way: from that frame on, a prompt can be sent.
+the line. Loading the person's own config and the render are in it, and none of the
+harness's own latency is. The first line that says `ready=true` is timed the same way:
+from that frame on, a prompt can be sent, so the project's trust check, its config, the
+session open, and the log replay are in that one.
 
 A keystroke is timed from the write to that same stamp: the key waits in the
 terminal's buffer until the loop reads it, and that wait is part of what pressing

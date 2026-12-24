@@ -11,6 +11,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e03-tui.md](../delivered/e03-tui.md)
 
+- [ ] **F168 — A terminal that never waits** (P1) ([ADR-0089](../../adr/0089-draw-before-trust.md), [spec](../../tech/surfaces.md#terminal-opening), [opening](../../../plugins/tui/src/opening.rs), [held lines](../../../plugins/tui/src/held.rs))
+  - [x] **S757** — Decide on a project's trust from one walk of its tree for a whole start, the first session included, on several threads when the tree is large, and find the same files as before. ([trust](../../../core/src/trust.rs), [test](../../../cli/src/tests/walks.rs))
+  - [x] **S758** — Draw the first frame from the person's own settings before the project is looked at, and settle the project beside it through `SessionControl::startup()`, saying `Checking project trust` or `Opening the session` once that takes a moment. ([manager](../../../cli/src/manager.rs), [test](../../../plugins/tui/src/opening/tests.rs))
+  - [x] **S759** — Hold a line entered before a session can take it and send the held lines in order, each only once the work ahead went well, giving back to the prompt field and the input history what is not sent. ([test](../../../testing/e2e/tests/tui.rs))
+  - [x] **S760** — Open the trust question with nothing marked, take a key at a box that grants something only once the box was on screen, and cut what a repository names in the question to names. ([box](../../../plugins/tui/src/app.rs), [question](../../../cli/src/trust.rs), [names](../../../core/src/config/error.rs))
+  - [x] **S761** — Measure the first frame and the time until a prompt can be sent with `scripts/tui-bench.py --project empty|large|worktree [--resume]`, as a median and a p95, and fail with `--limit-first-frame MS`. ([script](../../../scripts/tui-bench.py), [test](../../../scripts/tests/test_tui_bench.py))
+  - [ ] **S762** — Keep frames and keys going while the session is steered, interrupted, or answered, while an ended turn settles, and while the surface leaves.
+  - [ ] **S763** — Take typing while a slash command runs, holding a line entered meanwhile, and cancel only a command that says it can be cancelled.
+  - [ ] **S764** — Keep frames and keys going while a session is placed in a worktree or replaced, with the draft, the input history, and the held lines going to the new one.
+  - [ ] **S765** — Fail a test in CI when any action of the surface stops frames or typing, against a host whose calls never finish.
 - [ ] **F139 — Sessions screen** (M9) (P1) (after `F136`) ([spec](../../tech/sessions-screen.md))
   - [ ] **S581** — Show every running session and this project's saved ones with `/sessions`, `servo -s|--sessions`, and `servo session`, grouped by what needs the owner, with what each is doing, no model asked for it, and what finished unseen kept in view. `/resume` stays as a second name.
   - [ ] **S582** — Switch between sessions without stopping one or asking, and open the screen from plain `servo` when `tui.start` says so.

@@ -18,7 +18,8 @@ What the build promises, how it is measured, and what happens when a component f
 
 | Metric | Target | Measured by |
 |---|---|---|
-| TUI cold start to first frame | ≤150ms p95 | `scripts/tui-bench.py` over an idle session |
+| TUI cold start to first frame, in every kind of project below | ≤40ms p95 | `scripts/tui-bench.py --project KIND`, the first frame's `at_unix_us` |
+| TUI cold start until a prompt can be sent, the same | ≤250ms p95 | the same run, the first frame that says `ready=true` |
 | Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager (planned, `S177`) |
 | Named-shell call overhead | ≤5ms p95 | criterion bench (planned, `S444`) |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
@@ -31,15 +32,27 @@ What the build promises, how it is measured, and what happens when a component f
 | Joining a 10,000-message session over its connection | ≤300ms p95 | criterion bench `connection/attach_10k_rows`, the same file |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench `sessions/1k_list` in `core/benches/sessions.rs` (`S178`) |
 
-Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5` in a
-120x40 pty: cold start to first frame 16ms median and 36ms worst, keypress to render 0.4ms, idle
-resident set 7MB. The harness answers the primary device attributes query itself, because the
-surface asks which terminal it is talking to before it draws and waits two seconds when nothing
-replies: a pty that stays silent is a terminal nobody has, and its silence would otherwise be
-counted as cold start. Both are read from a frame's own `at_unix_us` stamp — cold start against the
-harness's spawn time and a keystroke against the harness's write — so the wait between the write and
-the loop reading the key is in the keystroke, and nothing the harness did after the frame landed is
-in either. The trace holds only lines written under the `servo_agent_tui` target, so another crate logging
+The cold start was measured on a quiet macOS machine against a release build in a 120x40 pty, as
+median / p95 in milliseconds:
+
+| `scripts/tui-bench.py --project` | First frame | Ready for a prompt |
+|---|---|---|
+| `empty`, a directory with nothing in it | 20 / 36 | 62 / 88 |
+| `large`, a repository of 5,000 directories and 70,000 files | 13 / 16 | 161 / 185 |
+| `large --resume`, a session stored there | 24 / 27 | 133 / 154 |
+| `worktree`, a linked worktree of such a repository | 17 / 28 | 264 / 289 |
+
+A linked worktree trusted through its main checkout has two trees to walk
+([ADR-0089](../adr/0089-draw-before-trust.md)) and is ready later than the target. That is a known
+limit, which the owner accepted.
+
+With `--runs 5` and no `--project`, keypress to render was 0.4ms and the idle resident set 7MB. The
+harness answers the primary device attributes query itself. The surface asks it after the first
+frame and reads no key until the terminal answers, or for two seconds when nothing replies: a pty
+that stays silent is a terminal nobody has, and its silence would otherwise be counted in the
+keystroke. Cold start and keystroke are both read from a frame's own `at_unix_us` stamp, against the
+harness's spawn time and the harness's write, so the wait between the write and the loop reading the
+key is in the keystroke, and nothing the harness did after the frame landed is in either. The trace holds only lines written under the `servo_agent_tui` target, so another crate logging
 at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
 harness does not cover it.
 
@@ -140,7 +153,7 @@ Wiring the base budget into `task verify` is separate work.
 - **Benches:** the Performance Targets above, run with `task bench`. The terminal rows are
   measured by `scripts/tui-bench.py` (`S175`), and storage rows by the criterion benches in
   `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`), with the scripted-stream
-  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate. The fresh-shell, hosted-command, and persistent-shell rows remain planned
+  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The fresh-shell, hosted-command, and persistent-shell rows remain planned
   (`F64`, `S177`, `S444`). Criterion output is compared against the target budget and,
   once a prior measurement is kept, against that prior estimate: a change that regresses
   a measured row by more than 20% is reverted or justified in the commit message, the same

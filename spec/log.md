@@ -2,6 +2,12 @@
 
 ## 2026-12-24
 
+- The terminal draws before it looks at the project (`F168`, in part,
+  [ADR-0089](adr/0089-draw-before-trust.md)). One walk of the tree decides on trust for a whole
+  start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,
+  and the trust question opens with nothing marked
+  ([surfaces](tech/surfaces.md#terminal-opening)). The first frame is to land within 40 ms at p95,
+  in place of 150 ([quality](tech/quality.md#performance-targets)).
 - The full gate runs only in CI. `task verify:changed` answers a build or gate input with the audits
   and invariants instead of `task verify` ([quality](tech/quality.md#testing-strategy)).
 - `servo run --no-session` keeps no session of the run or its agents, also after a crash
