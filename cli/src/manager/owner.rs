@@ -102,6 +102,11 @@ impl Manager {
         self.registered(session, |registered| registered.background.upgrade())?
     }
 
+    /// Run the turn of `session` that reads what its agents answered.
+    pub(crate) fn read_answers(&self, session: &Arc<dyn SessionHandle>) {
+        self.registered(session, |registered| registered.closer.read_answers());
+    }
+
     /// Run a settled job's wake as a developer turn of `session`.
     pub(crate) fn wake(&self, session: &Arc<dyn SessionHandle>, event: &BackgroundWakeEvent) {
         self.registered(session, |registered| registered.closer.wake(event));

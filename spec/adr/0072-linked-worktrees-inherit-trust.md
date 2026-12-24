@@ -33,8 +33,9 @@ A directory with no matching grant of its own is trusted when all of these hold:
 - it is a linked worktree that its repository lists, not only a directory with a
   `.git` file that points there;
 - the repository's main checkout is trusted for its current content;
-- every `.servo.json` and `SKILL.md` below the worktree is, at the same path, one
-  of the files in the main checkout's digest, with the same bytes.
+- every `.servo.json`, `SKILL.md`, and agent definition
+  ([ADR-0056](0056-subagents-are-background-jobs.md)) below the worktree is, at the
+  same path, one of the files in the main checkout's digest, with the same bytes.
 
 The answer is worked out each time trust is asked about and is never stored, so
 revoking the checkout, or changing a trust file in either place, ends it at once.

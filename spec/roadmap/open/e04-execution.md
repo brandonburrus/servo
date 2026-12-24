@@ -21,6 +21,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S548** — Keep a session's answers and mode in its log, so a resume has them, list them, and forget them on request.
   - [ ] **S549** — Refuse what needs an answer in a headless run and list it at the end, or end the run with `--on-ask fail`, and give a nested `servo run` no more than its parent has.
   - [ ] **S516** — Send a child's question to the surface that owns its top session, labelled, queued, and held until the owner is not typing (after `F54`).
+  - [ ] **S590** — Let the owner allow an MCP tool that carries no tag for read-only agents, by naming it in `permissions.commands` (after `F54`).
   - [ ] **S517** — Let a trusted project add `ask` and `deny` entries or a stricter mode, and refuse anything looser there.
   - [ ] **S518** — Check a Servo command again when it is invoked, so a script cannot reach one that the parsed line did not show.
   - [ ] **S550** — Let a `permission_request` hook deny or allow a command that would be asked about, never one a rule denies.

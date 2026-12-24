@@ -596,6 +596,24 @@ impl Server {
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
         let _listing = self.listing.lock().await;
+        self.list(cwd).await.map(|(tools, _)| tools)
+    }
+
+    /// The server's tools as it lists them now, and the connection that listed them. A
+    /// server need not say that a tool's tags changed, so what decides on them cannot
+    /// use the kept list, and holds for that connection only: see
+    /// [`call_checked`](Self::call_checked).
+    pub(crate) async fn current_tools(
+        &self,
+        cwd: &Path,
+    ) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
+        let _listing = self.listing.lock().await;
+        self.state.lock().await.tools = None;
+        self.list(cwd).await
+    }
+
+    /// Run with `listing` held.
+    async fn list(&self, cwd: &Path) -> Result<(Arc<Vec<Tool>>, u64), McpError> {
         loop {
             let (peer, generation) = self.ready(cwd).await?;
             let mut state = self.state.lock().await;
@@ -614,7 +632,7 @@ impl Server {
                 state.tools = None;
             }
             if let Some(tools) = &state.tools {
-                return Ok(Arc::clone(tools));
+                return Ok((Arc::clone(tools), generation));
             }
             drop(state);
             match tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools()).await {
@@ -627,7 +645,7 @@ impl Server {
                         .is_some_and(|live| live.generation == generation)
                     {
                         state.tools = Some(Arc::clone(&tools));
-                        return Ok(tools);
+                        return Ok((tools, generation));
                     }
                 }
                 Ok(Err(error)) => {
@@ -657,6 +675,38 @@ impl Server {
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
         let (peer, generation) = self.ready(cwd).await?;
+        self.call_on(peer, generation, tool, arguments).await
+    }
+
+    /// Call one tool on the connection `generation`, whose list allowed it, and on no
+    /// other: a server that was started again may list the tool with other tags.
+    pub(crate) async fn call_checked(
+        &self,
+        generation: u64,
+        tool: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<CallToolResult, McpError> {
+        let live = live_peer(&*self.state.lock().await);
+        match live {
+            Some((peer, live)) if live == generation => {
+                self.call_on(peer, generation, tool, arguments).await
+            }
+            _ => Err(self.request_error(
+                format!(
+                    "the connection closed after the tags of {tool} were checked, so it was not called; run the command again to reconnect"
+                ),
+                None,
+            )),
+        }
+    }
+
+    async fn call_on(
+        &self,
+        peer: Peer<RoleClient>,
+        generation: u64,
+        tool: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<CallToolResult, McpError> {
         let mut params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
         let mut rounds = 0;
         let outcome = loop {

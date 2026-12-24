@@ -563,6 +563,7 @@ async fn a_driver_that_unwinds_still_ends_the_session() {
         idle: Arc::clone(&idle),
         fanout: Some(Arc::clone(&fanout)),
         background: None,
+        mail: Default::default(),
     });
     let waited = idle.wait(&id).await;
     assert!(matches!(waited, Err(Error::Other(_))), "{waited:?}");
@@ -594,6 +595,7 @@ async fn dropping_the_driver_guard_clears_the_background_wake_listener() {
         idle,
         fanout: Some(fanout),
         background: Some(Arc::clone(&background)),
+        mail: Default::default(),
     });
     let error = background
         .wake(servo_agent_sdk::BackgroundWake::All)

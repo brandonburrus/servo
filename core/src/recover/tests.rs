@@ -1453,6 +1453,7 @@ fn a_developer_message_id_raises_the_next_minted_id() {
             msg_id: MsgId::from("msg_7"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
+            steered: false,
         },
     ));
     let recovery = recovery(&events);

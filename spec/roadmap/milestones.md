@@ -53,15 +53,15 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   **Exit gate:**
   - [x] Enforce a budget plugin. ([plugin](../../plugins/budgeting/src/lib.rs), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [request limit](../../testing/e2e/scenarios/budget-requests.yaml), [cost limit](../../testing/e2e/scenarios/budget-cost.yaml), [resume](../../testing/e2e/scenarios/budget-resume.yaml))
   - [x] Write a local diagnostic log.
-- [ ] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
+- [x] **M7 — Subagents.** Delegate to subagents that run in parallel, in their own worktrees, inside the parent's limits. **Requires:** `F7`, `F54`, `F55`, `F101`.
   The design is [subagents](../tech/subagents.md). Its end-to-end tests are the acceptance test.
   **Exit gate:**
-  - [ ] Run several agents at once, redirect one, stop one, and receive every result.
-  - [ ] Run two agents that each edit files in their own worktree, and take only their work.
-  - [ ] Stop a whole tree at the parent's limit.
-  - [ ] Refuse a write, and a call to an MCP tool that changes things, from a read-only agent.
-  - [ ] Run a named agent from its definition file, in a session and headless.
-  - [ ] Continue an agent after Servo was killed.
+  - [x] Run several agents at once, redirect one, stop one, and receive every result. ([E2E](../../testing/e2e/tests/agents.rs), `two_started_agents_each_report_back`, `a_message_to_a_running_agent_reaches_its_next_request`, and `stopping_an_agent_stops_what_it_started_and_reports_nothing`; [docs](../../docs/content/latest/use/agents.mdx))
+  - [x] Run two agents that each edit files in their own worktree, and take only their work. ([E2E](../../testing/e2e/tests/agents_worktree.rs), `two_agents_at_once_each_get_a_worktree` and `work_from_a_dirty_start_is_taken_without_the_owners_own_changes`)
+  - [x] Stop a whole tree at the parent's limit. ([E2E](../../testing/e2e/tests/agents_budget.rs), `a_shared_limit_stops_the_whole_tree_and_says_whose_it_is`)
+  - [x] Refuse a write, and a call to an MCP tool that changes things, from a read-only agent. ([E2E](../../testing/e2e/tests/agents_read_only.rs), `a_read_only_agent_writes_to_its_temporary_directory_and_not_to_the_project` and `a_read_only_agent_may_call_only_the_tools_tagged_as_reading`)
+  - [x] Run a named agent from its definition file, in a session and headless. ([E2E](../../testing/e2e/tests/agents.rs), `a_definition_is_offered_by_name_and_an_unknown_one_is_refused` and `a_whole_run_follows_a_definition`)
+  - [x] Continue an agent after Servo was killed. ([E2E](../../testing/e2e/tests/agents_recovery.rs), `each_agent_a_crash_left_goes_on_when_it_is_sent_a_message`)
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
 - [ ] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
   The design is [permissions](../tech/permissions.md). Its end-to-end tests are the acceptance test. The model-decided mode (`F124`) follows in `M11`.

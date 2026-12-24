@@ -4,9 +4,9 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links fifteen:
+Servo ships its core behavior as plugins. The default build links sixteen:
 `core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
-`btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
+`agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
 `hooks`. A build can leave out the terminal interface, and another surface can
 link its own frontend in its place.
 
@@ -22,15 +22,16 @@ explicit priority arrive predictably:
 5. `worktree`
 6. `checkpoints`
 7. `jobs`
-8. `btw`
-9. `tui` (when the `tui` feature is enabled; default builds enable it)
-10. `sandbox` (linked in every build; its `macos` executor is available only on
+8. `agents`
+9. `btw`
+10. `tui` (when the `tui` feature is enabled; default builds enable it)
+11. `sandbox` (linked in every build; its `macos` executor is available only on
     macOS)
-11. `context_files` (linked in every build)
-12. `skills`
-13. `mcp` (linked in every build)
-14. `budgeting`
-15. `hooks`
+12. `context_files` (linked in every build)
+13. `skills`
+14. `mcp` (linked in every build)
+15. `budgeting`
+16. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -64,6 +65,11 @@ model is sent the whole transcript.
 `/jobs`, and the jobs hooks and metadata. The host still supervises background
 jobs, stops a session's jobs at session end, and reconciles their guards on
 resume.
+
+`agents` is optional: setting `agents.disabled` to `true` removes the `agent`
+command and the text form of `/agents`, and no definition files are read, so no
+agent can be started and `servo run --agent` is refused. The terminal's `/agents`
+screen still lists the agents a session has.
 
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
 else changes.
@@ -110,7 +116,9 @@ only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `secrets`,
 [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings)
 and rejects any other key. `jobs` takes
 [`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any
-other key.
+other key. `agents` takes the
+[settings](/reference/built-in-plugins/agents/#settings) for its limits, model
+names, and definition directories.
 
 `context_files` takes its own
 [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes
@@ -141,6 +149,7 @@ other key.
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older work |
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
+| [Agents](/reference/built-in-plugins/agents/) | The `agent` command, `/agents`, and definition files, for sessions that work on a task for this one |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 
@@ -152,6 +161,8 @@ other key.
 - [Checkpoints concept](/docs/use/checkpoints/)
 - [Budgeting concept](/docs/use/budgets/)
 - [Background jobs concept](/docs/use/background-jobs/)
+- [Agents concept](/docs/use/agents/)
+- [Custom agents concept](/docs/customize/agents/)
 - [Plugins concept](/docs/customize/plugins/)
 - [Secrets concept](/docs/customize/secrets/)
 - [Plugin SDK](/reference/plugin-sdk/)

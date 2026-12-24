@@ -1,8 +1,10 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
+use servo_agent_sdk::ModelRef;
 
 use super::*;
+use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
     request: Arc<ModelRequest>,
@@ -53,10 +55,27 @@ impl<'a> ModelRound<'a> {
     /// `opening` marks the request that opens the turn, the only one a forced
     /// `tool_choice` goes on.
     pub(super) async fn run(&self, cancel: &CancellationToken, opening: bool) -> Round {
-        match self.build(cancel, opening).await {
-            Ok(built) => self.attempt(built, cancel).await,
+        let tree = self.session.place().tree.clone();
+        // Before the hooks, one of which may reserve the request, and until its reply
+        // is counted: however the round ends, what it reserved does not outlive it.
+        let request = tree.request(&self.session.settings.session_id);
+        let round = match self.build(cancel, opening).await {
+            Ok(built) => self.attempt(built, cancel, &request).await,
             Err(round) => round,
+        };
+        // Cut short or not: what the provider says it used was used.
+        if let Round::Reply(reply) | Round::Interrupted(reply) | Round::Failed { said: reply, .. } =
+            &round
+        {
+            request.answered(Bill {
+                model: ModelRef::new(
+                    &self.session.settings.provider,
+                    &self.session.settings.model,
+                ),
+                usage: reply.usage,
+            });
         }
+        round
     }
 
     /// Build the request for this round, running request hooks and redaction.
@@ -212,7 +231,12 @@ impl<'a> ModelRound<'a> {
     }
 
     /// Send the built request with retries and fold the streamed reply.
-    async fn attempt(&self, built: BuiltRequest, cancel: &CancellationToken) -> Round {
+    async fn attempt(
+        &self,
+        built: BuiltRequest,
+        cancel: &CancellationToken,
+        request: &OpenRequest<'_>,
+    ) -> Round {
         let sending = Sending {
             built,
             provider: Arc::clone(&self.session.provider),
@@ -227,7 +251,7 @@ impl<'a> ModelRound<'a> {
             let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
             let req_id = ReqId::from(self.session.mint("req"));
             *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
-            self.send(&sending, n, req_id, cancel.clone())
+            self.send(&sending, n, req_id, cancel.clone(), request)
         };
 
         let outcome = attempt_with_retry(&self.session.settings.retry, cancel, attempt, |notice| {
@@ -275,6 +299,7 @@ impl<'a> ModelRound<'a> {
         attempt: u32,
         req_id: ReqId,
         cancel: CancellationToken,
+        request: &OpenRequest<'_>,
     ) -> Result<Reply> {
         let Sending {
             built,
@@ -284,6 +309,10 @@ impl<'a> ModelRound<'a> {
         } = sending;
         let encoded = encode(Arc::clone(provider), Arc::clone(&built.request)).await?;
         self.commit_request(sending, attempt, &req_id, &encoded)?;
+        // The retries of one round are one request.
+        if attempt == 1 {
+            request.sent();
+        }
 
         *partial.lock().expect("the reply slot is only locked here") = Reply::default();
         let started = Instant::now();

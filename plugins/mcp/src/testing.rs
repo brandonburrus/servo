@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::ServiceExt;
+use rmcp::model::ToolAnnotations;
 use servo_agent_sdk::ConfigScope;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -66,6 +67,7 @@ pub(crate) struct Fake {
     dies: Arc<AtomicUsize>,
     grown: Arc<AtomicBool>,
     stall: Arc<AtomicBool>,
+    tags: server::Tags,
 }
 
 impl Fake {
@@ -123,6 +125,14 @@ impl Fake {
         self.dies.load(Ordering::SeqCst)
     }
 
+    /// List the tool called `name` with these tags from now on, without announcing it.
+    pub(crate) fn tag(&self, name: &str, read_only: Option<bool>, destructive: Option<bool>) {
+        let mut tags = ToolAnnotations::new();
+        tags.read_only_hint = read_only;
+        tags.destructive_hint = destructive;
+        lock(&self.tags).insert(name.to_owned(), tags);
+    }
+
     /// Make every served connection stop answering `tools/list`, or answer it again.
     pub(crate) fn stall_listing(&self, stalled: bool) {
         self.stall.store(stalled, Ordering::SeqCst);
@@ -160,7 +170,8 @@ impl Fake {
                 die_hangup.cancel();
             }),
         )
-        .stalling(Arc::clone(&self.stall));
+        .stalling(Arc::clone(&self.stall))
+        .tagging(Arc::clone(&self.tags));
         let open = Arc::clone(&self.open);
         open.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {

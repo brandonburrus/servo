@@ -1,0 +1,59 @@
+# A limit on a session covers the sessions it starts, through the real binary and a
+# plugin command that starts a child.
+#
+#   1. Three requests are allowed. The parent sends one, its child one, and the
+#      parent one more, so the parent's next request is the fourth of the tree and
+#      is refused. On its own log alone the parent sent two.
+#   2. A new process resumes the parent. Its child is not opened, so what the child
+#      used comes from the child's log, and the turn is refused before a request.
+#   3. One request is allowed. The parent spends it to start a child, whose first
+#      request is refused for the limit above it, and so is the parent's next one.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate look around"
+          description: "Ask a child session"
+  - text: "the child looked"
+  - assert:
+      last_tool_result: "(?s)the child looked"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo again"
+          description: "Look again"
+  - assert:
+      messages: 2
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate look around"
+          description: "Ask a child session"
+  # A fifth reply would let a tree at its limit go on, so this one is never read.
+  - text: "never asked"
+actions:
+  - bin: servo-fixture
+    run: ["-c", "budgeting.limits.requests=3", "run", "--json", "delegate the work"]
+  - bin: servo-fixture
+    run: ["-c", "budgeting.limits.requests=3", "run", "-r", "--json", "go on"]
+  - bin: servo-fixture
+    run: ["-c", "budgeting.limits.requests=1", "run", "--json", "delegate the work"]
+expect:
+  requests: 4
+  processes:
+    - exit: 4
+      stdout_contains:
+        - "the child looked"
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 3 of 3 requests","kind":"limit",'
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 3 of 3 requests","kind":"limit",'
+      stdout_absent:
+        - '"type":"model.request"'
+    - exit: 4
+      stdout_contains:
+        - '"type":"child.spawned"'
+        - "without a reply"
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 1 of 1 requests","kind":"limit",'
+      stdout_absent:
+        - "never asked"

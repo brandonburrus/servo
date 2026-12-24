@@ -178,6 +178,7 @@ async fn ask(
         &summarizer(provider, ReasoningProfile::default()),
         &RedactionBoundary::new(Some(Arc::new(Hides)), None),
         &Emitter::new(log.clone()),
+        |_| {},
         SummarizerRequest::new("compaction", "shorten this", input),
     )
     .await;
@@ -240,6 +241,7 @@ async fn it_keeps_the_models_knobs_and_leaves_out_what_a_tool_or_a_format_needs(
         &summarizer(&provider, profile),
         &RedactionBoundary::default(),
         &Emitter::new(Arc::new(Log::default())),
+        |_| {},
         SummarizerRequest::new("compaction", "shorten this", "something long"),
     )
     .await
@@ -298,6 +300,7 @@ async fn a_key_resolved_for_the_request_is_scrubbed_from_it() {
         &summarizer(&provider, ReasoningProfile::default()),
         &boundary,
         &Emitter::new(Arc::new(Log::default())),
+        |_| {},
         SummarizerRequest::new("compaction", "shorten this", format!("KEY={KEY}")),
     )
     .await
@@ -363,6 +366,7 @@ async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
             &summarizer(&provider, ReasoningProfile::default()),
             &RedactionBoundary::default(),
             &Emitter::new(log.clone()),
+            |_| {},
             SummarizerRequest::new("compaction", "shorten this", "long"),
         ),
     )
@@ -380,15 +384,18 @@ async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
 }
 
 /// The handle a command holds asks whoever the session published, and says so
-/// when the host has no such model.
+/// when the host has no such model. What the answer used counts for the session.
 #[tokio::test]
 async fn a_session_handle_asks_the_summarizer_its_session_published() {
     let provider = Scripted::new([says("short", FinishReason::STOP)]);
     let shared = crate::child::SharedContext::default();
     let log = Arc::new(Log::default());
+    let place = crate::child::Place::default();
+    let used = || place.tree.used(&"sess_1".into());
     let handle = crate::child::CurrentSession::handle(
         crate::child::Hosting::new("sess_1".into(), 0, std::env::temp_dir())
-            .with_context(shared.clone()),
+            .with_context(shared.clone())
+            .with_place(place.clone()),
         Arc::new(NoChildren),
         Emitter::new(log.clone()),
         crate::child::Children::new(),
@@ -400,10 +407,12 @@ async fn a_session_handle_asks_the_summarizer_its_session_published() {
         refused.unwrap_err().to_string().contains("no summarizer"),
         "nothing was published"
     );
+    assert_eq!(used().requests, 0);
 
     shared.set_summarizer(Some(summarizer(&provider, ReasoningProfile::default())));
     let reply = handle.ask_summarizer(request).await.expect("an answer");
     assert_eq!(reply.text, "short");
+    assert_eq!((used().requests, used().tokens), (1, 150));
     assert!(
         log.0
             .lock()

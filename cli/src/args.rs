@@ -412,6 +412,8 @@ pub(crate) struct RunArgs {
     /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
     /// `--bash-verbosity` is what overrides it.
     pub commands: Option<CommandLevel>,
+    /// `--agent`: the definition the whole run follows.
+    pub agent: Option<String>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
@@ -690,6 +692,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         no_stream: false,
         quiet: false,
         commands: None,
+        agent: None,
         model: None,
         effort: None,
         resume: None,
@@ -771,6 +774,17 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     Fail::new("--model takes text", "use provider/model, or just model")
                 })?;
                 args.model = Some(value);
+            }
+            Long("agent") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("--agent takes text", "use the name of an agent definition")
+                })?;
+                if args.agent.replace(value).is_some() {
+                    return Err(Fail::new(
+                        "a run follows one agent definition",
+                        "pass --agent only once",
+                    ));
+                }
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Short('r') | Long("resume") => {
@@ -1753,6 +1767,9 @@ Options:
                         What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
+      --agent <name>    Run as an agent definition, with its instructions, model,
+                        effort, commands, limits, and restrictions. The options
+                        given here win over it
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports

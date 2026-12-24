@@ -146,6 +146,11 @@ fn a_trusted_project_may_lower_a_budget_but_not_raise_it_and_an_untrusted_one_is
 }
 
 #[test]
+fn a_budget_covers_the_sessions_below_it_and_counts_them_again_after_a_restart() {
+    servo_agent_e2e::common::run("budget-tree");
+}
+
+#[test]
 fn a_session_log_the_budget_cannot_read_stops_the_turn_with_exit_four() {
     servo_agent_e2e::common::run("budget-failclosed");
 }

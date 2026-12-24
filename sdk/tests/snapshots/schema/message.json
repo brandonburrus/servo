@@ -46,6 +46,23 @@
       ]
     },
     {
+      "description": "What agents this session started answered. It goes out in the `user` role,\nbecause an agent may have read hostile text and must not speak with the\nharness's authority, and it is a role of its own here because it is never\nthe owner speaking.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "const": "report"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "blocks": {

@@ -1,0 +1,464 @@
+//! The worktrees of agents: when each is made and taken down, what trust it has, and
+//! the sandbox git runs the project's own filters in.
+//!
+//! The git work is the `worktree` plugin's library, which says what has to run in the
+//! sandbox and what does not.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError};
+
+use servo_agent_core::{
+    AgentWork, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell, ShellCall,
+    ShellSettings, Standing,
+};
+use servo_agent_plugin_worktree::git::{Checkout, agent};
+use servo_agent_sdk::{
+    AgentWorktree, AuditSink, Capabilities, Grant, NetworkDenial, SESSION_TMP_DIR, SessionId,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::blocking;
+use crate::app;
+use crate::args::Fail;
+use crate::blocking::block_on;
+use crate::child::ChildSessions;
+use crate::sandbox::{self, SandboxPaths};
+use crate::verbs::Load;
+use crate::worktree::{Worktrees, refused};
+
+/// Where git finds the owner's own config. What they ignore and filter everywhere is
+/// said there, and git has to know it in the sandbox as it does out here: what it does
+/// not know to be ignored is committed.
+const GIT_CONFIG: [&str; 5] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+
+/// What git writes in a repository to change a ref.
+const REFS: [&str; 6] = [
+    "refs",
+    "logs",
+    "packed-refs",
+    "packed-refs.lock",
+    "packed-refs.new",
+    "reftable",
+];
+
+/// What working on the worktree of an agent takes.
+struct Ground {
+    worktrees: Worktrees,
+    plugins: PluginSet,
+    sandbox: SandboxConfig,
+    paths: SandboxPaths,
+    /// What a command may inherit, without the keys the config names.
+    env: Vec<(String, String)>,
+}
+
+/// A shell that is confined as a session working in one directory is.
+struct Confined {
+    shell: Shell,
+    grant: Grant,
+    tmp: PathBuf,
+    /// Holds `tmp`.
+    _scratch: tempfile::TempDir,
+}
+
+/// The refusals of a command no session ran, which no session's log can take.
+struct Unheard;
+
+impl AuditSink for Unheard {
+    fn record(&self, _denial: &NetworkDenial) {}
+}
+
+impl Confined {
+    fn run(&self, command: &str) -> Result<String, String> {
+        let call = ShellCall {
+            call_id: "agent-worktree",
+            command,
+            dir: None,
+            // As long as a command may take at all.
+            timeout_s: Some(u64::MAX),
+            grant: Some(&self.grant),
+        };
+        let outcome = block_on(self.shell.run(call, &CancellationToken::new()))
+            .map_err(|error| error.to_string())?;
+        if outcome.stopped.is_some() {
+            return Err("git did not finish in time".to_owned());
+        }
+        if outcome.status.success() {
+            Ok(outcome.output)
+        } else {
+            Err(outcome.output)
+        }
+    }
+}
+
+/// Runs a line in a sandbox that could be made, and otherwise says why it could not.
+fn ran(confined: &Result<Confined, Fail>, line: &str) -> Result<String, String> {
+    match confined {
+        Ok(confined) => confined.run(line),
+        Err(fail) => Err(fail.to_string()),
+    }
+}
+
+/// What was made for an agent whose start is still going on. A start that is given up
+/// while git works drops this once git is done, and that takes it back.
+struct Unclaimed {
+    ground: Ground,
+    worktree: Option<AgentWorktree>,
+}
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some(worktree) = &self.worktree {
+            self.ground.forget(worktree);
+        }
+    }
+}
+
+impl Ground {
+    /// A shell whose commands can write what those of a session in `workspace` can, and
+    /// what is at or below each of `more`. Without a workspace they can write only that
+    /// and temporary files.
+    fn confined(&self, workspace: Option<&Path>, more: &[PathBuf]) -> Result<Confined, Fail> {
+        let failed = |error: std::io::Error| {
+            Fail::new(
+                format!("no temporary directory could be made for git: {error}"),
+                "check that the system's temporary directory is writable",
+            )
+        };
+        let scratch = tempfile::Builder::new()
+            .prefix("servo-agent-")
+            .tempdir()
+            .map_err(failed)?;
+        // Laid out as a session's directory, the only place a sandbox lets commands
+        // write temporary files.
+        let dir = scratch.path().canonicalize().map_err(failed)?;
+        let tmp = dir.join(SESSION_TMP_DIR);
+        std::fs::create_dir(&tmp).map_err(failed)?;
+        let workspace = workspace.unwrap_or(&tmp);
+        let paths = SandboxPaths {
+            cwd: workspace.to_path_buf(),
+            ..self.paths.clone()
+        };
+        let context = sandbox::context(&self.sandbox, &paths)
+            .with_session_dir(Some(dir))
+            .with_audit(Some(Arc::new(Unheard)));
+        let executor = app::create_executor(&self.plugins, &self.sandbox.mode, &context)?;
+        let mut settings = ShellSettings::new(workspace);
+        settings.env_allow.clone_from(&self.sandbox.env_allow);
+        settings.env_allow.extend(GIT_CONFIG.map(str::to_owned));
+        settings.temp_dir = Some(tmp.clone());
+        // A command can replace one of these with a link, and the grant must not follow.
+        let write = more
+            .iter()
+            .filter(|more| !more.is_symlink())
+            .map(|more| more.to_string_lossy().into_owned());
+        Ok(Confined {
+            shell: Shell::with_env(executor, settings, self.env.iter().cloned()),
+            // A granted command takes what it left running with it when it ends, which
+            // is wanted here even when nothing more is granted.
+            grant: Grant::Capabilities(Capabilities::new(write.collect(), None)),
+            tmp,
+            _scratch: scratch,
+        })
+    }
+
+    /// A shell whose commands can write the refs of the repository `checkout` is in, and
+    /// not its files: an agent can put a link to one of them where git keeps a ref's log.
+    fn refs(&self, checkout: &Path) -> Result<Confined, Fail> {
+        let shared = Checkout::detect(checkout).map(|checkout| checkout.common_dir);
+        let refs: Vec<PathBuf> = shared
+            .iter()
+            .flat_map(|shared| REFS.map(|name| shared.join(name)))
+            .collect();
+        self.confined(None, &refs)
+    }
+
+    /// Take back what a start made.
+    fn forget(&self, worktree: &AgentWorktree) {
+        if let Ok(Some(tree)) = agent::Tree::find(worktree, None) {
+            let refs = self.refs(Path::new(&worktree.source));
+            tree.forget(&|line| ran(&refs, line));
+        }
+    }
+
+    /// Make what an agent of `session` starts from, out of the checkout `source` is in,
+    /// with the sandbox of a session that works in `parent_cwd`.
+    fn start(
+        &self,
+        source: &Path,
+        parent_cwd: &Path,
+        label: Option<&str>,
+        session: &SessionId,
+    ) -> Result<(AgentWorktree, Vec<String>), Fail> {
+        let root = self.worktrees.root()?;
+        let (content, standing) = self.worktrees.source_standing(source)?;
+        // A session below the top of its checkout cannot write there, and what is
+        // recorded has to go somewhere. An agent in a worktree can write it as well.
+        let objects: Vec<PathBuf> = Checkout::detect(source)
+            .iter()
+            .map(|checkout| checkout.common_dir.join("objects"))
+            .collect();
+        let confined = self.confined(Some(parent_cwd), &objects)?;
+        let refs = self.refs(source)?;
+        let started = agent::start(
+            source,
+            &root,
+            label,
+            session.as_str(),
+            &confined.tmp,
+            agent::Sandboxes {
+                files: &|line| confined.run(line),
+                refs: &|line| refs.run(line),
+            },
+        )
+        .map_err(refused)?;
+        let mut notes = Vec::new();
+        if let Some(untracked) = started.untracked {
+            notes.push(format!(
+                "Branch {} starts from a copy of the uncommitted changes in {}, with {}.",
+                started.worktree.branch,
+                started.worktree.source,
+                match untracked {
+                    1 => "1 untracked file".to_owned(),
+                    count => format!("{count} untracked files"),
+                }
+            ));
+        }
+        if !matches!(standing, Standing::Untrusted(_)) {
+            let missing = agent::Tree::find(&started.worktree, Some(&root))
+                .ok()
+                .flatten()
+                .and_then(|tree| {
+                    let missing = tree.left_out(&content.files()).ok()?;
+                    let first = missing.first()?;
+                    Some(match missing.len() {
+                        1 => format!("{first:?}, which is"),
+                        count => format!("{first:?} and {} more, which are", count - 1),
+                    })
+                });
+            if let Some(missing) = missing {
+                let mut note = format!(
+                    "The agent will run without {missing} not in git, so not in its worktree."
+                );
+                // Its own grant reaches a worktree only for the same files. What it takes
+                // from the main checkout covers fewer of them too.
+                if standing == Standing::Granted
+                    && Checkout::detect(source).is_some_and(|checkout| checkout.is_linked())
+                {
+                    note.push_str(" It may also run as if this project were not trusted.");
+                }
+                notes.push(note);
+            }
+        }
+        Ok((started.worktree, notes))
+    }
+
+    /// The worktree of an agent, made on its branch when it is not there. The flag says
+    /// whether it was made.
+    fn open(&self, held: &AgentWorktree) -> Result<(PathBuf, bool), Fail> {
+        let root = self.worktrees.root()?;
+        let tree = agent::Tree::find(held, Some(&root))
+            .map_err(refused)?
+            .ok_or_else(|| gone(&held.source))?;
+        if let Some(path) = tree.path() {
+            return Ok((path.to_path_buf(), false));
+        }
+        let refs = self.refs(Path::new(&held.source))?;
+        let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
+        let ready = self
+            .confined(Some(&path), &[])
+            .and_then(|confined| {
+                tree.fill(&path, &|line| confined.run(line))
+                    .map_err(refused)
+            })
+            .and_then(|()| self.worktrees.settle_trust(Path::new(&held.source), &path))
+            .and_then(|_| tree.settle(&path).map_err(refused));
+        if let Err(fail) = ready {
+            // One that stays is marked as unfinished, and goes the next time.
+            let _ = tree.take_down(&path);
+            return Err(fail);
+        }
+        Ok((path, true))
+    }
+
+    /// Commit what an agent left, say what it is, and remove what is no longer needed.
+    /// `unmade` is an agent whose worktree could not be made.
+    fn end(&self, held: &AgentWorktree, retire: bool, unmade: bool) -> AgentWork {
+        let root = self.worktrees.root().ok();
+        let end = || {
+            let Some(tree) = agent::Tree::find(held, root.as_deref())? else {
+                return Ok(agent::Left::default());
+            };
+            let path = tree.path().map(Path::to_path_buf);
+            // Resolved while the worktree is still there: a directory that is gone has
+            // no trust identity.
+            let trusted = path
+                .as_deref()
+                .and_then(|path| ProjectRoot::resolve(path).ok());
+            let confined = path.as_deref().map(|path| self.confined(Some(path), &[]));
+            let refs = self.refs(Path::new(&held.source));
+            let left = tree.end(
+                agent::Sandboxes {
+                    files: &|line| match &confined {
+                        Some(confined) => ran(confined, line),
+                        None => Err("there is no worktree".to_owned()),
+                    },
+                    refs: &|line| ran(&refs, line),
+                },
+                retire,
+                unmade,
+            )?;
+            if let Some(trusted) = trusted.filter(|root| !root.as_path().exists()) {
+                self.worktrees.forget_trust(&trusted);
+            }
+            Ok::<_, servo_agent_plugin_worktree::git::Refusal>(left)
+        };
+        match end() {
+            Ok(left) => AgentWork {
+                facts: left.facts,
+                files: left.files,
+            },
+            // What git said may hold words a command chose.
+            Err(_) => AgentWork {
+                facts: vec![format!(
+                    "Its work is on branch {}, but git could not say what changed there.",
+                    held.branch
+                )],
+                files: Vec::new(),
+            },
+        }
+    }
+}
+
+fn gone(source: &str) -> Fail {
+    Fail::new(
+        format!("{source}, the checkout this agent works on, is gone"),
+        "start a new agent in a checkout that exists",
+    )
+}
+
+impl ChildSessions {
+    /// What working on a worktree of the checkout at `source` takes.
+    fn ground(&self, source: &Path) -> Result<Ground, Fail> {
+        // Read the same way whenever it is, so a project whose files changed since it
+        // was trusted does not keep an agent from ending.
+        let (sources, setup, plugins) = app::load_at(
+            Some(source),
+            ProjectConfigPolicy::IgnoreUntrusted,
+            Load::Listing,
+            &self.overrides,
+        )?;
+        let paths = SandboxPaths::of(&sources)?;
+        let enabled = plugins
+            .enabled()
+            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
+        let worktrees = Worktrees::read(
+            &setup.plugins,
+            enabled,
+            &sources.env,
+            paths.servo_home.clone(),
+        )?;
+        Ok(Ground {
+            worktrees,
+            plugins,
+            sandbox: self.run_sandbox(),
+            paths,
+            env: sources
+                .env
+                .into_iter()
+                .filter(|(_, value)| !setup.sensitive_values.contains(value))
+                .collect(),
+        })
+    }
+
+    /// Make what an agent with a worktree of its own starts from.
+    pub(super) async fn start_worktree(
+        &self,
+        source: &Path,
+        parent_cwd: &Path,
+        label: Option<String>,
+        session: &SessionId,
+    ) -> Result<(Option<AgentWorktree>, Vec<String>), Fail> {
+        let ground = self.ground(source)?;
+        let (source, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
+        let session = session.clone();
+        let (mut made, notes) = blocking(move || {
+            let (worktree, notes) =
+                ground.start(&source, &parent_cwd, label.as_deref(), &session)?;
+            let worktree = Some(worktree);
+            Ok((Unclaimed { ground, worktree }, notes))
+        })
+        .await?;
+        Ok((made.worktree.take(), notes))
+    }
+
+    /// The directory of an agent's worktree, and whether it had to be made.
+    pub(super) async fn open_worktree(
+        &self,
+        held: &AgentWorktree,
+    ) -> Result<(PathBuf, bool), Fail> {
+        let ground = self.ground(Path::new(&held.source))?;
+        let worktree = held.clone();
+        let opened = blocking(move || ground.open(&worktree)).await;
+        let mut unmade = self.unmade.lock().unwrap_or_else(PoisonError::into_inner);
+        if opened.is_err() && held.base.is_some() {
+            unmade.insert(held.branch.clone());
+        } else {
+            unmade.remove(&held.branch);
+        }
+        opened
+    }
+
+    /// Settle the worktree of an agent that ended, or of one whose parent's session is
+    /// ending when `retire` says so.
+    pub(crate) async fn end_worktree(&self, held: &AgentWorktree, retire: bool) -> AgentWork {
+        let said = |fact: String| AgentWork {
+            facts: vec![fact],
+            files: Vec::new(),
+        };
+        if !Path::new(&held.source).is_dir() {
+            return said(format!(
+                "{}, the checkout its branch {} is in, is gone.",
+                held.source, held.branch
+            ));
+        }
+        let unmade = self
+            .unmade
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&held.branch);
+        let worktree = held.clone();
+        let ended = match self.ground(Path::new(&held.source)) {
+            Ok(ground) => blocking(move || Ok(ground.end(&worktree, retire, unmade))).await,
+            Err(fail) => Err(fail),
+        };
+        ended.unwrap_or_else(|_| {
+            said(format!(
+                "Its worktree on branch {} was left as it is, because Servo's config could \
+                 not be read.",
+                held.branch
+            ))
+        })
+    }
+
+    /// Take back what [`start_worktree`](Self::start_worktree) made.
+    pub(crate) async fn forget_worktree(&self, held: &AgentWorktree) {
+        let Ok(ground) = self.ground(Path::new(&held.source)) else {
+            return;
+        };
+        let worktree = held.clone();
+        let _ = blocking(move || {
+            ground.forget(&worktree);
+            Ok(())
+        })
+        .await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

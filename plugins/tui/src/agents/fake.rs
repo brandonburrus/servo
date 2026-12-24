@@ -1,0 +1,332 @@
+//! A session with agents, jobs, and a turn, each going for as long as a test says.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::StreamExt;
+use servo_agent_sdk::{
+    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, BackgroundProcesses,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, ChildHandle,
+    ChildSpec, CommittedPayload, ContentPart, Error, Event, EventStream, ModelInfo, MsgId, Result,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId,
+    TurnOutcome, TurnReason,
+};
+use tokio::sync::{mpsc, watch};
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().expect("the record is not poisoned")
+}
+
+/// A committed event at `seq`.
+pub(crate) fn event(seq: u64, payload: CommittedPayload) -> Event {
+    Event::committed(seq, "1970-01-01T00:00:00.000Z", payload)
+}
+
+/// A line someone said, at `seq`.
+pub(crate) fn said(seq: u64, text: &str) -> Event {
+    event(
+        seq,
+        CommittedPayload::UserMessage {
+            msg_id: MsgId::from(format!("m{seq}")),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered: false,
+        },
+    )
+}
+
+/// An agent in `state`, `depth` below the session.
+pub(crate) fn agent(id: &str, label: &str, state: AgentState) -> AgentInfo {
+    AgentInfo::new(id, label, format!("the task of {label}"), state)
+        .with_depth(1 + id.matches('.').count() as u8)
+}
+
+pub(crate) struct FakeAgent {
+    pub(crate) info: Mutex<AgentInfo>,
+    log: Mutex<Vec<Event>>,
+    /// The stream of whoever watches its session, while it has one open.
+    watched: Mutex<Option<mpsc::UnboundedSender<StreamItem>>>,
+    pub(crate) sent: Mutex<Vec<String>>,
+    /// Why it takes no message and does not stop, when it does not.
+    pub(crate) refuses: Mutex<Option<String>>,
+    /// Why its log cannot be read, when it cannot.
+    pub(crate) unread: Mutex<Option<String>>,
+    /// Whether it ends once it is told to.
+    pub(crate) stops: watch::Sender<bool>,
+}
+
+impl FakeAgent {
+    /// Commit `event`, to its log and to whoever watches.
+    pub(crate) fn commit(&self, event: Event) {
+        lock(&self.log).push(event.clone());
+        if let Some(watched) = &*lock(&self.watched) {
+            let _ = watched.send(StreamItem::Event {
+                event: Box::new(event),
+                queued_at_unix_us: None,
+            });
+        }
+    }
+
+    /// End it in `state`, which closes its session.
+    pub(crate) fn end(&self, state: AgentState) {
+        lock(&self.info).state = state;
+        *lock(&self.watched) = None;
+    }
+
+    fn refusal(&self) -> Result<()> {
+        match &*lock(&self.refuses) {
+            Some(why) => Err(Error::Invalid(why.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
+#[async_trait]
+impl ChildHandle for FakeAgent {
+    async fn info(&self) -> AgentInfo {
+        lock(&self.info).clone()
+    }
+
+    async fn send(&self, message: &str) -> Result<AgentSent> {
+        self.refusal()?;
+        lock(&self.sent).push(message.to_owned());
+        let mut info = lock(&self.info);
+        Ok(match info.state {
+            AgentState::Queued => AgentSent::Queued,
+            AgentState::Running => AgentSent::Delivered,
+            _ => {
+                info.state = AgentState::Running;
+                AgentSent::Continued
+            }
+        })
+    }
+
+    async fn stop(&self) -> Result<AgentInfo> {
+        self.refusal()?;
+        let _ = self.stops.subscribe().wait_for(|stops| *stops).await;
+        if self.info().await.state.is_live() {
+            self.end(AgentState::Stopped);
+        }
+        Ok(self.info().await)
+    }
+
+    async fn wait(&self) -> Result<AgentOutcome> {
+        std::future::pending().await
+    }
+
+    async fn events(&self) -> Result<Vec<Event>> {
+        match &*lock(&self.unread) {
+            Some(why) => Err(Error::Other(why.clone())),
+            None => Ok(lock(&self.log).clone()),
+        }
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        if lock(&self.info).state != AgentState::Running {
+            return Err(Error::Invalid("it has no open session".to_owned()));
+        }
+        let (watched, mut events) = mpsc::unbounded_channel();
+        *lock(&self.watched) = Some(watched);
+        let missed: Vec<StreamItem> = lock(&self.log)
+            .iter()
+            .filter(|event| event.seq() > since)
+            .map(|event| StreamItem::Event {
+                event: Box::new(event.clone()),
+                queued_at_unix_us: None,
+            })
+            .collect();
+        let live = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
+        Ok(Box::pin(futures::stream::iter(missed).chain(live)))
+    }
+}
+
+/// The session the agents are below.
+pub(crate) struct FakeTree {
+    agents: Mutex<Vec<Arc<FakeAgent>>>,
+    pub(crate) jobs: Arc<AtomicUsize>,
+    /// Whether a turn is running.
+    pub(crate) turn: watch::Sender<bool>,
+    /// Why the agents cannot be listed, when they cannot.
+    pub(crate) unlisted: Mutex<Option<String>>,
+}
+
+impl FakeTree {
+    pub(crate) fn of(agents: impl IntoIterator<Item = AgentInfo>) -> Arc<Self> {
+        let tree = Self {
+            agents: Mutex::default(),
+            jobs: Arc::default(),
+            turn: watch::Sender::new(false),
+            unlisted: Mutex::default(),
+        };
+        for info in agents {
+            tree.add(info);
+        }
+        Arc::new(tree)
+    }
+
+    pub(crate) fn add(&self, info: AgentInfo) -> Arc<FakeAgent> {
+        let agent = Arc::new(FakeAgent {
+            info: Mutex::new(info),
+            log: Mutex::default(),
+            watched: Mutex::default(),
+            sent: Mutex::default(),
+            refuses: Mutex::default(),
+            unread: Mutex::default(),
+            stops: watch::Sender::new(true),
+        });
+        lock(&self.agents).push(Arc::clone(&agent));
+        agent
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Arc<FakeAgent> {
+        lock(&self.agents)
+            .iter()
+            .find(|agent| lock(&agent.info).id == id)
+            .cloned()
+            .expect("the test made this agent")
+    }
+
+    fn infos(&self) -> Vec<AgentInfo> {
+        lock(&self.agents)
+            .iter()
+            .map(|agent| lock(&agent.info).clone())
+            .collect()
+    }
+}
+
+#[async_trait]
+impl SessionRef for FakeTree {
+    fn id(&self) -> SessionId {
+        SessionId::new("tree")
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        Some(Arc::new(Jobs(Arc::clone(&self.jobs))))
+    }
+}
+
+#[async_trait]
+impl SessionOps for FakeTree {
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(Error::Other("this session starts no children".into()))
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        match &*lock(&self.unlisted) {
+            Some(why) => Err(Error::Other(why.clone())),
+            None => Ok(self.infos()),
+        }
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        Ok(lock(&self.agents)
+            .iter()
+            .find(|agent| lock(&agent.info).id == id)
+            .map(|agent| Arc::clone(agent) as Arc<dyn ChildHandle>))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        let count = |state| {
+            self.infos()
+                .iter()
+                .filter(|agent| agent.state == state)
+                .count()
+        };
+        AgentLoad::new(count(AgentState::Running), count(AgentState::Queued))
+    }
+}
+
+#[async_trait]
+impl SessionDriver for FakeTree {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Other("this session takes no tasks".into()))
+    }
+
+    async fn send(&self, _input: servo_agent_sdk::Input) -> Result<TurnId> {
+        self.turn.send_replace(true);
+        Ok(TurnId::new("turn"))
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Ok(Box::pin(futures::stream::pending()))
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        Ok(SessionSnapshot::default())
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        self.turn.send_replace(false);
+        Ok(())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        let _ = self.turn.subscribe().wait_for(|running| !running).await;
+        Ok(TurnOutcome::new(
+            TurnId::new("turn"),
+            TurnReason::Completed,
+            "",
+        ))
+    }
+
+    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(Error::Other("this session stays on its model".into()))
+    }
+}
+
+/// As many running jobs as the counter says.
+struct Jobs(Arc<AtomicUsize>);
+
+#[async_trait]
+impl BackgroundProcesses for Jobs {
+    async fn start(&self, _: &str, _: &[String], _: &Path) -> Result<BackgroundStatus> {
+        Err(Error::Other("this service starts nothing".into()))
+    }
+
+    async fn status(&self, _: &str) -> Option<BackgroundStatus> {
+        None
+    }
+
+    async fn wait(&self, _: &str, _: Option<Duration>) -> Result<BackgroundStatus> {
+        Err(Error::Other("this service waits for nothing".into()))
+    }
+
+    async fn wake(&self, _: BackgroundWake) -> Result<()> {
+        Ok(())
+    }
+
+    fn set_wake_listener(&self, _: Option<BackgroundWakeListener>) {}
+
+    async fn kill(&self, _: &str) -> Result<BackgroundStatus> {
+        Err(Error::Other("this service kills nothing".into()))
+    }
+
+    async fn retry_reap(&self, _: &str) -> Result<BackgroundStatus> {
+        Err(Error::Other("this service reaps nothing".into()))
+    }
+
+    fn active_ids(&self) -> Vec<String> {
+        (1..=self.0.load(Ordering::SeqCst))
+            .map(|id| id.to_string())
+            .collect()
+    }
+
+    fn unverified(&self) -> Vec<BackgroundUnverified> {
+        Vec::new()
+    }
+
+    async fn stop_all(&self) -> Result<()> {
+        self.0.store(0, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn set_log_cap(&self, _: u64) {}
+}

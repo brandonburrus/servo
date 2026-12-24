@@ -128,7 +128,7 @@ impl Key {
                         Block::Reply {
                             thought: Some(_),
                             ..
-                        }
+                        } | Block::Report { .. }
                     )
             });
         let group = match unit {

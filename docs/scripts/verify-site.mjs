@@ -62,6 +62,12 @@ export function verifySite(dist, root = DOCS_ROOT, options = {}) {
       }
       if (!localTarget(dist, raw)) errors.push(`${page}: broken local link "${raw}"`);
     }
+    // A copied command with a typographic dash or quote in it does not run.
+    for (const [, text] of html.matchAll(/data-copy-text="([^"]*)"/g)) {
+      if (/[\u2013\u2014\u2018\u2019\u201c\u201d\u2026]/.test(text)) {
+        errors.push(`${page}: copied text has typographic punctuation "${text}"`);
+      }
+    }
   }
 
   const manifest = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));

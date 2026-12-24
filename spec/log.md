@@ -2,6 +2,12 @@
 
 ## 2026-12-23
 
+- Agents in use (`F54`). `agent wake` says which agents to wait for, and a wake on agents holds
+  their answers instead of starting a second turn. A definition's `skills` are read before the
+  agent starts. A file in an agents folder that is no definition, and a field Servo does not have,
+  are no longer warned about, by the owner's decision. The transcript draws an answer as a command
+  block and counts agents started and completed in the Transcript Rollup
+  ([subagents](tech/subagents.md), [design](DESIGN.md#what-an-agent-answered)).
 - Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a
   folder above it, has been replaced by a link, which had let it write wherever the link led
   ([ADR-0080](adr/0080-a-directory-that-became-a-link-is-refused.md)).
@@ -69,6 +75,12 @@
   the person had asked for, and a child put a session id on the screen for one request.
 - Automatic compaction starts at 90% by default, and the context meter warns the model at 85%, so the
   model can choose what goes first.
+- Subagents (`F54`) are built, and [subagents](tech/subagents.md) describes what ships.
+  [ADR-0056](adr/0056-subagents-are-background-jobs.md) is accepted and amends ADR-0015 too, for the
+  read-only form of the `macos` executor. By owner decision an answer is a message kind of its own,
+  each ending is recorded as `agent.ended`, `/quit` asks before it stops work, and allowing an
+  untagged MCP tool by name moved to `F38` as `S590`. `agents.project_dirs` takes only folders that
+  trust covers.
 - The trust fingerprint leaves out the repository's own linked worktrees kept under a `worktrees`
   or `.worktrees` directory below the root
   ([ADR-0065](adr/0065-trust-walk-skips-linked-worktrees.md)). Walking them made startup slow or

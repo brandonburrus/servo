@@ -121,12 +121,14 @@ tasks:
     desc: Run the platform-gated native sandbox and CLI containment tests
     cmds:
       - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass --locked
-      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos/)'
+      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass --locked -E 'test(/macos|agent::worktree/)'
       # The end-to-end containment tests need the real kernel and binary too:
-      # escalation and when it must not ask, the mach-lookup allowlist, and the
-      # refused terminal write.
+      # escalation and when it must not ask, the mach-lookup allowlist, the refused
+      # terminal write, a session in a worktree, and read-only agents. One read-only
+      # test calls the MCP fixture.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_command_cannot|a_failed_command_does_not_ask/)'
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --locked -E 'test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any

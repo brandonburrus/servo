@@ -70,6 +70,25 @@ fn a_message_steered_in_splits_the_work_and_is_kept() {
     assert_eq!(found(&info), [["msg_2"], ["msg_4"]]);
 }
 
+/// What an agent answered is what the model worked with, as a command's output is. The
+/// notice before it is Servo's, and stays.
+#[test]
+fn what_an_agent_answered_is_work() {
+    let info = conversation().with_entries(vec![
+        entry("msg_1", "user", 10),
+        call("msg_2", 5_000),
+        entry("msg_3", "developer", 10).with_steered(true),
+        entry("msg_4", "report", 5_000),
+        call("msg_5", 5_000),
+        entry("msg_6", "assistant", 10),
+        entry("msg_7", "developer", 10),
+        entry("msg_8", "report", 5_000),
+        entry("msg_9", "assistant", 10),
+    ]);
+
+    assert_eq!(found(&info), [vec!["msg_2"], vec!["msg_4", "msg_5"]]);
+}
+
 #[test]
 fn a_developer_wake_splits_the_work_like_a_message() {
     let info = conversation().with_entries(vec![

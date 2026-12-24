@@ -189,6 +189,13 @@ test('verifySite finds broken links and missing deployment artifacts', (t) => {
 
   writeFileSync(join(dist, 'docs', 'index.html'), '<a href="/">home</a>');
   assert.deepEqual(verifySite(dist, root).errors, []);
+
+  const copies = (text) => {
+    writeFileSync(join(dist, 'docs', 'index.html'), `<button data-copy-text="${text}">Copy</button>`);
+    return verifySite(dist, root).errors;
+  };
+  assert.deepEqual(copies("/agents start --max-cost 2 Don't stop..."), []);
+  assert.match(copies('/agents start \u2014max-cost 2 Go')[0], /typographic punctuation/);
 });
 
 test('verifySite wants an llms.txt whose pages were all built', (t) => {

@@ -142,7 +142,7 @@ one of four slots from the live session state:
 |---|---|
 | `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
 | `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
-| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, and `tick`. |
+| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, `agents` (queued or working below the session), and `tick`. |
 | `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
 
 Rendering must be a pure function of the environment: the same environment
@@ -161,8 +161,10 @@ clock is always visually last at the right edge, and the two below slots use the
 reserved blank row under the field, hidden while `/keybinds` is open.
 
 Its built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
-`Background Job(s): N` in `above-right` while background jobs run; the terminal
-merges it before plugin adornments. On a narrow terminal the clock sheds first,
+`Background Jobs: N` in `above-right` while background jobs run, and `Agents: N`
+while agents are queued or working. With both it draws
+`Agents: 2 / Background Jobs: 1`. The terminal merges it before plugin
+adornments. On a narrow terminal the clock sheds first,
 then whole right-edge pieces from the front, then trailing left-row pieces while
 more than one remains; the last left piece clips to the available cells rather
 than vanishing.
@@ -439,7 +441,8 @@ A plugin uses the service to start, inspect, wait for, kill, and stop a
 session's jobs, and can arm a non-blocking `wake` watch that calls the listener
 installed with `set_wake_listener` when the selected jobs settle; the host turns
 that wake into a developer message the model reads as a developer-role turn. The
-[background jobs concept](/docs/use/background-jobs/) describes the lifecycle.
+[jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
+lifecycle.
 
 `redact_text` removes what the host would scrub from text a plugin read itself,
 such as a job log, before showing it to a person or the model. `sandbox` returns
@@ -638,7 +641,8 @@ Its `sections` say where each contribution's block stands in `text`, in order, a
 `PromptSection` of `id`, `start`, and `end`: byte offsets, `end` not included. The blank
 line that joins two blocks belongs to neither. A contribution that renders two blocks
 appears twice, as `core.base` does. When a redacted secret straddles two blocks, no range
-can be trusted and `sections` is empty.
+can be trusted and `sections` is empty. It is also empty for an agent started with
+`--fork`, which sends its parent's prompt as it was.
 
 `inspect` returns an `Inspection` of every committed message, including a developer
 message and a person's finished shell command: its `id`, `role`, size in `bytes` and

@@ -336,28 +336,7 @@ impl Worktrees {
             .as_ref()
             .map_or("", |settings| settings.default_prefix.as_str());
         let created = git::add(source, &root, name, prefix).map_err(refused)?;
-        let set = ProjectContent::resolve(&created.path).and_then(|target| {
-            // A grant an earlier worktree at this path left is dropped, not kept.
-            self.trust.revoke(target.root())?;
-            let standing = self.trust.standing(&target)?;
-            let Standing::Untrusted(why) = standing else {
-                return Ok(None);
-            };
-            // Inheritance covers a worktree of a trusted main checkout without a
-            // grant. A source granted for itself does not reach it, and only that
-            // grant is copied: read now, since it may have been revoked while git
-            // ran, and never an inherited decision, which would outlive a revoke
-            // of the checkout it came from.
-            let source = ProjectContent::resolve(source)?;
-            if target.digest() == source.digest()
-                && self.trust.standing(&source)? == Standing::Granted
-            {
-                self.trust.grant(&target)?;
-                return Ok(None);
-            }
-            Ok(why)
-        });
-        match set {
+        match self.settle_trust(source, &created.path) {
             Ok(why) => {
                 let untrusted = why.map(|why| {
                     Warning::new(
@@ -373,18 +352,65 @@ impl Worktrees {
                 });
                 Ok(Made { created, untrusted })
             }
-            Err(error) => {
+            Err(fail) => {
                 self.discard(source, &created);
-                Err(Fail::new(
+                Err(fail)
+            }
+        }
+    }
+
+    /// Settle the trust of the new worktree of `source`'s repository at `path`, and
+    /// say why it is not trusted when the person would expect it to be. A failure is
+    /// said as if the caller removes the worktree, which it has to.
+    pub(crate) fn settle_trust(&self, source: &Path, path: &Path) -> Result<Option<String>, Fail> {
+        ProjectContent::resolve(path)
+            .and_then(|target| {
+                // A grant an earlier worktree at this path left is dropped, not kept.
+                self.trust.revoke(target.root())?;
+                let standing = self.trust.standing(&target)?;
+                let Standing::Untrusted(why) = standing else {
+                    return Ok(None);
+                };
+                // Inheritance covers a worktree of a trusted main checkout without a
+                // grant. A source granted for itself does not reach it, and only that
+                // grant is copied: read now, since it may have been revoked while git
+                // ran, and never an inherited decision, which would outlive a revoke
+                // of the checkout it came from.
+                let source = ProjectContent::resolve(source)?;
+                if target.digest() == source.digest()
+                    && self.trust.standing(&source)? == Standing::Granted
+                {
+                    self.trust.grant(&target)?;
+                    return Ok(None);
+                }
+                Ok(why)
+            })
+            .map_err(|error| {
+                Fail::new(
                     format!(
                         "the worktree at {} could not be trusted, so it was removed: {}",
-                        created.path.display(),
+                        path.display(),
                         error.problem()
                     ),
                     error.hint(),
-                ))
-            }
-        }
+                )
+            })
+    }
+
+    /// The project `source` is in, and where it stands with the trust store.
+    pub(crate) fn source_standing(
+        &self,
+        source: &Path,
+    ) -> Result<(ProjectContent, Standing), Fail> {
+        let content = ProjectContent::resolve(source).map_err(trust_fail)?;
+        let standing = self.trust.standing(&content).map_err(trust_fail)?;
+        Ok((content, standing))
+    }
+
+    /// Forget the trust of a worktree that is gone. A decision that cannot be taken
+    /// back covers only the content it was made for.
+    pub(crate) fn forget_trust(&self, root: &ProjectRoot) {
+        let _ = self.trust.revoke(root);
     }
 
     /// Remove a worktree [`git::add`] just created and its branch, on a
@@ -421,7 +447,7 @@ impl Worktrees {
     }
 
     /// The directory worktrees are created under.
-    fn root(&self) -> Result<PathBuf, Fail> {
+    pub(crate) fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
         settings
             .root_dir(self.home.as_deref(), &self.servo_home)
@@ -466,7 +492,7 @@ fn trust_fail(error: TrustError) -> Fail {
 }
 
 /// A git refusal as the command line prints it.
-fn refused(refusal: git::Refusal) -> Fail {
+pub(crate) fn refused(refusal: git::Refusal) -> Fail {
     let hint = refusal
         .hint
         .unwrap_or_else(|| "check the repository with git worktree list".to_owned());

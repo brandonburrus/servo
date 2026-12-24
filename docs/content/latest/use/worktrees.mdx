@@ -75,9 +75,10 @@ take a branch another worktree has checked out.
 ## Trust follows the worktree
 
 Servo asks you to [trust](/docs/customize/configuration-and-trust/) a project
-before it loads the project's settings and skills. A worktree of a project you
-trust does not ask again, as long as its `.servo.json` and `SKILL.md` files are
-the same as the main checkout's.
+before it loads the project's settings, skills, and
+[custom agents](/docs/customize/agents/). A worktree of a project
+you trust does not ask again, as long as its copies of those files are the same as
+the main checkout's.
 
 If one differs, the worktree starts untrusted and Servo names the file. An
 uncommitted edit to `.servo.json` in the main checkout is a common cause: the new
@@ -106,8 +107,8 @@ A worktree you made yourself with `git worktree add` is yours to remove with
 - A worktree is a separate checkout and branch for one session.
 - Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
 - `/worktree ls` and `servo session ls` show where each session works.
-- A worktree of a trusted project is trusted while its config and skill files
-  match the main checkout's.
+- A worktree of a trusted project is trusted while its config, skill, and agent
+  definition files match the main checkout's.
 - `/worktree rm` asks before it removes, and unmerged branches are kept.
 
 ## Next

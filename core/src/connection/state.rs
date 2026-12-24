@@ -105,6 +105,7 @@ impl Surfaces {
             .background()
             .map(|background| background.active_ids())
             .unwrap_or_default();
+        let agents = session.agent_load();
         let model = ModelState::new(session.model(), session.reasoning());
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
         let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
@@ -136,7 +137,8 @@ impl Surfaces {
             .with_effort(model.reasoning.effort.as_deref())
             .with_busy(activity.busy)
             .with_turn_ms(activity.turn_ms)
-            .with_background_jobs(jobs.len());
+            .with_background_jobs(jobs.len())
+            .with_agents(agents.running + agents.queued);
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {

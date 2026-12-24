@@ -152,6 +152,42 @@ fn a_context_has_no_session_and_no_warning_channel_until_the_host_sets_them() {
     );
 }
 
+#[derive(Debug)]
+struct Unlimited;
+
+#[async_trait]
+impl Spending for Unlimited {
+    fn limits(&self) -> Vec<crate::SpendLimit> {
+        Vec::new()
+    }
+
+    async fn restore(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn reached(&self) -> Option<crate::LimitReached> {
+        None
+    }
+
+    fn reserve(&self, _: Option<crate::Spend>) -> Option<crate::LimitReached> {
+        None
+    }
+}
+
+/// The account is the session's, so every plugin asks the same one.
+#[test]
+fn every_context_reaches_the_account_the_host_set() {
+    let state = SessionState::new();
+    let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "budgeting");
+    assert!(ctx.spending().is_none(), "until the host says");
+
+    state.set_spending(Arc::new(Unlimited));
+    let other = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "other");
+    let shared = |ctx: &SessionCtx| ctx.spending().expect("an account");
+    assert!(shared(&ctx).limits().is_empty());
+    assert!(Arc::ptr_eq(&shared(&ctx), &shared(&other)));
+}
+
 struct PanicsOnDefault;
 
 impl Default for PanicsOnDefault {

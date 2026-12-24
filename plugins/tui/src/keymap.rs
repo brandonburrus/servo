@@ -53,6 +53,8 @@ pub(crate) enum Context {
     /// The pop-up asking whether to stop background jobs when escape is pressed
     /// on an idle session that still has them running.
     ForceStop,
+    /// The list of agents `/agents` opens.
+    Agents,
 }
 
 impl Context {
@@ -67,6 +69,7 @@ impl Context {
             Self::Aside => "aside",
             Self::Question => "question",
             Self::ForceStop => "force_stop",
+            Self::Agents => "agents",
         }
     }
 
@@ -80,6 +83,7 @@ impl Context {
             Self::Aside,
             Self::Question,
             Self::ForceStop,
+            Self::Agents,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -104,7 +108,10 @@ impl Context {
     /// answers a line, a letter is text: only a box with nothing to type into can
     /// give one a meaning.
     pub(crate) fn binds_characters(self) -> bool {
-        matches!(self, Self::Picker | Self::Aside | Self::ForceStop)
+        matches!(
+            self,
+            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents
+        )
     }
 }
 
@@ -200,6 +207,11 @@ actions! {
     QuestionDecline, Question, "decline", "Decline question", ["esc"], true;
     ForceStopConfirm, ForceStop, "confirm", "Force-stop jobs", ["enter"], true;
     ForceStopCancel, ForceStop, "cancel", "Cancel", ["esc", "ctrl+c"], true;
+    AgentsPrevious, Agents, "previous", "Previous agent", ["up", "k"], false;
+    AgentsNext, Agents, "next", "Next agent", ["down", "j"], false;
+    AgentsOpen, Agents, "open", "Open agent", ["enter"], true;
+    AgentsStop, Agents, "stop", "Stop agent", ["x"], false;
+    AgentsClose, Agents, "close", "Close", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -689,6 +701,12 @@ impl Keymap {
     /// what is held with a key is ignored when the key itself is bound.
     pub(crate) fn force_stop(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::ForceStop], Key::of(event), false)
+    }
+
+    /// What a key does to the list of agents, which has nothing to type into
+    /// either.
+    pub(crate) fn agents(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Agents], Key::of(event), false)
     }
 
     /// The key a hint names for closing the floated answer: the first of the keys

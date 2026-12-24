@@ -1,7 +1,7 @@
 ---
 title: Budgets
 description: "Cap a session's turns, requests, tokens, or spend, and see why it stopped."
-order: 29
+order: 30
 ---
 
 Servo has no cap of its own. A model that keeps calling tools runs until the
@@ -177,12 +177,12 @@ A budget stops a model doing its job. It cannot stop one working around it.
 - A model with a shell can start a new `servo run`, which starts with a fresh
   budget. Servo refuses `SERVO_CONFIG` and similar overrides there, but that is
   a guardrail a shell can get around.
-- Helper sessions have their own budgets, not the parent's total. `servo usage`
-  reports them.
-- [Compaction](/docs/use/context-management/) requests are not counted while the
-  session runs, so a limit does not stop them. They count toward requests,
-  tokens, and cost once you resume or reload the session, and `servo usage`
-  reports them at once. They never count as turns.
+- `turns` counts each session alone. `requests`, `tokens`, and `cost` also cover
+  the sessions a session starts, so a helper stops when the session that started
+  it is at its limit.
+- A limit does not stop a [compaction](/docs/use/context-management/). What its
+  requests used counts toward requests, tokens, and cost right after, and never
+  as turns.
 - A fork starts a fresh budget and is not charged for its copied history.
 - A failed or retried attempt that gave no reply records no tokens, so a retry
   storm can leave `tokens` and `cost` below what the provider billed. The

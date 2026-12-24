@@ -725,6 +725,7 @@ async fn starting_a_child_is_committed_to_the_parent() {
             child_id,
             kind,
             spec,
+            ..
         } => {
             assert_eq!(child_id.as_str(), spawned.session.id().as_str());
             assert_eq!(*kind, servo_agent_sdk::ChildKind::Child);
@@ -1915,7 +1916,7 @@ fn a_child_spec_is_logged_redacted() {
         .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
             "hello".to_owned(),
         ]));
-    let logged = spec_json(&spec, &["hello".to_owned()], &boundary);
+    let logged = spec_json(&spec, Some(&["hello".to_owned()]), &boundary);
     assert_eq!(logged.task, "use [redacted] please");
     assert_eq!(logged.system_prompt.as_deref(), Some("also [redacted]"));
     assert_eq!(
@@ -1933,7 +1934,11 @@ fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
         ]))
         .with_cwd("./sub")
         .with_max_depth(3);
-    let logged = spec_json(&spec, &["hello".to_owned()], &RedactionBoundary::default());
+    let logged = spec_json(
+        &spec,
+        Some(&["hello".to_owned()]),
+        &RedactionBoundary::default(),
+    );
     assert_eq!(
         serde_json::to_value(&logged).unwrap(),
         serde_json::json!({
@@ -1975,7 +1980,7 @@ fn a_logged_filter_reads_back_as_the_one_that_was_logged() {
     ] {
         let spec = servo_agent_sdk::ChildSpec::new("go").with_commands(filter.clone());
         assert_eq!(
-            commands_from(&spec_json(&spec, &[], &RedactionBoundary::default())),
+            commands_from(&spec_json(&spec, Some(&[]), &RedactionBoundary::default())),
             Some(filter)
         );
     }
@@ -1996,7 +2001,7 @@ fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
     let spec = servo_agent_sdk::ChildSpec::new("go");
     let logged = spec_json(
         &spec,
-        &["hello".to_owned(), "delegate".to_owned()],
+        Some(&["hello".to_owned(), "delegate".to_owned()]),
         &RedactionBoundary::default(),
     );
     assert_eq!(
@@ -2044,6 +2049,7 @@ fn lineage(cwd: &Path) -> Lineage {
         }),
         emitter: Emitter::new(std::sync::Arc::new(DiscardEvents)),
         children: Children::new(),
+        by: super::By::Model,
     }
 }
 
@@ -2799,14 +2805,14 @@ fn a_child_started_with_a_model_records_it() {
     let spec = servo_agent_sdk::ChildSpec::new("go")
         .with_model("local/qwen3")
         .with_cwd("/tmp/child");
-    let logged = spec_json(&spec, &[], &RedactionBoundary::default());
+    let logged = spec_json(&spec, Some(&[]), &RedactionBoundary::default());
     assert_eq!(logged.task, "go");
     assert_eq!(logged.model.as_deref(), Some("local/qwen3"));
     assert_eq!(logged.cwd.as_deref(), Some("/tmp/child"));
 
     let bare = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert_eq!(
@@ -2820,11 +2826,11 @@ fn a_child_started_with_a_model_records_it() {
 #[test]
 fn a_child_started_without_tools_records_that() {
     let bare = servo_agent_sdk::ChildSpec::new("go").without_tools();
-    let logged = spec_json(&bare, &[], &RedactionBoundary::default());
+    let logged = spec_json(&bare, Some(&[]), &RedactionBoundary::default());
     assert!(logged.no_tools);
     let normal = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert!(!normal.no_tools);
@@ -2835,7 +2841,7 @@ fn a_child_started_without_tools_records_that() {
 fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
     let summarizer = servo_agent_sdk::ChildSpec::new("go")
         .with_model_role(servo_agent_sdk::ModelRole::Summarizer);
-    let logged = spec_json(&summarizer, &[], &RedactionBoundary::default());
+    let logged = spec_json(&summarizer, Some(&[]), &RedactionBoundary::default());
     assert_eq!(
         logged.model_role,
         Some(servo_agent_sdk::ModelRole::Summarizer)
@@ -2843,7 +2849,7 @@ fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
 
     let default = spec_json(
         &servo_agent_sdk::ChildSpec::new("go"),
-        &[],
+        Some(&[]),
         &RedactionBoundary::default(),
     );
     assert_eq!(default.model_role, None);

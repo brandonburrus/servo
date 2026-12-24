@@ -23,6 +23,7 @@ use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::spend::SpendCap;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
 use crate::{Error, Result};
@@ -665,6 +666,26 @@ impl Registry {
         self.register(RegisteredHook::configured(self.plugin.clone(), hook));
     }
 
+    /// Keep the hooks `register` adds for sessions another session started.
+    ///
+    /// For a hook that a session needs because of where it sits and not because of its
+    /// own config, such as the check of a limit on a session above it.
+    pub fn in_children(&mut self, register: impl FnOnce(&mut Self)) {
+        let own = self.contributions.hooks.len();
+        register(self);
+        let hooks = self.contributions.hooks.split_off(own);
+        self.contributions.child_hooks.extend(hooks);
+    }
+
+    /// Say that this plugin keeps sessions to their spend limits, and what this
+    /// session's config limits it and everything below it to.
+    ///
+    /// An empty cap says the first half alone, which is what lets the host start a
+    /// session with limits of its own: without a plugin that keeps them it refuses.
+    pub fn limit_spending(&mut self, cap: SpendCap) {
+        self.contributions.spend_cap = Some(cap);
+    }
+
     /// Register a hook already tagged with the plugin that owns it.
     pub fn register(&mut self, hook: RegisteredHook) {
         self.contributions.hooks.push(hook);
@@ -833,6 +854,8 @@ pub struct Contributions {
     commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,
     hooks: Vec<RegisteredHook>,
+    child_hooks: Vec<RegisteredHook>,
+    spend_cap: Option<SpendCap>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
@@ -853,6 +876,8 @@ impl Contributions {
             commands,
             prompts,
             hooks,
+            child_hooks,
+            spend_cap,
             frontends,
             slash_commands,
             prompt_adornments,
@@ -868,6 +893,8 @@ impl Contributions {
         self.commands.extend(commands);
         self.prompts.extend(prompts);
         self.hooks.extend(hooks);
+        self.child_hooks.extend(child_hooks);
+        self.spend_cap = self.spend_cap.or(spend_cap);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
         self.prompt_adornments.extend(prompt_adornments);
@@ -898,6 +925,19 @@ impl Contributions {
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
         &self.hooks
+    }
+
+    /// The hooks only a session another one started runs, beside [`hooks`](Self::hooks).
+    #[must_use]
+    pub fn child_hooks(&self) -> &[RegisteredHook] {
+        &self.child_hooks
+    }
+
+    /// The spend limits the config sets, when a plugin keeps sessions to theirs. See
+    /// [`Registry::limit_spending`].
+    #[must_use]
+    pub fn spend_cap(&self) -> Option<SpendCap> {
+        self.spend_cap
     }
 
     /// Every frontend, in the order the plugins registered them.

@@ -2516,7 +2516,14 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
     drop(person);
 
     assert_eq!(seen(&own, &[]).await, marked, "after the command ended");
-    let model = CallScope::for_model(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+    let model = CallScope::for_model(
+        Arc::clone(&dispatcher),
+        &CallId::from("call_1"),
+        &cancel,
+        Arc::new(CallClocks::default())
+            .register(&CallId::from("call_1"))
+            .shared(),
+    );
     assert_eq!(model.person_token(), None);
     assert_eq!(seen(&own, &[]).await, marked, "during a model's call");
 }
@@ -3159,7 +3166,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     let requests = Arc::new(OwnerRequests::default());
     let clocks = Arc::new(CallClocks::default());
     let call_id = CallId::from("call_1");
-    let _registration = clocks.register(&call_id);
+    let registration = clocks.register(&call_id);
     let dispatcher = Arc::new(
         Dispatcher::start(
             Some(SessionId::from("01J0000000000000000000000C")),
@@ -3172,7 +3179,12 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
     );
     dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
     let cancel = CancellationToken::new();
-    let _scope = CallScope::for_model(Arc::clone(&dispatcher), &call_id, &cancel);
+    let _scope = CallScope::for_model(
+        Arc::clone(&dispatcher),
+        &call_id,
+        &cancel,
+        registration.shared(),
+    );
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move {
@@ -3222,6 +3234,56 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         .find_map(|frame| frame["error"]["message"].as_str())
         .expect("a call that was already interrupted is refused");
     assert!(error.contains("interrupted"), "{error}");
+}
+
+/// Waits a while with its call's timeout held off, and says whether it could be.
+struct Waits;
+
+#[async_trait::async_trait]
+impl Command for Waits {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("waits", "waits for something with its own pace", "waits")
+    }
+
+    async fn invoke(&self, invocation: Invocation, _io: CommandIo) -> Result<i32> {
+        let paused = invocation.pause_timeout();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        Ok(i32::from(paused.is_none()))
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Waits)]);
+    let dispatcher = Arc::new(dispatcher);
+    let call_id = CallId::from("call_1");
+    let registration = Arc::new(CallClocks::default()).register(&call_id);
+    registration
+        .clock()
+        .arm(std::time::Duration::from_millis(100));
+    let cancel = CancellationToken::new();
+    let scope = CallScope::for_model(
+        Arc::clone(&dispatcher),
+        &call_id,
+        &cancel,
+        registration.shared(),
+    );
+    let waited = call(&dispatcher, "waits", &[], dispatcher.token());
+    tokio::select! {
+        () = registration.clock().wait_expired() => panic!("the call timed out while it waited"),
+        frames = waited => assert_eq!(exit_of(&frames), 0),
+    }
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        registration.clock().wait_expired(),
+    )
+    .await
+    .expect("the clock runs again once the command is done");
+    drop(scope);
+
+    // With no model call waiting there is no timeout to hold off.
+    let frames = call(&dispatcher, "waits", &[], dispatcher.token()).await;
+    assert_eq!(exit_of(&frames), 1);
 }
 
 #[test]
@@ -3480,6 +3542,9 @@ async fn only_a_running_persons_command_can_name_a_secret() {
         Arc::clone(&dispatcher),
         &CallId::from("call_1"),
         &CancellationToken::new(),
+        Arc::new(CallClocks::default())
+            .register(&CallId::from("call_1"))
+            .shared(),
     );
     refused(&token).await;
 }

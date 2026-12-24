@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_sdk::{Change, Message, SessionId, StoppedBy, Transcript};
+use servo_agent_sdk::{Change, Message, ReportedAgent, SessionId, StoppedBy, Transcript};
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
@@ -43,6 +43,9 @@ pub(crate) struct Conversation {
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
+    pub(crate) live_agents: usize,
+    /// The agents this session started, by id.
+    pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running and that a rollup counts.
     pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
     /// What to say about the mentions of each line sent, held until that line
@@ -53,11 +56,38 @@ pub(crate) struct Conversation {
     pub(crate) compacting: Compacting,
 }
 
+/// What the log has said about one agent.
+#[derive(Debug, Default)]
+pub(crate) struct SeenAgent {
+    label: String,
+    /// When it was last given work, in milliseconds since the epoch.
+    began: Option<i64>,
+    /// How it ended and after how long, for each ending whose answer has not come yet:
+    /// one that is held back can be given more to do, and end again, before it is read.
+    ended: VecDeque<(AgentState, Option<u64>)>,
+}
+
 /// A hosted command that a rollup names apart from the command that ran it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Nested {
     JobStart,
     McpCall,
+    AgentStart,
+    /// One that waits for the agent and prints its answer.
+    AgentRun,
+}
+
+/// What became of an agent, after its name.
+fn how_it_ended(state: Option<AgentState>) -> &'static str {
+    match state {
+        Some(AgentState::Finished) => "completed",
+        Some(AgentState::Failed) => "failed",
+        Some(AgentState::Limited) => "was stopped by a limit",
+        Some(AgentState::Stopped) => "was stopped",
+        Some(AgentState::Interrupted) => "was cut off when Servo exited",
+        // A copy of a conversation has the answers in it and not how each agent ended.
+        _ => "answered",
+    }
 }
 
 impl Nested {
@@ -67,9 +97,16 @@ impl Nested {
         if name == "job" && first == "start" {
             return Some(Self::JobStart);
         }
+        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
+        if name == "agent" && !help {
+            return match first.as_str() {
+                "start" => Some(Self::AgentStart),
+                "run" => Some(Self::AgentRun),
+                _ => None,
+            };
+        }
         // Listing a server's tools, searching them, and reading one's help call
         // nothing on the server.
-        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
         (name.starts_with("mcp-") && !first.starts_with('-') && !help).then_some(Self::McpCall)
     }
 }
@@ -140,6 +177,8 @@ impl Conversation {
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
+            live_agents: 0,
+            agents: HashMap::new(),
             nested: HashMap::new(),
             mention_notes: Vec::new(),
             person: None,
@@ -596,6 +635,8 @@ impl Conversation {
                 Self::safe_option(hint);
             }
             EventPayload::Notice { message, .. } => Self::safe(message),
+            EventPayload::AgentQueued { label, .. } => Self::safe(label),
+            EventPayload::AgentReport { content, .. } => Self::safe(content),
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
@@ -622,6 +663,10 @@ impl Conversation {
 
     pub(crate) fn event(&mut self, mut event: Event) -> bool {
         Self::sanitize(&mut event.payload);
+        let at = event
+            .stamp
+            .as_ref()
+            .and_then(|stamp| crate::commands::millis_of(&stamp.ts));
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         match payload {
@@ -664,8 +709,39 @@ impl Conversation {
                 true
             }
             EventPayload::DeveloperMessage {
-                content, trigger, ..
-            } => self.developer_message(content, trigger),
+                content,
+                trigger,
+                steered,
+                ..
+            } => self.developer_message(content, trigger, steered),
+            EventPayload::AgentQueued { id, label, .. } => {
+                // One that is given more to do after it ended begins again.
+                let agent = self.agents.entry(id).or_default();
+                agent.label = label;
+                agent.began = at;
+                false
+            }
+            // One whose end is reported already has no answer to come.
+            EventPayload::AgentEnded {
+                id,
+                state,
+                reported: false,
+                ..
+            } => {
+                let agent = self.agents.entry(id).or_default();
+                // An interrupted one is written down when the session is opened again,
+                // which says nothing about how long it worked.
+                let took = agent
+                    .began
+                    .zip(at)
+                    .filter(|_| state != AgentState::Interrupted)
+                    .and_then(|(began, at)| u64::try_from(at - began).ok());
+                agent.ended.push_back((state, took));
+                false
+            }
+            EventPayload::AgentReport {
+                content, agents, ..
+            } => self.agent_report(&content, &agents),
             EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
@@ -781,6 +857,11 @@ impl Conversation {
                 );
                 true
             }
+            // The command that started an agent is in the transcript already, and the
+            // number of the ones at work is on the prompt.
+            EventPayload::ChildSpawned {
+                agent_id: Some(_), ..
+            } => false,
             EventPayload::ChildSpawned { child_id, .. } => {
                 self.feedback(format!("started session {child_id}"));
                 true
@@ -880,18 +961,63 @@ impl Conversation {
     }
 
     /// What the harness said to the model on its own account.
-    fn developer_message(&mut self, content: String, trigger: Option<WakeTrigger>) -> bool {
+    fn developer_message(
+        &mut self,
+        content: String,
+        trigger: Option<WakeTrigger>,
+        steered: bool,
+    ) -> bool {
         // A harness wake is not a line the person typed: it has no user
         // mark, carries no attachments or slash commands, and is drawn
         // as what activated the harness rather than as the full prompt
-        // the model received.
+        // the model received. One that reached a turn already running
+        // activated nothing, so it is a feedback message that says what happened.
+        self.reply = None;
         let (kind, text) = match trigger {
+            Some(trigger) if steered => match ended_caption(&trigger) {
+                Some(text) => (NoteKind::Feedback, text),
+                None => return false,
+            },
             Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
             None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
+        true
+    }
+
+    /// What agents answered, one block for each.
+    fn agent_report(&mut self, content: &str, agents: &[ReportedAgent]) -> bool {
+        // Words this build cannot split are still an agent's words, and are shown
+        // as that rather than left out.
+        let answers = answers(content, agents).unwrap_or_else(|| {
+            let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+            vec![(ids.join(", "), content)]
+        });
+        for (id, words) in answers {
+            let ended = self
+                .agents
+                .get_mut(&id)
+                .and_then(|agent| agent.ended.pop_front());
+            let state = ended.map(|(state, _)| state);
+            self.push_block(Block::Report {
+                title: format!("{} {}", self.agent_name(&id), how_it_ended(state)),
+                words: words.trim().to_owned(),
+                state,
+                took_ms: ended.and_then(|(_, took)| took),
+                expanded: false,
+            });
+        }
         self.reply = None;
         true
+    }
+
+    /// What agent `id` is called. One that was given no name has only its number: core
+    /// labels it `agent`, which would not tell two of them apart.
+    fn agent_name(&self, id: &str) -> String {
+        match self.agents.get(id).map(|agent| agent.label.as_str()) {
+            None | Some("" | "agent") => format!("Agent {id}"),
+            Some(label) => format!("{label} agent"),
+        }
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
@@ -1103,6 +1229,8 @@ impl Conversation {
             questions: 0,
             background_jobs: 0,
             mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
         };
         match self.started_call(&tool.call_id) {
             Some(at) => {
@@ -1478,6 +1606,8 @@ impl Conversation {
         match kind {
             Nested::JobStart => tool.background_jobs += 1,
             Nested::McpCall => tool.mcp_calls += 1,
+            Nested::AgentStart => tool.agents_started += 1,
+            Nested::AgentRun => tool.agents_completed += 1,
         }
         self.touch(at);
         true
@@ -1670,6 +1800,8 @@ impl Conversation {
                     questions: 0,
                     background_jobs: 0,
                     mcp_calls: 0,
+                    agents_started: 0,
+                    agents_completed: 0,
                 }));
                 self.mark(self.blocks.len());
                 true

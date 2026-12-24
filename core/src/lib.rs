@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod agents;
 mod aside;
 mod ask_user;
 mod attachment;
@@ -48,23 +49,27 @@ mod session;
 mod shell;
 mod side_request;
 mod socket;
+mod spending;
 mod steer;
 mod store;
 mod supervisor;
 mod telemetry;
 mod title;
 mod titler;
+mod tree;
 mod trust;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
 pub use actor::{Closer, Started, start};
+pub use agents::{AgentTable, AgentWork};
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
-    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
-    ReasoningSelector, SharedContext, commands_from, granted_from,
+    AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
+    Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
+    granted_from,
 };
 pub use clock::rfc3339_millis;
 pub use config::{
@@ -107,8 +112,9 @@ pub use plugins::{
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, HostBlock, INDEX_ORDER, IndexEntry, Prompt,
     SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
+    render_with_blocks,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
@@ -137,6 +143,7 @@ pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
 pub use title::NameRefusal;
+pub use tree::{Seat, Tree, Used};
 pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
     TRUST_VERSION, TrustError, TrustStore,

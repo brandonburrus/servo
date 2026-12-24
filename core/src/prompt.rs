@@ -322,6 +322,18 @@ pub async fn render(
     render_with(env, contributions, commands, system_prompt_warn_limit, None).await
 }
 
+/// A block the host adds itself, for a session no plugin can describe: an agent is
+/// told by its parent what it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostBlock {
+    /// What the size breakdown calls it.
+    pub id: String,
+    /// Where it goes, on the scale of
+    /// [`PromptContribution::order`](servo_agent_sdk::PromptContribution::order).
+    pub order: i32,
+    pub text: String,
+}
+
 /// Render the prompt with `base` in place of the `core.base` block.
 ///
 /// This is how a child session runs on a system prompt its parent chose: the base
@@ -334,6 +346,27 @@ pub async fn render_with(
     commands: &[IndexEntry],
     system_prompt_warn_limit: u64,
     base: Option<&str>,
+) -> Prompt {
+    render_with_blocks(
+        env,
+        contributions,
+        commands,
+        system_prompt_warn_limit,
+        base,
+        &[],
+    )
+    .await
+}
+
+/// Render the prompt as [`render_with`] does, with `added` placed among the blocks
+/// the plugins contributed.
+pub async fn render_with_blocks(
+    env: &PromptEnv,
+    contributions: &Contributions,
+    commands: &[IndexEntry],
+    system_prompt_warn_limit: u64,
+    base: Option<&str>,
+    added: &[HostBlock],
 ) -> Prompt {
     let mut replaced = false;
     let mut sources = Vec::new();
@@ -376,6 +409,12 @@ pub async fn render_with(
             text: base.to_owned(),
         });
     }
+    blocks.extend(added.iter().map(|block| Block {
+        order: block.order,
+        priority: i32::MIN,
+        id: block.id.clone(),
+        text: block.text.clone(),
+    }));
     let index = index_block(commands);
     if !index.is_empty() {
         // `i32::MAX` puts the index after every block that chose its order, which is

@@ -397,6 +397,11 @@ impl HookChain {
         self.inner.state.set_session_handle(Some(handle));
     }
 
+    /// Hand every plugin's context the account the session shares with its tree.
+    pub(crate) fn set_spending(&self, spending: Arc<dyn servo_agent_sdk::Spending>) {
+        self.inner.state.set_spending(spending);
+    }
+
     /// Publish the session facts every plugin's context reads.
     pub fn set_view(&self, view: servo_agent_sdk::SessionView) {
         self.inner.state.set_view(view);

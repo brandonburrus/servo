@@ -38,6 +38,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agents;
+#[cfg(feature = "plugin")]
 mod attachment;
 #[cfg(feature = "plugin")]
 mod background;
@@ -88,6 +90,8 @@ mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
 #[cfg(feature = "plugin")]
+mod spend;
+#[cfg(feature = "plugin")]
 mod status;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -118,16 +122,24 @@ pub use admin::{
     ThemeList,
 };
 #[cfg(feature = "plugin")]
+pub use agents::{
+    AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
+    read_only_mark,
+};
+#[cfg(feature = "plugin")]
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundState,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
+    BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
-pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
+pub use command::{
+    CallTimeout, Command, CommandIo, CommandSpec, Invocation, QuestionHost, TimeoutPaused,
+};
 #[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
@@ -227,6 +239,11 @@ pub use session::{
     Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize, ReasoningInfo,
     ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned,
     StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
+};
+#[cfg(feature = "plugin")]
+pub use spend::{
+    COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
+    format_count, format_usd,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

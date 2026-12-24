@@ -55,6 +55,31 @@ fn write_within_roots(path: &str, roots: &[PathBuf]) -> bool {
         .any(|root| resolve_for_scope(root).is_some_and(|root| target.starts_with(root)))
 }
 
+/// Whether `grant` could let a command change the project of a session working in
+/// `cwd`. An executor that enforces read-only offers no such grant and keeps denying
+/// the write under one; this holds whatever executor is running.
+fn reaches_project(grant: &Grant, cwd: &Path) -> bool {
+    let Grant::Capabilities(Capabilities { write, .. }) = grant else {
+        return true;
+    };
+    let root = cwd
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd);
+    let Some(root) = resolve_for_scope(root) else {
+        return !write.is_empty();
+    };
+    write.iter().any(|path| {
+        // Write access to a folder is also the right to replace what it holds, and a
+        // linked worktree's history is in a `.git` outside its checkout.
+        resolve_for_scope(Path::new(path)).is_none_or(|path| {
+            path.starts_with(&root)
+                || root.starts_with(&path)
+                || path.components().any(|part| part.as_os_str() == ".git")
+        })
+    })
+}
+
 fn resolve_for_scope(path: &Path) -> Option<PathBuf> {
     let path = normalize_absolute(path)?;
     let mut probe = path.clone();
@@ -135,11 +160,7 @@ impl Session {
         let (decision, by) = self.decide(call.call_id, detail, cancel).await;
 
         let denied = named(&outcome.denials);
-        let grant = match (decision, offer) {
-            (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
-            (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
-            _ => None,
-        };
+        let grant = granted(decision, offer);
         let refusal = refused_by(by);
         // Nothing runs on an approval the log does not hold.
         let Some(grant) =
@@ -204,10 +225,14 @@ impl Session {
             }
             _ => None,
         };
+        let read_only = self.place().read_only;
+        // With no offer, all that is left to allow is running unsandboxed, which a
+        // read-only session never does.
+        let can_ask = report.asks && !(read_only && offer.is_none());
         // Registered before the request is recorded: whoever reads the record
         // can answer it at once. A hook decision is already made, so there is
         // no owner question to register.
-        let answer = (decided_by_hook.is_none() && report.asks).then(|| {
+        let answer = (decided_by_hook.is_none() && can_ask).then(|| {
             self.approvals
                 .wait_for(approval_id.clone(), offer.is_some())
         });
@@ -244,6 +269,15 @@ impl Session {
                 }
             }
         };
+        // The one check for every answer: a hook's, a person's, or the policy's.
+        let undoes_read_only = read_only
+            && granted(decision, offer)
+                .is_some_and(|grant| reaches_project(&grant, Path::new(self.cwd())));
+        let (decision, by) = if undoes_read_only {
+            (ApprovalDecision::Deny, ApprovalBy::Policy)
+        } else {
+            (decision, by)
+        };
         self.approvals.forget_approval(&approval_id);
         self.emitter.commit(CommittedPayload::ApprovalResolved {
             approval_id,
@@ -272,6 +306,15 @@ impl Session {
             }
         }
         detail
+    }
+}
+
+/// What `decision` lets a command run with, given what was offered.
+fn granted(decision: ApprovalDecision, offer: Option<Capabilities>) -> Option<Grant> {
+    match (decision, offer) {
+        (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
+        (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
+        _ => None,
     }
 }
 

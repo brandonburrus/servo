@@ -50,6 +50,93 @@
       ],
       "type": "object"
     },
+    "AgentDefinition": {
+      "description": "The definition an agent was started from, as it read then.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256Hex",
+          "description": "The hash of the file's text."
+        }
+      },
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "AgentState": {
+      "description": "Where an agent is in its life.",
+      "oneOf": [
+        {
+          "const": "queued",
+          "description": "Waiting for a slot.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "Working, or waiting on work of its own.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "Its last turn completed and nothing below it is live or unread.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "A turn ended on an error, or it could not be started.",
+          "type": "string"
+        },
+        {
+          "const": "limited",
+          "description": "A limit stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Its parent or the owner stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Servo exited while it worked.",
+          "type": "string"
+        }
+      ]
+    },
+    "AgentWorktree": {
+      "description": "The git worktree an agent works in.",
+      "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes the\nsource had not committed. Absent when the agent started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The branch it is on. Servo removes a branch by this name and never by its\nshape, so one the owner made is left alone.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The checkout it was made from, as an absolute path to its root.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The commit its work starts after.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "branch",
+        "start"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "anyOf": [
         {
@@ -352,6 +439,30 @@
             "null"
           ]
         },
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fork": {
+          "description": "Whether it started with a copy of this session's conversation.",
+          "type": "boolean"
+        },
         "granted": {
           "items": {
             "type": "string"
@@ -361,12 +472,31 @@
             "null"
           ]
         },
+        "instructions": {
+          "description": "Instructions added after the base prompt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/SpendLimits"
+        },
         "max_depth": {
           "default": 2,
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "max_running": {
+          "description": "How many agents could work at once below the top session, when that is who\nstarted this one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "model": {
           "type": [
@@ -387,6 +517,16 @@
         "no_tools": {
           "type": "boolean"
         },
+        "read_only": {
+          "type": "boolean"
+        },
+        "skills": {
+          "description": "The skills it has read when it starts, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "system_prompt": {
           "type": [
             "string",
@@ -396,6 +536,20 @@
         "task": {
           "default": "",
           "type": "string"
+        },
+        "unenforced": {
+          "description": "Whether nothing held it to `read_only`: the owner allowed that.",
+          "type": "boolean"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentWorktree"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "type": "object"
@@ -518,6 +672,22 @@
           },
           "required": [
             "except"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The ones a pattern names, where `*` stands for any run of characters. A\npattern that starts with `!` takes names away, whatever the others allow.",
+          "properties": {
+            "globs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "globs"
           ],
           "type": "object"
         }
@@ -955,7 +1125,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 4,
+              "default": 5,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -1154,6 +1324,10 @@
             "msg_id": {
               "$ref": "#/$defs/MsgId"
             },
+            "steered": {
+              "description": "Whether it reached a turn that was already running, rather than\nopening one.",
+              "type": "boolean"
+            },
             "trigger": {
               "anyOf": [
                 {
@@ -1173,6 +1347,33 @@
             "type",
             "msg_id",
             "content"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/$defs/ReportedAgent"
+              },
+              "type": "array"
+            },
+            "content": {
+              "type": "string"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "type": {
+              "const": "agent.report",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "content",
+            "agents"
           ],
           "type": "object"
         },
@@ -1941,6 +2142,13 @@
         },
         {
           "properties": {
+            "agent_id": {
+              "description": "The id of the agent this session belongs to, when it is one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "child_id": {
               "$ref": "#/$defs/SessionId"
             },
@@ -1961,6 +2169,77 @@
             "child_id",
             "kind",
             "spec"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "spec": {
+              "$ref": "#/$defs/ChildSpawnSpec"
+            },
+            "type": {
+              "const": "agent.queued",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "label",
+            "spec"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "child_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Its session. Absent for an agent that never got one."
+            },
+            "id": {
+              "type": "string"
+            },
+            "reported": {
+              "description": "Whether nothing is owed to this session about it: the call that started\nit printed the answer, or this session stopped it itself. Otherwise an\n`agent.report` that names it has to follow.",
+              "type": "boolean"
+            },
+            "state": {
+              "$ref": "#/$defs/AgentState"
+            },
+            "turn": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The turn that ended. Absent when none ran."
+            },
+            "type": {
+              "const": "agent.ended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "state",
+            "reported"
           ],
           "type": "object"
         },
@@ -3303,7 +3582,7 @@
           "type": "array"
         },
         "sections": {
-          "description": "Where each contribution's block stands in [`Self::text`], in the order they\nstand, without the blank lines that join them. Empty when a redaction\nstraddled two blocks, which leaves no range to trust.",
+          "description": "Where each contribution's block stands in [`Self::text`], in the order they\nstand, without the blank lines that join them. Empty when a redaction\nstraddled two blocks, which leaves no range to trust, and for an agent that\nsends its parent's prompt as it was.",
           "items": {
             "$ref": "#/$defs/PromptSection"
           },
@@ -3762,6 +4041,41 @@
         "plugins",
         "slash_commands",
         "warnings"
+      ],
+      "type": "object"
+    },
+    "ReportedAgent": {
+      "description": "One agent named by a message that carried its answer.",
+      "properties": {
+        "child_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its session. Absent for an agent that failed before it had one."
+        },
+        "id": {
+          "description": "The agent's id in the session that started it.",
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The turn that ended. Absent when none ran."
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -4330,6 +4644,39 @@
         "cancellable",
         "echoed"
       ],
+      "type": "object"
+    },
+    "SpendLimits": {
+      "description": "How much one session, with everything below it, may spend.",
+      "properties": {
+        "cost_micros": {
+          "description": "Millionths of a US dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "Model requests.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens": {
+          "description": "Input and output tokens together.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "StagedFile": {

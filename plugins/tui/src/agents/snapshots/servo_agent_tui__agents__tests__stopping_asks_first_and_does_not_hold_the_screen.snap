@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/agents/tests.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/servo ⤷ main
+╭ Agents ──────────────────────────────────────────────────────────────────────╮
+│ Agent             State     Time    Requests  Now                            │
+│ 1 reviewer        running   1m 20s  12        read-only (not enforced) · Re… │
+│   1.1 lexer       finished  40s     3                                        │
+│     1.1.1 tokens  queued    1s      0                                        │
+│ 2 docs            failed    1h 02m  1         agents/docs · the provider re… │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ Stop agent 1 (reviewer) and the agent below it?                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                     Enter Stop  Esc Keep

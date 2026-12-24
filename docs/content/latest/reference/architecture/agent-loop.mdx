@@ -193,6 +193,20 @@ child uses the same inspector as inspecting the parent. A child uses its own
 model profile and configured default reasoning effort; it never inherits the
 parent's explicit reasoning-effort override.
 
+### Agents
+
+`start_child` starts a child that works beside its parent and returns a handle at
+once. The parent's log records it as `agent.queued`, then `child.spawned` when its
+session opens, and `agent.ended` each time it stops working. A tree of sessions
+shares one queue, so only `agents.max_running` of them ask a model at once, and
+one that waits for its own agents gives its place up.
+
+An ending is delivered between two model requests of a running turn, or as a turn of
+its own in an idle session. The parent reads a developer message with the facts,
+then `agent.report` with the agents' words in the `user` role. Which endings are
+still owed is read from the log, so a crash neither loses nor repeats one. See the
+[agents plugin](/reference/built-in-plugins/agents/).
+
 ## Surfaces call the same session API
 
 The TUI is a frontend that uses `Sessions` and `SessionHandle` from the SDK.

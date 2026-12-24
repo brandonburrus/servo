@@ -85,6 +85,10 @@ parent that ran the child is recorded after it finishes, and that point holds
 whatever the child changed in the same checkout. A child whose working directory
 is outside the parent's project is not checkpointed.
 
+An [agent](/docs/use/agents/) goes on after the call that started it. What it
+changes in the same checkout is part of the next restore point the session records,
+so `/undo` can put those files back too.
+
 ## Keeping the history short
 
 The plugin keeps at most `checkpoints.max_history` restore points, 50 by

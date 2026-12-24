@@ -118,7 +118,7 @@ impl Signals {
 
     /// A surface that owns no signal watcher, for a test with no process signals.
     #[cfg(test)]
-    fn none() -> Self {
+    pub(crate) fn none() -> Self {
         Self {
             watcher: tokio::sync::Mutex::new(None),
             shutdown: AtomicBool::new(false),
@@ -1168,8 +1168,10 @@ impl FrontendServices for Shared {
             .unwrap_or_else(|poison| poison.into_inner()) = crate::adornments::merged(adornments);
     }
 
+    /// Ask to leave. The loop answers once the command that asked has returned: it
+    /// has the session, which is what knows whether anything is still going.
     fn quit(&self) {
-        self.app().quit = true;
+        self.app().leave = true;
     }
 }
 

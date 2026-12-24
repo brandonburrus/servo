@@ -1,6 +1,6 @@
 use crate::version::VERSION as SERVO_VERSION;
 use async_trait::async_trait;
-use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION};
+use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION, TELEMETRY_WARNING_CODE};
 use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
 use servo_agent_sdk::{
     ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, ModelRole,
@@ -193,6 +193,253 @@ fn resumed_names(resumed: &Resumed) -> Vec<&str> {
     resumed.allowed.iter().map(String::as_str).collect()
 }
 
+#[test]
+fn an_agent_is_prompted_with_its_instructions_and_what_it_is() {
+    crate::tests::in_throwaway_home(
+        "child::tests::an_agent_is_prompted_with_its_instructions_and_what_it_is",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let mut recorded = ChildSpawnSpec::new("review it");
+            recorded.instructions = Some("Report only what you can prove.".to_owned());
+
+            let (id, events, notes, commands) = factory
+                .open_agent(&recorded, None, &["job", "context"])
+                .expect("opened");
+
+            let prompt = factory.prompt_of(&id, &events);
+            let at = |text: &str| {
+                prompt
+                    .find(text)
+                    .unwrap_or_else(|| panic!("{text}: {prompt}"))
+            };
+            assert!(at("You are servo") < at("Report only what you can prove."));
+            assert!(at("Report only what you can prove.") < at("Run `<name> --help`"));
+            assert!(at("Run `<name> --help`") < at("Your last message is your answer"));
+            assert_eq!(commands, ["context", "job"]);
+            assert_eq!(notes, Vec::<String>::new());
+        },
+    );
+}
+
+/// Opened again, an agent has what it was given when it was started, less what the
+/// session that started it no longer has: not what this workspace would now offer.
+#[test]
+fn an_agent_opened_again_keeps_its_grant_and_its_conversation() {
+    crate::tests::in_throwaway_home(
+        "child::tests::an_agent_opened_again_keeps_its_grant_and_its_conversation",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let mut recorded = ChildSpawnSpec::new("go");
+            recorded.commands = CommandFilter::Globs(vec!["job".to_owned()]);
+            let (id, _, _, commands) = factory
+                .open_agent(&recorded, None, &["job", "context"])
+                .expect("opened");
+            assert_eq!(commands, ["job"]);
+            recorded.granted = Some(commands);
+            recorded.commands = CommandFilter::All;
+
+            let (again, events, _, commands) = factory
+                .open_agent(&recorded, Some(&id), &["job", "context"])
+                .expect("opened again");
+            assert_eq!(again, id);
+            assert_eq!(commands, ["job"]);
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event.payload, EventPayload::SessionResumed { .. }))
+            );
+            let created = events
+                .iter()
+                .find_map(|event| match &event.payload {
+                    EventPayload::SessionCreated {
+                        parent_id, depth, ..
+                    } => Some((parent_id.clone(), *depth)),
+                    _ => None,
+                })
+                .expect("created");
+            assert_eq!(created, (Some(factory.parent.meta().id), 1));
+
+            let (_, _, _, commands) = factory
+                .open_agent(&recorded, Some(&id), &["context"])
+                .expect("opened once more");
+            assert_eq!(commands, Vec::<String>::new());
+        },
+    );
+}
+
+#[test]
+fn an_agent_held_open_elsewhere_is_not_continued() {
+    crate::tests::in_throwaway_home(
+        "child::tests::an_agent_held_open_elsewhere_is_not_continued",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let recorded = ChildSpawnSpec::new("go");
+            let (id, ..) = factory.open_agent(&recorded, None, &[]).expect("opened");
+            let can = |spec: &ChildSpawnSpec| {
+                factory
+                    .runtime
+                    .block_on(factory.host.can_continue(&id, spec))
+            };
+            can(&recorded).expect("free");
+            let mut moved = recorded.clone();
+            moved.cwd = Some(root.join("gone").display().to_string());
+            assert!(can(&moved).expect_err("gone").to_string().contains("gone"));
+
+            let held = factory.store.lock_only(&id).expect("locked");
+            let refused = can(&recorded).expect_err("held").to_string();
+            assert!(
+                refused.contains("is open in another servo process"),
+                "{refused}"
+            );
+            drop(held);
+        },
+    );
+}
+
+/// The parent is in the middle of the turn that starts the copy, so its log ends in a
+/// call with no result.
+#[test]
+fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let parent = factory.parent.meta().id;
+            let blob = factory
+                .parent
+                .write_blob(b"the parent's own prompt")
+                .expect("a blob");
+            let emitter = Emitter::new(factory.parent.sink(Arc::new(DiscardEvents)));
+            let CommittedPayload::SessionCreated {
+                schema_version,
+                cwd,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                plugins,
+                ..
+            } = created(&parent, None, 0)
+            else {
+                panic!("a created record");
+            };
+            let sha = blob.as_str().trim_start_matches("sha256:").to_owned();
+            emitter.commit(CommittedPayload::SessionCreated {
+                schema_version,
+                session_id: parent.clone(),
+                parent_id: None,
+                depth: 0,
+                cwd,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                plugins,
+                system_prompt_sha256: Sha256Hex::new(sha),
+                system_prompt_blob: blob,
+                reasoning_effort: None,
+                forked_from: None,
+            });
+            for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
+                emitter.commit(CommittedPayload::UserMessage {
+                    msg_id: servo_agent_sdk::MsgId::from(msg),
+                    content: vec![servo_agent_sdk::ContentPart::Text {
+                        text: text.to_owned(),
+                    }],
+                    steered: false,
+                });
+            }
+            let mut recorded = ChildSpawnSpec::new("take the first half");
+            recorded.fork = true;
+
+            let (id, events, notes, _) = factory.open_agent(&recorded, None, &[]).expect("opened");
+
+            assert_eq!(factory.prompt_of(&id, &events), "the parent's own prompt");
+            let said: Vec<String> = servo_agent_sdk::Transcript::from_events_ref(&events)
+                .entries()
+                .iter()
+                .map(|entry| entry.message.text())
+                .collect();
+            assert_eq!(said, ["the plan is to split", "go on then"]);
+            assert!(
+                notes[0].contains("a copy of this conversation"),
+                "{notes:?}"
+            );
+            let from = events
+                .iter()
+                .find_map(|event| match &event.payload {
+                    EventPayload::SessionCreated {
+                        forked_from,
+                        parent_id,
+                        depth,
+                        ..
+                    } => Some((forked_from.clone(), parent_id.clone(), *depth)),
+                    _ => None,
+                })
+                .expect("created");
+            assert_eq!(from.0.expect("a source").session_id, parent);
+            assert_eq!((from.1, from.2), (Some(parent), 1));
+
+            // It reads what it is once, however often it is opened.
+            let (_, events, notes, _) = factory
+                .open_agent(&recorded, Some(&id), &[])
+                .expect("opened again");
+            assert_eq!(notes, Vec::<String>::new());
+            assert_eq!(factory.prompt_of(&id, &events), "the parent's own prompt");
+        },
+    );
+}
+
+#[test]
+fn an_agent_that_cannot_run_as_asked_is_refused_before_it_is_queued() {
+    crate::tests::in_throwaway_home(
+        "child::tests::an_agent_that_cannot_run_as_asked_is_refused_before_it_is_queued",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let effort = servo_agent_sdk::ReasoningEffort::parse("high").expect("a level");
+            for (spec, why) in [
+                (ChildSpec::new("t").with_model("nowhere/m"), "nowhere"),
+                (ChildSpec::new("t").with_cwd("missing"), "does not exist"),
+                (
+                    ChildSpec::new("t")
+                        .with_fork(true)
+                        .with_model("local/other"),
+                    "a copy of this conversation keeps",
+                ),
+                (
+                    ChildSpec::new("t").with_effort(Some(effort)),
+                    "declares no reasoning levels",
+                ),
+                (
+                    ChildSpec::new("t").with_read_only(true),
+                    "cannot keep an agent from writing",
+                ),
+            ] {
+                let error = factory.prepare(&spec).expect_err(why).to_string();
+                assert!(error.contains(why), "{error}");
+            }
+            assert!(
+                !factory
+                    .prepare(&ChildSpec::new("t"))
+                    .expect("fine")
+                    .unenforced
+            );
+            let allowed = ChildSpec::new("t")
+                .with_read_only(true)
+                .with_allow_unenforced_read_only(true);
+            assert!(factory.prepare(&allowed).expect("allowed").unenforced);
+            assert_eq!(factory.children_stored().len(), 0, "nothing was made");
+        },
+    );
+}
+
 fn allowed_commands(
     hosted: Vec<RegisteredCommand>,
     spec: &ChildSpec,
@@ -205,6 +452,7 @@ fn allowed_commands(
             parent: parent_commands.to_vec(),
         },
         no_tools: spec.no_tools,
+        agent: None,
     };
     hosted
         .into_iter()
@@ -402,6 +650,7 @@ fn lineage(
                 child_id: id.clone(),
                 kind: servo_agent_sdk::ChildKind::Child,
                 spec,
+                agent_id: None,
             });
         }
         spawner = Emitter::new(Arc::new(child).sink(Arc::new(DiscardEvents)));
@@ -557,6 +806,25 @@ fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
     ));
     let resumed = resumed_child(&store, &child, &hosting()).unwrap().unwrap();
     assert!(!resumed.no_tools, "tools stay on unless the spawn said no");
+}
+
+/// The limits a child was started with are its own, so opening it directly holds it to
+/// them, and one started below another is not given the other's.
+#[test]
+fn a_resumed_child_keeps_the_limits_it_was_started_with() {
+    let limits = |requests| servo_agent_sdk::SpendLimits::default().with_requests(Some(requests));
+    let spec = |requests| {
+        let mut spec = servo_agent_sdk::ChildSpawnSpec::new("go");
+        spec.limits = limits(requests);
+        Some(spec)
+    };
+    let (_root, store, child, _open) = lineage(vec![spec(9), spec(4)]);
+    let resumed = resumed_child(&store, &child, &hosting()).unwrap().unwrap();
+    assert_eq!(resumed.limits, limits(4));
+
+    let error = check_limits_kept(&hosting(), true).expect_err("nothing would keep it");
+    assert!(error.message().contains("a spend limit applies"));
+    check_limits_kept(&hosting(), false).expect("nothing to keep");
 }
 
 #[test]
@@ -722,6 +990,115 @@ const FACTORY_CONFIG: &str = r#"{
   }
 }"#;
 
+/// A limit nothing would keep is refused, wherever it comes from, for a new agent and
+/// for one that is opened again.
+#[test]
+fn an_agent_under_a_limit_is_refused_while_budgeting_is_off() {
+    crate::tests::in_throwaway_home(
+        "child::tests::an_agent_under_a_limit_is_refused_while_budgeting_is_off",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let limits = servo_agent_sdk::SpendLimits::default().with_requests(Some(3));
+            let limited = ChildSpec::new("t").with_limits(limits);
+            factory.prepare(&limited).expect("budgeting is on");
+
+            let config = root.join("home/.servo/config.json");
+            let off = FACTORY_CONFIG.replacen('{', r#"{"budgeting": {"disabled": true},"#, 1);
+            std::fs::write(&config, off).expect("config");
+            let why = "a spend limit applies to this session, and no enabled plugin would keep it";
+            let error = factory.prepare(&limited).expect_err("a limit of its own");
+            assert!(error.to_string().contains(why), "{error}");
+            factory
+                .prepare(&ChildSpec::new("t"))
+                .expect("nothing limits it");
+
+            let spec = ChildSpec::new("t");
+            let redaction = RedactionBoundary::new(None, None);
+            let request = factory.request(&spec, &redaction, &[]);
+            request.place.tree.configure(
+                &request.parent,
+                servo_agent_sdk::SpendCap::new(Some(9), None, None),
+                servo_agent_sdk::PriceTable::new(),
+            );
+            let error = factory
+                .runtime
+                .block_on(factory.host.prepare_agent(&request))
+                .expect_err("a limit above it");
+            assert!(error.to_string().contains(why), "{error}");
+        },
+    );
+}
+
+/// What a session is held to reaches the tree when its session is built: the limits
+/// and prices of its config, and the gates that check the ones above it.
+#[test]
+fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_child_brings_its_configs_limits_and_prices_to_the_tree",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let spec = ChildSpec::new("t");
+            let redaction = RedactionBoundary::new(None, None);
+            let request = factory.request(&spec, &redaction, &[]);
+            let unlimited = factory
+                .host
+                .prepare_child(&request, &factory.project, factory.host.policy)
+                .expect("prepared");
+            let gates = |child| {
+                unlimited
+                    .plugins
+                    .session_hooks(child)
+                    .iter()
+                    .filter(|hook| {
+                        hook.plugin() == "budgeting"
+                            && hook.point() != servo_agent_sdk::HookPoint::ModelResponse
+                    })
+                    .count()
+            };
+            assert_eq!((gates(false), gates(true)), (0, 2));
+
+            let config = root.join("home/.servo/config.json");
+            let limited =
+                FACTORY_CONFIG.replacen('{', r#"{"budgeting": {"limits": {"cost": 0.5}},"#, 1);
+            std::fs::write(&config, limited).expect("config");
+            let tree = request.place.tree.clone();
+            let id = factory.runtime.block_on(async {
+                let session = factory.host.clone().build(request).await.expect("built");
+                session.id().clone()
+            });
+
+            let limits = tree.limits(&id);
+            assert_eq!(limits.len(), 1);
+            assert_eq!(limits[0].above, None);
+            assert!(!limits[0].given);
+            assert_eq!(limits[0].cap.cost, Some(500_000_000_000));
+        },
+    );
+}
+
+/// A session whose directory is gone is one with nothing to count, not one that
+/// cannot be counted.
+#[test]
+fn a_session_that_is_gone_has_an_empty_log() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_session_that_is_gone_has_an_empty_log",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let gone = factory.build(&ChildSpec::new("t")).expect("a child").id;
+            let dir = factory.store.dir(&gone).expect("its directory");
+            assert!(!factory.host.stored(&gone).expect("a log").is_empty());
+
+            std::fs::write(dir.join("events.jsonl"), "not a record\n").expect("torn");
+            assert!(factory.host.stored(&gone).is_err());
+            std::fs::remove_dir_all(&dir).expect("removed");
+            assert!(factory.host.stored(&gone).expect("nothing").is_empty());
+        },
+    );
+}
+
 /// The factory, a parent session, and the runtime it builds children on, over the
 /// throwaway home rooted at `root`.
 struct Factory {
@@ -731,6 +1108,10 @@ struct Factory {
     parent: Arc<servo_agent_core::OpenSession>,
     project: PathBuf,
 }
+
+/// What opening an agent gave: its session, its log, the lines it was to read
+/// first, and its commands.
+type OpenedFor = (SessionId, Vec<Event>, Vec<String>, Vec<String>);
 
 impl Factory {
     fn new(root: &Path) -> Self {
@@ -755,6 +1136,10 @@ impl Factory {
                 ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),
             )),
+            Arc::new(Mutex::new(servo_agent_core::SandboxConfig {
+                mode: "none".to_owned(),
+                ..servo_agent_core::SandboxConfig::default()
+            })),
         );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -786,6 +1171,7 @@ impl Factory {
                     parent_model: "local/m",
                     parent_redaction: &redaction,
                     spec,
+                    place: servo_agent_core::Place::default(),
                 })
                 .await?;
             drop(session);
@@ -797,6 +1183,86 @@ impl Factory {
             .into_iter()
             .find(|meta| meta.parent_id.as_ref() == Some(&parent))
             .expect("a child was stored"))
+    }
+
+    /// Check `spec` as `agent start` does.
+    fn prepare(&self, spec: &ChildSpec) -> PluginResult<AgentSetup> {
+        let redaction = RedactionBoundary::new(None, None);
+        self.runtime.block_on(
+            self.host
+                .prepare_agent(&self.request(spec, &redaction, &[])),
+        )
+    }
+
+    fn request<'a>(
+        &'a self,
+        spec: &'a ChildSpec,
+        redaction: &'a RedactionBoundary,
+        commands: &'a [String],
+    ) -> ChildRequest<'a> {
+        ChildRequest {
+            parent: self.parent.meta().id,
+            parent_cwd: &self.project,
+            depth: 1,
+            parent_commands: commands,
+            parent_model: "local/m",
+            parent_redaction: redaction,
+            spec,
+            place: servo_agent_core::Place::default(),
+        }
+    }
+
+    /// Open the agent `recorded` describes, in `session` when it had one, and let go
+    /// of it again. What comes back is its log and the lines it was to read first.
+    fn open_agent(
+        &self,
+        recorded: &ChildSpawnSpec,
+        session: Option<&SessionId>,
+        commands: &[&str],
+    ) -> PluginResult<OpenedFor> {
+        let mut spec = ChildSpec::new(recorded.task.clone());
+        spec.instructions.clone_from(&recorded.instructions);
+        spec.fork = recorded.fork;
+        let redaction = RedactionBoundary::new(None, None);
+        let commands: Vec<String> = commands.iter().map(|name| (*name).to_owned()).collect();
+        self.runtime.block_on(async {
+            let opened = self
+                .host
+                .clone()
+                .open_agent(AgentOpen {
+                    child: self.request(&spec, &redaction, &commands),
+                    recorded,
+                    session,
+                })
+                .await?;
+            Ok((
+                opened.session.id().clone(),
+                opened.fanout.committed(),
+                opened.notes,
+                opened.session.commands(),
+            ))
+        })
+    }
+
+    /// The system prompt a session's log says it runs with.
+    fn prompt_of(&self, session: &SessionId, events: &[Event]) -> String {
+        let blob = events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.payload {
+                EventPayload::SessionCreated {
+                    system_prompt_sha256,
+                    ..
+                }
+                | EventPayload::SessionResumed {
+                    system_prompt_sha256,
+                    ..
+                } => Some(system_prompt_sha256.to_string()),
+                _ => None,
+            })
+            .expect("a prompt");
+        let dir = self.store.dir(session).expect("a directory");
+        std::fs::read_to_string(dir.join("blobs").join(blob)).expect("the prompt")
     }
 
     /// Build a child and return the `provider/model` it was stored with.

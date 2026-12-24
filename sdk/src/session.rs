@@ -16,11 +16,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit, ContextInfo,
-    DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, QueueId, QueuedInput,
-    SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
+    AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
+    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, QuestionId, QuestionReply, QueueId,
+    QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId,
+    TurnReason,
 };
 use async_trait::async_trait;
 
@@ -58,6 +60,48 @@ pub struct ChildSpec {
     /// the way [`SessionHandle::depth`] counts. A session already at this depth
     /// cannot spawn.
     pub max_depth: u8,
+    /// Text added to the system prompt after the base block, for a child that keeps
+    /// it: what a definition says about the job.
+    #[serde(default)]
+    pub instructions: Option<String>,
+    /// The skills an agent has read when it starts, by name. The host puts what they say
+    /// in its system prompt, before the instructions.
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// The effort the child's requests ask for, when it is not its model's default.
+    #[serde(default)]
+    pub effort: Option<ReasoningEffort>,
+    /// What listings call an agent.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The definition an agent is started from.
+    #[serde(default)]
+    pub definition: Option<AgentDefinition>,
+    /// Start an agent with a copy of this session's conversation, on this session's
+    /// own system prompt and model.
+    #[serde(default)]
+    pub fork: bool,
+    /// Give an agent a git worktree of its own.
+    #[serde(default)]
+    pub worktree: bool,
+    /// Give an agent no write access to the project. A child of a read-only session
+    /// is read-only whether this is set or not.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Start a read-only agent even where nothing can hold it to that.
+    #[serde(default)]
+    pub allow_unenforced_read_only: bool,
+    /// What the agent and everything below it may spend.
+    #[serde(default)]
+    pub limits: SpendLimits,
+    /// How many agents may work at once below the top session. Only what the top
+    /// session asks counts.
+    #[serde(default)]
+    pub max_running: Option<usize>,
+    /// The caller waits for the agent and takes its answer itself, so nothing is
+    /// delivered.
+    #[serde(default)]
+    pub awaited: bool,
 }
 
 impl ChildSpec {
@@ -73,8 +117,35 @@ impl ChildSpec {
             commands: CommandFilter::All,
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
+            instructions: None,
+            skills: Vec::new(),
+            effort: None,
+            label: None,
+            definition: None,
+            fork: false,
+            worktree: false,
+            read_only: false,
+            allow_unenforced_read_only: false,
+            limits: SpendLimits::default(),
+            max_running: None,
+            awaited: false,
         }
     }
+
+    with_fields!(
+        with_instructions => instructions: Option<String>,
+        with_skills => skills: Vec<String>,
+        with_effort => effort: Option<ReasoningEffort>,
+        with_label => label: Option<String>,
+        with_definition => definition: Option<AgentDefinition>,
+        with_fork => fork: bool,
+        with_worktree => worktree: bool,
+        with_read_only => read_only: bool,
+        with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
+        with_limits => limits: SpendLimits,
+        with_max_running => max_running: Option<usize>,
+        with_awaited => awaited: bool,
+    );
 
     /// Run the child on a system prompt of its own.
     #[must_use]
@@ -309,6 +380,33 @@ pub trait SessionOps: SessionRef {
     /// Dropping the returned future interrupts the child turn it started, so a
     /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    /// Start an agent: a child that works beside this session and reports back by
+    /// itself.
+    ///
+    /// Returns once the agent has an id and is in this session's log, which is
+    /// before its session exists when it has to wait for a slot. Whatever can be
+    /// refused about the spec is refused here, and then nothing is left behind.
+    async fn start_child(&self, _spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot start an agent".to_owned(),
+        ))
+    }
+    /// Every agent below this session, each one's own agents right after it.
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        Ok(Vec::new())
+    }
+    /// The agent this session names `id`, or `None` when it has none by that name.
+    async fn agent(&self, _id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        Ok(None)
+    }
+    /// How busy the tree this session belongs to is.
+    fn agent_load(&self) -> AgentLoad {
+        AgentLoad::default()
+    }
+    /// Whether this session has no write access to its project.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// Name the session, replacing what a listing shows for it.
     ///
     /// The name is trimmed and cut to the length a title is shown at; an empty
@@ -770,7 +868,8 @@ pub struct PromptReport {
     pub contributions: Vec<PromptSize>,
     /// Where each contribution's block stands in [`Self::text`], in the order they
     /// stand, without the blank lines that join them. Empty when a redaction
-    /// straddled two blocks, which leaves no range to trust.
+    /// straddled two blocks, which leaves no range to trust, and for an agent that
+    /// sends its parent's prompt as it was.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<PromptSection>,
     /// One entry per tool definition sent beside the prompt. Empty for a session

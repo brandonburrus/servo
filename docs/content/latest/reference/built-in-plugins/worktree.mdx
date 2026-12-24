@@ -107,7 +107,8 @@ The session stays where it is, with one note saying why, when its directory:
 `worktree.auto` never moves:
 
 - a resumed session, which keeps the directory it was recorded in;
-- a child session a plugin starts;
+- a child session a plugin starts, an [agent](/reference/built-in-plugins/agents/#worktrees)
+  included, which has a worktree only when it is started with one;
 - a `servo run --no-worktree`;
 - a `servo run` started by the agent's `bash` tool (`SERVO_BASH`), which runs in
   place.
@@ -115,9 +116,10 @@ The session stays where it is, with one note saying why, when its directory:
 ## Trust
 
 A linked worktree is trusted when the repository's main checkout is trusted and
-every `.servo.json` and `SKILL.md` in the worktree matches the file at the same
-path there. This holds for a worktree Servo creates and for one you add with
-`git worktree add` (see [`servo trust`](/reference/commands/trust/#worktrees)).
+every file [trust covers](/reference/commands/trust/) in the worktree matches the
+file at the same path there. This holds for a worktree Servo creates and for one
+you add with `git worktree add` (see
+[`servo trust`](/reference/commands/trust/#worktrees)).
 
 When one of those files differs, the worktree starts untrusted and Servo names
 the file. A branch that changes `.servo.json`, or an uncommitted edit to it in

@@ -9,6 +9,7 @@
 mod catalog;
 mod command;
 mod load;
+mod preload;
 mod prompt;
 mod settings;
 mod skill;
@@ -23,6 +24,7 @@ use servo_agent_sdk::{
 use crate::catalog::{Catalog, Skill, discover};
 pub use crate::command::Audience;
 use crate::command::{Form, SkillCommand};
+pub use crate::preload::preload;
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;

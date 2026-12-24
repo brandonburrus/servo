@@ -290,6 +290,24 @@ fn session_hooked(
     session
 }
 
+/// The same session, held to read-only. Its project is the directory it works in.
+fn read_only(mut session: Session, roots: &[&str]) -> Session {
+    session.join(crate::Place {
+        read_only: true,
+        ..crate::Place::default()
+    });
+    let report = session.approvals().report();
+    session.set_approvals(report.with_roots(roots.iter().map(PathBuf::from).collect()));
+    session
+}
+
+/// A grant for a folder of the project, which no executor should offer a read-only
+/// session.
+fn project_offer() -> Option<Capabilities> {
+    let folder = std::env::temp_dir().join("src");
+    Some(Capabilities::new(vec![folder.display().to_string()], None))
+}
+
 async fn run(session: &mut Session) -> TurnReason {
     session
         .send("go", &CancellationToken::new())
@@ -1085,6 +1103,171 @@ async fn a_permission_request_hook_ask_defers_to_the_owner_or_headless_policy() 
         "no owner and always headless allows the offered rerun"
     );
     assert_eq!(executor.grants().len(), 2);
+}
+
+#[tokio::test]
+async fn no_configured_root_lets_a_read_only_session_write_its_project() {
+    let (executor, keeps) = (Confined::offering(project_offer()), Keeps::default());
+    let session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+    let mut session = read_only(session, &["/"]);
+
+    run(&mut session).await;
+
+    assert_eq!(executor.grants(), vec![None], "not rerun");
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::Deny, ApprovalBy::Policy)]
+    );
+    assert!(
+        keeps.results()[0]
+            .1
+            .contains("Not rerun: refused by policy")
+    );
+}
+
+/// Read-only is about the project: what lies outside it is granted as in any session.
+#[tokio::test]
+async fn a_read_only_session_can_still_be_granted_a_write_outside_its_project() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+    let mut session = read_only(session, &["/opt/out"]);
+
+    run(&mut session).await;
+
+    assert_eq!(
+        executor.grants(),
+        vec![None, Some(Grant::Capabilities(offer().expect("offer")))]
+    );
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::AllowOnce, ApprovalBy::Policy)]
+    );
+}
+
+#[tokio::test]
+async fn a_hook_that_allows_cannot_undo_read_only() {
+    let (executor, keeps) = (Confined::offering(project_offer()), Keeps::default());
+    let (hook, seen) = permission(|_| servo_agent_sdk::HookOutcome::Allow {
+        reason: "trusted".to_owned(),
+    });
+    let session = session_hooked(
+        &executor,
+        &keeps,
+        GUARDED,
+        false,
+        ApprovalPolicy::Always,
+        vec![hook],
+    );
+    let mut session = read_only(session, &["/"]);
+
+    run(&mut session).await;
+
+    assert_eq!(take_answered(&seen).len(), 1, "the hook did allow it");
+    assert_eq!(executor.grants(), vec![None], "not rerun");
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::Deny, ApprovalBy::Policy)]
+    );
+}
+
+#[tokio::test]
+async fn a_person_cannot_undo_read_only_either() {
+    for (offered, answer) in [
+        (project_offer(), ApprovalDecision::AllowOnce),
+        (offer(), ApprovalDecision::AllowUnsandboxed),
+    ] {
+        let (executor, keeps) = (Confined::offering(offered), Keeps::default());
+        let session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+        let mut session = read_only(session, &[]);
+        let approvals = session.approvals();
+
+        tokio::join!(run(&mut session), async {
+            let id = keeps.requested().await;
+            approvals.resolve_approval(&id, answer).expect("pending");
+        });
+
+        assert_eq!(executor.grants(), vec![None], "{answer:?}");
+        assert_eq!(
+            keeps.resolutions(),
+            vec![(ApprovalDecision::Deny, ApprovalBy::Policy)],
+            "{answer:?}"
+        );
+    }
+}
+
+/// With no offer the only thing left to allow is running unsandboxed.
+#[tokio::test]
+async fn nobody_is_asked_what_a_read_only_session_could_not_be_given() {
+    let (executor, keeps) = (Confined::offering(None), Keeps::default());
+    let session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let mut session = read_only(session, &[]);
+
+    tokio::time::timeout(Duration::from_secs(10), run(&mut session))
+        .await
+        .expect("the turn waits for no one");
+
+    assert_eq!(executor.grants(), vec![None]);
+    assert_eq!(
+        keeps.resolutions(),
+        vec![(ApprovalDecision::Deny, ApprovalBy::Policy)]
+    );
+}
+
+#[test]
+fn a_grant_reaches_the_project_by_any_name_for_it_or_for_what_holds_it() {
+    use super::reaches_project;
+    let tree = tempfile::tempdir().expect("tree");
+    let root = std::fs::canonicalize(tree.path()).expect("canonical");
+    let app = root.join("repo/app");
+    std::fs::create_dir_all(&app).expect("app");
+    std::fs::create_dir_all(root.join("repo/.git")).expect("git");
+    std::fs::create_dir_all(root.join("repository")).expect("beside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("repo"), root.join("link")).expect("link");
+    let reaches = |path: &str| {
+        let path = root.join(path).display().to_string();
+        reaches_project(
+            &Grant::Capabilities(Capabilities::new(vec![path], None)),
+            &app,
+        )
+    };
+
+    for inside in [
+        "repo/app/file",
+        "repo",
+        "repo/other/new",
+        "",
+        "repository/../repo/file",
+        "main/.git/refs",
+    ] {
+        assert!(reaches(inside), "{inside}");
+    }
+    #[cfg(unix)]
+    assert!(reaches("link/file"));
+    for outside in ["repository", "repository/file", "elsewhere"] {
+        assert!(!reaches(outside), "{outside}");
+    }
+
+    let network = Capabilities::new(Vec::new(), Some(NetworkGrant::Open));
+    assert!(!reaches_project(&Grant::Capabilities(network), &app));
+    assert!(reaches_project(&Grant::Unsandboxed, &app));
+    let relative = Capabilities::new(vec!["elsewhere".to_owned()], None);
+    assert!(
+        reaches_project(&Grant::Capabilities(relative), &app),
+        "a path that cannot be placed is taken to be inside"
+    );
+}
+
+#[test]
+fn a_project_that_cannot_be_placed_is_reached_by_any_write() {
+    use super::reaches_project;
+    let grant = |write| Grant::Capabilities(Capabilities::new(write, None));
+
+    assert!(reaches_project(
+        &grant(vec!["/opt/out".to_owned()]),
+        Path::new("somewhere")
+    ));
+    assert!(!reaches_project(&grant(Vec::new()), Path::new("somewhere")));
 }
 
 /// A line that only names a read, so no test ever runs one.

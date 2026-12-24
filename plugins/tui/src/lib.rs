@@ -8,6 +8,7 @@
 //! `servo-agent-sdk` says a session is — nothing here reaches past the handle.
 
 mod adornments;
+mod agents;
 mod ansi;
 mod app;
 mod aside;
@@ -25,6 +26,7 @@ mod input;
 mod keybinds;
 mod keymap;
 mod keymap_file;
+mod leaving;
 mod links;
 mod list;
 mod markdown;

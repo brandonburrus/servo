@@ -15,10 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::warning::Warning;
 use crate::{
-    AssistantBlock, BlobRef, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef,
-    QuestionId, QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps,
-    SessionRef, SessionSnapshot, SessionStatus, Sha256Hex, TransientPayload, TurnId, TurnReason,
-    Usage,
+    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, AssistantBlock, BlobRef,
+    ChildHandle, CommittedPayload, ContentPart, Event, FinishReason, MsgId, PluginRef, QuestionId,
+    QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps, SessionRef,
+    SessionSnapshot, SessionStatus, Sha256Hex, TransientPayload, TurnId, TurnReason, Usage,
 };
 use crate::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
@@ -92,9 +92,104 @@ struct InFlight {
     reason: TurnReason,
 }
 
+/// An agent a [`FakeSession`] was asked to start: it records what it is told and
+/// ends when the test says so.
+#[derive(Debug)]
+pub struct FakeAgent {
+    spec: ChildSpec,
+    outcome: Mutex<AgentOutcome>,
+    sent: Mutex<Vec<String>>,
+    changed: Notify,
+}
+
+impl FakeAgent {
+    /// What it was started with.
+    #[must_use]
+    pub fn spec(&self) -> &ChildSpec {
+        &self.spec
+    }
+
+    /// What it was told since, oldest first.
+    #[must_use]
+    pub fn sent(&self) -> Vec<String> {
+        FakeSession::lock(&self.sent).clone()
+    }
+
+    /// End it in `state`, answering `answer`.
+    pub fn finish(&self, state: AgentState, answer: Option<&str>) {
+        {
+            let mut outcome = FakeSession::lock(&self.outcome);
+            outcome.info.state = state;
+            outcome.answer = answer.map(str::to_owned);
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// Change what it reports about itself.
+    pub fn edit(&self, edit: impl FnOnce(&mut AgentOutcome)) {
+        edit(&mut FakeSession::lock(&self.outcome));
+    }
+}
+
+#[async_trait]
+impl ChildHandle for FakeAgent {
+    async fn info(&self) -> AgentInfo {
+        FakeSession::lock(&self.outcome).info.clone()
+    }
+
+    async fn send(&self, message: &str) -> Result<AgentSent> {
+        FakeSession::lock(&self.sent).push(message.to_owned());
+        let mut outcome = FakeSession::lock(&self.outcome);
+        Ok(match outcome.info.state {
+            AgentState::Queued => AgentSent::Queued,
+            AgentState::Running => AgentSent::Delivered,
+            AgentState::Limited => {
+                return Err(Error::Invalid("its limit still holds".to_owned()));
+            }
+            _ => {
+                outcome.info.state = AgentState::Running;
+                AgentSent::Continued
+            }
+        })
+    }
+
+    async fn stop(&self) -> Result<AgentInfo> {
+        if self.info().await.state.is_live() {
+            self.finish(AgentState::Stopped, None);
+        }
+        Ok(self.info().await)
+    }
+
+    async fn wait(&self) -> Result<AgentOutcome> {
+        loop {
+            // Enabled before the state is read, so an ending in between is heard.
+            let changed = self.changed.notified();
+            futures::pin_mut!(changed);
+            changed.as_mut().enable();
+            {
+                let outcome = FakeSession::lock(&self.outcome);
+                if !outcome.info.state.is_live() {
+                    return Ok(outcome.clone());
+                }
+            }
+            changed.await;
+        }
+    }
+
+    async fn events(&self) -> Result<Vec<Event>> {
+        Ok(Vec::new())
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Ok(Box::pin(stream::empty()))
+    }
+}
+
 /// A session that answers from a script and records what it was asked.
 #[derive(Debug)]
 pub struct FakeSession {
+    /// The agents it was asked to start, whose ids count from 1.
+    agents: Mutex<Vec<Arc<FakeAgent>>>,
     id: SessionId,
     depth: u8,
     /// The directory a manager opened it in, which its metadata reports.
@@ -173,6 +268,7 @@ impl FakeSession {
                 api: "chat_completions".to_owned(),
             }),
             closed: Mutex::new(None),
+            agents: Mutex::default(),
             fails_to_wait: Mutex::new(None),
             question_replies: Mutex::new(None),
             resolved_questions: Mutex::new(Vec::new()),
@@ -594,6 +690,62 @@ impl SessionOps for FakeSession {
         Err(Error::Invalid(
             "a fake session starts no children".to_owned(),
         ))
+    }
+
+    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+        let mut agents = Self::lock(&self.agents);
+        let label = spec.label.clone().unwrap_or_else(|| "agent".to_owned());
+        let info = AgentInfo::new(
+            (agents.len() + 1).to_string(),
+            label,
+            spec.task.clone(),
+            AgentState::Running,
+        );
+        let agent = Arc::new(FakeAgent {
+            spec,
+            outcome: Mutex::new(AgentOutcome::new(info, None)),
+            sent: Mutex::new(Vec::new()),
+            changed: Notify::new(),
+        });
+        agents.push(Arc::clone(&agent));
+        Ok(agent)
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let started = self.started_agents();
+        let mut listed = Vec::with_capacity(started.len());
+        for agent in started {
+            listed.push(agent.info().await);
+        }
+        Ok(listed)
+    }
+
+    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+        let index = id
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1));
+        Ok(index
+            .and_then(|index| self.started_agents().get(index).cloned())
+            .map(|agent| agent as Arc<dyn ChildHandle>))
+    }
+
+    fn agent_load(&self) -> AgentLoad {
+        let states: Vec<AgentState> = self
+            .started_agents()
+            .iter()
+            .map(|agent| Self::lock(&agent.outcome).info.state)
+            .collect();
+        let count = |state| states.iter().filter(|held| **held == state).count();
+        AgentLoad::new(count(AgentState::Running), count(AgentState::Queued))
+    }
+}
+
+impl FakeSession {
+    /// The agents this session was asked to start, in order.
+    #[must_use]
+    pub fn started_agents(&self) -> Vec<Arc<FakeAgent>> {
+        Self::lock(&self.agents).clone()
     }
 }
 

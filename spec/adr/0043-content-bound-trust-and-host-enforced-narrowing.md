@@ -37,7 +37,9 @@ counted nothing with only a warning.
 
 A trust identity is a canonical local project root plus a SHA-256 digest of
 that project's trust-relevant content. The digest covers every `.servo.json`
-and every `SKILL.md` below the root, excluding `.git` directories, and hashes
+and every `SKILL.md` below the root, and since
+[ADR-0056](0056-subagents-are-background-jobs.md) every agent definition, excluding `.git`
+directories, and hashes
 each sorted relative path and its exact bytes, each length-prefixed, under the
 domain separator `servo-project-content-v1\0`. Symlinks are followed with cycle detection, a
 walk of more than 100,000 directories fails closed, and any unreadable entry
@@ -76,7 +78,7 @@ shape.
 When Servo creates a worktree it copies the source's grant only if the source
 is trusted and the new worktree's digest equals the source's; otherwise it
 revokes the root rather than carrying trust. Removing a worktree revokes it.
-Editing `.servo.json` or a `SKILL.md` in a trusted checkout, or pulling or
+Editing one of these files in a trusted checkout, or pulling or
 checking out such a change, makes the project untrusted again.
 
 ### Manifest-declared narrowing

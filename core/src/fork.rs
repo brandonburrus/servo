@@ -249,6 +249,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             })
             .collect(),
         EventPayload::DeveloperMessage { .. }
+        | EventPayload::AgentReport { .. }
+        | EventPayload::AgentQueued { .. }
+        | EventPayload::AgentEnded { .. }
         | EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }

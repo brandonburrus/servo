@@ -158,6 +158,16 @@ names the server, its transport, and the tool count, and a usage block follows
 `--help`. The listing needs a live connection; `--help` is answered by the
 plugin through `Command::help` rather than the static `CommandSpec::help`.
 
+**Read-only agents.** A command runs outside the sandbox, so in a session with no write
+access to its project ([read-only agents](subagents.md#read-only-agents)) the tool's
+tags decide. Before a call Servo asks the server for its tools again, because a server
+need not say that a tag changed, and calls the tool on the connection that listed it. If that
+one has closed since, nothing is called. The tool runs only when it is tagged
+`readOnlyHint: true` and not `destructiveHint: true`. Any other is refused with exit code
+2, naming the tool and the tag that refused it, or that it has no `readOnlyHint`. The
+listing and `<tool> --help` still work: the listing asks for the tools again too, and puts
+`[refused]` before the description of each tool that cannot be called.
+
 **Tool help.** The tool's title (when set), its full description, and the
 generated property flags with their types and which are required. The input JSON
 Schema is pretty-printed only when some property is not reachable by a flag, so
@@ -221,7 +231,7 @@ or logged.
 |---|---|
 | `0` | The call returned a result without `isError`. |
 | `1` | The result set `isError` (its content goes to stderr), the server returned a JSON-RPC error, the server could not be reached or started, or it needs authorization. The message names the server and tool; a failed start includes the last lines the server wrote to stderr. |
-| `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. |
+| `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. Also a tool that a read-only session may not call. |
 
 A server that needs authorization fails with:
 
@@ -302,7 +312,8 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   command again. A late failure from an older generation does not drop a newer
   connection.
 - **Tool list.** Fetched once per connection (every page, up to 64) and refreshed
-  when the server sends `notifications/tools/list_changed`.
+  when the server sends `notifications/tools/list_changed`. A read-only session fetches it
+  again for each command.
 - **Stop.** When the session ends, its connections close together within about
   four seconds: a stdio server's stdin is closed, its process group gets `SIGTERM`
   after 3 seconds, and what is still running is killed when the connection drops.
@@ -448,6 +459,9 @@ host rather than through the egress broker, so `sandbox.network` does not
 apply to it. A stdio server also inherits Servo's environment, as any program a
 person starts from a shell does. The boundary is configuration:
 
+- Read-only is decided by the tags a server puts on its own tools, so it stops an honest
+  server's write tools and does not contain a dishonest one. It does not limit what a
+  server does as it starts.
 - User config is the user's own, and its stdio servers start in the neutral
   Servo home directory rather than an opened project; `cwd`, relative commands,
   and anchors resolve against the defining config file, not the caller's

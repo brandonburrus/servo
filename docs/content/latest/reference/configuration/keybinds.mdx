@@ -6,8 +6,8 @@ order: 40
 
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
-approval question, the owner question, the answer box, or the force-stop
-question. This page lists every built-in binding. To change one, run
+approval question, the owner question, the answer box, the force-stop question,
+or the list of agents. This page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds).
 
@@ -29,7 +29,7 @@ question. This page lists every built-in binding. To change one, run
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
 | `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a cancellable slash command such as `/compact` runs, cancel it. |
-| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. While a cancellable slash command runs, cancel it instead of leaving. |
+| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
@@ -52,8 +52,8 @@ not listed above, such as `Ctrl+Shift+Enter`, does nothing.
 The mouse wheel scrolls the transcript by two rows per notch. While a box is up,
 it moves the box instead:
 
-- A page, such as `/system-prompt`, a picker, and the `/keybinds` screen take the
-  wheel wherever the pointer is.
+- A page, such as `/system-prompt`, a picker, and the `/keybinds` and `/agents`
+  screens take the wheel wherever the pointer is.
 - A side answer takes it while there is more of the answer to show.
 - A question or approval box takes it over its own rows. Above the box, the
   wheel still scrolls the transcript. It never changes an approval's choice.
@@ -219,6 +219,46 @@ The question takes the keyboard while it is up: a paste is dropped, and no key
 reaches the field behind it. The top edge names the live keymap's first key for
 each action. The question closes on its own if the last running job settles.
 
+## Question before leaving
+
+`/quit`, or `Ctrl+C` on an idle empty prompt, exits at once when nothing is
+running. While a turn, a `!` command, an agent, or a background job is still
+going, Servo names them and asks first:
+
+```text
+Still running: 1 turn, 2 agents, 1 job
+
+› Stop     end everything and quit
+  Cancel
+```
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between the choices. |
+| `Enter` | Take the choice. `Stop` needs a pause first: an `Enter` within half a second of the question opening, or of another `Enter`, does nothing. |
+| `Esc` / `Ctrl+C` | Cancel. Nothing is stopped and Servo stays open. |
+
+The moving keys are the [`picker`](#picker) context's. If everything finishes
+while the question is up, Servo exits. A termination signal never asks.
+
+## Agents
+
+The list that `/agents` opens has its own keys. With nothing to type into, a
+plain letter can be a key there.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between agents, wrapping at the ends. |
+| `Enter` | Open the agent's conversation. |
+| `x` | Stop the agent and everything it started. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it working. |
+| `Esc` / `Ctrl+C` | Close the list. |
+
+In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
+`Enter` sends it your message, `Ctrl+O` expands, and the scrolling keys scroll.
+`Esc` goes back to the list. `Ctrl+C` clears what you typed, or closes the screen
+when there is nothing to clear. A line that starts with `/` or `!`, and an `@`
+mention, reach the agent as you typed them.
+
 ## Customize keybinds
 
 Your keys live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
@@ -249,12 +289,12 @@ in that order:
 | Column | Shows |
 |---|---|
 | Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
-| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, or `force_stop`. |
+| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, `force_stop`, or `agents`. |
 | Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
-Once you type, the search line counts the rows that match (`6 of 49`). When the
+Once you type, the search line counts the rows that match (`6 of 56`). When the
 list is longer than the box, the bottom edge says which rows are showing, for
-example rows 1 to 17 of 49. The status row teaches the keys that apply at each
+example rows 1 to 17 of 56. The status row teaches the keys that apply at each
 step.
 
 | Key | Does |
@@ -301,8 +341,8 @@ A key that is already the action's only key says
 
 If another action that shares the keyboard (the prompt and the transcript are
 one group, and the completion list, a picker, the approval question, the answer
-box, the owner question, and the force-stop question each their own) already
-runs the key, the screen asks before it moves it:
+box, the owner question, the force-stop question, and the list of agents each
+their own) already runs the key, the screen asks before it moves it:
 
 ```text
 Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
@@ -390,7 +430,7 @@ each action is a key or a list of keys:
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
 - The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
-  `question`, `aside`, and `force_stop`. The tables below list every action in
+  `question`, `aside`, `force_stop`, and `agents`. The tables below list every action in
   each.
 
 The status row's hints and the key lines on the top edge of a picker, of the
@@ -523,6 +563,19 @@ an idle session. It takes the keyboard while it is up.
 | `confirm` | `enter` | Fixed | Force-stop every running background job. |
 | `cancel` | `esc`, `ctrl+c` | Fixed | Close the question without stopping anything. |
 
+#### `agents`
+
+The list `/agents` opens. A conversation opened from it uses the `prompt` and
+`transcript` actions instead.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move to the agent above. |
+| `next` | `down`, `j` | | Move to the agent below. |
+| `open` | `enter` | Fixed | Open the agent, or confirm stopping it. |
+| `stop` | `x` | | Ask whether to stop the agent. |
+| `close` | `esc`, `ctrl+c` | Fixed | Close the list, or keep the agent working. |
+
 ### Rules
 
 - **Reserved keys.** `esc`, however it is held, and `ctrl+c` always get you out
@@ -533,11 +586,11 @@ an idle session. It takes the keyboard while it is up.
   only `shift`) types text wherever you write or answer a line, so you cannot
   bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
   Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, and `force_stop`, where nothing is typed.
+  `aside`, `force_stop`, and `agents`, where nothing is typed.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
-  approval question, the answer box, the owner question, and the force-stop
-  question each have their own keys. The list, the questions, the box, and the
+  approval question, the answer box, the owner question, the force-stop
+  question, and the list of agents each have their own keys. The list, the questions, the box, and the
   force-stop question take over the keyboard while they are open, which is by
   design and never a conflict.
 - **How a key is matched.** A key is looked up exactly as pressed. When nothing

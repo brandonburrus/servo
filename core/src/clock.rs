@@ -19,6 +19,23 @@ pub fn rfc3339_millis(time: SystemTime) -> String {
     format!("{}", instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))
 }
 
+/// The instant a log timestamp names, in milliseconds since the Unix epoch.
+#[must_use]
+pub(crate) fn millis_of(ts: &str) -> Option<u64> {
+    let instant: jiff::Timestamp = ts.parse().ok()?;
+    u64::try_from(instant.as_millisecond()).ok()
+}
+
+/// Now, in milliseconds since the Unix epoch.
+#[must_use]
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 /// The current instant, stamped the way the log stores it.
 #[must_use]
 pub(crate) fn utc_now() -> String {

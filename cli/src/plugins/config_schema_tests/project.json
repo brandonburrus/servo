@@ -8,6 +8,7 @@
   "tui": { "bash_verbosity": "command", "transcript_verbosity": "condensed" },
   "session": { "auto_title": false },
   "budgeting": { "limits": { "turns": 5 } },
+  "agents": { "max_running": 2 },
   "context_files": { "read_nested": false },
   "mcp": { "servers": { "project": { "command": "project-server" } } },
   "hooks": {

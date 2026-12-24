@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
-use crate::args::Task;
+use crate::args::{Access, Task};
 use crate::assemble::store_prompt;
 
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    BackgroundWakeEvent, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
+    BackgroundWakeEvent, ChildSpec, EndReason, Input, OpenOptions, SessionHandle, WorktreeChoice,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::Manager;
@@ -19,9 +20,9 @@ use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
 use super::{
-    Conversation, CtrlC, Finished, Pending, StoreError, Wake, check_declared_parts, command_level,
-    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, next_wake, on_ctrl_c,
-    pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    Conversation, CtrlC, Finished, Heard, Pending, StoreError, check_declared_parts, command_level,
+    defined_worktree, encode_pending, end_reason, exit_code, failure_lines, merge_verdict,
+    on_ctrl_c, pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
     report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
     worktree_choice,
 };
@@ -936,17 +937,6 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
     );
 }
 
-#[tokio::test]
-async fn a_wake_wait_ends_on_interrupt_instead_of_hanging() {
-    let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let cancel = tokio_util::sync::CancellationToken::new();
-    cancel.cancel();
-    assert!(matches!(
-        next_wake(&mut rx, true, &cancel).await,
-        Wake::Cancelled
-    ));
-}
-
 #[test]
 fn a_stopped_or_failed_turn_does_not_keep_waiting_for_wakes() {
     assert_eq!(
@@ -1154,17 +1144,28 @@ impl Held {
     async fn hold(&self, wakes: usize, waiting: bool) -> Finished {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         for _ in 0..wakes {
-            send.send(BackgroundWakeEvent::new(Vec::new()))
-                .expect("open");
+            send.send(wake()).expect("open");
         }
+        self.hold_with(&mut receive, || waiting).await
+    }
+
+    async fn hold_with(
+        &self,
+        hears: &mut UnboundedReceiver<Heard>,
+        waiting: impl Fn() -> bool,
+    ) -> Finished {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), &mut receive, || waiting),
+                .hold(Input::new("do it"), hears, waiting),
         )
         .await
         .expect("the conversation ends")
     }
+}
+
+fn wake() -> Heard {
+    Heard::Wake(BackgroundWakeEvent::new(Vec::new()))
 }
 
 fn finished(code: u8, reason: EndReason) -> Finished {
@@ -1194,6 +1195,41 @@ async fn a_settled_job_is_heard_in_a_developer_turn_of_its_own() {
     let asked = asked.lock().expect("the requests");
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[1].contains("developer"), "{}", asked[1]);
+}
+
+/// A wake stops being waited for by being heard, so one can be on its way to the run
+/// at the very moment nothing is waited for any more.
+#[tokio::test]
+async fn a_job_that_settles_as_the_run_looks_is_still_heard() {
+    let (url, asked) = model(vec![says("armed"), says("seen")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    let send = std::cell::Cell::new(Some(send));
+
+    let ended = held
+        .hold_with(&mut hears, || {
+            if let Some(send) = send.take() {
+                send.send(wake()).expect("open");
+            }
+            false
+        })
+        .await;
+    assert_eq!(ended, finished(0, EndReason::Completed));
+    assert_eq!(asked.lock().expect("the requests").len(), 2);
+}
+
+#[tokio::test]
+async fn an_answer_a_turn_has_read_already_starts_no_other() {
+    let (url, asked) = model(vec![says("done"), says("never")]);
+    let held = Held::on(&url).await;
+    let (send, mut hears) = tokio::sync::mpsc::unbounded_channel();
+    send.send(Heard::Answer).expect("open");
+
+    assert_eq!(
+        held.hold_with(&mut hears, || false).await,
+        finished(0, EndReason::Completed)
+    );
+    assert_eq!(asked.lock().expect("the requests").len(), 1);
 }
 
 #[tokio::test]
@@ -1516,4 +1552,54 @@ fn a_run_with_nothing_to_do_asks_the_model_nothing() {
     );
 
     assert!(asked.lock().expect("requests").is_empty());
+}
+
+/// What a definition says about a worktree, what the command line says, and who is
+/// asking each have their say, in that order from last to first.
+#[test]
+fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
+    let plain = ChildSpec::new("");
+    let working = ChildSpec::new("").with_worktree(true);
+    let reading = ChildSpec::new("").with_read_only(true);
+    let named = || WorktreeChoice::New(Some("fix".to_owned()));
+    for (spec, choice, access, expected) in [
+        (
+            &plain,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Auto),
+        ),
+        (&plain, named(), Access::Human, Some(named())),
+        (
+            &working,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::New(None)),
+        ),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&working, named(), Access::Human, Some(named())),
+        // A file is no way around what a bash tool call may not ask for.
+        (&working, WorktreeChoice::Auto, Access::AgentBash, None),
+        (
+            &working,
+            WorktreeChoice::Off,
+            Access::AgentBash,
+            Some(WorktreeChoice::Off),
+        ),
+        (
+            &reading,
+            WorktreeChoice::Auto,
+            Access::Human,
+            Some(WorktreeChoice::Off),
+        ),
+        (&reading, named(), Access::Human, None),
+    ] {
+        let settled = defined_worktree(spec, choice.clone(), access);
+        assert_eq!(settled.ok(), expected, "{choice:?} for {access:?}");
+    }
 }

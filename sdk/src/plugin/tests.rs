@@ -556,3 +556,56 @@ fn a_slash_command_does_not_yield_unless_it_says_so() {
     assert!(!crate::SlashCommandOptions::default().yields());
     assert!(crate::SlashCommandOptions::default().yielding().yields());
 }
+
+struct Watches;
+
+#[async_trait::async_trait]
+impl TurnStartHook for Watches {
+    async fn call(
+        &self,
+        _: crate::TurnStartInput,
+        _: &crate::SessionCtx,
+    ) -> Result<crate::TurnStartAnswer> {
+        Ok(crate::TurnStartAnswer::Continue)
+    }
+}
+
+/// What a plugin registers for the sessions below another is kept apart, in order and
+/// under the plugin's id, from what every session runs.
+#[test]
+fn hooks_for_children_are_kept_apart_from_the_ones_every_session_runs() {
+    let mut registry = Registry::new("limits");
+    registry.hook_turn_start(Arc::new(Watches));
+    registry.in_children(|registry| {
+        registry.hook_turn_start(Arc::new(Watches));
+        registry.hook_turn_start(Arc::new(Watches));
+    });
+    registry.hook_turn_start(Arc::new(Watches));
+    let mut contributions = Contributions::default();
+    contributions.add(registry);
+
+    assert_eq!(contributions.hooks().len(), 2);
+    assert_eq!(contributions.child_hooks().len(), 2);
+    assert!(
+        contributions
+            .child_hooks()
+            .iter()
+            .all(|hook| hook.plugin() == "limits")
+    );
+}
+
+#[test]
+fn a_set_keeps_spend_limits_only_when_a_plugin_says_so() {
+    let mut contributions = Contributions::default();
+    contributions.add(Registry::new("other"));
+    assert_eq!(contributions.spend_cap(), None);
+
+    let mut registry = Registry::new("limits");
+    registry.limit_spending(SpendCap::default());
+    contributions.add(registry);
+    assert_eq!(
+        contributions.spend_cap(),
+        Some(SpendCap::default()),
+        "with no limit in the config it still keeps the ones a session is given"
+    );
+}

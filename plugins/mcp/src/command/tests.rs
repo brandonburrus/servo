@@ -49,7 +49,7 @@ fn command(fake: &Arc<Fake>) -> McpCommand {
 }
 
 async fn run(command: &McpCommand, words: &[&str]) -> Outcome {
-    command.run(&argv(words), None, Path::new(CWD)).await
+    command.run(&argv(words), None, Path::new(CWD), false).await
 }
 
 fn invocation(words: &[&str]) -> Invocation {
@@ -299,6 +299,7 @@ async fn json_dash_reads_the_object_from_stdin() {
             &argv(&["echo", "--json", "-"]),
             Some(br#"{"text":"from stdin"}"#),
             Path::new(CWD),
+            false,
         )
         .await;
 
@@ -800,4 +801,191 @@ async fn a_host_that_stopped_reading_stdout_also_fails_help() {
         .expect_err("the listing cannot be written");
 
     assert!(error.to_string().contains("write to the host"), "{error}");
+}
+
+async fn run_read_only(command: &McpCommand, words: &[&str]) -> Outcome {
+    command.run(&argv(words), None, Path::new(CWD), true).await
+}
+
+#[tokio::test]
+async fn a_read_only_session_calls_a_tool_only_when_its_tags_say_it_changes_nothing() {
+    let refused = |tag: &str| {
+        format!(
+            "error: echo is refused in this read-only session: it {tag}\n\
+             hint: run mcp-fixture to see which tools can be called\n"
+        )
+    };
+    let destructive = || Some(refused("is tagged destructiveHint: true"));
+    let writes = || Some(refused("is tagged readOnlyHint: false"));
+    let untagged = || Some(refused("has no readOnlyHint tag, so it may change things"));
+    for (read_only, destroys, refusal) in [
+        (Some(true), None, None),
+        (Some(true), Some(false), None),
+        (Some(true), Some(true), destructive()),
+        (Some(false), None, writes()),
+        (Some(false), Some(false), writes()),
+        (Some(false), Some(true), destructive()),
+        (None, Some(true), destructive()),
+        (None, Some(false), untagged()),
+        (None, None, untagged()),
+    ] {
+        let fake = Arc::new(Fake::serving());
+        fake.tag("echo", read_only, destroys);
+
+        let outcome = run_read_only(&command(&fake), &["echo", "--text", "hi"]).await;
+
+        let expected = match refusal {
+            None => Outcome::ok("hi\n".to_owned()),
+            Some(stderr) => Outcome {
+                stdout: String::new(),
+                stderr,
+                exit_code: 2,
+            },
+        };
+        assert_eq!(outcome, expected, "{read_only:?} {destroys:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_tool_with_no_annotations_at_all_is_refused_in_a_read_only_session() {
+    let fake = Arc::new(Fake::serving());
+
+    let outcome = run_read_only(&command(&fake), &["echo", "--text", "hi"]).await;
+
+    assert_eq!(outcome.exit_code, 2);
+    assert!(
+        outcome.stderr.contains("echo") && outcome.stderr.contains("has no readOnlyHint tag"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+/// `die` counts its calls, so this sees that the server was never asked, and the bad
+/// flag that the tags are read before the arguments are.
+#[tokio::test]
+async fn a_refused_tool_is_never_called() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("die", Some(false), None);
+    let command = command(&fake);
+
+    for words in [&["die"][..], &["die", "--nonsense", "1"]] {
+        let outcome = run_read_only(&command, words).await;
+        assert_eq!(outcome.exit_code, 2);
+        assert!(
+            outcome.stderr.contains("readOnlyHint: false"),
+            "{}",
+            outcome.stderr
+        );
+    }
+    assert_eq!(fake.dies(), 0);
+}
+
+/// The server announces nothing, so only asking it again finds the change.
+#[tokio::test]
+async fn a_tag_that_changes_takes_effect_on_the_next_call() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+    let call = ["echo", "--text", "hi"];
+
+    fake.tag("echo", Some(true), None);
+    assert_eq!(run_read_only(&command, &call).await.exit_code, 0);
+    fake.tag("echo", Some(false), None);
+    assert_eq!(run_read_only(&command, &call).await.exit_code, 2);
+    fake.tag("echo", Some(true), None);
+    assert_eq!(run_read_only(&command, &call).await.exit_code, 0);
+
+    assert_eq!(fake.attempts(), 1, "one connection serves them all");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_only_session_refuses_a_tool_whose_tags_it_cannot_read() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("echo", Some(true), None);
+    let command = command(&fake);
+    let call = ["echo", "--text", "hi"];
+    assert_eq!(run_read_only(&command, &call).await.exit_code, 0);
+    fake.stall_listing(true);
+
+    let outcome = run_read_only(&command, &call).await;
+
+    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(outcome.stdout, "", "the tags it had before are not used");
+}
+
+#[tokio::test]
+async fn a_session_that_may_write_is_not_affected_by_tags() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("echo", Some(false), Some(true));
+    let command = command(&fake);
+
+    let outcome = run(&command, &["echo", "--text", "hi"]).await;
+
+    assert_eq!(outcome, Outcome::ok("hi\n".to_owned()));
+    assert!(!run(&command, &[]).await.stdout.contains("[refused]"));
+}
+
+#[tokio::test]
+async fn a_read_only_session_can_list_and_read_help_and_sees_what_it_cannot_call() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("echo", Some(true), None);
+    fake.tag("add", Some(true), Some(true));
+    let command = command(&fake);
+
+    for listing in [
+        run_read_only(&command, &[]).await,
+        run_read_only(&command, &["--grep", "e"]).await,
+    ] {
+        assert_eq!(listing.exit_code, 0);
+        assert!(
+            listing
+                .stdout
+                .contains("[refused] marks a tool this read-only session cannot call\n"),
+            "{}",
+            listing.stdout
+        );
+    }
+    let listing = run_read_only(&command, &[]).await.stdout;
+    let line = |name: &str| {
+        listing
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("{name} is not in {listing}"))
+            .to_owned()
+    };
+    assert!(!line("echo").contains("[refused]"), "{listing}");
+    assert!(line("add").contains("[refused] Add two"), "{listing}");
+    assert!(line("cwd").contains("[refused] Return"), "{listing}");
+
+    let help = run_read_only(&command, &["add", "--help"]).await;
+    assert_eq!(help.exit_code, 0);
+    assert!(help.stdout.contains("--a <integer>"), "{}", help.stdout);
+}
+
+#[tokio::test]
+async fn the_host_says_when_a_call_comes_from_a_read_only_session() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+    assert!(command.honors_read_only());
+
+    let (out, err) = (Capture::default(), Capture::default());
+    let code = command
+        .invoke(
+            invocation(&["echo", "--text", "hi"]).with_read_only(true),
+            CommandIo::new(out.clone(), err.clone()),
+        )
+        .await
+        .expect("the refusal is the command's own answer");
+    assert_eq!(code, 2);
+    assert_eq!(out.text(), "");
+    assert!(err.text().contains("has no readOnlyHint tag"));
+
+    let out = Capture::default();
+    command
+        .help(
+            invocation(&["--help"]).with_read_only(true),
+            CommandIo::new(out.clone(), Capture::default()),
+        )
+        .await
+        .expect("help works");
+    assert!(out.text().contains("[refused]"), "{}", out.text());
 }
