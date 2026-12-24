@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md)
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0078](0078-a-command-reads-only-its-own-processes.md) · [ADR-0079](0079-a-session-writes-in-its-own-worktree.md) · [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md)
 
 ## Context
 
@@ -51,8 +51,10 @@ targeted at the same sandbox, `sysctl-read`, a fixed `mach-lookup` allowlist, an
 file reads. The Mach allowlist contains only the system services ordinary tools
 need (logger, notifications, preferences, directory help and Open Directory
 lookups); there is no broad `mach-lookup` allow, so pasteboard and keychain
-services are refused there as well. Protected paths are split by root: the OS
-user home (`HOME`, falling back to the account home when unset or empty)
+services are refused there as well. A command reads the arguments, environment,
+and details of only the processes it started
+([ADR-0078](0078-a-command-reads-only-its-own-processes.md)). Protected paths are
+split by root: the OS user home (`HOME`, falling back to the account home when unset or empty)
 contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home
 (`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`,
 `keybinds.json`, `secrets.json`, `credentials.json`, `trust.json`, `sessions`,
@@ -76,13 +78,12 @@ temp directory only when it overlaps nothing protected or writable, and only
 cannot reach the frontend terminal; `/dev/random` and `/dev/urandom` are
 readable). Shared temporary directories such as `/private/tmp` are never
 writable. The whole Servo home is write-denied except the session's `tmp/`
-carve-out and, when the workspace is a linked worktree kept there, that worktree;
-the session's other entries stay write-denied and are never grantable. A worktree
-counts when its repository points back at it, as below, and it does not overlap a
-protected path. Profile order emits broad writable allows, grant writes,
-`/dev/null`, protected read/write denies, an own-session read allow, write-only
-subpath denies, the worktree's allow, literal entry denies, scratch write allows,
-regex denies, read denies, clone denies, and dispatcher socket denies. Subpath write-deny covers the own session's
+carve-out and, under [ADR-0079](0079-a-session-writes-in-its-own-worktree.md),
+the session's own worktree, and the session's other entries stay write-denied and are never
+grantable. Profile order emits broad writable allows, grant writes, `/dev/null`,
+protected read/write denies, an own-session read allow, write-only subpath
+denies, literal entry denies, scratch write allows, regex denies, read denies,
+clone denies, and dispatcher socket denies. Subpath write-deny covers the own session's
 host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata (`config`,

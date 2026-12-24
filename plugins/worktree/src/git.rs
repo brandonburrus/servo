@@ -13,10 +13,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
-/// The prefix of every branch Servo creates for a worktree.
-pub const BRANCH_PREFIX: &str = "servo/";
+use crate::activity::ACTIVITY;
+
+/// The prefix Servo's branches had before they were marked in git config, which
+/// still makes a branch one of Servo's.
+const LEGACY_BRANCH_PREFIX: &str = "servo/";
 
 /// The longest worktree name accepted, so a path stays short enough to read.
 const MAX_NAME: usize = 48;
@@ -309,8 +313,7 @@ fn parse_head(head: &str) -> Option<Head> {
 }
 
 /// Check a worktree name: lowercase letters, digits, `.`, `_`, and `-`, starting
-/// with a letter or digit, at most 48 characters, and a valid branch name once
-/// `servo/` is put in front of it.
+/// with a letter or digit, at most 48 characters, and a valid branch name.
 ///
 /// # Errors
 ///
@@ -344,6 +347,16 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// `name` under the configured `prefix`, which is both a worktree's directory
+/// below the repository's and its branch. An empty `prefix` leaves it as it is.
+#[must_use]
+pub fn prefixed(prefix: &str, name: &str) -> String {
+    match prefix {
+        "" => name.to_owned(),
+        prefix => format!("{prefix}/{name}"),
+    }
+}
+
 /// A fresh drawn name: an adjective, a noun, and `SUFFIX_LEN` lowercase hex
 /// characters, each joined by `-` (`mechanical-dragon-7d2`), under `prefix`
 /// (`agents/mechanical-dragon-7d2`) when `prefix` is not empty.
@@ -361,11 +374,7 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
         .iter()
         .map(|byte| std::char::from_digit(u32::from(byte % 16), 16).unwrap_or('0'))
         .collect();
-    let name = format!("{adjective}-{noun}-{suffix}");
-    Ok(match prefix {
-        "" => name,
-        prefix => format!("{prefix}/{name}"),
-    })
+    Ok(prefixed(prefix, &format!("{adjective}-{noun}-{suffix}")))
 }
 
 /// Read a pipe to EOF, or keep at most `limit` bytes and report that more
@@ -555,7 +564,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<bool, Refusal> {
 pub struct Created {
     /// Where it is.
     pub path: PathBuf,
-    /// The branch it is on: `servo/<name>`.
+    /// The branch it is on: its directory below the repository's.
     pub branch: String,
     /// The commit it branched from, abbreviated.
     pub base: String,
@@ -566,12 +575,11 @@ pub struct Created {
     pub left_changes: bool,
 }
 
-/// Create a worktree of `source`'s repository at `<root>/<repo>/<name>` on a
-/// new `servo/<name>` branch, from `source`'s HEAD.
+/// Create a worktree of `source`'s repository at `<root>/<repo>/<branch>` on a
+/// new branch from `source`'s HEAD, marked in git config as one of Servo's.
 ///
-/// With no `name`, one is drawn under `prefix` ([`drawn_name`]), trying again
-/// while the drawn one is taken; an empty `prefix` draws one with no leading
-/// segment. A name given explicitly ignores `prefix` entirely.
+/// The branch is `name` under `prefix` ([`prefixed`]). With no `name`, one is
+/// drawn ([`drawn_name`]), trying again while the drawn one is taken.
 ///
 /// # Errors
 ///
@@ -583,25 +591,15 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
+    let _busy = ACTIVITY.adding();
     let checkout = checkout_of(source)?;
     let base = head_commit(&checkout, git(source, HEAD_COMMIT))?;
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
             validate_name(name)?;
-            // A name equal to the prefix a drawn name is given would make a
-            // branch (`servo/<name>`) that every later drawn branch
-            // (`servo/<prefix>/<drawn>`) collides with: git refuses a ref that is
-            // both a leaf and a directory of other refs.
-            if !prefix.is_empty() && name == prefix {
-                return Err(Refusal::hinted(
-                    format!("{name} is the configured worktree.default_prefix"),
-                    "choose a different name, or set worktree.default_prefix to \
-                     something else: a name drawn under this prefix would collide \
-                     with this branch",
-                ));
-            }
-            let (path, branch) = (group.join(name), format!("{BRANCH_PREFIX}{name}"));
+            let branch = prefixed(prefix, name);
+            let path = group.join(&branch);
             if path.exists() {
                 return Err(Refusal::hinted(
                     format!("{} already exists", path.display()),
@@ -637,6 +635,13 @@ pub fn add(
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
         ],
     )?;
+    // Marked only once this call has made the branch, so one that loses a race
+    // for the name never touches the winner's mark.
+    if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
+        let _ = remove(source, &path, false);
+        let _ = delete_branch(source, &branch);
+        return Err(refusal);
+    }
     Ok(Created {
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
@@ -679,8 +684,8 @@ fn head_commit(checkout: &Checkout, said: Result<String, Refusal>) -> Result<Str
 
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
     for _ in 0..RANDOM_NAME_TRIES {
-        let name = drawn_name(prefix)?;
-        let (path, branch) = (group.join(&name), format!("{BRANCH_PREFIX}{name}"));
+        let branch = drawn_name(prefix)?;
+        let path = group.join(&branch);
         if !path.exists() && !branch_exists(source, &branch)? {
             return Ok((path, branch));
         }
@@ -689,6 +694,26 @@ fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, Stri
         format!("no free worktree name under {}", group.display()),
         "name the worktree yourself",
     ))
+}
+
+/// The config key that marks `branch` as one Servo created, holding the branch's
+/// own name: `git branch -c` and `-m` carry the key to another name, which the
+/// value then no longer matches. git removes it with the branch.
+fn marker(branch: &str) -> String {
+    format!("branch.{branch}.servo")
+}
+
+/// Whether Servo created `branch`, so removing its worktree may delete it.
+///
+/// # Errors
+///
+/// git could not be run at all.
+pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+    if branch.starts_with(LEGACY_BRANCH_PREFIX) {
+        return Ok(true);
+    }
+    Ok(run_git(dir, &["config", "--get", &marker(branch)])?
+        .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
@@ -717,6 +742,9 @@ pub struct Entry {
     pub main: bool,
     /// Whether it is a bare repository rather than a working tree.
     pub bare: bool,
+    /// Why it is locked, when it is: git refuses to remove it, forced or not.
+    /// Empty when the lock was given no reason.
+    pub locked: Option<String>,
 }
 
 /// Every worktree of the repository `dir` is in, the main checkout first.
@@ -745,6 +773,7 @@ fn parse_entries(out: &str) -> Vec<Entry> {
         head: None,
         main: true,
         bare: false,
+        locked: None,
     };
     let mut started = false;
     for field in out.split('\0') {
@@ -757,6 +786,7 @@ fn parse_entries(out: &str) -> Vec<Entry> {
                     head: None,
                     main: false,
                     bare: false,
+                    locked: None,
                 };
                 started = false;
             }
@@ -777,6 +807,10 @@ fn parse_entries(out: &str) -> Vec<Entry> {
             );
         } else if field == "bare" {
             entry.bare = true;
+        } else if field == "locked" {
+            entry.locked = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix("locked ") {
+            entry.locked = Some(reason.to_owned());
         }
     }
     entries
@@ -847,6 +881,31 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
     )?
     .map_err(Refusal::new)?;
     Ok(parse_changes(&String::from_utf8_lossy(&output), truncated))
+}
+
+/// One entry git reports as not committed, with the size and modification time
+/// of what it names, or `None` when there is nothing there to read.
+pub type Uncommitted = (String, Option<(u64, SystemTime)>);
+
+/// What the worktree at `path` holds that a forced removal would delete. Equal
+/// answers mean it would delete what was there when the first was taken: a file
+/// added, removed, or written since then changes one.
+///
+/// # Errors
+///
+/// `path` is not a working tree git can read.
+pub fn uncommitted(path: &Path) -> Result<Vec<Uncommitted>, Refusal> {
+    Ok(changes(path)?
+        .dirty
+        .into_iter()
+        .map(|line| {
+            let stamp = line
+                .get(3..)
+                .and_then(|name| fs::symlink_metadata(path.join(name)).ok())
+                .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+            (line, stamp)
+        })
+        .collect())
 }
 
 /// Split NUL-terminated porcelain output into ignored and changed entries.
@@ -969,14 +1028,22 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
     .collect())
 }
 
-/// Remove the worktree at `path`, never with `--force`: git refuses one with
-/// uncommitted changes or untracked files.
+/// Remove the worktree at `path`. Without `force`, git refuses one with
+/// uncommitted changes or untracked files; with it, they are deleted too. A
+/// locked worktree is refused either way.
 ///
 /// # Errors
 ///
 /// git refused.
-pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
-    git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
+pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
+    let _busy = ACTIVITY.removing();
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.extend(["--", &path]);
+    git(main, &args).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits

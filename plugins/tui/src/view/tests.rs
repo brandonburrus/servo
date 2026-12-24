@@ -28,6 +28,7 @@ fn turn(text: &str) -> Block {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }
 }
 
@@ -160,6 +161,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         usage: Some(Usage::new(1_240, 340, None, None)),
         status,
         plugin_status: None,
+        activity: None,
         cancellable: false,
         scroll: 0,
         window: 0,
@@ -235,6 +237,7 @@ fn finished(output: &str) -> Tool {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     }
 }
 
@@ -757,6 +760,7 @@ fn the_draw_reports_where_the_transcript_settled() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view))
@@ -959,6 +963,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     terminal
         .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -971,7 +976,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         .expect("the frame renders");
     let anchor = drawn_at(&scrolled, 40, 12);
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a note that arrived later".to_owned(),
     });
     let longer = View {
@@ -1021,7 +1026,7 @@ fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
     *thinking = true;
     blocks.push(turn("a question after the freeze"));
     blocks.push(Block::Note {
-        kind: NoteKind::Remark,
+        kind: NoteKind::Feedback,
         text: "a late remark".to_owned(),
     });
 
@@ -1103,6 +1108,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     };
     let mut chosen = 0;
     for scroll in 0..40 {
@@ -1654,7 +1660,7 @@ fn every_row_of_the_field_ends_on_its_own_border() {
 fn a_scrolled_view_still_turns_the_mark() {
     let mut blocks: Vec<Block> = (0..12)
         .map(|index| Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: format!("row {index}"),
         })
         .collect();
@@ -1999,6 +2005,7 @@ fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
         ran: true,
         files: Vec::new(),
         attachments,
+        marks: Vec::new(),
     }
 }
 
@@ -2213,6 +2220,21 @@ fn a_long_transcript_keeps_the_newest_lines_and_the_prompt() {
     insta::assert_snapshot!(drawn(&view, 12));
 }
 
+/// A feedback message that wraps is one message: its mark is on the first row
+/// only, and the rest hangs in the body column.
+#[test]
+fn a_wrapped_feedback_message_has_one_mark() {
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Feedback,
+        text: "the previous session is the one named here\nand a second line".to_owned(),
+    }];
+
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 20);
+
+    assert_eq!(drawn.matches(HINT).count(), 1, "{drawn}");
+    assert!(drawn.contains("and a second line"), "{drawn}");
+}
+
 /// The whole surface at the width the design was drawn at: a title row, a
 /// status row, and the field between them with a blank row each side.
 #[test]
@@ -2226,15 +2248,11 @@ fn the_branch_glyph_measures_one_cell_at_every_width() {
     // same whether a command is being described, run, or stepped away from.
     assert_eq!(Line::from("↳").width(), 1);
     assert_eq!(Line::from("$").width(), 1);
-    // A note's marks: `~` and `?` are ASCII, `↵` and `▰` are Neutral, so each
-    // is one cell in every character-width mode, which the `·` they replaced
-    // (U+00B7, Ambiguous) was not. The fault's `▲` is Ambiguous and shares the
-    // mark column too.
-    for mark in [REMARK, ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
+    // A note's marks: `?` is ASCII, and `✦`, `↵`, and `▰` are Neutral, so each
+    // is one cell in every character-width mode. The fault's `▲` is Ambiguous
+    // and shares the mark column too.
+    for mark in [ASKED, ACTIVATED, COMPACTED, FAULT, HINT] {
         assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
-    }
-    for mark in [REMARK, ASKED] {
-        assert!(mark.is_ascii(), "{mark:?} is ASCII");
     }
     // The reply's mark is cut from the same block as the turn's `\u{25c6}` and at
     // the same size, so the gutter weighs the same whether the turn is running or
@@ -3285,7 +3303,7 @@ fn a_failure_reads_as_an_error_and_a_hint() {
 fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     let blocks = vec![
         Block::Note {
-            kind: NoteKind::Remark,
+            kind: NoteKind::Feedback,
             text: "started session 01JQ".to_owned(),
         },
         Block::Note {
@@ -3321,7 +3339,7 @@ fn a_note_says_its_kind_by_its_mark_and_its_tone() {
     };
 
     let (mark, y, body) = at("started session");
-    assert_eq!(mark, REMARK, "a remark's mark");
+    assert_eq!(mark, HINT, "a feedback message's mark");
     assert_eq!(frame.hue(MARK - 2, y), hue(Role::Dim), "a remark is dim");
     assert_eq!(frame.hue(body, y), hue(Role::Dim));
 
@@ -3598,6 +3616,7 @@ fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
         ran: false,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
     let (x, y) = (0..16)
@@ -4280,6 +4299,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -5212,6 +5232,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
             },
         ],
         attachments: Vec::new(),
+        marks: Vec::new(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
@@ -6110,6 +6131,7 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 skills,
                 background_jobs: 0,
+                mcp_calls: 0,
             },
             false,
         )
@@ -6149,10 +6171,28 @@ fn a_summary_names_only_the_halves_it_has() {
                 questions,
                 background_jobs,
                 skills,
+                mcp_calls: 0,
             },
             false,
         )
     };
+    let called = |thought: Option<u64>, skills, mcp_calls| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                skills,
+                mcp_calls,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(
+        called(Some(500), 1, 2),
+        "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
+    );
+    assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+
     assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
     assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
     assert_eq!(
@@ -8166,4 +8206,126 @@ fn a_short_terminal_shows_the_choices_about_leaving_it_can() {
         let leaving = app.leaving.as_ref().expect("the question");
         assert_eq!(leaving.shown.get(), shown, "{height}: {frame}");
     }
+}
+
+/// A command or a switch behind an idle session still says something is
+/// happening, and stops saying it while a list waits on the person.
+#[test]
+fn a_wait_of_the_surfaces_own_is_shown_until_a_list_is_up() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let waiting = View {
+        activity: Some("Running /worktree"),
+        ..view(&blocks, &status)
+    };
+    assert!(drawn(&waiting, 12).contains("Running /worktree"));
+
+    let open = Picker::new("Resume which session?", sessions(), 12);
+    let picking = View {
+        activity: Some("Running /resume"),
+        ..picking(&blocks, &status, &open)
+    };
+    assert!(!drawn_at(&picking, 80, 24).contains("Running /resume"));
+}
+
+/// The plugin's own word for what it is doing says more than the command's name.
+#[test]
+fn a_plugin_status_is_said_over_the_surfaces_own_wait() {
+    let blocks = vec![turn("/worktree new")];
+    let status = Status::Idle;
+    let both = View {
+        activity: Some("Running /worktree"),
+        plugin_status: Some("Creating new worktree"),
+        ..view(&blocks, &status)
+    };
+    let drawn = drawn(&both, 12);
+    assert!(drawn.contains("Creating new worktree"), "{drawn}");
+    assert!(!drawn.contains("Running /worktree"), "{drawn}");
+}
+
+/// A command the person ran is drawn as their turn is: a green `$` and the band
+/// over its own line, green however it ended, with what it printed on the page.
+#[test]
+fn a_command_the_person_ran_sits_on_their_band_and_its_output_does_not() {
+    let mut ran = finished("src");
+    ran.description = "ls missing".to_owned();
+    ran.command = "ls missing".to_owned();
+    ran.person = true;
+    ran.state = ToolState::Failed;
+    ran.exit = Some(1);
+    let blocks = vec![Block::Tool(ran)];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let band = palette().style(Role::Band).bg.expect("a fill");
+
+    let (dollar, row) = frame.find("$ ls missing");
+    assert_eq!(frame.hue(dollar, row), hue(Role::User));
+    for x in 0..48 {
+        assert_eq!(frame.ground(x, row), band, "cell {x} of the command's row");
+    }
+    let (_, printed) = frame.find("src");
+    assert_ne!(
+        frame.ground(MARK, printed),
+        band,
+        "the output is off the band"
+    );
+}
+
+/// The model's command keeps its accent `$` and no band.
+#[test]
+fn a_command_the_model_ran_takes_no_band() {
+    let blocks = vec![Block::Tool(finished("ok"))];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 48, 14);
+    let (dollar, row) = frame.find("$ ");
+    assert_eq!(frame.hue(dollar, row), hue(Role::Accent));
+    assert_ne!(Some(frame.ground(0, row)), palette().style(Role::Band).bg);
+}
+
+/// At the level that sets the model's commands against each other, a person's
+/// keeps the blank row every turn has, so two bands never run together.
+#[test]
+fn a_persons_command_keeps_its_row_of_air_at_the_description_level() {
+    let person = |command: &str| {
+        let mut ran = finished("");
+        ran.description = command.to_owned();
+        ran.command = command.to_owned();
+        ran.person = true;
+        Block::Tool(ran)
+    };
+    let blocks = vec![person("true"), person("false"), Block::Tool(finished(""))];
+    let mut view = view(&blocks, &Status::Idle);
+    view.commands = CommandLevel::Description;
+    let frame = probe_at(&view, 48, 20);
+    let (_, first) = frame.find("$ true");
+    let (_, second) = frame.find("$ false");
+    let (_, model) = frame.find("$ run the tests");
+    assert_eq!(second - first, 2, "a blank row between two of the person's");
+    assert_eq!(model - second, 2, "and before the model's");
+}
+
+/// A real command keeps the field's accent once its line is a turn, on whichever
+/// row the wrap put it, and the words around it stay prose.
+#[test]
+fn a_marked_name_keeps_its_accent_in_the_transcript() {
+    let blocks = vec![Block::User {
+        text: "please look this over carefully with /okf now".to_owned(),
+        ran: true,
+        files: Vec::new(),
+        attachments: Vec::new(),
+        marks: vec![std::ops::Range { start: 37, end: 41 }],
+    }];
+    let view = view(&blocks, &Status::Idle);
+    let frame = probe_at(&view, 30, 14);
+    let (name, row) = frame.find("/okf");
+    assert_eq!(frame.hue(name, row), hue(Role::Accent));
+    assert_eq!(frame.hue(name + 3, row), hue(Role::Accent));
+    assert_ne!(
+        frame.hue(name + 5, row),
+        hue(Role::Accent),
+        "`now` is prose"
+    );
+    let (first, top) = frame.find("please");
+    assert_ne!(frame.hue(first, top), hue(Role::Accent));
+    assert!(row > top, "the name wrapped to a later row");
 }

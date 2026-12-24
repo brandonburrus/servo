@@ -3990,6 +3990,14 @@
     "ReloadReport": {
       "description": "What an explicit session reload refreshed, as data.\n\nThe live slash commands, prompt adornments, and statuses a reload rebuilt are\nobjects, so they are read from the session's\n[`SessionSurfaces`](crate::SessionSurfaces) instead.",
       "properties": {
+        "attention": {
+          "default": [],
+          "description": "The `warnings` to show even where the rest are not: how commands are\nconfined changed, a setting is ignored, or the reasoning effort was\ncleared.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        },
         "plugins": {
           "description": "The enabled plugins after reload.",
           "items": {

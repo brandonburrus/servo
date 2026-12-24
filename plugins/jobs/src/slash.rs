@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    CommandDoc, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+};
 
 use crate::agents;
 use crate::command::{SlashRequest, parse_slash};
@@ -13,12 +15,13 @@ use crate::render::{MARKDOWN_HEADER, list_rows, noun, status_label_with};
 const SUMMARY: &str = "List this session's background jobs, read one's log, or kill one.";
 const USAGE: &str =
     "[list [--only agents|commands] | logs <id> [--tail N | --from BYTE] | kill <id>]";
-const DETAILS: &str = "With no arguments, `/jobs` lists the session's background jobs, including \
-     unverified jobs and why they are unverified. An agent is a job too: `/jobs list --only \
-     agents` or `--only commands` shows one kind. Use `/jobs logs <id>` to read a job's log \
-     (the last 200 lines by default, or `--tail N` / `--from BYTE`), and `/jobs kill <id>` to \
-     stop a job or an agent. An agent has a conversation and not a log, so read one with \
-     `/agents`. `/jobs` never starts a job; the model starts jobs with the `job` command.";
+const DETAILS: &str = "Lists, reads, and stops this session's background jobs, agents included.\n\n\
+     - `/jobs` lists them, unverified jobs and why among them; `/jobs list --only agents` or \
+     `--only commands` shows one kind\n\
+     - `/jobs logs <id>` reads a log: the last 200 lines, or `--tail N` / `--from BYTE`; an \
+     agent has none, so read it with `/agents`\n\
+     - `/jobs kill <id>` stops a job or an agent\n\
+     - `/jobs` never starts one; the model does, with the `job` command";
 
 /// The `/jobs` slash command.
 pub(crate) struct JobsSlash;
@@ -74,7 +77,7 @@ impl SlashCommand for JobsSlash {
         let request = match parse_slash(args) {
             Ok(request) => request,
             Err(problem) => {
-                services.print(&session.redact_text(&problem));
+                services.notice(NoticeKind::Feedback, &session.redact_text(&problem));
                 return Ok(());
             }
         };
@@ -82,7 +85,9 @@ impl SlashCommand for JobsSlash {
         let redact = |text: &str| session.redact_text(text);
         match request {
             SlashRequest::List { only } => match list_rows(&host, only, &redact).await {
-                Ok(rows) if rows.is_empty() => services.print(&format!("No {}", noun(only))),
+                Ok(rows) if rows.is_empty() => {
+                    services.notice(NoticeKind::Feedback, &format!("No {}", noun(only)));
+                }
                 Ok(rows) => {
                     let mut out = String::from(MARKDOWN_HEADER);
                     for row in rows {
@@ -91,7 +96,10 @@ impl SlashCommand for JobsSlash {
                     }
                     services.print(&out);
                 }
-                Err(error) => services.print(&session.redact_text(&error.to_string())),
+                Err(error) => services.notice(
+                    NoticeKind::Feedback,
+                    &session.redact_text(&error.to_string()),
+                ),
             },
             SlashRequest::Logs { id, selection } => {
                 let read =
@@ -101,7 +109,10 @@ impl SlashCommand for JobsSlash {
                     };
                 match read {
                     Ok(text) => services.print(&text),
-                    Err(error) => services.print(&session.redact_text(&error.to_string())),
+                    Err(error) => services.notice(
+                        NoticeKind::Feedback,
+                        &session.redact_text(&error.to_string()),
+                    ),
                 }
             }
             SlashRequest::Kill { id } => {
@@ -112,10 +123,11 @@ impl SlashCommand for JobsSlash {
                         .map(|record| status_label_with(&record, &redact)),
                     Err(error) => Err(error),
                 };
-                match stopped {
-                    Ok(label) => services.print(&label),
-                    Err(error) => services.print(&session.redact_text(&error.to_string())),
-                }
+                let said = match stopped {
+                    Ok(label) => label,
+                    Err(error) => session.redact_text(&error.to_string()),
+                };
+                services.notice(NoticeKind::Feedback, &said);
             }
         }
         Ok(())

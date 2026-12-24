@@ -566,6 +566,31 @@ async fn stopping_asks_first_and_does_not_hold_the_screen() {
     assert!(frame.contains("1 reviewer        stopped"), "{frame}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_wheel_moves_the_cursor_between_the_ends_and_not_during_a_question() {
+    let mut surface = Surface::over(&FakeTree::of([
+        agent("1", "one", AgentState::Running),
+        agent("2", "two", AgentState::Running),
+    ]))
+    .await;
+    let notch = |surface: &mut Surface, kind| {
+        let moved = surface.app.wheel(&MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        (moved, surface.screen().selected().unwrap().id.clone())
+    };
+    let (up, down) = (MouseEventKind::ScrollUp, MouseEventKind::ScrollDown);
+    assert_eq!(notch(&mut surface, up), (false, "1".to_owned()));
+    assert_eq!(notch(&mut surface, down), (true, "2".to_owned()));
+    assert_eq!(notch(&mut surface, down), (false, "2".to_owned()));
+
+    surface.press(KeyCode::Char('x'));
+    assert_eq!(notch(&mut surface, up), (false, "2".to_owned()));
+}
+
 /// The last word went to the agent, so nothing claims to have stopped it.
 #[tokio::test(start_paused = true)]
 async fn an_agent_that_finished_before_the_stop_reached_it_was_not_stopped() {
@@ -676,6 +701,15 @@ async fn an_open_conversation_scrolls_folds_and_takes_a_paste() {
     };
     assert!(surface.app.wheel(&wheel));
     assert!(!surface.frame(80, 24).contains("line 39"));
+    // The question about leaving goes over the conversation, and takes the wheel.
+    let read = |surface: &Surface| surface.screen().opened.as_ref().expect("open").app.scroll;
+    let at = read(&surface);
+    surface.app.leaving = Some(crate::leaving::Leaving::new(
+        crate::leaving::Going::default(),
+    ));
+    surface.app.wheel(&wheel);
+    assert_eq!(read(&surface), at);
+    surface.app.leaving = None;
 
     surface.app.paste("pasted words");
     assert!(surface.frame(80, 24).contains("pasted words"));

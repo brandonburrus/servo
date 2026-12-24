@@ -601,6 +601,27 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
+    /// This shell for a command a person ran, which carries no agent marker: the
+    /// CLI refuses it nothing, and what it prints is redacted like any other
+    /// command's (ADR-0074). `token` is the command's own `SERVO_TOKEN`.
+    pub(crate) fn for_person(&self, token: Option<&str>) -> Self {
+        let mut env = self.env.clone();
+        env.retain(|(name, _)| name != BASH_ENV);
+        for (name, value) in &mut env {
+            if let Some(token) = token
+                && name == "SERVO_TOKEN"
+            {
+                token.clone_into(value);
+            }
+        }
+        Self {
+            executor: Arc::clone(&self.executor),
+            settings: self.settings.clone(),
+            env,
+            background: self.background.clone(),
+        }
+    }
+
     /// What confines this shell's commands: the executor's live posture.
     #[must_use]
     pub fn posture(&self) -> servo_agent_sdk::SandboxPosture {

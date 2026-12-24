@@ -46,13 +46,35 @@ pub(crate) struct Conversation {
     pub(crate) live_agents: usize,
     /// What each agent this session started is called, by its id.
     pub(crate) agent_labels: HashMap<String, String>,
-    pub(crate) job_starts: HashMap<InvocationId, CallId>,
+    /// Hosted commands that are still running and that a rollup counts.
+    pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
     /// What to say about the mentions of each line sent, held until that line
     /// commits so a line queued behind a turn gets its own.
     pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
+}
+
+/// A hosted command that a rollup names apart from the command that ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Nested {
+    JobStart,
+    McpCall,
+}
+
+impl Nested {
+    /// Which of them `name` run with `argv` is, or neither.
+    fn of(name: &str, argv: &[String]) -> Option<Self> {
+        let first = argv.first()?;
+        if name == "job" && first == "start" {
+            return Some(Self::JobStart);
+        }
+        // Listing a server's tools, searching them, and reading one's help call
+        // nothing on the server.
+        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
+        (name.starts_with("mcp-") && !first.starts_with('-') && !help).then_some(Self::McpCall)
+    }
 }
 
 /// Who runs a compaction. Both can at once, and only the one that said it was
@@ -123,7 +145,7 @@ impl Conversation {
             background_jobs: 0,
             live_agents: 0,
             agent_labels: HashMap::new(),
-            job_starts: HashMap::new(),
+            nested: HashMap::new(),
             mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
@@ -720,8 +742,10 @@ impl Conversation {
                 invocation_id,
                 name,
                 argv,
-            } if name == "job" && argv.first().is_some_and(|arg| arg == "start") => {
-                self.job_starts.insert(invocation_id, call_id);
+            } => {
+                if let Some(kind) = Nested::of(&name, &argv) {
+                    self.nested.insert(invocation_id, (call_id, kind));
+                }
                 false
             }
             EventPayload::CommandFinished {
@@ -729,10 +753,10 @@ impl Conversation {
                 exit_code,
                 ..
             } => {
-                let Some(call_id) = self.job_starts.remove(&invocation_id) else {
+                let Some((call_id, kind)) = self.nested.remove(&invocation_id) else {
                     return false;
                 };
-                exit_code == 0 && self.count_background_job(&call_id)
+                exit_code == 0 && self.count_nested(&call_id, kind)
             }
             EventPayload::CommandReaped {
                 pid,
@@ -783,7 +807,7 @@ impl Conversation {
                     Some(id) => self.agent_name("agent", &id),
                     None => format!("session {child_id}"),
                 };
-                self.remark(format!("started {what}"));
+                self.feedback(format!("started {what}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -805,7 +829,7 @@ impl Conversation {
                         self.compaction_failed(Compactor::Session, message, hint);
                     }
                     Some(hint) => self.warning(message, hint),
-                    None => self.remark(message),
+                    None => self.feedback(message),
                 }
                 true
             }
@@ -814,6 +838,13 @@ impl Conversation {
                 message,
             } => {
                 self.compacted(Compactor::Session, message);
+                true
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Feedback,
+                message,
+            } => {
+                self.feedback(message);
                 true
             }
             EventPayload::Notice { .. } => false,
@@ -884,11 +915,11 @@ impl Conversation {
         // mark, carries no attachments or slash commands, and is drawn
         // as what activated the harness rather than as the full prompt
         // the model received. One that reached a turn already running
-        // activated nothing, so it is a remark that says what happened.
+        // activated nothing, so it is a feedback message that says what happened.
         let (kind, text) = match trigger {
-            Some(trigger) if steered => (NoteKind::Remark, ended_caption(&trigger)),
+            Some(trigger) if steered => (NoteKind::Feedback, ended_caption(&trigger)),
             Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
-            None => (NoteKind::Remark, content),
+            None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
         self.reply = None;
@@ -976,6 +1007,7 @@ impl Conversation {
                 ran: true,
                 files,
                 attachments,
+                marks: Vec::new(),
             });
             for note in notes {
                 self.emit_warning(note);
@@ -1130,6 +1162,7 @@ impl Conversation {
             person,
             questions: 0,
             background_jobs: 0,
+            mcp_calls: 0,
         };
         match self.started_call(&tool.call_id) {
             Some(at) => {
@@ -1314,7 +1347,7 @@ impl Conversation {
         // at, because nothing else on the surface says the workspace may
         // still be changing under it.
         match outcome {
-            ReapOutcome::Stopped => self.remark(format!(
+            ReapOutcome::Stopped => self.feedback(format!(
                 "stopped the command {owner} left running (process group {pid})"
             )),
             ReapOutcome::Unverified => {
@@ -1486,11 +1519,11 @@ impl Conversation {
         self.questions.clear();
     }
 
-    /// Count a nested `job start` invocation against the call that hosted it.
+    /// Count a nested invocation against the call that hosted it.
     ///
     /// The invocation can close just after its bash call has finished, so both a
     /// running and a succeeded call are still eligible.
-    pub(crate) fn count_background_job(&mut self, call_id: &CallId) -> bool {
+    fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
         let Some(at) = self.blocks.iter().rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id
@@ -1502,7 +1535,10 @@ impl Conversation {
         let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
             return false;
         };
-        tool.background_jobs += 1;
+        match kind {
+            Nested::JobStart => tool.background_jobs += 1,
+            Nested::McpCall => tool.mcp_calls += 1,
+        }
         self.touch(at);
         true
     }
@@ -1693,6 +1729,7 @@ impl Conversation {
                     person: false,
                     questions: 0,
                     background_jobs: 0,
+                    mcp_calls: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -1909,8 +1946,8 @@ impl Conversation {
 
     /// The machine saying what it did to itself — a session started, a leftover
     /// command stopped — rather than anything the person has to act on.
-    pub(crate) fn remark(&mut self, text: impl Into<String>) {
-        self.note(NoteKind::Remark, text);
+    pub(crate) fn feedback(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Feedback, text);
     }
 
     /// A compaction is running: one note, which its outcome takes the place of.

@@ -1,11 +1,11 @@
 ---
 title: /new
-description: "Start a fresh session in the current directory and switch to it. /clear is an alias."
+description: "Start a fresh session in this session's directory and switch to it. /clear is an alias."
 order: 10
 ---
 
-`/new` starts a fresh session in the current directory and switches the terminal
-interface to it. The new session has its own event log. The previous session
+`/new` starts a fresh session in the directory the session on screen works in,
+such as its worktree, and switches the terminal interface to it. The new session has its own event log. The previous session
 closes when the switch finishes, and nothing from the old transcript carries
 over.
 

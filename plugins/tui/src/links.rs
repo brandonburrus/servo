@@ -1,0 +1,103 @@
+//! Clickable links, written as OSC 8 around the cells that show them.
+//!
+//! A reply is laid out as styled spans long before it reaches the screen, and
+//! wrapping, tables, quotes and the row caches all carry a span's style and
+//! nothing else. So a link travels in its style, as an underline colour that
+//! names its target, and [`link`] turns what is left of it in a drawn frame into
+//! the escape a terminal reads. The colour never reaches the terminal.
+
+use std::num::NonZeroU16;
+use std::sync::Mutex;
+
+use ratatui::buffer::{Buffer, CellDiffOption};
+use ratatui::style::Color;
+use unicode_width::UnicodeWidthStr;
+
+/// The longest target made clickable, which is about what terminals take.
+const MAX_TARGET: usize = 2048;
+
+/// How many targets one process keeps. A tag has three bytes to name one, and a
+/// session that has shown this many links has stopped needing another.
+const MAX_TARGETS: usize = 1 << 16;
+
+/// Every target tagged so far, a tag naming one by its place here.
+///
+/// Process-wide because the rows that hold a tag are cached and outlive the
+/// render that made them.
+static TARGETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The tag a span that shows a link to `url` carries, or `None` for a target
+/// this surface does not make clickable.
+///
+/// Only `http`, `https` and `mailto` open something a person expects from a
+/// reply; a `file:` or an application's own scheme would hand a model a way to
+/// open things on this machine behind a word of its choosing.
+pub(crate) fn tag(url: &str) -> Option<Color> {
+    let target = target(url)?;
+    let mut targets = TARGETS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let at = match targets.iter().position(|known| *known == target) {
+        Some(at) => at,
+        None => {
+            if targets.len() >= MAX_TARGETS {
+                return None;
+            }
+            targets.push(target);
+            targets.len() - 1
+        }
+    };
+    let [_, red, green, blue] = u32::try_from(at + 1).ok()?.to_be_bytes();
+    Some(Color::Rgb(red, green, blue))
+}
+
+/// `url` as it may be written inside the escape: every byte a terminal could act
+/// on, and every one outside printable ASCII, percent-encoded.
+fn target(url: &str) -> Option<String> {
+    let clickable = ["http://", "https://", "mailto:"].iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    });
+    if !clickable || url.len() > MAX_TARGET {
+        return None;
+    }
+    let mut target = String::with_capacity(url.len());
+    for byte in url.bytes() {
+        match byte.is_ascii_graphic() {
+            true => target.push(char::from(byte)),
+            false => target.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Some(target)
+}
+
+/// Turn every tag left in a drawn frame into a link around its cell.
+///
+/// Each cell opens and closes its own link, because only the cells that changed
+/// are written: a link opened on one and closed on another would spill over
+/// whatever stood between them. The shared `id` is what makes a terminal treat
+/// the cells, over as many rows as they wrap, as one link.
+pub(crate) fn link(buffer: &mut Buffer) {
+    let targets = TARGETS.lock().unwrap_or_else(|poison| poison.into_inner());
+    for cell in &mut buffer.content {
+        let Color::Rgb(red, green, blue) = cell.underline_color else {
+            continue;
+        };
+        cell.underline_color = Color::Reset;
+        let id = u32::from_be_bytes([0, red, green, blue]);
+        let Some(target) = (id as usize).checked_sub(1).and_then(|at| targets.get(at)) else {
+            continue;
+        };
+        let width = u16::try_from(cell.symbol().width()).ok();
+        let Some(width) = width.and_then(NonZeroU16::new) else {
+            continue;
+        };
+        let linked = format!(
+            "\u{1b}]8;id={id};{target}\u{1b}\\{}\u{1b}]8;;\u{1b}\\",
+            cell.symbol()
+        );
+        cell.set_symbol(&linked)
+            .set_diff_option(CellDiffOption::ForcedWidth(width));
+    }
+}
+
+#[cfg(test)]
+mod tests;

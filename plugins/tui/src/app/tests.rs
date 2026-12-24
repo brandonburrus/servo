@@ -239,6 +239,28 @@ fn a_short_command_offers_every_choice_at_once() {
 }
 
 #[test]
+fn a_line_asked_about_before_it_runs_says_why_and_offers_no_narrow_grant() {
+    let mut app = app();
+    app.apply(started_with("servo secret get x"));
+    app.apply(event(CommittedPayload::ApprovalRequested {
+        approval_id: ApprovalId::from("apr_1"),
+        call_id: "call_1".into(),
+        detail: Escalation::new(None, Vec::new(), None),
+    }));
+
+    let screen = drawn(&mut app, 80, 24);
+
+    assert!(
+        screen.contains("This line reads a secret, which the sandbox blocks"),
+        "{screen}"
+    );
+    assert!(screen.contains("Run it without the sandbox?"), "{screen}");
+    assert!(screen.contains("Run once without the sandbox"), "{screen}");
+    assert!(!screen.contains("happen twice"), "{screen}");
+    assert_eq!(app.approval.as_ref().expect("a box").shown.get(), 2);
+}
+
+#[test]
 fn an_approval_command_is_drawn_whole_and_without_escapes() {
     let mut app = app();
     app.apply(started_with("\u{1b}[31mecho ok\u{1b}[0m\nline two\ttail"));
@@ -883,6 +905,7 @@ fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
             ran: true,
             files: Vec::new(),
             attachments: Vec::new(),
+            marks: Vec::new(),
         });
     }
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
@@ -1424,6 +1447,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -1571,6 +1595,7 @@ fn what_a_command_says_is_a_new_revision() {
             unseen: 0,
             high: 0,
             force_stop_shown: false,
+            answer_top: None,
         });
         let built = app.blocks.len();
         add(app);
@@ -1584,7 +1609,7 @@ fn what_a_command_says_is_a_new_revision() {
     );
     owed(
         &mut app,
-        |app| app.remark("no `/nope` here"),
+        |app| app.feedback("no `/nope` here"),
         "a line the surface says on its own",
     );
     owed(
@@ -1850,6 +1875,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let settled = app.dirty;
     app.spin();
@@ -2713,6 +2739,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta(" and goes on"));
     assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -2731,6 +2758,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta(" and on"));
     assert!(app.follow, "a reader at the bottom follows the reply");
@@ -2753,6 +2781,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
     app.key(key('u'));
@@ -2790,6 +2819,7 @@ fn a_wheel_notch_moves_two_rows() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     let notch = |kind| MouseEvent {
         kind,
@@ -2836,6 +2866,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.apply(delta("the new reply"));
     assert_eq!(
@@ -3332,12 +3363,14 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
         Candidate {
             name: "revise".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
     ];
     app.input.replace("please /rev");
@@ -3545,6 +3578,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -3688,12 +3722,14 @@ fn skills() -> App {
             summary: String::new(),
             aliases: vec!["reference".to_owned()],
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
         Candidate {
             name: "review".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
+            label: None,
         },
     ];
     app
@@ -4775,6 +4811,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     key(&mut app, KeyCode::PageUp);
     assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -4894,6 +4931,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5002,6 +5040,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -5046,6 +5085,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5123,6 +5163,7 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         person: false,
         questions: 0,
         background_jobs: 0,
+        mcp_calls: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5173,6 +5214,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             ran: true,
             files: Vec::new(),
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .chain(std::iter::once(Block::Reply {
             text: "done".to_owned(),
@@ -5196,6 +5238,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             unseen: app.unseen,
             high: app.frozen_high,
             force_stop_shown: false,
+            answer_top: None,
         };
         terminal
             .draw(|frame| {
@@ -5218,6 +5261,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
+        marks: Vec::new(),
     });
     draw(&mut app);
     let unseen = app.unseen;
@@ -5481,6 +5525,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             questions: 0,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         })
     );
     assert!(matches!(
@@ -5559,6 +5604,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             questions: 2,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         }),
         "questions have their own count and the asking call is not a command"
     );
@@ -5693,6 +5739,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             questions: 1,
             background_jobs: 0,
             skills: 0,
+            mcp_calls: 0,
         })
     );
 }
@@ -6433,6 +6480,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         unseen: 0,
         high: 0,
         force_stop_shown: false,
+        answer_top: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -6453,6 +6501,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         unseen: 0,
         high: 0,
         force_stop_shown: true,
+        answer_top: None,
     });
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -7112,7 +7161,7 @@ fn an_owner_question_is_drawn_without_its_direction_overrides() {
 }
 
 /// News that reached a turn already running activated nothing, so it says what
-/// happened as a remark. News that opened a turn is still a wake.
+/// happened as feedback. News that opened a turn is still a wake.
 #[test]
 fn a_notice_read_by_a_running_turn_claims_no_activation() {
     let told = |trigger, steered| {
@@ -7130,8 +7179,8 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
     };
     let agents = |count| WakeTrigger::Agents { count };
     for (trigger, steered, kind, text) in [
-        (agents(1), true, NoteKind::Remark, "1 agent ended"),
-        (agents(2), true, NoteKind::Remark, "2 agents ended"),
+        (agents(1), true, NoteKind::Feedback, "1 agent ended"),
+        (agents(2), true, NoteKind::Feedback, "2 agents ended"),
         (
             agents(2),
             false,
@@ -7141,7 +7190,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
         (
             WakeTrigger::BackgroundJobs { count: 2 },
             true,
-            NoteKind::Remark,
+            NoteKind::Feedback,
             "2 background jobs completed",
         ),
     ] {
@@ -7404,7 +7453,7 @@ fn a_compactions_outcome_takes_the_place_of_its_running_line() {
     app.apply(compaction_progress());
     assert_eq!(app.blocks.len(), 1);
     assert_eq!(compaction_note(&app, 0), Some("Compaction is running..."));
-    app.remark("something else");
+    app.feedback("something else");
     app.dirty = app.blocks.len();
 
     app.apply(compaction_notice("Compaction complete"));
@@ -7415,6 +7464,30 @@ fn a_compactions_outcome_takes_the_place_of_its_running_line() {
 
     app.apply(compaction_notice("Compaction complete again"));
     assert_eq!(app.blocks.len(), 3, "the next one is its own line");
+}
+
+/// A plugin's feedback is said; a kind this build does not know is left out.
+#[test]
+fn a_feedback_notice_is_said_and_an_unknown_kind_is_not() {
+    let notice = |kind: &str| {
+        event(CommittedPayload::Notice {
+            kind: servo_agent_sdk::NoticeKind::new(kind),
+            message: "Nothing was changed".to_owned(),
+        })
+    };
+    let mut app = app();
+
+    app.apply(notice("future"));
+    assert!(app.blocks.is_empty());
+    app.apply(notice("feedback"));
+
+    assert!(matches!(
+        &app.blocks[..],
+        [Block::Note {
+            kind: NoteKind::Feedback,
+            text,
+        }] if text == "Nothing was changed"
+    ));
 }
 
 #[test]
@@ -7491,9 +7564,9 @@ fn a_commands_warning_leaves_the_sessions_compaction_running() {
 #[test]
 fn a_block_removed_above_a_running_compaction_moves_its_line() {
     let mut app = app();
-    app.remark("a startup remark");
+    app.feedback("a startup remark");
     app.apply(compaction_progress());
-    app.remark("something else");
+    app.feedback("something else");
 
     app.remove_block(0);
     app.apply(compaction_notice("Compaction complete"));
@@ -7512,7 +7585,7 @@ fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
     let mut app = App::new(String::new(), History::at(None));
     app.apply(compaction_progress());
     for at in 0..400 {
-        app.remark(format!("line {at}"));
+        app.feedback(format!("line {at}"));
     }
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("terminal");
     let mut draw = |app: &mut App| {
@@ -7537,4 +7610,289 @@ fn an_outcome_does_not_change_what_a_reader_scrolled_back_to() {
 
     assert!(top.contains("Compaction is running..."), "{top}");
     assert!(!top.contains("Compaction complete"), "{top}");
+}
+
+/// A notch of the wheel at `row` of an 80-column screen.
+fn notched(app: &mut App, down: bool, row: u16) -> bool {
+    app.wheel(&MouseEvent {
+        kind: match down {
+            true => MouseEventKind::ScrollDown,
+            false => MouseEventKind::ScrollUp,
+        },
+        column: 0,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+/// A scrolled transcript with a box's first row at 15.
+fn answering(app: &mut App) {
+    app.settle(crate::view::Settled {
+        top: 10,
+        bottom: 0,
+        window: 0,
+        follow: false,
+        height: 20,
+        command: None,
+        frozen: None,
+        unseen: 0,
+        high: 0,
+        force_stop_shown: false,
+        answer_top: Some(15),
+    });
+}
+
+#[test]
+fn the_wheel_over_a_choice_question_moves_its_pointer_and_above_it_reads_back() {
+    let mut app = app();
+    app.apply(owner_question_full(
+        "q1",
+        "Which?",
+        None,
+        &["a", "b"],
+        false,
+        false,
+    ));
+    answering(&mut app);
+    let pick = |app: &App| app.question.as_ref().expect("a question").pick;
+
+    assert!(notched(&mut app, true, 18));
+    assert_eq!((pick(&app), app.scroll), (1, 10));
+    assert!(!notched(&mut app, true, 18), "no wrap past the last choice");
+    assert_eq!(pick(&app), 1);
+    assert!(notched(&mut app, true, 3));
+    assert_eq!(
+        (pick(&app), app.scroll),
+        (1, 12),
+        "the transcript is read above"
+    );
+}
+
+#[test]
+fn the_wheel_over_a_written_answer_moves_between_its_lines() {
+    let mut app = app();
+    app.apply(owner_question_full("q1", "Why?", None, &[], false, false));
+    answering(&mut app);
+    assert!(notched(&mut app, true, 18), "one line: the transcript's");
+    assert_eq!(app.scroll, 12);
+
+    app.paste("first\nsecond");
+    let cursor = |app: &App| app.question.as_ref().expect("a question").answer.cursor();
+    let end = cursor(&app);
+    assert!(notched(&mut app, false, 18));
+    assert!(cursor(&app) < end);
+    assert_eq!(app.scroll, 12);
+}
+
+#[test]
+fn the_wheel_never_moves_an_approvals_choice() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    read(&mut app);
+    answering(&mut app);
+
+    notched(&mut app, true, 18);
+    notched(&mut app, true, 3);
+
+    assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+}
+
+#[test]
+fn the_wheel_over_the_question_about_leaving_moves_its_row() {
+    let mut app = app();
+    app.leaving = Some(crate::leaving::Leaving::new(crate::leaving::Going {
+        turns: 1,
+        commands: 0,
+        agents: 0,
+        jobs: 0,
+    }));
+    answering(&mut app);
+    let pick = |app: &App| app.leaving.as_ref().expect("the question").pick;
+
+    assert!(notched(&mut app, true, 18));
+    assert_eq!((pick(&app), app.scroll), (1, 10));
+    assert!(notched(&mut app, true, 3));
+    assert_eq!((pick(&app), app.scroll), (1, 12), "the transcript is above");
+}
+
+#[test]
+fn the_startup_wheel_stops_at_either_choice() {
+    let mut app = app();
+    app.asking(StartupQuestion::new(
+        "Trust?",
+        "It runs code.",
+        vec!["Yes".to_owned(), "No".to_owned()],
+    ));
+    app.startup_wheel(false);
+    assert_eq!(app.startup_choice(), Some(true));
+    app.startup_wheel(true);
+    app.startup_wheel(true);
+    assert_eq!(app.startup_choice(), Some(false));
+}
+
+#[test]
+fn the_wheel_over_an_approval_scrolls_a_command_that_overflows() {
+    let mut app = app();
+    app.apply(asked(narrow()));
+    answering(&mut app);
+    // As a draw of a command three rows longer than its five would have said.
+    app.approval.as_ref().expect("a box").record(0, 5, 3, false);
+    let scroll = |app: &App| app.approval.as_ref().expect("a box").scroll();
+
+    assert!(notched(&mut app, true, 18));
+    assert_eq!(scroll(&app), 2);
+    assert!(notched(&mut app, true, 18));
+    assert!(
+        !notched(&mut app, true, 18),
+        "held at the end, not passed on"
+    );
+    assert_eq!((scroll(&app), app.scroll), (3, 10));
+}
+
+/// The byte ranges marked on the newest turn.
+fn newest_marks(app: &App) -> Vec<std::ops::Range<usize>> {
+    app.blocks
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            Block::User { marks, .. } => Some(marks.clone()),
+            _ => None,
+        })
+        .expect("a turn")
+}
+
+#[test]
+fn an_echoed_command_marks_its_name_only_when_the_build_has_it() {
+    let mut app = skills();
+    app.slashed("/help /okf");
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 0, end: 5 }],
+        "the name, not its arguments"
+    );
+    app.slashed("/Reference this");
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 0, end: 10 }],
+        "an alias, in any case"
+    );
+    for line in ["/nonesuch", "/"] {
+        app.slashed(line);
+        assert!(newest_marks(&app).is_empty(), "{line}");
+    }
+}
+
+#[test]
+fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
+    let mut app = skills();
+    chars(&mut app, "use /okf and ");
+    app.paste("/review");
+    let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a typed skill loads");
+    };
+    app.slashed_with(&line, Vec::new());
+    assert_eq!(
+        newest_marks(&app),
+        [std::ops::Range { start: 4, end: 8 }],
+        "{line}"
+    );
+
+    app.input.replace("no skill here");
+    pressed(&mut app, KeyCode::Enter);
+    app.slashed("other words");
+    assert!(newest_marks(&app).is_empty(), "nothing is left over");
+}
+
+/// A hosted command of `name`, as [`command_started`] is one of `job`.
+fn invoked(name: &str, invocation: &str, argv: &[&str]) -> StreamItem {
+    event(CommittedPayload::CommandInvoked {
+        call_id: Some(call("c1")),
+        invocation_id: InvocationId::from(invocation),
+        name: name.to_owned(),
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+    })
+}
+
+/// The rollup of one `bash` call that ran `invocations`, each with its exit code.
+fn rolled_up(invocations: &[(&str, &[&str], i32)]) -> Summary {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(started("c1"));
+    for (at, (name, argv, exit_code)) in invocations.iter().enumerate() {
+        let id = format!("i{at}");
+        app.apply(invoked(name, &id, argv));
+        app.apply(command_finished(&id, *exit_code));
+    }
+    app.apply(finished("c1", Some(0), "ok\n"));
+    app.apply(turn_finished("t1"));
+    summary_stats(&app.blocks).expect("something to say")
+}
+
+#[test]
+fn a_call_that_ran_mcp_tools_counts_them_and_not_itself() {
+    let summary = rolled_up(&[
+        ("mcp-github", &["list_issues", "--repo", "x"], 0),
+        ("mcp-docs", &["search", "--query", "--help"], 0),
+    ]);
+    assert_eq!(summary.mcp_calls, 2);
+    assert_eq!(summary.commands, 0);
+}
+
+#[test]
+fn listing_searching_and_help_call_no_mcp_tool() {
+    let summary = rolled_up(&[
+        ("mcp-github", &[], 0),
+        ("mcp-github", &["--grep", "issue"], 0),
+        ("mcp-github", &["--help"], 0),
+        ("mcp-github", &["list_issues", "--help"], 0),
+        ("mcp-github", &["list_issues", "-h"], 0),
+    ]);
+    assert_eq!(summary.mcp_calls, 0);
+    assert_eq!(summary.commands, 1);
+}
+
+#[test]
+fn a_failed_mcp_call_leaves_its_command_an_ordinary_one() {
+    let summary = rolled_up(&[("mcp-github", &["list_issues"], 1)]);
+    assert_eq!((summary.mcp_calls, summary.commands), (0, 1));
+}
+
+/// Enter sends a line whose arguments a list stands over until a row has been
+/// moved to, and Tab takes the row at once.
+#[test]
+fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
+    let listing = || {
+        let mut app = app();
+        app.offered = crate::menu::Offered {
+            name: "resume".to_owned(),
+            rows: ["01AAA", "01BBB"]
+                .into_iter()
+                .map(|id| Candidate {
+                    name: id.to_owned(),
+                    kind: crate::menu::Kind::Argument,
+                    ..Candidate::default()
+                })
+                .collect(),
+        };
+        chars(&mut app, "/resume fix");
+        app
+    };
+
+    let mut app = listing();
+    assert!(app.list().is_some());
+    assert_eq!(app.completing(), Some(("resume", "fix")));
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Slash("/resume fix".to_owned())
+    );
+
+    let mut app = listing();
+    pressed(&mut app, KeyCode::Down);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), "/resume 01BBB");
+    assert!(app.list().is_none(), "nothing is left to choose");
+
+    let mut app = listing();
+    pressed(&mut app, KeyCode::Tab);
+    assert_eq!(app.input.text(), "/resume 01AAA");
 }

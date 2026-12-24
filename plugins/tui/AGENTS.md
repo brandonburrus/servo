@@ -27,7 +27,8 @@ gotcha there unless it spans files.
 - **Boxes are modal.** While the answer box, the owner question, the force-stop
   question or the one about leaving is up, `App::handle` gives it every key and `App::paste` keeps pastes
   out of the prompt, so Ctrl+C never reaches the turn behind it. A new box needs
-  both, and a `fixed` key that closes it.
+  both, and a `fixed` key that closes it. It also decides what the wheel does: in
+  `App::wheel_box`, or in its own loop in `surface.rs`.
 - **Say what changed in the transcript.** `mark(from)` when blocks come, go or
   move, `touch(at)` for one changed in place, and `preserve(at)` before changing
   a settled block that leaves the view frozen. A miss shows stale rows.
@@ -51,6 +52,9 @@ gotcha there unless it spans files.
   loop, and a signal sets it directly.
 - **`answers` in `app.rs` splits `agent.report`** on the lines that
   `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
+- **A link travels as an underline colour** (`links.rs`), which `link` turns into
+  OSC 8 after the frame is drawn. Anything drawn over the transcript without
+  `Clear` must reset `underline_color`, or it inherits the link under it.
 - **SDK only.** Depend on `servo-agent-sdk` and no other workspace crate
   (`task deps:rule`), so code shared with the CLI is copied. Core owns what `!`
   runs ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).

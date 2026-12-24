@@ -1,0 +1,17 @@
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "summarizer": "openai/gpt-5-mini" },
+  "providers": { "openai": { "extra_body": { "user": "project" } } },
+  "budgets": { "system_prompt_warn_limit": 2000 },
+  "bash": { "default_timeout_s": 60 },
+  "sandbox": { "network": { "mode": "off" } },
+  "tui": { "bash_verbosity": "command", "transcript_verbosity": "condensed" },
+  "session": { "auto_title": false },
+  "budgeting": { "limits": { "turns": 5 } },
+  "agents": { "max_running": 2 },
+  "context_files": { "read_nested": false },
+  "mcp": { "servers": { "project": { "command": "project-server" } } },
+  "hooks": {
+    "handlers": [{ "event": "session_start", "type": "command", "command": "/bin/true" }]
+  }
+}

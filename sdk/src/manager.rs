@@ -657,6 +657,8 @@ pub trait Sessions: Send + Sync + 'static {
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
     /// calls this for the session it is replacing, after the replacement is open.
+    /// Closing a handle that was already closed does nothing, so a command may
+    /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
@@ -807,12 +809,14 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
 
 #[async_trait]
 pub trait WorktreeAdmin: Send + Sync + 'static {
-    /// Remove a worktree this manager created, without forcing it.
+    /// Remove a worktree this manager created.
     ///
-    /// A worktree a live session holds, one with uncommitted changes, and one
-    /// another tool created are refused. The branch it had checked out is
-    /// deleted only when git agrees it is merged.
-    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
+    /// A worktree a live session holds and one another tool created are refused.
+    /// Without `force`, so is one with uncommitted changes; with it they are
+    /// deleted with the checkout, which only a person who was shown them may
+    /// ask for. The branch it had checked out is deleted only when git agrees it
+    /// is merged, whatever `force` says.
+    async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved>;
 }
 
 #[cfg(test)]

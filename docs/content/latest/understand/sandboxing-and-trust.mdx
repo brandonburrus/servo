@@ -36,10 +36,14 @@ The profile is built around the session:
 - A further list, `sandbox.read_deny`, blocks reads of common credential files
   and shell history.
 - Writes are allowed inside the workspace and the session's own private
-  temporary directory. Shared temporary space such as `/private/tmp` is not
-  writable, and everything else is denied.
+  temporary directory. A worktree kept in Servo's home is a workspace like any
+  other. Shared temporary space such as `/private/tmp` is not writable, and
+  everything else is denied.
 - A command inherits only the environment variables that `sandbox.env_allow`
   names, so the rest of your shell's environment stays with you.
+- A command can read the command line and environment of only the processes it
+  started, so it cannot take a key from Servo or your other programs. Tools such
+  as `lsof` are limited the same way.
 - Git metadata inside the workspace is protected from writes, so a command
   cannot rewrite hooks or configuration that would run later outside the
   sandbox. Nested repositories and linked worktrees follow their own rules.
@@ -120,16 +124,19 @@ the grant, and Servo asks again. So a grant never carries over to text you have
 not had the chance to read.
 
 A linked worktree kept inside the repository under a `worktrees` or `.worktrees`
-directory, such as `.claude/worktrees/`, is a project of its own, so its files
-are not part of the parent's grant. Worktrees anywhere else in the repository
-still are. If you point `skills.project_dirs` at a `worktrees` directory, changes
-inside its worktrees do not end the grant.
+directory, such as `.claude/worktrees/`, has its files checked on their own, so
+they are not part of the parent's grant. Worktrees anywhere else in the
+repository still are. If you point `skills.project_dirs` at a `worktrees`
+directory, changes inside its worktrees do not end the grant.
+
+A linked worktree is trusted without a grant of its own while the main checkout
+is trusted and each of those files it has matches that checkout's.
+You already reviewed those files, so there is nothing new to ask about.
 
 The decision is stored in `$SERVO_HOME/trust.json`, outside the repository, and
 a missing file trusts nothing. `servo trust status`, `grant`, and `revoke`
 manage it, and only a person can run them: the command is hidden from agent help
-and refused inside bash tool calls. A worktree Servo creates copies the decision
-only when its files match the source's.
+and refused inside bash tool calls.
 
 A headless run never prompts. On an untrusted project with gated keys it exits
 with status 2 and names what to run. Bare `servo` asks before opening the
@@ -149,6 +156,9 @@ run with `!`. It does not confine:
 
 `sandbox.mode: "none"` turns confinement off entirely, though the environment
 filter still applies. That is the default on platforms other than macOS.
+
+The filter only shapes what a command starts with. Without a sandbox, a command
+can still read the environment of your other programs, Servo included.
 
 ## Recap
 

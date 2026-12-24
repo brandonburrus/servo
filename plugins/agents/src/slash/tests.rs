@@ -7,14 +7,19 @@ use servo_agent_sdk::{AgentState, Error, PickItem, SessionOps, Sessions, SwitchT
 use super::*;
 use crate::testing::{agents, definition, fake};
 
-/// A surface that keeps what it is told to print.
+/// A surface that keeps what it is told, and whether that was a short answer.
 #[derive(Default)]
-struct Surface(Mutex<Vec<String>>);
+struct Surface(Mutex<Vec<(String, bool)>>);
 
 #[async_trait]
 impl FrontendServices for Surface {
     fn print(&self, markdown: &str) {
-        self.0.lock().unwrap().push(markdown.to_owned());
+        self.0.lock().unwrap().push((markdown.to_owned(), false));
+    }
+
+    fn notice(&self, kind: NoticeKind, message: &str) {
+        assert_eq!(kind, NoticeKind::Feedback);
+        self.0.lock().unwrap().push((message.to_owned(), true));
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -44,7 +49,8 @@ fn session() -> Arc<FakeSession> {
     Arc::new(fake(0))
 }
 
-async fn typed_with(slash: &AgentsSlash, args: &str, session: &Arc<FakeSession>) -> String {
+/// The answer to a line, and whether it was a short one rather than a page.
+async fn answered(slash: &AgentsSlash, args: &str, session: &Arc<FakeSession>) -> (String, bool) {
     let surface = Surface::default();
     slash
         .run(args, &surface, Arc::clone(session) as _)
@@ -53,6 +59,10 @@ async fn typed_with(slash: &AgentsSlash, args: &str, session: &Arc<FakeSession>)
     let printed = surface.0.lock().unwrap();
     assert_eq!(printed.len(), 1, "one line gets one answer");
     printed[0].clone()
+}
+
+async fn typed_with(slash: &AgentsSlash, args: &str, session: &Arc<FakeSession>) -> String {
+    answered(slash, args, session).await.0
 }
 
 async fn typed(args: &str, session: &Arc<FakeSession>) -> String {
@@ -77,6 +87,25 @@ async fn every_spelling_of_the_list_shows_the_agents() {
         typed("list all", &session).await,
         "/agents list takes no arguments"
     );
+}
+
+/// A list is a page to read, and every other answer is a remark beside the work.
+#[tokio::test]
+async fn only_a_list_with_something_in_it_is_printed() {
+    let session = session();
+    let slash = AgentsSlash::new(Arc::new(agents(json!({}), Vec::new())));
+    for (args, short) in [
+        ("", true),
+        ("start Fix it", true),
+        ("", false),
+        ("send 1 also this", true),
+        ("stop 1", true),
+        ("stop 9", true),
+        ("dance", true),
+    ] {
+        let (said, was_short) = answered(&slash, args, &session).await;
+        assert_eq!(was_short, short, "{args:?}: {said}");
+    }
 }
 
 /// A file that lists tools restricts an agent where it was written for and not here.
@@ -198,13 +227,7 @@ fn help_documents_every_spelling() {
     let names: Vec<&str> = docs.iter().map(|doc| doc.name.as_str()).collect();
     assert_eq!(names, ["list", "start", "send", "stop"]);
     assert_eq!(docs[0].aliases, ["ls"]);
-    for spelling in [
-        "/agents list",
-        "/agents ls",
-        "/agents start",
-        "/agents send",
-        "/agents stop",
-    ] {
+    for spelling in ["/agents start", "/agents send", "/agents stop"] {
         assert!(slash.details().contains(spelling), "{spelling}");
     }
     for name in names {

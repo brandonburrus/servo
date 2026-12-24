@@ -1,0 +1,29 @@
+# `servo` is on the session's PATH and in the prompt's index: from inside the
+# sandbox the manual reads and the session names itself (F150).
+reply:
+  - assert:
+      body: "- servo: Use to look up how Servo works"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "command -v servo && servo docs --grep 'session rename --current' | head -3"
+          description: "Read the manual"
+  - assert:
+      last_tool_result: "sessions/[0-9A-Z]{26}/bin/servo\\n(reference|use)/"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo session rename --current 'agent access check'"
+          description: "Name the session"
+  - assert:
+      last_tool_result: "Renamed [0-9A-Z]{26} to agent access check\\."
+    text: "done"
+actions:
+  - run: ["run", "look around"]
+  - run: ["session", "ls"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+    - exit: 0
+      stdout_contains: ["agent access check"]

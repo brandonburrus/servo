@@ -55,6 +55,15 @@ fn enter_takes_the_row_and_the_first_one_stops() {
 }
 
 #[test]
+fn the_wheel_moves_the_row_and_stops_at_either_end() {
+    let mut leaving = drawn(TURN);
+    assert!(!leaving.wheel(false), "the first row is the end");
+    assert!(leaving.wheel(true));
+    assert!(!leaving.wheel(true), "no wrap past the last");
+    assert_eq!(press(&mut leaving, KeyCode::Enter), Answer::Cancel);
+}
+
+#[test]
 fn escape_and_ctrl_c_cancel_and_other_keys_answer_nothing() {
     let mut leaving = drawn(TURN);
     assert_eq!(press(&mut leaving, KeyCode::Char('y')), Answer::Stay);

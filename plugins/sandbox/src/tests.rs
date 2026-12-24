@@ -46,8 +46,9 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
+            own_worktree: None,
             scratch: Vec::new(),
-            worktree_in_home: None,
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -119,8 +120,9 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
+            own_worktree: None,
             scratch: Vec::new(),
-            worktree_in_home: None,
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -171,8 +173,9 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             protected: Vec::new(),
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
+            own_worktree: None,
             scratch: Vec::new(),
-            worktree_in_home: None,
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -491,8 +494,9 @@ fn executor_with_broker() -> MacosExecutor {
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                redirected: None,
+                own_worktree: None,
                 scratch: Vec::new(),
-                worktree_in_home: None,
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
@@ -1250,6 +1254,112 @@ fn a_canary_never_writes_through_a_link_planted_at_its_name() {
     assert!(!victim.exists(), "the canary created {}", victim.display());
 }
 
+/// Prints the arguments and environment of the process `$1` as `ps eww` would,
+/// which cannot run under a sandbox at all. `$2` is the sysctl: 49 for
+/// `KERN_PROCARGS2`, 38 for the older `KERN_PROCARGS`. `sysctl(8)` reaches
+/// neither.
+#[cfg(target_os = "macos")]
+const PROCARGS: &str = r#"/usr/bin/perl -e '
+    my $mib = pack("i3", 1, $ARGV[1], $ARGV[0]);
+    my $buf = "\0" x 262144;
+    my $len = pack("J", length $buf);
+    syscall(202, $mib, 3, $buf, $len, 0, 0) == 0 or die "refused: $!\n";
+    print substr($buf, 0, unpack("J", $len)) =~ tr/\0/\n/r;
+' "$@""#;
+
+// No assertion below prints what was read: it would be this process's own
+// environment, with whatever secrets the shell that ran the tests holds.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_cannot_read_the_environment_of_a_process_outside_it() {
+    let root = home_scratch("outside");
+    let executor = executor_in(root.path(), root.path());
+    // This test process is outside the sandbox, and is not a system binary,
+    // whose environment the kernel hides from everyone.
+    let outside = std::process::id().to_string();
+
+    for which in ["49", "38"] {
+        let args = ["-c", PROCARGS, "sh", &outside, which];
+        let (status, output) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+        assert!(!status.success(), "sysctl {which} was answered");
+        assert!(
+            output.starts_with("refused: Operation not permitted"),
+            "sysctl {which} was not refused"
+        );
+    }
+}
+
+/// What another command holds, a `!` command's `SERVO_TOKEN` among it, is as
+/// far out of reach: each command has a sandbox of its own.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_cannot_read_the_environment_of_another_command() {
+    use tokio::io::AsyncBufReadExt as _;
+    let root = home_scratch("sibling");
+    let executor = executor_in(root.path(), root.path());
+    let mut spec = SpawnSpec::new("/bin/sh", root.path());
+    spec.args = vec!["-c".to_owned(), "echo $$; exec /bin/sleep 30".to_owned()];
+    let mut other = executor.spawn(spec).expect("spawn");
+    let mut pid = String::new();
+    tokio::io::BufReader::new(other.output())
+        .read_line(&mut pid)
+        .await
+        .expect("pid");
+
+    let args = ["-c", PROCARGS, "sh", pid.trim(), "49"];
+    let (status, _) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+    other.signal_group(Signal::Kill).expect("kill");
+    other.wait().await.expect("wait");
+    assert!(!status.success(), "the other command was read");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_reads_the_arguments_of_its_own_processes() {
+    let root = home_scratch("own");
+    let executor = executor_in(root.path(), root.path());
+    let command = format!(
+        "/usr/bin/perl -e 'sleep 30' own-process-marker & sleep 1; set -- $! 49; {PROCARGS}; kill $!"
+    );
+
+    let args = ["-c", command.as_str()];
+    let (_, output) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+    assert!(output.lines().any(|line| line == "own-process-marker"));
+}
+
+/// launchd prints the variables `launchctl setenv` stored, which is where some
+/// people keep a key for applications no shell starts.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn launchd_prints_no_domain_to_a_command() {
+    let root = home_scratch("launchd");
+    let executor = executor_in(root.path(), root.path());
+
+    let args = ["print", "system"];
+    let (status, output) = run(&executor, root.path(), "/bin/launchctl", &args, Vec::new()).await;
+
+    assert!(!status.success(), "launchd printed its system domain");
+    assert!(output.contains("Operation not permitted"), "{output}");
+}
+
+/// Silently, by choice: a rerun would have to be outside the sandbox, and tools
+/// look through processes as a matter of course.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_refused_process_lookup_raises_no_question() {
+    let root = home_scratch("silent");
+    let executor = executor_in(root.path(), root.path());
+    let command = format!("set -- {} 49; {PROCARGS}", std::process::id());
+
+    let (status, denials) = run_granted(&executor, root.path(), &command, None).await;
+
+    assert!(!status.success(), "the lookup was answered");
+    assert_eq!(denials, Vec::new());
+}
+
 /// Git as the host runs it, with nobody's own config.
 #[cfg(target_os = "macos")]
 fn git_env() -> Vec<(String, String)> {
@@ -1292,17 +1402,58 @@ fn home_scratch(name: &str) -> tempfile::TempDir {
 #[cfg(target_os = "macos")]
 fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
     MacosExecutorFactory
-        .create(
-            &ExecutorContext::new(
-                workspace.to_path_buf(),
-                Some(root.join("home")),
-                Some(root.join("home/.servo")),
-                None,
-                std::env::temp_dir(),
-            )
-            .with_read_deny(Vec::new()),
-        )
+        .create(&context_in(root, workspace))
         .expect("executor")
+}
+
+#[cfg(target_os = "macos")]
+fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
+    ExecutorContext::new(
+        workspace.to_path_buf(),
+        Some(root.join("home")),
+        Some(root.join("home/.servo")),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_read_deny(Vec::new())
+}
+
+/// A session records where its directory resolves to, so a link found there later
+/// was put there by someone else, here by a command in a session above it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_directory_swapped_for_a_link_is_refused() {
+    let root = home_scratch("servo-planted-link");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let project = base.join("project");
+    let victim = base.join("victim");
+    std::fs::create_dir_all(project.join("sub")).expect("dir");
+    std::fs::create_dir_all(project.join("outer/inner")).expect("dir");
+    std::fs::create_dir_all(victim.join("inner")).expect("dir");
+    let above = executor_in(root.path(), &project);
+    let (ok, output) = shell(
+        &above,
+        &project,
+        "mv sub sub.real && ln -s ../victim sub && \
+         mv outer outer.real && ln -s ../victim outer",
+    )
+    .await;
+    assert!(ok, "{output}");
+
+    // The directory itself, and one above it.
+    for workspace in [project.join("sub"), project.join("outer/inner")] {
+        match MacosExecutorFactory.create(&context_in(root.path(), &workspace)) {
+            Err(refusal) => assert!(refusal.to_string().contains("victim"), "{refusal}"),
+            Ok(executor) => {
+                let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
+                panic!(
+                    "{} opened: write ok={ok}, landed={}: {output}",
+                    workspace.display(),
+                    victim.join("planted").exists() || victim.join("inner/planted").exists()
+                );
+            }
+        }
+    }
 }
 
 /// A repository at `main` with one commit, and a linked worktree at each of
@@ -1449,6 +1600,249 @@ fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
         !writable.iter().any(|path| path.starts_with(&main)),
         "{writable:?}"
     );
+}
+
+/// A repository, and two worktrees of it where `worktree.root` puts them by
+/// default: inside the Servo home of [`executor_in`].
+#[cfg(target_os = "macos")]
+fn servo_home_worktrees(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let main = repository(
+        root,
+        &[
+            "../home/.servo/worktrees/main/agents/own",
+            "../home/.servo/worktrees/main/agents/other",
+        ],
+    );
+    let servo_home = main.parent().expect("root").join("home/.servo");
+    let agents = servo_home.join("worktrees/main/agents");
+    (servo_home, agents.join("own"), agents.join("other"))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_worktree_under_the_servo_home_can_be_worked_and_committed_in() {
+    let root = home_scratch("servo-worktree");
+    let (_, own, _) = servo_home_worktrees(root.path());
+    let below = own.join("src");
+    std::fs::create_dir_all(&below).expect("dir");
+
+    let executor = executor_in(root.path(), &own);
+    let (ok, output) = shell(
+        &executor,
+        &own,
+        "echo ok > made && git add made && git commit -qm made && git switch -qc next",
+    )
+    .await;
+    assert!(ok, "{output}");
+
+    let executor = executor_in(root.path(), &below);
+    let (ok, output) = shell(&executor, &below, "echo ok > made").await;
+    assert!(ok, "{output}");
+    let (ok, output) = shell(&executor, &below, "echo ok > ../outside").await;
+    assert!(!ok, "only the workspace itself: {output}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_worktree_under_the_servo_home_opens_nothing_else_there() {
+    let root = home_scratch("servo-worktree-only");
+    let (servo_home, own, other) = servo_home_worktrees(root.path());
+    let session = servo_home.join("sessions/s");
+    std::fs::create_dir_all(&session).expect("dir");
+    let kept = [
+        servo_home.join("config.json"),
+        servo_home.join("trust.json"),
+        servo_home.join("secrets.json"),
+        session.join("events.jsonl"),
+        other.join("file"),
+    ];
+    for path in &kept {
+        std::fs::write(path, "kept").expect("write");
+    }
+    let executor = executor_in(root.path(), &own);
+    let (own_at, other_at, home_at) = (own.display(), other.display(), servo_home.display());
+
+    let mut commands = Vec::new();
+    for path in &kept {
+        let path = path.display();
+        commands.push(format!("echo x >> {path}"));
+        commands.push(format!("ln -s {path} soft && echo x >> soft"));
+        commands.push(format!("ln {path} hard && echo x >> hard"));
+    }
+    for folder in [
+        "",
+        "/worktrees",
+        "/worktrees/main",
+        "/worktrees/main/agents",
+    ] {
+        commands.push(format!("echo x > {home_at}{folder}/planted"));
+    }
+    commands.extend([
+        format!("echo x > {other_at}/planted"),
+        format!("mv {other_at} taken"),
+        // A link left where the worktree was would lead a resumed session elsewhere.
+        format!("mv {own_at} \"$TMPDIR/aside\""),
+        "echo /tmp > .git".to_owned(),
+    ]);
+    for command in commands {
+        let (ok, output) = shell(&executor, &own, &command).await;
+        assert!(!ok, "{command}: {output}");
+        let _ = std::fs::remove_file(own.join("soft"));
+    }
+
+    for path in &kept {
+        assert_eq!(std::fs::read_to_string(path).expect("kept"), "kept");
+    }
+    assert!(!other.join("planted").exists() && own.join(".git").is_file());
+}
+
+/// A session's own commands cannot move its workspace, but one rooted above it
+/// can, and leave a link there for a resumed session to follow.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_link_into_another_worktree_is_refused() {
+    let root = home_scratch("servo-linked-workspace");
+    let (_, own, other) = servo_home_worktrees(root.path());
+    let below = own.join("docs");
+    std::fs::create_dir_all(&below).expect("dir");
+    let above = executor_in(root.path(), &own);
+    let (ok, output) = shell(&above, &own, "mv docs docs.real && ln -s ../other docs").await;
+    assert!(ok, "{output}");
+    // What a command in the main checkout can leave behind.
+    let from_checkout = root.path().join("main/docs");
+    std::os::unix::fs::symlink(&other, &from_checkout).expect("link");
+
+    for workspace in [below, from_checkout] {
+        let refused = MacosExecutorFactory.create(&context_in(root.path(), &workspace));
+        assert!(refused.is_err(), "{}", workspace.display());
+    }
+}
+
+/// An executor is not made again for every command, so the same swap during a
+/// session has to be harmless to the one already made: the kernel judges where a
+/// write lands, and the rules name where the directory was.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_link_made_during_a_session_leads_its_commands_nowhere() {
+    let root = home_scratch("servo-live-swap");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let project = base.join("project");
+    let sub = project.join("sub");
+    let victim = base.join("victim");
+    for directory in [&sub, &victim] {
+        std::fs::create_dir_all(directory).expect("dir");
+    }
+    let above = executor_in(root.path(), &project);
+    let below = executor_in(root.path(), &sub);
+    let (ok, output) = shell(&below, &sub, "echo x > before").await;
+    assert!(ok, "{output}");
+
+    let (ok, output) = shell(&above, &project, "mv sub sub.real && ln -s ../victim sub").await;
+    assert!(ok, "{output}");
+    // Started in the swapped directory, and by the full path through the link.
+    let by_path = format!("echo x > '{}/by-path'", sub.display());
+    for command in ["echo x > relative", by_path.as_str()] {
+        let (ok, output) = shell(&below, &sub, command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+
+    assert!(!victim.join("relative").exists() && !victim.join("by-path").exists());
+}
+
+/// `/tmp` and `/var` are links in `/` that no command can touch, and a temporary
+/// directory is commonly named through the second.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_directory_named_through_a_system_link_still_opens() {
+    let root = home_scratch("servo-system-link");
+    let through = tempfile::tempdir().expect("dir");
+    assert!(through.path().starts_with("/var"), "{:?}", through.path());
+
+    let executor = executor_in(root.path(), through.path());
+    let (ok, output) = shell(&executor, through.path(), "echo ok > made").await;
+
+    assert!(ok, "{output}");
+}
+
+/// A session whose directory was removed opens as it did before: there is no
+/// link to follow anywhere.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_directory_that_is_gone_still_opens() {
+    let root = home_scratch("servo-gone");
+    let gone = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("removed/below");
+
+    executor_in(root.path(), &gone);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_linked_directory_is_refused_a_posture_too() {
+    let root = home_scratch("servo-linked-posture");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    std::fs::create_dir_all(base.join("real")).expect("dir");
+    std::os::unix::fs::symlink(base.join("real"), base.join("link")).expect("link");
+
+    let refused = MacosExecutorFactory.posture(&context_in(&base, &base.join("link")));
+
+    assert!(refused.is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_servo_home_that_is_a_link_still_excepts_the_worktree() {
+    let root = home_scratch("servo-home-link");
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("dir");
+    std::fs::create_dir_all(root.path().join("home")).expect("dir");
+    std::os::unix::fs::symlink(&elsewhere, root.path().join("home/.servo")).expect("link");
+    let (_, own, _) = servo_home_worktrees(root.path());
+    // A session records where its directory resolves to.
+    let own = std::fs::canonicalize(own).expect("canonical");
+
+    let executor = executor_in(root.path(), &own);
+    let (ok, output) = shell(&executor, &own, "echo ok > made").await;
+
+    assert!(ok, "{output}");
+}
+
+/// The exception is for a worktree, not for whatever a session is started in.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn only_a_linked_worktree_under_the_worktrees_directory_is_excepted() {
+    let root = home_scratch("servo-not-worktree");
+    let (servo_home, own, _) = servo_home_worktrees(root.path());
+    let main = root.path().join("main");
+    host_git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "stray",
+            "../home/.servo/stray",
+        ],
+    );
+    // A copy of a real worktree's pointer, which the repository does not know.
+    let forged = servo_home.join("worktrees/forged");
+    std::fs::create_dir_all(&forged).expect("dir");
+    std::fs::copy(own.join(".git"), forged.join(".git")).expect("copy");
+
+    for workspace in [
+        servo_home.clone(),
+        servo_home.join("worktrees"),
+        servo_home.join("worktrees/main"),
+        servo_home.join("worktrees/main/agents"),
+        servo_home.join("stray"),
+        forged,
+    ] {
+        let executor = executor_in(root.path(), &workspace);
+        let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
+        assert!(!ok, "{}: {output}", workspace.display());
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2054,6 +2448,12 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
         while std::time::Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // macOS hands an accepted socket the listener's nonblocking
+                    // flag, so a read before the request arrives would fail.
+                    stream.set_nonblocking(false).expect("a blocking stream");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .expect("timeout");
                     let mut request = [0_u8; 4];
                     stream.read_exact(&mut request).expect("read request");
                     assert_eq!(&request, b"ping");
@@ -2167,8 +2567,11 @@ async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_de
             match upstream.accept() {
                 Ok((mut connection, _)) => {
                     accepted_thread.fetch_add(1, Ordering::SeqCst);
-                    // macOS hands on the listener's mode, and a read must wait here.
-                    connection.set_nonblocking(false).expect("blocking");
+                    // As in the broker: macOS hands an accepted socket the
+                    // listener's nonblocking flag, which a read timeout ignores.
+                    connection
+                        .set_nonblocking(false)
+                        .expect("a blocking stream");
                     connection
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .expect("timeout");
@@ -2782,8 +3185,9 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             ],
             read_deny: Vec::new(),
             own_session: Some(own_session.clone()),
+            redirected: None,
+            own_worktree: None,
             scratch: vec![own_session.join("tmp")],
-            worktree_in_home: None,
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
             write_denied_patterns: vec![pattern.to_owned()],
@@ -2877,8 +3281,9 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                redirected: None,
+                own_worktree: None,
                 scratch: Vec::new(),
-                worktree_in_home: None,
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),

@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md)
-**Amended by**: [ADR-0059](0059-forks-get-a-worktree.md)
+**Amended by**: [ADR-0059](0059-forks-get-a-worktree.md) · [ADR-0072](0072-linked-worktrees-inherit-trust.md) · [ADR-0073](0073-confirmed-forced-worktree-removal.md) · [ADR-0079](0079-a-session-writes-in-its-own-worktree.md)
 
 ## Context
 

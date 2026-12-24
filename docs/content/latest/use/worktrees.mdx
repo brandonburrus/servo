@@ -14,8 +14,8 @@ A git worktree is a second working directory backed by the same repository. It
 has its own files and branch while sharing commits, history, and remotes with
 the checkout it came from.
 
-Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<name>`, on
-a new branch named `servo/<name>`. Once it exists, git and your editor treat it
+Servo creates one under `worktree.root` at `<worktree.root>/<repo>/<branch>`, on
+a new branch such as `agents/fix-login`. Once it exists, git and your editor treat it
 like any other checkout, and `git worktree list` shows it beside the rest.
 
 ## Create a worktree
@@ -35,18 +35,23 @@ There are three ways to get one:
 }
 ```
 
+You can also switch it from a session with `/worktree auto` and
+`/worktree auto off`, which counts for that session too if you have not sent a
+prompt or run a `!` command in it.
+
 With `auto` on, a bare `servo`, `/new`, and a plain `servo run` each get a
 worktree. Resuming keeps the directory a session already has. If the folder is
 not a git checkout, is already a worktree, or has no commit to branch from,
 Servo runs in place and says why.
 
-Leave the name out and Servo draws one under an `agents/` segment, such as
-`agents/mechanical-dragon-7d2`. Name it yourself with `/worktree new fix-login`
-or `servo run --worktree=fix-login` when you expect to come back. The name is
-also the branch, `servo/fix-login`, and appears in `git worktree list` and
+Leave the name out and Servo draws one, such as `agents/mechanical-dragon-7d2`.
+Name it yourself with `/worktree new fix-login` or
+`servo run --worktree=fix-login` when you expect to come back. Either way the
+branch goes under `agents/`, and it appears in `git worktree list` and
 `servo session ls`.
 
-Set `worktree.default_prefix` to change or turn off the drawn prefix. See the
+Set `worktree.default_prefix` to change the `agents` prefix, or to `""` for
+none. See the
 [worktree plugin reference](/reference/built-in-plugins/worktree/) for naming
 and location settings.
 
@@ -69,22 +74,30 @@ take a branch another worktree has checked out.
 
 ## Trust follows the worktree
 
-Servo records [trust](/docs/customize/configuration-and-trust/) per project
-root, and a linked worktree is a root of its own. Instead of asking you to trust
-each worktree it creates, Servo copies the decision from the source checkout
-when the new worktree's `.servo.json` and `SKILL.md` files match the source's.
+Servo asks you to [trust](/docs/customize/configuration-and-trust/) a project
+before it loads the project's settings, skills, and
+[agent definitions](/docs/use/agents/#save-a-kind-of-agent). A worktree of a project
+you trust does not ask again, as long as its copies of those files are the same as
+the main checkout's.
 
-If they differ, the worktree starts untrusted and Servo asks for it. An
-untracked `.servo.json` in the source is the usual cause, because a fresh
-checkout does not contain it. Removing a worktree also removes its trust.
+If one differs, the worktree starts untrusted and Servo names the file. An
+uncommitted edit to `.servo.json` in the main checkout is a common cause: the new
+worktree has the committed version. Files only the main checkout has, such as
+ones git ignores, make no difference.
 
 ## Clean up a worktree
 
-`/worktree rm` removes a worktree Servo made and never forces it. Servo refuses
-when the worktree has uncommitted changes, naming the files, or when a live
-session is working in it. Once removed, Servo deletes the `servo/*` branch if
-git agrees nothing else needs it and keeps the branch, named, otherwise. A
-branch you renamed away from that pattern is left for you to remove.
+`/worktree rm` removes a worktree Servo made. It first shows what you would
+lose, then asks from a list that starts on **Keep**. Uncommitted changes are
+deleted only if you pick **Remove**. Servo refuses when another live session is
+working in the worktree.
+
+You can remove the worktree you are in. Servo opens a session in the main
+checkout, switches you to it, and then removes the worktree.
+
+Once removed, Servo deletes the branch it created if git agrees nothing else
+needs it and keeps the branch, named, otherwise. A branch you switched the
+worktree to is left for you to remove.
 
 A worktree you made yourself with `git worktree add` is yours to remove with
 `git worktree remove`.
@@ -94,9 +107,9 @@ A worktree you made yourself with `git worktree add` is yours to remove with
 - A worktree is a separate checkout and branch for one session.
 - Create one with `servo run --worktree`, `/worktree new`, or `worktree.auto`.
 - `/worktree ls` and `servo session ls` show where each session works.
-- Servo copies trust to a new worktree when its config and skill files match the
-  source's.
-- `/worktree rm` removes only clean worktrees with no live session.
+- A worktree of a trusted project is trusted while its config, skill, and agent
+  definition files match the main checkout's.
+- `/worktree rm` asks before it removes, and unmerged branches are kept.
 
 ## Next
 

@@ -20,6 +20,8 @@ pub const CREDENTIALS_FILE: &str = "credentials.json";
 pub const SERVO_HOME_DIR: &str = ".servo";
 /// User themes under the servo home.
 pub const THEMES_DIR: &str = "themes";
+/// Where worktrees go under the servo home when `worktree.root` is unset.
+pub const WORKTREES_DIR: &str = "worktrees";
 /// Session state under the servo home.
 pub const SESSIONS_DIR: &str = "sessions";
 /// Command history under the servo home.

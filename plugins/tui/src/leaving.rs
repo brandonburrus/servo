@@ -95,6 +95,12 @@ impl Leaving {
         changed
     }
 
+    /// Move to the choice below, or the one above, and say whether that moved.
+    pub(crate) fn wheel(&mut self, down: bool) -> bool {
+        let pick = usize::from(down);
+        std::mem::replace(&mut self.pick, pick) != pick
+    }
+
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Answer {
         match keymap.picker(key) {
             Some(KeyAction::PickerNext | KeyAction::PickerPrevious) => self.pick = 1 - self.pick,

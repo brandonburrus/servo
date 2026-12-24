@@ -68,6 +68,15 @@ impl Profile {
              (allow signal (target same-sandbox))\n\
              (allow sysctl-read)\n"
         );
+        // Another process's arguments and environment hold keys Servo keeps out
+        // of a command's own. The kernel answers for them when either rule
+        // allows and `(deny default)` covers neither, so both are refused by
+        // name. `lsof` and the like then see only the command's own processes.
+        out.push_str(&format!(
+            "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\") {tagged})\n\
+             (deny process-info-pidinfo {tagged})\n\
+             (allow process-info-pidinfo (target same-sandbox))\n"
+        ));
         out.push_str("(allow mach-lookup\n");
         for service in MACH_SERVICES {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
@@ -105,21 +114,18 @@ impl Profile {
         }
         for path in &self.layout.write_denied {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!(
-                    "(deny file-write* (subpath {}) {tagged})\n",
-                    quote(text)
-                ));
+                let mut filter = format!("(subpath {})", quote(text));
+                // An exception in the deny itself, not a later allow, which would
+                // also lift every other rule about what the worktree holds.
+                let held = self.layout.own_worktree.as_ref();
+                if let Some(worktree) = held.filter(|worktree| worktree.starts_with(path))
+                    && let Some(worktree) = worktree.to_str()
+                {
+                    let worktree = quote(worktree);
+                    filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
+                }
+                out.push_str(&format!("(deny file-write* {filter} {tagged})\n"));
             }
-        }
-        // Lifts the deny on the whole home for the worktree alone. What git and
-        // Servo trust inside it is denied again just below.
-        if let Some(text) = self
-            .layout
-            .worktree_in_home
-            .as_ref()
-            .and_then(|path| path.to_str())
-        {
-            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
         }
         for path in &self.layout.write_denied_entries {
             if let Some(text) = path.to_str() {

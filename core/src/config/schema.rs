@@ -15,6 +15,8 @@ use ConfigApply::{NextSession, Reload, Restart};
 use Default::{Json, None as Unset, Required, Text};
 use Scope::{NarrowOnly, Project, TrustGated, UserOnly};
 
+pub use json::config_json_schema;
+
 /// The top-level core domains, as [`ROOTS`] lists them. Anything else at the root
 /// is a plugin/built-in entry keyed by plugin id, except the documented legacy
 /// roots, which get their own hints before plugin lookup.
@@ -54,37 +56,16 @@ pub(super) struct Entry {
     pub(super) node: Node,
     pub(super) scope: Scope,
     pub(super) applies: ConfigApply,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by the test that writes the reference tables"
-        )
-    )]
     pub(super) doc: Doc,
 }
 
 /// What the configuration reference says about a key.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the test that writes the reference tables"
-    )
-)]
 pub(super) struct Doc {
     pub(super) default: Default,
     pub(super) text: &'static str,
 }
 
 /// What a key is when no layer sets it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the test that writes the reference tables"
-    )
-)]
 pub(super) enum Default {
     /// A value that, written in a config, loads the same as leaving the key out.
     /// A test holds each one to that.
@@ -142,16 +123,7 @@ pub(super) enum Node {
     String,
     /// A JSON string that is one of these. It is walked as any string is: the
     /// extractor owns the check and the message.
-    OneOf(
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "read by the test that writes the reference tables"
-            )
-        )]
-        &'static [&'static str],
-    ),
+    OneOf(&'static [&'static str]),
     /// A JSON number that is a non-negative integer.
     Integer,
     /// A JSON number that is finite and not negative, whole or not.
@@ -160,9 +132,13 @@ pub(super) enum Node {
     Bool,
     /// An array of strings.
     Strings,
+    /// An array of strings, each one of these. It is walked as any array of strings
+    /// is: the extractor owns the check and the message.
+    StringsOf(&'static [&'static str]),
     /// Any JSON value. The extractor owns the check, for a key whose valid forms
-    /// (a string or an object, a number of either sign) the shape cannot say.
-    Any,
+    /// (a string or an object, a number of either sign, a token with a hint of its
+    /// own) the walk cannot say. The form is stated for the config's JSON Schema.
+    Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
     /// An object with any keys; these ones, when present, must match.
@@ -171,6 +147,38 @@ pub(super) enum Node {
     /// scope and timing of the entry that holds the map.
     Map(&'static Node),
 }
+
+/// What a [`Node::Any`] key takes.
+#[derive(Clone, Copy)]
+pub(super) enum Form {
+    /// One of these strings.
+    Token(&'static [&'static str]),
+    /// A whole number of either sign.
+    SignedInteger,
+    /// `"text"`, `"json_object"`, or a `json_schema` object.
+    ResponseFormat,
+}
+
+/// The `reasoning.echo` tokens, held to the extractor's by a test.
+const ECHOES: &[&str] = &[
+    "reasoning_content",
+    "reasoning",
+    "reasoning_details",
+    "none",
+];
+
+/// The `caching.mode` tokens, held to [`CacheMode`](super::CacheMode) by a test.
+const CACHE_MODES: &[&str] = &["prefix", "markers", "none"];
+
+/// The `request_params` tokens, held to [`RequestParam`](super::RequestParam) by a test.
+const REQUEST_PARAMS: &[&str] = &[
+    "tool_choice",
+    "parallel_tool_calls",
+    "response_format",
+    "strict_tools",
+    "max_completion_tokens",
+    "seed",
+];
 
 /// What a provider or one of its models charges, in USD per million tokens.
 const PRICING: Node = Node::Object(&[
@@ -198,7 +206,7 @@ const CACHING: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
-        Node::String,
+        Node::OneOf(CACHE_MODES),
     ),
     entry(
         "read_per_mtok",
@@ -238,7 +246,7 @@ const CAPABILITIES: Node = Node::Object(&[
                 UserOnly,
                 Reload,
                 doc(Unset, "How reasoning is sent back to the endpoint."),
-                Node::Any,
+                Node::Any(Form::Token(ECHOES)),
             ),
         ]),
     ),
@@ -247,21 +255,21 @@ const CAPABILITIES: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The kinds of input accepted."),
-        Node::Strings,
+        Node::StringsOf(&super::Part::TOKENS),
     ),
     entry(
         "system_role",
         UserOnly,
         Reload,
         doc(Unset, "The role the system prompt is sent under."),
-        Node::String,
+        Node::OneOf(&["system", "developer"]),
     ),
     entry(
         "request_params",
         UserOnly,
         Reload,
         doc(Unset, "The request knobs accepted."),
-        Node::Strings,
+        Node::StringsOf(REQUEST_PARAMS),
     ),
 ]);
 
@@ -275,7 +283,7 @@ const REQUEST: Node = Node::Object(&[
             Unset,
             "Whether the model may, must, or must not call a tool.",
         ),
-        Node::String,
+        Node::OneOf(&super::ToolChoice::TOKENS),
     ),
     entry(
         "parallel_tool_calls",
@@ -289,7 +297,7 @@ const REQUEST: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The shape the answer takes."),
-        Node::Any,
+        Node::Any(Form::ResponseFormat),
     ),
     entry(
         "strict_tools",
@@ -310,7 +318,7 @@ const REQUEST: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(Unset, "The sampling seed."),
-        Node::Any,
+        Node::Any(Form::SignedInteger),
     ),
 ]);
 
@@ -492,8 +500,9 @@ const TUI: Node = Node::Object(&[
         doc(
             Json(r#""condensed""#),
             "How the interactive transcript groups work. In `condensed`, contiguous pure \
-             thoughts, working or succeeded commands, and loaded skills fold into one \
-             summary row, keeping the current action visible until the next arrives; \
+             thoughts, working or succeeded commands, loaded skills, and MCP tool calls \
+             fold into one summary row, keeping the current action visible until the next \
+             arrives; \
              `full` draws every block normally. Prose, notes, failures, and user turns \
              always stay visible.",
         ),
@@ -650,7 +659,7 @@ const SANDBOX: Node = Node::Object(&[
                      alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty \
                      `network.deny`.",
                 ),
-                Node::OneOf(&["off", "allowlist", "open"]),
+                Node::OneOf(&["off", "allowlist", "open", "deny"]),
             ),
             entry(
                 "allow",
@@ -885,6 +894,15 @@ const PERMISSIONS: Node = Node::Object(&[entry(
 
 /// Every core domain.
 const ROOTS: &[Entry] = &[
+    // What an editor reads to complete and check the file. Servo only takes it as
+    // written, so naming a schema never asks a project for trust.
+    entry(
+        "$schema",
+        Project,
+        Reload,
+        doc(Unset, "The JSON Schema an editor checks the file against."),
+        Node::String,
+    ),
     entry(
         "model",
         Project,
@@ -1116,7 +1134,8 @@ fn locate_in(
         | Node::Number
         | Node::Bool
         | Node::Strings
-        | Node::Any => {
+        | Node::StringsOf(_)
+        | Node::Any(_) => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -1419,7 +1438,7 @@ fn walk(
     source: &std::path::Path,
 ) -> Result<(), ConfigError> {
     match node {
-        Node::Any => Ok(()),
+        Node::Any(_) => Ok(()),
         Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
@@ -1432,11 +1451,13 @@ fn walk(
                 .as_f64()
                 .is_some_and(|number| number.is_finite() && number >= 0.0)
         }),
-        Node::Strings => expect(value, path, source, "an array of strings", |value| {
-            value
-                .as_array()
-                .is_some_and(|items| items.iter().all(Value::is_string))
-        }),
+        Node::Strings | Node::StringsOf(_) => {
+            expect(value, path, source, "an array of strings", |value| {
+                value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
+            })
+        }
         Node::Object(fields) => {
             let Some(map) = object(value, path, source)? else {
                 return Ok(());
@@ -1670,6 +1691,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
     }
 }
 
+mod json;
 #[cfg(test)]
 mod reference_tests;
 #[cfg(test)]

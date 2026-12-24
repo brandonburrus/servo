@@ -336,14 +336,14 @@ impl SessionPlan {
             emitter.clone(),
             children.clone(),
         );
-        let dispatcher = build_dispatcher(
+        let dispatcher = Some(build_dispatcher(
             &socket,
             Some(open.meta().id.clone()),
             Some(open.bin_dir()),
             &commands,
             &emitter,
             Some(handle.clone()),
-        )?;
+        )?);
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
@@ -566,21 +566,20 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let provider = prepared
         .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;
-    let dispatcher = if existing.is_some() {
-        existing
-    } else if commands.is_empty() {
-        None
-    } else {
-        Some(Arc::new(
-            Dispatcher::prepare(
+    let dispatcher = match existing {
+        Some(existing) => Some(existing),
+        None => {
+            let fresh = Dispatcher::prepare(
                 Some(open.meta().id.clone()),
                 Some(open.bin_dir()),
                 &commands,
                 emitter.clone(),
                 Some(handle),
             )
-            .map_err(|error| Error::Other(error.to_string()))?,
-        ))
+            .map_err(|error| Error::Other(error.to_string()))?;
+            link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            Some(Arc::new(fresh))
+        }
     };
     let extra_env = dispatcher
         .as_ref()
@@ -619,6 +618,9 @@ fn names_of(commands: &[RegisteredCommand]) -> Vec<String> {
         .collect()
 }
 
+/// The session's socket. There is one even with no command to host, because
+/// `servo` run inside the session asks it to rename the session and to learn a
+/// secret before printing it.
 fn build_dispatcher(
     socket: &Socket,
     session: Option<SessionId>,
@@ -626,14 +628,9 @@ fn build_dispatcher(
     commands: &[RegisteredCommand],
     emitter: &Emitter,
     handle: Option<Arc<dyn SessionOps>>,
-) -> Result<Option<Arc<Dispatcher>>, Fail> {
-    if commands.is_empty() {
-        return Ok(None);
-    }
-    match socket {
-        Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle)
-            .map(|dispatcher| Some(Arc::new(dispatcher)))
-            .map_err(|error| Fail::new(error.problem(), error.hint())),
+) -> Result<Arc<Dispatcher>, Fail> {
+    let dispatcher = match socket {
+        Socket::Start => Dispatcher::start(session, bin, commands, emitter.clone(), handle),
         Socket::StartOn(runtime) => Dispatcher::start_on(
             runtime.clone(),
             session,
@@ -641,10 +638,24 @@ fn build_dispatcher(
             commands,
             emitter.clone(),
             handle,
-        )
-        .map(|dispatcher| Some(Arc::new(dispatcher)))
-        .map_err(|error| Fail::new(error.problem(), error.hint())),
+        ),
     }
+    .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    link_program(&dispatcher)?;
+    Ok(Arc::new(dispatcher))
+}
+
+/// Put this binary on the session's `PATH` under its own name, so `servo` run
+/// from a command is the version the session is.
+fn link_program(dispatcher: &Dispatcher) -> Result<(), Fail> {
+    dispatcher
+        .link_program(crate::plugins::program())
+        .map_err(|error| {
+            Fail::new(
+                format!("servo could not be put on the session's PATH: {error}"),
+                "the session directory has to be writable",
+            )
+        })
 }
 
 #[cfg(test)]

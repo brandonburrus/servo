@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::NoteKind;
 use async_trait::async_trait;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
@@ -1278,7 +1279,7 @@ async fn the_note_of_a_move_is_in_the_replacements_transcript() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "working in worktree `fix` on branch `servo/fix`"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "working in worktree `fix` on branch `servo/fix`"
         )),
         "the note is shown"
     );
@@ -1308,7 +1309,7 @@ async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
     assert!(
         shared.app().blocks.iter().any(|block| matches!(
             block,
-            Block::Output(said) if said == "not a git checkout; working in place"
+            Block::Note { kind: NoteKind::Feedback, text } if text == "not a git checkout; working in place"
         )),
         "the note is shown"
     );
@@ -1689,7 +1690,10 @@ async fn the_warnings_of_a_moved_session_follow_its_note() {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Output(said) => Some(said.as_str()),
+            Block::Note {
+                kind: NoteKind::Feedback,
+                text,
+            } => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -3029,7 +3033,7 @@ use servo_agent_sdk::{AgentInfo, AgentState};
 use std::sync::atomic::Ordering;
 
 /// The loop's state over `session`, with nothing to read keys from.
-fn attending(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
+fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<'_> {
     let manager = Arc::new(Where::default());
     Attended {
         shared: surface(&manager, None),
@@ -3040,6 +3044,7 @@ fn attending(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended
         monitor: Monitor::default(),
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        offers: Offers::default(),
         dirty: false,
         arrived: false,
         resized: false,
@@ -3084,7 +3089,7 @@ async fn leaving_asks_exactly_when_something_is_going() {
         tree.jobs.store(jobs, Ordering::SeqCst);
         for by_command in [false, true] {
             let mut session: Arc<dyn SessionHandle> = tree.clone();
-            let mut attended = attending(&mut session, Signals::none());
+            let mut attended = attended(&mut session, Signals::none());
             match by_command {
                 true => attended.shared.quit(),
                 false => attended.act(Action::Quit).await.expect("taken"),
@@ -3101,7 +3106,7 @@ async fn leaving_asks_exactly_when_something_is_going() {
 async fn a_queued_agent_is_something_to_ask_about() {
     let mut session: Arc<dyn SessionHandle> =
         FakeTree::of([agent("1", "late", AgentState::Queued)]);
-    let mut attended = attending(&mut session, Signals::none());
+    let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
     attended.answer_leaving().await;
     assert_eq!(
@@ -3116,7 +3121,7 @@ async fn a_shell_command_is_named_as_a_command() {
     let tree = FakeTree::of([]);
     tree.turn.send_replace(true);
     let mut session: Arc<dyn SessionHandle> = tree;
-    let mut attended = attending(&mut session, Signals::none());
+    let mut attended = attended(&mut session, Signals::none());
     attended.shared.app().person = Some(servo_agent_sdk::CallId::new("call"));
     attended.shared.quit();
     attended.answer_leaving().await;
@@ -3134,7 +3139,7 @@ async fn a_signal_leaves_without_asking() {
     tree.turn.send_replace(true);
     tree.jobs.store(1, Ordering::SeqCst);
     let mut session: Arc<dyn SessionHandle> = tree;
-    let mut attended = attending(&mut session, Signals::raised());
+    let mut attended = attended(&mut session, Signals::raised());
     attended.shared.quit();
     attended.answer_leaving().await;
     assert!(attended.shared.app().quit);
@@ -3147,7 +3152,7 @@ async fn a_signal_leaves_without_asking() {
 async fn work_that_ends_under_the_question_answers_it() {
     let tree = FakeTree::of(working(2));
     let mut session: Arc<dyn SessionHandle> = tree.clone();
-    let mut attended = attending(&mut session, Signals::none());
+    let mut attended = attended(&mut session, Signals::none());
     attended.shared.quit();
     attended.answer_leaving().await;
     attended.dirty = false;
@@ -3179,7 +3184,7 @@ async fn work_that_ends_under_the_question_answers_it() {
 async fn work_that_ends_with_no_question_up_leaves_nothing() {
     let tree = FakeTree::of(working(1));
     let mut session: Arc<dyn SessionHandle> = tree.clone();
-    let mut attended = attending(&mut session, Signals::none());
+    let mut attended = attended(&mut session, Signals::none());
     attended.tick();
     assert_eq!(attended.shared.app().live_agents, 1);
     tree.get("1").end(AgentState::Finished);
@@ -3194,7 +3199,7 @@ async fn work_that_ends_with_no_question_up_leaves_nothing() {
 async fn agents_with_nothing_after_it_opens_the_screen() {
     let tree = FakeTree::of(working(1));
     let mut session: Arc<dyn SessionHandle> = tree;
-    let mut attended = attending(&mut session, Signals::none());
+    let mut attended = attended(&mut session, Signals::none());
     attended
         .act(Action::Slash("/agents".to_owned()))
         .await
@@ -3345,4 +3350,84 @@ async fn a_cancelled_command_that_showed_no_progress_is_named() {
         panic!("one line, not {}", app.blocks.len());
     };
     assert_eq!(text, "/stall was cancelled; nothing was changed");
+}
+
+/// A command that records that it ran.
+struct Runs(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl SlashCommand for Runs {
+    fn name(&self) -> &str {
+        "runs"
+    }
+
+    fn summary(&self) -> &str {
+        "records that it ran"
+    }
+
+    fn echoed(&self) -> bool {
+        false
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// `--help` prints the command's page under the line that asked, and the command
+/// itself does not run, even one that keeps its line off the screen otherwise.
+#[tokio::test]
+async fn a_help_flag_prints_the_page_instead_of_running_the_command() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    shared.replace_slash_commands(vec![entry(Runs(Arc::clone(&ran)))]);
+    let session = Taking::named("s") as Arc<dyn SessionHandle>;
+
+    echo(&shared, "/runs -h");
+    slash(&shared, &session, "/runs -h").await;
+
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    let app = shared.app();
+    assert!(
+        matches!(
+            &app.blocks[..],
+            [Block::User { text, .. }, Block::Output(page)]
+                if text == "/runs -h" && page.starts_with("**`/runs`**")
+        ),
+        "{:?}",
+        app.blocks.len()
+    );
+}
+
+/// What takes a moment says so, and the row clears when it is over, so an idle
+/// surface is not left claiming to be busy.
+#[tokio::test]
+async fn a_wait_long_enough_to_notice_is_named_and_then_cleared() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /new", async {
+        tokio::time::sleep(NOTICE + Duration::from_millis(150)).await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen.as_deref(), Some("Running /new"));
+    assert_eq!(shared.app().activity, None);
+    assert_eq!(shared.app().status, crate::app::Status::Idle);
+}
+
+/// A command that answers at once never flashes a row.
+#[tokio::test]
+async fn a_wait_too_short_to_notice_is_not_named() {
+    let shared = surface(&Arc::new(Where::default()), None);
+    let seen = attending(&shared, "Running /help", async {
+        tokio::task::yield_now().await;
+        shared.app().activity.clone()
+    })
+    .await;
+    assert_eq!(seen, None);
 }

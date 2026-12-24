@@ -305,7 +305,6 @@ impl Surface {
     /// The approval box ignores `Enter` until it has been open for a moment, so
     /// a test that pressed it once had to sleep first. Repeating it while the box
     /// stays up waits for the same state without betting on a fixed delay.
-    #[cfg(target_os = "macos")]
     fn press_until_gone(&mut self, key: &str, unwanted: &str) {
         let deadline = Instant::now() + PATIENCE;
         while self.screen.text().contains(unwanted) {
@@ -2305,8 +2304,7 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
-    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for("Reloaded config, plugins, and the system prompt");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin ls\r");
@@ -2326,9 +2324,6 @@ fn reload_and_plugin_work_from_the_surface() {
     assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
-    // The plugin's block left the prompt, and a prompt another request did not
-    // send is a prompt the provider's cache has not seen.
-    surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
@@ -2343,8 +2338,8 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
 
-    // A reload says what a start would have warned about, and what it changed
-    // about how commands are confined, without refusing either.
+    // A reload warns about a setting it ignores and about a change to how
+    // commands are confined, without refusing either.
     std::fs::write(
         &config,
         r#"{"sandbox": {"mode": "fixture_mode"},
@@ -2845,6 +2840,84 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A link in a reply is written as one a terminal can open, and reads as before.
+#[test]
+fn a_link_in_a_reply_is_written_as_a_terminal_link() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("Read [the guide](https://example.com/guide).")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    turn(
+        &mut surface,
+        "where is it",
+        "the guide (https://example.com/guide)",
+    );
+    surface.wait_for_paint(";https://example.com/guide\u{1b}\\t\u{1b}]8;;\u{1b}\\");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The wheel moves whatever box is up: a page scrolls, and a picker's cursor moves.
+#[test]
+fn the_wheel_moves_a_page_and_a_picker() {
+    // An SGR mouse report of a wheel notch towards the bottom, mid-screen.
+    const NOTCH_DOWN: &str = "\x1b[<65;40;12M";
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    // Enough to reach the end, in fewer than the 1024 bytes crossterm reads at
+    // once: what is left over a read waits for the next byte to arrive.
+    surface.type_at(&NOTCH_DOWN.repeat(60));
+    surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("reply with an overview summary");
+
+    // The list opens on the theme in use, `dark`, and one notch is one row.
+    surface.type_at("/theme\r");
+    surface.wait_for("Enter Choose");
+    surface.type_at(NOTCH_DOWN);
+    surface.type_at("\r");
+    surface.wait_for("The theme is now light");
+    let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
+        .expect("the theme was saved");
+    assert!(config.contains("\"light\""), "{config}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Past a command's name the command offers what can follow: `Tab` takes a row,
+/// and `Enter` runs the line as typed.
+#[test]
+fn a_commands_arguments_are_completed_as_they_are_typed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // `resu` begins `resume`. A line no row begins with would only complete if Tab
+    // landed before its own, empty answer replaced the rows for a shorter one.
+    surface.type_at("/help resu");
+    surface.wait_for("/help resu");
+    surface.wait_for("Arguments");
+    surface.type_at("\t");
+    surface.wait_for("/help resume");
+    surface.wait_until_gone("Arguments");
+    surface.type_at("\r");
+    surface.wait_for("Opens an earlier session of this repository");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "completing asks the model nothing");
 }
 
 /// `/inspect` lists every message the session committed, opens the records behind one
@@ -4103,8 +4176,11 @@ fn compact_auto_is_saved_and_applies_from_the_next_turn() {
     .expect("the project config is JSON");
     assert_eq!(
         saved,
-        serde_json::json!({ "compaction": { "auto": true } }),
-        "only the one key is written"
+        serde_json::json!({
+            "$schema": "https://getservo.dev/config.json",
+            "compaction": { "auto": true },
+        }),
+        "only the one key is written beside the schema a new file names"
     );
     assert_eq!(mock.received(), 4, "changing the setting asks no model");
 
@@ -4741,7 +4817,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         .expect("a name")
         .to_string_lossy()
         .into_owned();
-    surface.wait_for(&format!("servo/agents/{first}"));
+    surface.wait_for(&format!("agents/{first}"));
     let sessions = std::fs::read_dir(home.join(".servo/sessions"))
         .expect("the session store")
         .filter_map(|entry| {
@@ -4772,13 +4848,16 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // `/worktree new` opens a fresh session in another worktree.
     surface.type_at("/worktree new second\r");
     surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/second");
-    assert!(home.join(".servo/worktrees/proj/second/README").is_file());
+    surface.wait_for("agents/second");
+    assert!(
+        home.join(".servo/worktrees/proj/agents/second/README")
+            .is_file()
+    );
 
     // Bare `/worktree` names this checkout: a worktree of `proj`, on its branch.
     surface.type_at("/worktree\r");
     surface.wait_for("a worktree of");
-    surface.wait_for("servo/second");
+    surface.wait_for("agents/second");
 
     // `/branch main` is refused: `main` is checked out in the repository's main
     // checkout, which this worktree is not, whether or not a session holds it.
@@ -4792,29 +4871,28 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
 
     // `/worktree ls` lists the three checkouts.
     surface.type_at("/worktree ls\r");
-    surface.wait_for("servo/second");
+    surface.wait_for("agents/second");
 
-    // The first worktree is free now but dirty: removing it is refused, naming
-    // the file, until it is cleaned.
+    // The first worktree is free now but dirty: removing it names the file and
+    // asks from a list that starts on keeping it, so `Enter` alone removes nothing.
     std::fs::write(made[0].join("scratch"), "left by hand").expect("a dirty file");
     surface.type_at(&format!("/worktree rm {first}\r"));
     // A single word, never split by the terminal's own line wrap, unlike the
     // two-word phrase around it.
     surface.wait_for("committed");
     surface.wait_for("scratch");
-    assert!(made[0].exists(), "a dirty worktree is not removed");
-    std::fs::remove_file(made[0].join("scratch")).expect("cleaned");
+    surface.wait_for("Remove worktree");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("Nothing was removed");
+    assert!(made[0].exists(), "keeping it removes nothing");
 
-    // Clean now: removing it asks, then removes it. `/branch feature` moved it
-    // off its `servo/*` name earlier, so the branch is kept as not Servo's own
-    // to delete, merged or not.
+    // Picking the row below removes it, uncommitted file and all. `/branch
+    // feature` moved it off the branch Servo made earlier, so that branch is kept
+    // as not Servo's own to delete, merged or not.
     surface.type_at(&format!("/worktree rm {first}\r"));
-    // "Remove " is the question's own first lead, always at the start of its
-    // line regardless of how long the drawn name made the path before it; a
-    // phrase further into the line can land on either side of the terminal's
-    // wrap depending on that length.
-    surface.wait_for("Remove ");
-    surface.type_at("yes\r");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
     // A single word: the longer path can shift the line wrap between "is"
     // and "kept", and this is the one unbroken word in that phrase.
     surface.wait_for("kept");
@@ -4823,36 +4901,38 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         !git_in(&repo, &["branch", "--list", "feature"])
             .trim()
             .is_empty(),
-        "a branch not named servo/* is kept however the removal went"
+        "a branch Servo did not create is kept however the removal went"
     );
 
-    // A worktree with a commit nothing else reaches keeps its branch, named,
-    // once it is removed: `/worktree new` for a worktree to leave ahead, then
-    // another to free it, since a session cannot remove the one it is in.
+    // The session's own worktree, with a commit nothing else reaches: it is
+    // removed after the surface has moved to the main checkout, and its branch
+    // is kept, named.
     surface.type_at("/worktree new ahead\r");
     surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/ahead");
-    let ahead = home.join(".servo/worktrees/proj/ahead");
+    surface.wait_for("agents/ahead");
+    let ahead = home.join(".servo/worktrees/proj/agents/ahead");
     git_in(
         &ahead,
         &["commit", "--quiet", "--allow-empty", "-m", "ahead of main"],
     );
-    surface.type_at("/worktree new elsewhere\r");
-    surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/elsewhere");
 
     surface.type_at("/worktree rm ahead\r");
-    surface.wait_for("nothing else reaches");
     surface.wait_for("ahead of main");
-    surface.type_at("yes\r");
-    surface.wait_for("branch servo/ahead is kept");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("branch agents/ahead is kept");
     assert!(!ahead.exists(), "the worktree itself was still removed");
     assert!(
-        !git_in(&repo, &["branch", "--list", "servo/ahead"])
+        !git_in(&repo, &["branch", "--list", "agents/ahead"])
             .trim()
             .is_empty(),
         "its unmerged branch was kept"
     );
+    // The session on screen is one in the main checkout, and it works.
+    surface.type_at("/worktree\r");
+    surface.wait_for("On branch main");
+    surface.wait_for("main checkout");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -4919,10 +4999,7 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     assert!(config.contains("\"added\""), "{config}");
 
     surface.type_at("/reload\r");
-    // The reload report now lists every plugin and slash command, long enough that its
-    // opening lines have scrolled off by the time the screen is read, so the wait is
-    // on a line of the body.
-    surface.wait_for("Enabled plugins:");
+    surface.wait_for("Reloaded config");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 13");
@@ -5294,6 +5371,15 @@ fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
     )
     .expect("a tool");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    // A new executable's first run is slow on macOS, and on a busy machine can
+    // outlast what the app gives a clipboard tool. Spend that run where nothing is
+    // timing it.
+    let warmed = std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("the tool runs");
+    assert!(warmed.success(), "the tool failed: {warmed}");
+    std::fs::remove_file(&copied).expect("what that run wrote");
     (name, copied)
 }
 
@@ -5524,6 +5610,127 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A surface started inside a worktree removes it and carries on from the main
+/// checkout: a command that reads the working directory still works.
+#[test]
+fn the_worktree_servo_was_started_in_can_be_removed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree new fix\r");
+    surface.wait_for("Opened a new session in");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let worktree = home.join(".servo/worktrees/proj/agents/fix");
+    let mut surface = Surface::start_in(&worktree, &home, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree rm agents/fix\r");
+    surface.wait_for("Remove worktree");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("deleted branch");
+    assert!(!worktree.exists());
+    surface.type_at("/config\r");
+    surface.wait_for("The user config sets nothing");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What a removal takes is read on a page when it is too long to read around the
+/// list, and the list behind it still starts on keeping the worktree.
+#[test]
+fn a_long_removal_report_opens_on_a_page_before_the_list() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree new fix\r");
+    surface.wait_for("Opened a new session in");
+    let worktree = home.join(".servo/worktrees/proj/agents/fix");
+    for number in 0..12 {
+        std::fs::write(worktree.join(format!("note-{number}")), "x").expect("a file");
+    }
+    surface.type_at("/worktree rm agents/fix\r");
+    surface.wait_for("What removing this worktree takes");
+    surface.press_until_gone("\u{1b}", "What removing this worktree takes");
+    surface.wait_for("Remove worktree");
+    surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("Nothing was removed");
+    assert!(worktree.join("note-0").exists());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// An automatic worktree that does not come out trusted says which file differs,
+/// as the one `/worktree new` makes does: here the checkout's skill has an edit
+/// that was trusted but never committed.
+#[test]
+fn an_automatic_worktree_that_is_not_trusted_says_why() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    let skill = repo.join(".agents/skills/hello");
+    for directory in [&home.join(".servo"), &skill] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    let write = |body: &str| {
+        let skill_file = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
+        std::fs::write(skill.join("SKILL.md"), skill_file).expect("a skill");
+    };
+    write("Say hello.");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(&repo, &["add", ".agents"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    write("Say hello twice.");
+    let mock = Mock::start(vec![saying("answered in the worktree")]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "hello", "answered in the worktree");
+    // One word of the warning, which no wrap can split.
+    surface.wait_for("differs");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// With `worktree.auto` on, a command typed before the first prompt settles where
 /// the session belongs first: it runs in the worktree, and the prompt that follows
 /// is sent in the same session, so the model is told what the command printed.
@@ -5604,6 +5811,72 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.wait_for("The previous session is");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Answer the question asked before a line that reads a secret. Only macOS has a
+/// sandbox here, so only there is it asked.
+#[cfg(target_os = "macos")]
+fn past_the_sandbox(surface: &mut Surface) {
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
+}
+
+#[cfg(not(target_os = "macos"))]
+fn past_the_sandbox(_: &mut Surface) {}
+
+/// `!servo secret get` is a person's to run: a program it is piped into gets the
+/// real value, and the screen, the log, and the model get only the marker, for a
+/// value no pattern recognizes. The macOS sandbox keeps a command from the store,
+/// so there the person is asked before the line runs: a pipe's status is its last
+/// program's, so a refusal inside one would hand that program nothing.
+#[test]
+fn a_secret_a_person_prints_pipes_whole_and_is_redacted_everywhere_else() {
+    const VALUE: &str = "plumorchardlantern";
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("noted")]);
+    let mut set = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["secret", "set", "mock/plain"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("secret set starts");
+    set.stdin
+        .take()
+        .expect("its input")
+        .write_all(VALUE.as_bytes())
+        .expect("the value is read");
+    assert!(set.wait().expect("secret set ends").success());
+
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!servo-fixture secret get mock/plain\r");
+    past_the_sandbox(&mut surface);
+    surface.wait_for("[redacted]");
+    finished(&mut surface);
+    surface.type_at("!printf 'piped %s bytes' $(servo-fixture secret get mock/plain | wc -c)\r");
+    past_the_sandbox(&mut surface);
+    surface.wait_for(&format!("piped {} bytes", VALUE.len()));
+    finished(&mut surface);
+    surface.type_at("what did those print\r");
+    surface.wait_for("noted");
+    finished(&mut surface);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert!(!surface.raw.contains(VALUE), "the screen showed the value");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let sent = mock.requests()[0].to_string();
+    assert!(sent.contains("[redacted]"), "{sent}");
+    assert!(!sent.contains(VALUE), "the model was sent the value");
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(only_session(scratch.path()))
+            .join("events.jsonl"),
+    )
+    .expect("the session log");
+    assert!(!log.contains(VALUE), "{log}");
 }
 
 /// A turn that carried files shows them when its session is resumed in the
@@ -6076,6 +6349,14 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Answer the question `/undo` puts once a restore point is picked, by taking
+/// the row below the one that keeps the files.
+fn confirm_restore(surface: &mut Surface) {
+    surface.wait_for("before this change?");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "before this change?");
+}
+
 /// A turn that edits one file and makes another is taken back with `/undo`: the
 /// files are as they were before it, the surface names what moved, the model is
 /// told at its next message, and the checkout's own git history is untouched.
@@ -6111,10 +6392,23 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     assert!(repo.join("new.txt").is_file());
 
-    // The picker offers the call that made the change; Enter takes the newest.
+    // The picker offers the call that made the change; Enter takes the newest
+    // and asks, in a list that starts on keeping the files as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
     surface.type_at("\r");
+    surface.wait_for("before this change?");
+    surface.press_until_gone("\r", "before this change?");
+    surface.wait_for("Nothing was changed");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "changed\n",
+        "keeping them restores nothing"
+    );
+    surface.type_at("/undo\r");
+    surface.wait_for("Wait for the build");
+    surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Restored");
     surface.wait_for("new.txt");
     surface.wait_for(SETTLED);
@@ -6207,6 +6501,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.wait_for("Changes since the last checkpoint");
     surface.wait_for("Edit the readme");
     surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Removed");
     surface.wait_for(SETTLED);
     assert!(!repo.join("other.txt").exists());
@@ -6221,6 +6516,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
     surface.type_at("\u{1b}[B\u{1b}[B\u{1b}[B\r");
+    confirm_restore(&mut surface);
     // The first undo's report is still on the screen, so wait for words only this
     // one's can hold.
     surface.wait_for("Changed back");
@@ -6245,6 +6541,7 @@ fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undo
     surface.type_at("/undo\r");
     surface.wait_for("/undo to before");
     surface.type_at("\r");
+    confirm_restore(&mut surface);
     surface.wait_for("Re-created");
     surface.wait_for(SETTLED);
     assert_eq!(

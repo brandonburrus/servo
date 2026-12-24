@@ -803,6 +803,37 @@ impl PageRow {
     }
 }
 
+/// One way to finish the arguments of a [`SlashCommand`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Completion {
+    /// What replaces everything typed after the command's name.
+    pub value: String,
+    /// What the row shows, when the value is not what a person reads.
+    pub label: Option<String>,
+    /// What the row says about it.
+    pub detail: String,
+}
+
+impl Completion {
+    /// The row that shows `value` and says `detail` about it.
+    #[must_use]
+    pub fn new(value: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: None,
+            detail: detail.into(),
+        }
+    }
+
+    /// The same row showing `label` in place of its value.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+}
+
 /// A command a frontend runs when the owner types `/<name>`.
 ///
 /// The name is the whole registration: a command that answers to `/exit` as well as
@@ -873,6 +904,22 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// for recall, as any typed line is. Defaults to `true`.
     fn echoed(&self) -> bool {
         true
+    }
+
+    /// The ways to finish `args`, what is typed after the command's name, for a
+    /// frontend that lists them. A command that offers none, the default, has
+    /// its arguments typed in full.
+    ///
+    /// Asked while the person types, so it only reads: what `services` would
+    /// print, ask, or switch is not shown or done.
+    async fn completions(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let _ = (args, services, session);
+        Vec::new()
     }
 
     /// Run it against the session the frontend is showing.

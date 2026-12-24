@@ -11,6 +11,7 @@ mod blocking;
 mod changelog;
 mod child;
 mod config;
+mod docs;
 mod doctor;
 mod hint;
 mod inspect;
@@ -108,6 +109,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     match command {
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
+        Command::Docs(docs_args) => match docs::run(docs_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Run(run_args) => match runtime(needs) {
             Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
                 Ok(code) => ExitCode::from(code),
@@ -146,6 +151,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::RenameCurrent { name }) => {
+            match sessions::rename_current(&name) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
@@ -251,7 +262,7 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Err(fail) => return usage(fail),
     };
     let app::Rendered { prompt, plugins } = rendered;
-    let commands = plugins.index();
+    let commands = app::with_program(plugins.index());
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.

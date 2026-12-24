@@ -271,11 +271,14 @@ A limit on a session covers that session and everything below it.
 ## Worktrees
 
 `--worktree`, or `worktree: true` in a definition, gives the agent a linked git worktree on
-its own branch, made by the same host path as every other Servo worktree. It inherits the
-source's trust when the files that trust covers are the same in both
-([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)), which they are in a copy of
-the parent's checkout. A file that trust covers and git ignores is not in the copy. Such an agent
-runs as if the project were not trusted, and `agent start` says which file is missing.
+its own branch, made by the same host path as every other Servo worktree.
+
+**It is trusted as any linked worktree is** ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)):
+while the main checkout is trusted and every file that trust covers has the same content there, which
+it has in a copy of that checkout. It then has the checkout's MCP server approvals too. A parent in a
+worktree that was trusted by itself passes on a copy of that grant, and only when both have the same
+files that trust covers. A file that trust covers and git ignores is not in the copy, so the agent runs
+without it, and `agent start` names it.
 
 **No repository hook runs.** The model can now cause host-side git commands, and a hook
 folder inside the project, such as `.husky`, is something it can write. Every git command
@@ -337,6 +340,10 @@ nothing uncommitted, the agent starts at `HEAD`.
 - **That ref also reserves the name.** A stored session still goes by the name of its agent's
   branch, to continue it or to clean up at its own end. A later agent with the same label gets a
   number even when the branch is gone, so neither can take the other's worktree.
+- **A person's worktree may take the name once the branch is gone**, since `worktree.default_prefix`
+  puts it in the same `agents/` folder. Its branch is marked in git config, where no sandboxed
+  command can write, so the agent's session leaves it alone when it ends, and a message to the
+  agent is refused while that branch exists.
 - After a crash, the same steps run when the parent is resumed. A worktree is removed only
   once its work is committed. If that fails, it stays and is named.
 

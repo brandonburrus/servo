@@ -85,6 +85,20 @@ prefixes to `/v/<version>/...` inside a frozen archive, so an archived page
 never cross-links into a newer release. Authoring an archived page still writes
 the current root-relative path.
 
+## Markdown pages
+
+Each current page is also published as Markdown beside its address
+(`/docs/use/sessions.md`, `/reference/commands/run.md`), and `/llms.txt` lists
+them by group with each description, following <https://llmstxt.org>. Archived
+editions have neither. The site is static, so there is no content negotiation.
+
+MDX components are written as what they show by
+`docs/src/lib/plain-markdown.ts`. The CLI embeds the same pages for `servo docs`
+and converts them with `cli/src/docs/markdown.rs`
+([ADR-0075](../adr/0075-the-manual-is-built-in.md)). The case in
+`testing/docs-markdown/` holds the two to one output, and both test suites fail
+when a current page keeps a component tag, so a new component needs both.
+
 ## Versioning contract
 
 `docs/versions.json` is the single manifest:
@@ -144,7 +158,8 @@ release lacks archived pages.
 - a missing `/docs/index.html` (the section redirect) for the current release or
   `/v/<version>/index.html` for an archived older release;
 - `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
-  index.
+  index;
+- a missing `llms.txt`, or a link in it to a page that was not built.
 
 `docs/scripts/*.test.mjs` cover the pure versioning rules and the archive,
 release, and verification tools under Node's test runner.

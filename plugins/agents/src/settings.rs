@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(feature = "schema")]
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::{
@@ -21,16 +23,61 @@ pub(crate) const DEFAULT_MAX_RUNNING: usize = 8;
 /// The block as written. A checked value stays raw JSON until then, so the error
 /// names the key and what the owner wrote rather than a serde type.
 #[derive(Debug, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
-struct Raw {
+pub(crate) struct Raw {
+    /// How far below the top session an agent may be. 0 turns agents off.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<u8>", extend("default" = DEFAULT_MAX_DEPTH)))]
     max_depth: Option<Value>,
+    /// How many agents may be at work before starting one more says so.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<u64>", extend("default" = DEFAULT_CAUTION_AT)))]
     caution_at: Option<Value>,
+    /// How many agents work at once. The rest wait in a queue.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<u64>", range(min = 1), extend("default" = DEFAULT_MAX_RUNNING)))]
     max_running: Option<Value>,
+    /// What an agent may spend when neither an option nor its definition says.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "limits_schema"))]
     limits: Option<Value>,
+    /// The models that short names in definition files stand for, as `provider/model`.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Option<BTreeMap<String, String>>")
+    )]
     models: Option<Value>,
+    /// Let an agent be read-only where nothing enforces it.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<bool>", extend("default" = false)))]
     allow_unenforced_read_only: Option<Value>,
+    /// Folders of definition files for every project, absolute or under `~/`, searched
+    /// in order. Replaces the default list; `[]` turns the scope off.
     global_dirs: Option<Vec<String>>,
+    /// Folders of definition files within a project, relative to its root. Replaces the
+    /// default list; `[]` turns the scope off.
     project_dirs: Option<Vec<String>>,
+}
+
+#[cfg(feature = "schema")]
+fn limits_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": ["object", "null"],
+        "properties": {
+            "requests": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "Model requests, one per round.",
+            },
+            "tokens": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "Input plus output tokens, as the providers report them.",
+            },
+            "cost": {
+                "type": ["number", "null"],
+                "exclusiveMinimum": 0,
+                "description": "Spend in USD.",
+            },
+        },
+        "additionalProperties": false,
+    })
 }
 
 /// The `agents` block of the config, less the keys the host owns.

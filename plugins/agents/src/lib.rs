@@ -99,6 +99,11 @@ impl Plugin for AgentsPlugin {
         registry.command(Arc::new(AgentCommand::new(agents)));
         Ok(())
     }
+
+    #[cfg(feature = "schema")]
+    fn config_schema(&self) -> Option<serde_json::Value> {
+        Some(servo_agent_sdk::settings_schema::<settings::Raw>())
+    }
 }
 
 /// Tell the person which definition files were not used, or not used whole.

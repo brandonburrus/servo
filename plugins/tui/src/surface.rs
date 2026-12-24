@@ -28,7 +28,7 @@ use servo_agent_sdk::{
     Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
 
-use crate::app::{App, Block, Compactor};
+use crate::app::{App, Block, Compactor, WHEEL, notch};
 use crate::editor::{self, Edited};
 use crate::frontend::{TICK, here};
 use crate::history;
@@ -69,18 +69,18 @@ fn first_status(statuses: &[Arc<dyn StatusContribution>]) -> Option<String> {
         .find_map(|contribution| contribution.status().as_deref().and_then(single_line))
 }
 
-/// Marks the surface as opening a session until it is dropped, however the wait
+/// Holds one of the surface's flags up until it is dropped, however the wait
 /// ends.
-struct Opening<'a>(&'a AtomicBool);
+struct Raised<'a>(&'a AtomicBool);
 
-impl<'a> Opening<'a> {
+impl<'a> Raised<'a> {
     fn new(flag: &'a AtomicBool) -> Self {
         flag.store(true, Ordering::Release);
         Self(flag)
     }
 }
 
-impl Drop for Opening<'_> {
+impl Drop for Raised<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
@@ -175,6 +175,8 @@ pub(crate) struct Shared {
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
+    /// Set while `ask` waits for the person.
+    asking: AtomicBool,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
@@ -213,6 +215,7 @@ impl Shared {
             host,
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
+            asking: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
@@ -398,6 +401,8 @@ impl Shared {
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);
+                // Last, so whatever was drawn over a link has taken its place.
+                crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
         if let Some(began) = began {
@@ -489,6 +494,11 @@ impl Shared {
         self.opening.load(Ordering::Acquire)
     }
 
+    /// Whether a command is waiting on a typed answer.
+    pub(crate) fn asking(&self) -> bool {
+        self.asking.load(Ordering::Acquire)
+    }
+
     /// Close a session a command opened that will never be shown.
     pub(crate) async fn discard(&self, session: Arc<dyn SessionHandle>) {
         let closed = self
@@ -555,6 +565,14 @@ impl Shared {
         app.blocks.split_off(before)
     }
 
+    /// What a command completing its arguments reads through.
+    pub(crate) fn reading(&self) -> crate::offers::Reading {
+        crate::offers::Reading {
+            host: self.host.clone(),
+            docs: self.slash_docs(),
+        }
+    }
+
     /// The command `name` routes to, by its own name or by an alias.
     pub(crate) fn find(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
         let commands = self
@@ -602,8 +620,13 @@ impl Shared {
                         _ => {}
                     }
                 }
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse) {
+                        self.app().startup_wheel(down);
+                    }
+                }
                 Input::Resize(_, _) => {}
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -695,7 +718,19 @@ impl Shared {
                         open.resize(height);
                     }
                 }
-                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse) {
+                        let more = self
+                            .app()
+                            .picker
+                            .as_ref()
+                            .is_some_and(|open| open.has_row(down));
+                        if more {
+                            self.moved(down, preview);
+                        }
+                    }
+                }
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -760,7 +795,14 @@ impl Shared {
                         editor.resize(height);
                     }
                 }
-                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse)
+                        && let Some(editor) = self.app().keybinds.as_mut()
+                    {
+                        editor.wheel(down);
+                    }
+                }
+                Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -791,11 +833,14 @@ impl Shared {
                         return Ok(());
                     }
                 }
-                Input::Resize(_, _)
-                | Input::Paste(_)
-                | Input::FocusGained
-                | Input::FocusLost
-                | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if let Some(down) = notch(&mouse)
+                        && let Some(page) = self.app().page.as_mut()
+                    {
+                        page.wheel(down, WHEEL);
+                    }
+                }
+                Input::Resize(_, _) | Input::Paste(_) | Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -863,10 +908,12 @@ impl FrontendServices for Shared {
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
-        if kind == NoticeKind::Compaction {
-            self.app().compacted(Compactor::Command, message);
-            let _ = self.draw();
+        match kind {
+            NoticeKind::Compaction => self.app().compacted(Compactor::Command, message),
+            NoticeKind::Feedback => self.app().feedback(message),
+            _ => return,
         }
+        let _ = self.draw();
     }
 
     fn progress(&self, kind: NoticeKind, message: &str) {
@@ -882,6 +929,9 @@ impl FrontendServices for Shared {
     /// asked says what it does with nothing, and `/model` with nothing changes
     /// nothing.
     async fn ask(&self, question: &str) -> Result<String> {
+        // The command is waiting on the person, so it is not reported as working.
+        let _asking = Raised::new(&self.asking);
+        self.app().activity = None;
         {
             let mut app = self.app();
             app.question(question.to_owned());
@@ -935,7 +985,12 @@ impl FrontendServices for Shared {
                     self.draw()?;
                 }
                 Input::Resize(_, _) => self.draw()?,
-                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+                Input::Mouse(mouse) => {
+                    if self.app().wheel(&mouse) {
+                        self.draw()?;
+                    }
+                }
+                Input::FocusGained | Input::FocusLost => {}
             }
         }
     }
@@ -1034,7 +1089,7 @@ impl FrontendServices for Shared {
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let sessions = self.host.sessions();
-        let opening = Opening::new(&self.opening);
+        let opening = Raised::new(&self.opening);
         let opened = match to {
             SwitchTo::Stored(stored) => {
                 sessions
@@ -1156,6 +1211,7 @@ pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> 
                 } else {
                     Kind::Command
                 },
+                label: None,
             };
             (rank, candidate)
         })

@@ -49,10 +49,40 @@ commas, and non-JSON numbers such as `NaN` are syntax errors that report the
 file and line and column. A comments-only file is an empty object. Session
 records, wire payloads, and plugin payloads remain strict JSON.
 
+## Editor validation
+
+`https://getservo.dev/config.json` is a JSON Schema for `config.json` and
+`.servo.json`. An editor that reads JSON Schema uses it to describe each key and
+to flag a misspelled key, a wrong type, or a value that is not one of a key's
+choices.
+
+```jsonc
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "default": "openai/gpt-5" }
+}
+```
+
+Servo adds that line to a config file it creates. You can add it to a file you
+already have. The key itself needs no trust, but adding it to the `.servo.json`
+of a trusted project changes what you trusted, so
+[grant trust](/docs/customize/configuration-and-trust/#trust-a-project) again.
+
+The schema reads one file at a time, so it accepts some files Servo refuses:
+
+- A top-level key it does not know is taken as a plugin's block, so a misspelled
+  section name passes.
+- It cannot tell the two files apart, so a user-only key in `.servo.json` passes.
+- A rule that compares settings, such as a project raising a limit, is checked
+  when Servo starts.
+
+The published file describes the latest release.
+
 ## Top-level keys
 
 | Key | User-only | Type | Default |
 |---|---|---|---|
+| `$schema` | No | string | none |
 | `model` | No | object of roles | `default` required after overrides |
 | `providers` | Partly; see below | object keyed by provider name | none built in |
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
@@ -76,6 +106,9 @@ error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`,
 and `hooks`.
+
+`$schema` names the JSON Schema an editor checks the file against. Servo does not
+read it, and a project `.servo.json` that sets it needs no trust for it.
 
 ## `model`
 
@@ -493,7 +526,7 @@ beside `caching.mode` on a provider and under a model:
 | `mode` | No, narrows only | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
 | `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
 | `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
-| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
 | `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
 | `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
 
@@ -672,7 +705,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
-| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, and MCP tool calls fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
@@ -943,9 +976,9 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
+| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
-| `default_prefix` | string | `"agents"` | The leading path segment given to a name Servo draws itself (`<prefix>/<adjective>-<noun>-<3 hex characters>`); empty turns it off. Never applies to a name you choose. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
+| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
 
 Any other key is an error. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no

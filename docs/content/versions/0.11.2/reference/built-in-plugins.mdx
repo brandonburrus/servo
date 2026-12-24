@@ -1,0 +1,158 @@
+---
+title: Built-in Plugins
+description: "The plugins compiled into the default Servo binary, their load order, and their configuration blocks."
+order: 30
+---
+
+Servo ships its core behavior as plugins. The default build links fifteen:
+`core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
+`btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and
+`hooks`. A build can leave out the terminal interface, and another surface can
+link its own frontend in its place.
+
+## Load order
+
+Plugins register in this fixed order, so contributions that do not set an
+explicit priority arrive predictably:
+
+1. `core`
+2. `secrets`
+3. `context`
+4. `compaction`
+5. `worktree`
+6. `checkpoints`
+7. `jobs`
+8. `btw`
+9. `tui` (when the `tui` feature is enabled; default builds enable it)
+10. `sandbox` (linked in every build; its `macos` executor is available only on
+    macOS)
+11. `context_files` (linked in every build)
+12. `skills`
+13. `mcp` (linked in every build)
+14. `budgeting`
+15. `hooks`
+
+Test builds can also link the `fixtures` plugin. It is not part of a released
+binary.
+
+## Required and optional plugins
+
+`core` is required. Setting `core.disabled` is an error, because a build without
+the agent loop cannot start a session.
+
+`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes
+keychain storage and lookup, `servo secret` operations, and redaction. A
+provider that needs a keychain key then fails on first use with an error naming
+the plugin.
+
+`context` is optional: setting `context.disabled` to `true` removes the
+`context` command, the tool-result meter, and the `core.edits` policy. While
+`compaction` is enabled its policy still applies edits; with both disabled, the
+model is sent the whole transcript.
+
+`compaction` is optional: setting `compaction.disabled` to `true` removes
+`/compact` and automatic compaction, and the session never compacts.
+
+`worktree` is optional: setting `worktree.disabled` to `true` removes
+`/worktree` and `/branch`, `servo run --worktree` is refused, and
+`worktree.auto` has no effect, so Servo never creates a worktree.
+
+`checkpoints` is optional: setting `checkpoints.disabled` to `true` removes
+`/undo` and the hooks that record restore points, so nothing is recorded.
+
+`jobs` is optional: setting `jobs.disabled` to `true` removes the `job` command,
+`/jobs`, and the jobs hooks and metadata. The host still supervises background
+jobs, stops a session's jobs at session end, and reconciles their guards on
+resume.
+
+`btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
+else changes.
+
+`tui` is optional. A build compiled without the `tui` feature still starts and
+still runs `servo run`; it has no interactive terminal surface. When `tui` is
+linked, setting `tui.disabled` to `true` turns off the terminal frontend and its
+slash commands. `servo run` continues to work because it is a command of the
+binary, not part of the terminal interface.
+
+`sandbox` is optional too, and is linked on every platform. Its `macos` executor
+is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode`
+defaults to `macos`, so disabling the plugin while leaving that default makes
+startup fail with no executor for that mode; set `sandbox.mode` to `none` to opt
+out.
+
+`context_files` is optional. Setting `context_files.disabled` to `true` removes
+the repository context files and rule files from the prompt and from command
+output; nothing else depends on it.
+
+`skills` is optional: setting `skills.disabled` to `true` removes the `skill`
+command, the skills prompt block, and the slash command each skill adds, and
+`servo skill` reports the plugin off.
+
+`mcp` is optional. Setting `mcp.disabled` to `true` removes the `mcp-<server>`
+commands, the lifecycle hooks, and `/mcp`, and no MCP server starts. `servo mcp`
+keeps working, because it edits configuration rather than a session.
+
+`budgeting` is optional: setting `budgeting.disabled` to `true` removes the
+limits and `servo usage`, which reports the plugin off. With no limit set it
+registers no gate, only a reply recorder, so it never stops a session until you
+configure a cap.
+
+`hooks` is optional: setting `hooks.disabled` to `true` removes the
+user-configured handlers from `hooks.handlers`, and no `hook.completed` events
+are emitted. Rust plugin hooks remain active.
+
+## Configuration blocks
+
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox`
+are shared blocks: the host owns their domain settings, and the plugin reads
+only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `secrets`,
+`context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes
+[`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings)
+and rejects any other key. `jobs` takes
+[`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any
+other key.
+
+`context_files` takes its own
+[settings](/reference/built-in-plugins/context-files/#settings), `skills` takes
+`global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`,
+`budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes
+`handlers`. See [Configuration](/reference/configuration/) for host-owned keys.
+
+```jsonc
+{
+  "tui": { "disabled": true, "hook_timeout_s": 5 }
+}
+```
+
+## Built-in plugin pages
+
+| Plugin | Role |
+|---|---|
+| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
+| [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
+| [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
+| [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
+| [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
+| [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
+| [Hooks](/reference/built-in-plugins/hooks/) | User-configured command and HTTP handlers at lifecycle events, their decisions, and MCP elicitation |
+| [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
+| [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
+| [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
+| [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
+| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
+| [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
+| [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
+| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+
+## Related
+
+- [Skills concept](/docs/customize/skills/)
+- [MCP servers concept](/docs/customize/mcp/)
+- [Hooks concept](/docs/customize/hooks/)
+- [Checkpoints concept](/docs/use/checkpoints/)
+- [Budgeting concept](/docs/use/budgets/)
+- [Background jobs concept](/docs/use/background-jobs/)
+- [Plugins concept](/docs/customize/plugins/)
+- [Secrets concept](/docs/customize/secrets/)
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Configuration](/reference/configuration/)

@@ -2,6 +2,17 @@
 
 ## 2026-12-23
 
+- Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a
+  folder above it, has been replaced by a link, which had let it write wherever the link led
+  ([ADR-0080](adr/0080-a-directory-that-became-a-link-is-refused.md)).
+- A session in a worktree at the default `worktree.root` can write in it under the macOS
+  sandbox, which had denied every write there since 0.11.0 along with the rest of the Servo
+  home ([ADR-0079](adr/0079-a-session-writes-in-its-own-worktree.md)). The rest of the home,
+  other worktrees included, stays read-only.
+- A sandboxed command on macOS can no longer read the arguments or environment of a process it did
+  not start, which held Servo's provider keys and a `!` command's token
+  ([ADR-0078](adr/0078-a-command-reads-only-its-own-processes.md)). `lsof` there lists only the command's own processes,
+  and `launchctl print` is refused.
 - `/system-prompt` and `servo session inspect --system-prompt` show the real prompt between two
   lines and name each contribution's block at the right. The page dims everything that is not the
   prompt and keeps the name at the top while a block is scrolled through. The prompt report and
@@ -11,6 +22,22 @@
   field ([ADR-0076](adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). The model
   can ask for both, and a session resumed on a later day sent a different prefix for the date
   alone.
+- The config files have a JSON Schema at `getservo.dev/config.json` (`F152`,
+  [ADR-0077](adr/0077-generated-config-schema.md)), generated from core's key tree and from
+  `Plugin::config_schema`. [Configuration](tech/config.md#json-schema) says what it checks.
+- Small terminal fixes (`F145`). `--help` or `-h` right after a slash command prints its help page
+  instead of running it, every box takes the mouse wheel, `diff` fences and footnotes are drawn, and
+  a config file may name a `$schema` without asking a project for trust.
+- The transcript reads at a glance (`F146`, in part): a `!` line is drawn as a turn, real command
+  names are coloured, MCP calls are counted, web and mail links are clickable, and a `mermaid` fence
+  is drawn as a diagram only where every label survives
+  ([ADR-0070](adr/0070-mermaid-drawn-or-shown-as-source.md)).
+- A command's short answer is a muted `✦` feedback message, and `/reload` is one line that warns only
+  about weaker containment, an ignored setting, or a cleared reasoning effort. Its cache and plugin
+  notes stay in the report and are no longer shown.
+- `/resume` opens a session from words of its title, from any checkout of the repository, command
+  help is a lead and bullets, and a slash command can complete its arguments, as `/resume` and
+  `/help` do (`F147`).
 - What a sandboxed command may not read can no longer be taken to a readable path. The `macos`
   profile refuses to clone a folder above a protected or read-denied path, and to move or remove a
   read-denied path or a folder above it. A symbolic link on the way to either kind of path stays in

@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
     AgentWork, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell, ShellCall,
-    ShellSettings,
+    ShellSettings, Standing,
 };
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
@@ -196,7 +196,7 @@ impl Ground {
         session: &SessionId,
     ) -> Result<(AgentWorktree, Vec<String>), Fail> {
         let root = self.worktrees.root()?;
-        let trust = self.worktrees.source_trust(source)?;
+        let (content, standing) = self.worktrees.source_standing(source)?;
         // A session below the top of its checkout cannot write there, and what is
         // recorded has to go somewhere. An agent in a worktree can write it as well.
         let objects: Vec<PathBuf> = Checkout::detect(source)
@@ -229,12 +229,12 @@ impl Ground {
                 }
             ));
         }
-        if trust.is_trusted() {
+        if !matches!(standing, Standing::Untrusted(_)) {
             let missing = agent::Tree::find(&started.worktree, Some(&root))
                 .ok()
                 .flatten()
                 .and_then(|tree| {
-                    let missing = tree.left_out(trust.content().files()).ok()?;
+                    let missing = tree.left_out(&content.files()).ok()?;
                     let first = missing.first()?;
                     Some(match missing.len() {
                         1 => format!("{first:?}, which is"),
@@ -242,10 +242,17 @@ impl Ground {
                     })
                 });
             if let Some(missing) = missing {
-                notes.push(format!(
-                    "The agent will run as if this project were not trusted: its worktree \
-                     will not have {missing} not in git."
-                ));
+                let mut note = format!(
+                    "The agent will run without {missing} not in git, so not in its worktree."
+                );
+                // Its own grant reaches a worktree only for the same files. What it takes
+                // from the main checkout covers fewer of them too.
+                if standing == Standing::Granted
+                    && Checkout::detect(source).is_some_and(|checkout| checkout.is_linked())
+                {
+                    note.push_str(" It may also run as if this project were not trusted.");
+                }
+                notes.push(note);
             }
         }
         Ok((started.worktree, notes))
@@ -261,7 +268,6 @@ impl Ground {
         if let Some(path) = tree.path() {
             return Ok((path.to_path_buf(), false));
         }
-        let trust = self.worktrees.source_trust(Path::new(&held.source))?;
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
@@ -270,8 +276,8 @@ impl Ground {
                 tree.fill(&path, &|line| confined.run(line))
                     .map_err(refused)
             })
-            .and_then(|()| self.worktrees.inherit_trust(&trust, &path))
-            .and_then(|()| tree.settle(&path).map_err(refused));
+            .and_then(|()| self.worktrees.settle_trust(Path::new(&held.source), &path))
+            .and_then(|_| tree.settle(&path).map_err(refused));
         if let Err(fail) = ready {
             // One that stays is marked as unfinished, and goes the next time.
             let _ = tree.take_down(&path);

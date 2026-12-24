@@ -3,7 +3,8 @@
 //! The tables between `{/* config:<root> */}` and `{/* /config */}` are written
 //! from the tree here; `task docs:config` rewrites them.
 
-use super::super::{Config, ConfigError, Sources, load};
+use super::super::extract::ECHO_TOKENS;
+use super::super::{CacheMode, Config, ConfigError, RequestParam, Sources, load};
 use super::*;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -115,8 +116,8 @@ fn kind(node: &Node) -> String {
         Node::Integer => "integer".to_owned(),
         Node::Number => "number".to_owned(),
         Node::Bool => "boolean".to_owned(),
-        Node::Strings => "array of strings".to_owned(),
-        Node::Any => "any".to_owned(),
+        Node::Strings | Node::StringsOf(_) => "array of strings".to_owned(),
+        Node::Any(_) => "any".to_owned(),
         Node::Object(_) | Node::OpenObject(_) | Node::Map(_) => "object".to_owned(),
     }
 }
@@ -362,21 +363,33 @@ fn a_value_that_is_not_the_default_is_told_apart() {
 fn every_listed_value_loads_and_no_other_does() {
     let mut tried = 0;
     for (path, entry) in every_entry() {
-        let Node::OneOf(values) = entry.node else {
-            continue;
+        // A list takes its values in an array, a token one as it is.
+        let (values, listed) = match entry.node {
+            Node::OneOf(values) | Node::Any(Form::Token(values)) => (values, false),
+            Node::StringsOf(values) => (values, true),
+            _ => continue,
+        };
+        let given = |value: &str| {
+            let value = if listed { json!([value]) } else { json!(value) };
+            loaded(&with(base(), &path, value))
         };
         let key = path.join(".");
         for value in values {
             tried += 1;
-            loaded(&with(base(), &path, json!(value)))
-                .unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
+            given(value).unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
         }
-        assert!(
-            loaded(&with(base(), &path, json!("nope"))).is_err(),
-            "{key}"
-        );
+        assert!(given("nope").is_err(), "{key}");
     }
     assert!(tried > 0, "no key lists its values");
+}
+
+/// A token the extractor learns has to reach the tree, or the JSON Schema would
+/// flag a value that loads.
+#[test]
+fn the_listed_tokens_are_every_token_the_code_takes() {
+    assert_eq!(CACHE_MODES, CacheMode::ALL.map(CacheMode::as_str));
+    assert_eq!(ECHOES, ECHO_TOKENS.map(|(token, _)| token));
+    assert_eq!(REQUEST_PARAMS, RequestParam::ALL.map(RequestParam::as_str));
 }
 
 #[test]

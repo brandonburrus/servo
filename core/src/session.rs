@@ -316,6 +316,8 @@ pub struct SessionRefresh {
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
+    /// The [`warnings`](Self::warnings) that say a setting is ignored.
+    pub ignored: Vec<Warning>,
     /// Runs after `session.reloaded` is committed, before the caller is answered.
     pub on_commit: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -360,6 +362,7 @@ fn reload_report(
         .with_plugins(refresh.plugins.clone())
         .with_slash_commands(slash_commands)
         .with_warnings(std::mem::take(&mut refresh.warnings))
+        .with_attention(std::mem::take(&mut refresh.ignored))
 }
 
 /// What a reload changed about how commands are confined, which a config edit
@@ -2116,8 +2119,9 @@ impl Session {
         if let Some(dispatcher) = &self.settings.dispatcher {
             report.warnings.extend(dispatcher.warnings());
         }
+        let mut pressing = Vec::new();
         if let Some(effort) = cleared {
-            report.warnings.push(Warning::new(
+            pressing.push(Warning::new(
                 format!(
                     "the reasoning effort {effort} was cleared: the reloaded model does not \
                      declare it, so the model's configured default applies"
@@ -2127,7 +2131,9 @@ impl Session {
                     .to_owned(),
             ));
         }
-        report.warnings.extend(confinement);
+        pressing.extend(confinement);
+        report.warnings.extend(pressing.iter().cloned());
+        report.attention.extend(pressing);
         if self.settings.reasoning.caching != CacheMode::None
             && let Some(note) = cache_reset_note(cache_causes)
         {
@@ -3731,7 +3737,9 @@ impl Session {
             && !cancel.is_cancelled()
         {
             let refused = refused.clone();
-            let escalated = self.escalate(call, refused, cancel, tap, Some(clock)).await;
+            let escalated = self
+                .escalate(&self.shell, call, refused, cancel, tap, Some(clock))
+                .await;
             return (escalated.outcome, Some(escalated.note));
         }
         (outcome, None)

@@ -267,6 +267,9 @@ impl ErrorKind {
 pub enum NoticeKind {
     /// The context was compacted, or the request to compact it had nothing to do.
     Compaction,
+    /// A short status the harness tells the person, such as what a command did
+    /// or why it did nothing.
+    Feedback,
     /// A kind this build does not know, preserved verbatim.
     #[doc(hidden)]
     Other(String),
@@ -277,10 +280,10 @@ impl NoticeKind {
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Self {
         let value = raw.into();
-        if value == "compaction" {
-            Self::Compaction
-        } else {
-            Self::Other(value)
+        match value.as_str() {
+            "compaction" => Self::Compaction,
+            "feedback" => Self::Feedback,
+            _ => Self::Other(value),
         }
     }
 
@@ -289,6 +292,7 @@ impl NoticeKind {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Compaction => "compaction",
+            Self::Feedback => "feedback",
             Self::Other(raw) => raw,
         }
     }

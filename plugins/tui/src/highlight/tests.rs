@@ -522,3 +522,49 @@ fn a_highlighter_can_resume_after_a_checkpoint() {
         assert_eq!(tail, whole[split..], "checkpoint at {split}");
     }
 }
+
+/// A diff is coloured by the line: no word on it is read as code.
+#[test]
+fn a_diff_colours_whole_lines_as_added_or_removed() {
+    let diff = "\
+diff --git a/x.rs b/x.rs
+index 1111111..2222222 100644
+--- a/x.rs
++++ b/x.rs
+@@ -1,2 +1,2 @@
+ fn keep() {}
+-let old_name = 1;
+--- an SQL comment that was removed
++let new_name = 2;
++++counter;";
+    for language in ["diff", "patch"] {
+        let got: Vec<(String, Group)> = tokens(language, diff)
+            .into_iter()
+            .map(|token| (token.text, token.group))
+            .collect();
+        let want = [
+            ("diff --git a/x.rs b/x.rs", Group::PreProc),
+            ("index 1111111..2222222 100644", Group::PreProc),
+            ("--- a/x.rs", Group::PreProc),
+            ("+++ b/x.rs", Group::PreProc),
+            ("@@ -1,2 +1,2 @@", Group::Type),
+            (" fn keep() {}", Group::Normal),
+            ("-let old_name = 1;", Group::Error),
+            ("--- an SQL comment that was removed", Group::Error),
+            ("+let new_name = 2;", Group::Variable),
+            ("+++counter;", Group::Variable),
+        ]
+        .map(|(text, group)| (text.to_owned(), group));
+        assert_eq!(got, want, "{language}");
+    }
+}
+
+/// A fence with no header and no hunk line, as a model often writes one, still
+/// colours what was added and removed.
+#[test]
+fn a_bare_diff_colours_its_lines() {
+    assert_group("diff", "-before", "-before", Group::Error);
+    assert_group("diff", "+after", "+after", Group::Variable);
+    assert_group("diff", "unchanged words", "unchanged words", Group::Normal);
+    assert!(tokens("diff", "\n").is_empty());
+}

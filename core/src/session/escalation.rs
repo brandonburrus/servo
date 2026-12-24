@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
-use crate::shell::{CallClock, Outcome, OutputTap, ShellCall, ShellError};
+use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
 
 /// The refusals named in a result, at most.
 const NAMED_DENIALS: usize = 5;
@@ -144,23 +144,63 @@ pub(super) struct Escalated {
 
 impl Session {
     /// Ask whether `call`, which `outcome` says was refused, should run again,
-    /// and run it again if so.
+    /// and run it again in `shell` if so.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn escalate(
         &self,
+        shell: &Shell,
         call: ShellCall<'_>,
         outcome: Outcome,
         cancel: &CancellationToken,
         live: &dyn OutputTap,
         clock: Option<&CallClock>,
     ) -> Escalated {
-        let offer = self.shell.grant_for(&outcome.denials);
+        let offer = shell.grant_for(&outcome.denials);
+        let detail = Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone());
+        let (decision, by) = self.decide(call.call_id, detail, cancel).await;
+
+        let denied = named(&outcome.denials);
+        let grant = granted(decision, offer);
+        let refusal = refused_by(by);
+        // Nothing runs on an approval the log does not hold.
+        let Some(grant) =
+            grant.filter(|_| !cancel.is_cancelled() && self.emitter.failure().is_none())
+        else {
+            return Escalated {
+                outcome: Ok(outcome),
+                note: format!("[sandbox denied: {denied}. Not rerun: {refusal}.]"),
+            };
+        };
+        let note = format!(
+            "[sandbox denied: {denied}. This is the result of running the whole command a second \
+             time with {}.]",
+            described(&grant)
+        );
+        let call = ShellCall {
+            grant: Some(&grant),
+            ..call
+        };
+        let redaction = self.redaction.pass();
+        Escalated {
+            outcome: shell
+                .run_with_clock_and_redaction(call, cancel, Some(live), redaction.as_ref(), clock)
+                .await,
+            note,
+        }
+    }
+
+    /// Put one request about the call `call_id` to whoever decides, and record
+    /// the request and the answer.
+    pub(super) async fn decide(
+        &self,
+        call_id: &str,
+        detail: Escalation,
+        cancel: &CancellationToken,
+    ) -> (ApprovalDecision, ApprovalBy) {
+        let offer = detail.grant.clone();
         let approval_id = ApprovalId::new(self.mint("apr"));
         let report = self.approvals.report();
-        let detail = self.redacted(Escalation::new(
-            outcome.status.code,
-            outcome.denials.clone(),
-            offer.clone(),
-        ));
+        let detail = self.redacted(detail);
         let mut verdict = crate::hooks::Verdict::Continue;
         if self
             .hooks
@@ -168,7 +208,7 @@ impl Session {
         {
             let mut payload = self.hook_payload(servo_agent_sdk::HookPoint::PermissionRequest);
             payload.approval_id = Some(approval_id.to_string());
-            payload.call_id = Some(call.call_id.to_owned());
+            payload.call_id = Some(call_id.to_owned());
             payload.kind = Some(ESCALATION_KIND.to_owned());
             payload.detail = serde_json::to_value(&detail).ok();
             payload.offer = offer
@@ -198,7 +238,7 @@ impl Session {
         });
         self.emitter.commit(CommittedPayload::ApprovalRequested {
             approval_id: approval_id.clone(),
-            call_id: CallId::from(call.call_id),
+            call_id: CallId::from(call_id),
             detail,
         });
         // A request the log could not take is never shown, so nobody will
@@ -229,20 +269,14 @@ impl Session {
                 }
             }
         };
-        let grant = match (decision, offer) {
-            (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
-            (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
-            _ => None,
-        };
         // The one check for every answer: a hook's, a person's, or the policy's.
         let undoes_read_only = read_only
-            && grant
-                .as_ref()
-                .is_some_and(|grant| reaches_project(grant, Path::new(self.cwd())));
-        let (grant, decision, by) = if undoes_read_only {
-            (None, ApprovalDecision::Deny, ApprovalBy::Policy)
+            && granted(decision, offer)
+                .is_some_and(|grant| reaches_project(&grant, Path::new(self.cwd())));
+        let (decision, by) = if undoes_read_only {
+            (ApprovalDecision::Deny, ApprovalBy::Policy)
         } else {
-            (grant, decision, by)
+            (decision, by)
         };
         self.approvals.forget_approval(&approval_id);
         self.emitter.commit(CommittedPayload::ApprovalResolved {
@@ -250,40 +284,7 @@ impl Session {
             decision,
             by,
         });
-
-        let denied = named(&outcome.denials);
-        let refusal = match by {
-            ApprovalBy::User => "refused by the user",
-            ApprovalBy::Policy => "refused by policy",
-            ApprovalBy::Hook => "refused by hook",
-            _ => "refused by an unknown approver",
-        };
-        // Nothing runs on an approval the log does not hold.
-        let Some(grant) =
-            grant.filter(|_| !cancel.is_cancelled() && self.emitter.failure().is_none())
-        else {
-            return Escalated {
-                outcome: Ok(outcome),
-                note: format!("[sandbox denied: {denied}. Not rerun: {refusal}.]"),
-            };
-        };
-        let note = format!(
-            "[sandbox denied: {denied}. This is the result of running the whole command a second \
-             time with {}.]",
-            described(&grant)
-        );
-        let call = ShellCall {
-            grant: Some(&grant),
-            ..call
-        };
-        let redaction = self.redaction.pass();
-        Escalated {
-            outcome: self
-                .shell
-                .run_with_clock_and_redaction(call, cancel, Some(live), redaction.as_ref(), clock)
-                .await,
-            note,
-        }
+        (decision, by)
     }
 
     /// The copy of `detail` the log keeps.
@@ -305,6 +306,25 @@ impl Session {
             }
         }
         detail
+    }
+}
+
+/// What `decision` lets a command run with, given what was offered.
+fn granted(decision: ApprovalDecision, offer: Option<Capabilities>) -> Option<Grant> {
+    match (decision, offer) {
+        (ApprovalDecision::AllowUnsandboxed, _) => Some(Grant::Unsandboxed),
+        (ApprovalDecision::AllowOnce, Some(offer)) => Some(Grant::Capabilities(offer)),
+        _ => None,
+    }
+}
+
+/// Who said no, as a result tells it.
+pub(super) fn refused_by(by: ApprovalBy) -> &'static str {
+    match by {
+        ApprovalBy::User => "refused by the user",
+        ApprovalBy::Policy => "refused by policy",
+        ApprovalBy::Hook => "refused by hook",
+        _ => "refused by an unknown approver",
     }
 }
 

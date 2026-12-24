@@ -180,7 +180,25 @@ async fn grep_narrows_the_listing_and_a_missing_pattern_is_a_usage_error() {
     assert!(missing.stderr.contains("--grep needs a pattern"));
     let extra = run(&command, &["--grep", "one", "two"]).await;
     assert_eq!(extra.exit_code, 2);
-    assert!(extra.stderr.contains("takes one pattern"));
+    assert!(extra.stderr.contains("one --grep pattern"));
+}
+
+#[tokio::test]
+async fn all_is_taken_alone_and_on_either_side_of_grep() {
+    let fake = Arc::new(Fake::serving());
+    let command = command(&fake);
+
+    for line in [
+        &["--all"][..],
+        &["--all", "--grep", "return"],
+        &["--grep", "return", "--all"],
+    ] {
+        let outcome = run(&command, line).await;
+        assert_eq!(outcome.exit_code, 0, "{line:?}: {}", outcome.stderr);
+        assert!(outcome.stdout.contains("echo"), "{line:?}");
+    }
+    let extra = run(&command, &["--all", "echo"]).await;
+    assert_eq!(extra.exit_code, 2);
 }
 
 #[tokio::test]
@@ -514,6 +532,7 @@ fn the_spec_names_the_command_after_the_server_and_documents_its_forms() {
     );
     for form in [
         "mcp-fixture                            list the server's tools",
+        "mcp-fixture --all",
         "mcp-fixture --grep <pattern>",
         "mcp-fixture <tool> --help",
         "mcp-fixture <tool> --json '<object>'",

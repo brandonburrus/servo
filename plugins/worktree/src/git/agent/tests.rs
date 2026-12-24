@@ -2,6 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 
 use super::super::testing::{repository, run};
+use super::super::{add, remove};
 use super::*;
 
 /// A repository `proj` with a README, and the places worktrees and scratch files go.
@@ -858,6 +859,40 @@ fn a_branch_the_owner_made_later_is_not_deleted() {
     assert!(world.has_branch("agents/parser"));
 }
 
+/// A person's worktree goes where an agent's does once the name is free, and the session
+/// that had the agent still cleans up after it.
+#[test]
+fn a_worktree_a_person_made_later_is_left_alone() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    world.end(&held, false);
+    assert!(!path.exists(), "it did nothing");
+
+    let theirs = add(&world.repo, &world.root(), Some("parser"), FOLDER).expect("a free name");
+    assert_eq!((&theirs.path, &*theirs.branch), (&path, &*held.branch));
+    put(&path, "half", "done\n");
+    assert_eq!(world.tree(&held).path(), None, "the agent has none");
+    assert_eq!(world.end(&held, true), Left::default());
+    assert_eq!(run(&path, &["status", "--porcelain"]), "?? half\n");
+
+    let refused = world.tree(&held).attach(&sandboxed).expect_err("in use");
+    assert!(refused.problem.contains("is checked out in"), "{refused}");
+
+    // Their branch outlives their worktree when it holds work.
+    run(&path, &["add", "half"]);
+    run(&path, &["commit", "--quiet", "-m", "theirs"]);
+    remove(&world.repo, &path, false).expect("removed");
+    let refused = world.tree(&held).attach(&sandboxed).expect_err("theirs");
+    assert!(
+        refused.problem.contains("not this agent's branch"),
+        "{refused}"
+    );
+    assert_eq!(world.end(&held, true), Left::default());
+    world.tree(&held).forget(&sandboxed);
+    assert!(world.has_branch("agents/parser"));
+}
+
 #[test]
 fn a_name_the_owners_branches_leave_no_room_for_is_refused() {
     let world = World::new();
@@ -868,7 +903,7 @@ fn a_name_the_owners_branches_leave_no_room_for_is_refused() {
     assert!(refusal.problem.contains("agents"), "{refusal}");
 
     let other = World::new();
-    super::super::add(&other.repo, &other.root(), Some(FOLDER), "").expect("a free name");
+    add(&other.repo, &other.root(), Some(FOLDER), "").expect("a free name");
     let refusal = other
         .start_from(&other.repo, Some("parser"))
         .expect_err("refused");
@@ -1199,8 +1234,7 @@ fn a_file_the_worktree_will_not_have_is_named() {
         "link/a/SKILL.md",
         "local/SKILL.md",
         "skills/a/SKILL.md",
-    ]
-    .map(str::to_owned);
+    ];
     assert_eq!(
         world.tree(&held).left_out(&files).expect("git answers"),
         [".local/SKILL.md", "link/a/SKILL.md", "local/SKILL.md"]

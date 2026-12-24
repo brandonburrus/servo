@@ -290,6 +290,24 @@ impl Pager {
         Control::Stay
     }
 
+    /// Move for a notch of the wheel: a row of a table, stopping at its ends where
+    /// a key would wrap, or `lines` of text.
+    pub(crate) fn wheel(&mut self, down: bool, lines: usize) {
+        let motion = if down { Motion::Down } else { Motion::Up };
+        match self.mode() {
+            Mode::List => {
+                let end = match down {
+                    true => self.rows().len().saturating_sub(1),
+                    false => 0,
+                };
+                if self.cursor.picked != end {
+                    self.go(motion);
+                }
+            }
+            Mode::Read | Mode::Detail => (0..lines).for_each(|_| self.go(motion)),
+        }
+    }
+
     /// Leave an open detail for the table under it. `false` when there was none to
     /// leave, which is when `Esc` closes the page instead.
     fn back(&mut self) -> bool {

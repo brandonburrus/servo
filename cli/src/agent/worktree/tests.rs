@@ -461,12 +461,12 @@ fn a_worktree_is_trusted_as_its_source_is() {
     });
 }
 
-/// The project config is trusted for what is beside it, so an agent that lacks a file
-/// has to go on without the part of it that needs trust, and whoever starts it is told.
+/// What the main checkout is trusted for covers a worktree that has fewer of its files.
+/// The agent does without the ones git has not, and whoever starts it is told.
 #[test]
-fn an_agent_missing_a_trusted_file_runs_untrusted_and_says_so() {
+fn an_agent_missing_a_trusted_file_is_trusted_and_says_what_it_lacks() {
     in_world(
-        "an_agent_missing_a_trusted_file_runs_untrusted_and_says_so",
+        "an_agent_missing_a_trusted_file_is_trusted_and_says_what_it_lacks",
         "none",
         |world| {
             commit(&world.project, ".gitignore", ".local\n");
@@ -477,17 +477,74 @@ fn an_agent_missing_a_trusted_file_runs_untrusted_and_says_so() {
             );
             world.write(".local/a/SKILL.md", "a\n");
             world.write(".local/b/SKILL.md", "b\n");
+            let (recorded, notes) = world.start("before");
+            assert_eq!(notes, Vec::<String>::new(), "nothing here is trusted");
+            world.close(&recorded);
+
             world.grant();
             let (recorded, notes) = world.start("parser");
             assert_eq!(
                 notes,
                 [
-                    "The agent will run as if this project were not trusted: its worktree will \
-                  not have \".local/a/SKILL.md\" and 1 more, which are not in git."
+                    "The agent will run without \".local/a/SKILL.md\" and 1 more, which are \
+                     not in git, so not in its worktree."
                 ]
             );
-            world.open(&recorded, None).expect("it runs all the same");
-            assert!(!world.trusted(&world.place("parser")));
+            world.open(&recorded, None).expect("opened");
+            let path = world.place("parser");
+            assert!(world.trusted(&path));
+
+            // It is the checkout's trust, so it ends with it.
+            let content = ProjectContent::resolve(&world.project).expect("content");
+            world.trust().revoke(content.root()).expect("revoked");
+            assert!(!world.trusted(&path));
+        },
+    );
+}
+
+/// Its own grant is copied for the same files alone, and the main checkout lends none.
+#[test]
+fn an_agent_of_a_worktree_trusted_by_itself_is_trusted_for_all_its_files_or_not_at_all() {
+    in_world(
+        "an_agent_of_a_worktree_trusted_by_itself_is_trusted_for_all_its_files_or_not_at_all",
+        "none",
+        |world| {
+            commit(&world.project, ".gitignore", ".local\n");
+            commit(&world.project, ".servo.json", "{}\n");
+            let source = world.project.with_file_name("beside");
+            let at = source.to_string_lossy();
+            git_in(
+                &world.project,
+                &["worktree", "add", "--quiet", "-b", "beside", &at],
+            );
+            let source = source.canonicalize().expect("a worktree");
+            let grant = || {
+                let content = ProjectContent::resolve(&source).expect("content");
+                world.trust().grant(&content).expect("granted");
+            };
+            let start = |label: &str| {
+                let setup = world.prepare(&spec(label), &source).expect("it can start");
+                let mut recorded = ChildSpawnSpec::new("go");
+                recorded.worktree = setup.worktree;
+                world.open(&recorded, None).expect("opened");
+                setup.notes
+            };
+
+            grant();
+            assert_eq!(start("parser"), Vec::<String>::new());
+            assert!(world.trusted(&world.place("parser")));
+            assert!(!world.trusted(&world.project));
+
+            put(&source, ".local/a/SKILL.md", "a\n");
+            grant();
+            assert_eq!(
+                start("lexer"),
+                [
+                    "The agent will run without \".local/a/SKILL.md\", which is not in git, so \
+                     not in its worktree. It may also run as if this project were not trusted."
+                ]
+            );
+            assert!(!world.trusted(&world.place("lexer")));
         },
     );
 }

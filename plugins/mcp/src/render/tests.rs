@@ -127,11 +127,59 @@ fn a_long_listing_is_capped_and_points_at_grep() {
         .count();
     assert_eq!(listed, LISTING_LIMIT);
     assert!(
-        text.contains("... and 60 more; run mcp-srv --grep <pattern> to narrow the list"),
+        text.contains(
+            "... and 60 more; run mcp-srv --grep <pattern> to narrow the list, or mcp-srv --all"
+        ),
         "{text}"
     );
     assert!(text.contains("tool-039"));
     assert!(!text.contains("tool-040"));
+}
+
+fn grep(pattern: &str) -> Narrow<'_> {
+    Narrow {
+        grep: Some(pattern),
+        all: false,
+    }
+}
+
+#[test]
+fn all_lists_every_tool_past_the_cap() {
+    let narrow = Narrow {
+        grep: None,
+        all: true,
+    };
+    let text = tool_list_matching("srv", "stdio", &many_tools(100), false, false, narrow);
+
+    assert!(text.contains("tool-099"), "{text}");
+    assert!(!text.contains("more;"), "{text}");
+}
+
+#[test]
+fn a_grep_that_matches_nothing_offers_the_closest_names() {
+    let tools = [
+        tool("create_issue", Some("Open one."), json!({})),
+        tool("list_issues", Some("Show them."), json!({})),
+        tool("search_code", Some("Look through files."), json!({})),
+    ];
+    let text = tool_list_matching("gh", "http", &tools, false, false, grep("isue"));
+
+    assert!(
+        text.ends_with("Nothing matches \"isue\". Close names: create_issue, list_issues\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_grep_close_to_no_name_points_at_all() {
+    let tools = [tool("search_code", None, json!({}))];
+    let text = tool_list_matching("gh", "http", &tools, false, false, grep("zzzz\u{1b}"));
+
+    assert!(
+        text.ends_with("Run mcp-gh --all to list every tool.\n"),
+        "{text}"
+    );
+    assert!(!text.contains('\u{1b}'), "the pattern is escaped: {text:?}");
 }
 
 #[test]
@@ -141,7 +189,7 @@ fn grep_narrows_the_listing_case_insensitively_by_name_and_description() {
         tool("write_file", Some("Write a FILE."), json!({})),
         tool("search", Some("Find things."), json!({})),
     ];
-    let text = tool_list_matching("srv", "stdio", &tools, false, false, Some("file"));
+    let text = tool_list_matching("srv", "stdio", &tools, false, false, grep("file"));
     assert!(
         text.starts_with("srv: stdio server, 2 of 3 tools\n\n"),
         "{text}"
@@ -159,11 +207,13 @@ fn a_capped_grep_listing_still_reports_the_number_matching() {
         &many_tools(100),
         false,
         false,
-        Some("generated"),
+        grep("generated"),
     );
     assert!(text.starts_with("srv: stdio server, 100 of 100 tools\n\n"));
     assert!(
-        text.contains("... and 60 more; run mcp-srv --grep <pattern> to narrow the list"),
+        text.contains(
+            "... and 60 more; run mcp-srv --grep <pattern> to narrow the list, or mcp-srv --all"
+        ),
         "{text}"
     );
 }
@@ -185,7 +235,7 @@ fn a_read_only_listing_marks_what_cannot_be_called_and_says_what_the_mark_means(
     ];
 
     assert_eq!(
-        tool_list_matching("srv", "stdio", &tools, true, false, None),
+        tool_list_matching("srv", "stdio", &tools, true, false, Narrow::default()),
         "srv: stdio server, 3 tools\n\
          [refused] marks a tool this read-only session cannot call\n\n\
          bare   [refused]\n\
@@ -202,11 +252,11 @@ fn a_read_only_listing_with_nothing_to_mark_does_not_explain_the_mark() {
     ];
 
     assert_eq!(
-        tool_list_matching("srv", "stdio", &tools, true, false, Some("read")),
+        tool_list_matching("srv", "stdio", &tools, true, false, grep("read")),
         "srv: stdio server, 1 of 2 tools\n\nread  Read it.\n"
     );
     assert_eq!(
-        tool_list_matching("srv", "stdio", &[], true, false, None),
+        tool_list_matching("srv", "stdio", &[], true, false, Narrow::default()),
         "srv: stdio server, 0 tools\n"
     );
 }

@@ -28,6 +28,15 @@ By default on macOS, a command can:
   writable.
 - Create processes and signal only processes in the same sandbox.
 
+A command can also read the command line and environment of only the processes
+it started. Keys often sit in another program's environment, including Servo's
+own. `launchctl print`, which shows what `launchctl setenv` stored, is refused.
+
+The same rule limits `lsof` and tools like it. They leave out your own programs
+and anything an earlier command or a background job started, so `lsof` can print
+nothing for a port that is in use. `netstat -anv` still names the process
+listening there.
+
 Protected paths are denied for reading and writing. Your user home protects
 `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
 `~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
@@ -36,8 +45,9 @@ directory, `history`, and `logs`. The resolved config file protects its path
 wherever it points. A protected path is denied even when it does not exist yet.
 
 Nothing else in your Servo home is writable either, apart from the session's
-`tmp/`. That includes the cached model prices a cost limit uses, so a command
-cannot zero a price.
+`tmp/` and, in a [worktree](/docs/use/worktrees/) at the default location, the
+worktree you are working in. That includes the cached model prices a cost limit
+uses, so a command cannot zero a price.
 
 Commands cannot write git metadata such as hooks and configuration in your
 workspace, nested repositories, or a linked worktree's data. In a linked
@@ -187,6 +197,21 @@ so a background process it left does not keep access.
 One rerun may not be enough for a tool that writes to several folders one after
 another. Change configuration to grant broader access to every command.
 
+### Before a `!` line reads a secret
+
+The sandbox keeps commands away from the keychain, so a `!` line that names
+`servo secret get` would fail to read. In a pipeline it would not even fail: the
+line's status is the last program's, and that program would receive nothing.
+Servo asks before such a line runs, with two choices:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | Nothing runs. |
+| `Run once without the sandbox` | The whole line runs with no confinement, including any script it calls. |
+
+Servo reads the words of the line, so it does not ask about a read hidden in a
+script, a variable, or an alias.
+
 ### Runs with nobody to ask
 
 `servo run` never waits for an answer. `permissions.approval.headless` decides:
@@ -281,6 +306,10 @@ attempt is a configuration error naming the file and key.
   configuration. A project file cannot do this. Disabling the `sandbox` plugin
   while `mode` still resolves to `macos` makes startup fail; set `mode: "none"`
   explicitly to opt out.
+- An unconfined command can read the environment of your other programs, Servo
+  included, so keeping a key out of the command's own environment does not hide
+  it. This covers `mode: "none"`, the default outside macOS, and a rerun you
+  approve to run without the sandbox.
 - Reads are broadly allowed outside the protected and `read_deny` paths, so a
   command can read ordinary files your account can read. The sandbox restricts
   writes, credential and history paths, process signalling, and egress. It is
@@ -294,9 +323,10 @@ attempt is a configuration error naming the file and key.
   project and approved that server.
 - A rerun approval covers one run. Change the policy in configuration for
   broader access.
-- `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
-  guardrail rather than a security boundary. The executor's confinement and the
-  OS keychain's access controls are the boundary.
+- `SERVO_BASH`, which hides `servo secret` from model-started commands (not from
+  a command you run with `!`), is a guardrail rather than a security boundary.
+  The executor's confinement and the OS keychain's access controls are the
+  boundary.
 
 ## Recap
 

@@ -18,7 +18,7 @@ use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
 
 use super::{
     Checkout, HEAD_COMMIT, LIST, MAX_NAME, Refusal, With, checkout_of, drawn_name, head_commit,
-    parse_entries, reason, run_git_with,
+    is_servo_branch, parse_entries, reason, run_git_with,
 };
 
 /// The first part of an agent's branch, and the folder its worktree is in.
@@ -541,6 +541,8 @@ pub struct Tree<'a> {
     path: Option<PathBuf>,
     /// Another worktree that has its branch checked out.
     elsewhere: Option<PathBuf>,
+    /// Whether its branch was gone and a person has one of that name now.
+    taken: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -568,6 +570,9 @@ impl<'a> Tree<'a> {
             }
         });
         let entries = parse_entries(&repo.git(LIST)?);
+        // A person's worktree goes to the same folder as an agent's, on a branch that is
+        // marked where no command in the sandbox can write.
+        let taken = is_servo_branch(source, &held.branch)?;
         let on_branch = |path: &Path, branch: Option<&str>| {
             path.exists() && branch == Some(held.branch.as_str())
         };
@@ -583,7 +588,7 @@ impl<'a> Tree<'a> {
                 })
             })
             .map(|entry| entry.path.clone())
-            .filter(|path| path.exists());
+            .filter(|path| path.exists() && !taken);
         let elsewhere = entries
             .iter()
             .find(|entry| {
@@ -598,6 +603,7 @@ impl<'a> Tree<'a> {
             place,
             path,
             elsewhere,
+            taken,
         }))
     }
 
@@ -624,6 +630,12 @@ impl<'a> Tree<'a> {
                 format!("{branch} is checked out in {}", other.display()),
                 "switch that checkout to another branch",
                 other.clone(),
+            ));
+        }
+        if self.taken {
+            return Err(Refusal::hinted(
+                format!("{branch} is not this agent's branch any more"),
+                "delete or rename that branch, or start a new agent",
             ));
         }
         let place = self
@@ -790,13 +802,13 @@ impl<'a> Tree<'a> {
     /// # Errors
     ///
     /// git refused.
-    pub fn left_out<'f>(&self, files: &'f [String]) -> Result<Vec<&'f str>, Refusal> {
+    pub fn left_out<'f>(&self, files: &[&'f str]) -> Result<Vec<&'f str>, Refusal> {
         if files.is_empty() {
             return Ok(Vec::new());
         }
         let needed: Vec<(&str, Vec<String>)> = files
             .iter()
-            .map(|file| (file.as_str(), committed_as(&self.repo.dir, file)))
+            .map(|file| (*file, committed_as(&self.repo.dir, file)))
             .collect();
         let mut args = vec!["ls-tree", "-z", "--name-only", &self.held.start, "--"];
         args.extend(
@@ -815,6 +827,9 @@ impl<'a> Tree<'a> {
 
     /// The commit the branch is at.
     fn tip(&self) -> Option<String> {
+        if self.taken {
+            return None;
+        }
         let reference = format!("refs/heads/{}", self.held.branch);
         self.repo
             .git(&["rev-parse", "--verify", "--quiet", &reference])

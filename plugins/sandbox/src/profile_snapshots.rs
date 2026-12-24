@@ -124,6 +124,29 @@ fn the_profile_of_a_linked_worktree_matches_its_snapshot() {
 }
 
 #[test]
+fn the_profile_of_a_worktree_under_the_servo_home_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("main/.git/HEAD", "ref: refs/heads/main\n");
+    tree.write("main/.git/worktrees/wt/commondir", "../..\n");
+    let workspace = "home/.servo/worktrees/main/agents/wt";
+    let pointer = tree.root.join(workspace).join(".git");
+    tree.write(
+        "main/.git/worktrees/wt/gitdir",
+        &format!("{}\n", pointer.display()),
+    );
+    let gitdir = tree.root.join("main/.git/worktrees/wt");
+    tree.write(
+        &format!("{workspace}/.git"),
+        &format!("gitdir: {}\n", gitdir.display()),
+    );
+    let context = tree.context(workspace, NetworkPolicy::default());
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("servo_home_worktree", tree.portable(&profile));
+}
+
+#[test]
 fn the_profile_with_a_granted_folder_matches_its_snapshot() {
     let tree = Tree::new();
     tree.write("work/.git/HEAD", "ref: refs/heads/main\n");
@@ -137,18 +160,6 @@ fn the_profile_with_a_granted_folder_matches_its_snapshot() {
     let profile = render(&context, None, None, Some(&grant));
 
     insta::assert_snapshot!("granted_folder", tree.portable(&profile));
-}
-
-/// Servo keeps worktrees under its own home, which the profile closes to writes.
-#[test]
-fn the_profile_of_a_worktree_in_the_servo_home_matches_its_snapshot() {
-    let tree = Tree::new();
-    tree.link_worktree("home/.servo/worktrees/main/wt");
-    let context = tree.context("home/.servo/worktrees/main/wt", NetworkPolicy::default());
-
-    let profile = render(&context, None, None, None);
-
-    insta::assert_snapshot!("worktree_in_servo_home", tree.portable(&profile));
 }
 
 /// The grant names the project, and the rules that refuse it come later.
@@ -197,7 +208,7 @@ fn only_a_real_worktree_in_the_servo_home_is_reopened() {
         ),
     );
     let reopened = |workspace: &str| {
-        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).worktree_in_home
+        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).own_worktree
     };
 
     let worktree = "home/.servo/worktrees/main/wt";
@@ -221,5 +232,5 @@ fn a_worktree_inside_a_protected_folder_stays_closed() {
     tree.link_worktree("home/.servo/sessions/s/wt");
     let context = tree.context("home/.servo/sessions/s/wt", NetworkPolicy::default());
 
-    assert_eq!(Layout::from_context(&context).worktree_in_home, None);
+    assert_eq!(Layout::from_context(&context).own_worktree, None);
 }

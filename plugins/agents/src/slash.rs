@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    CommandDoc, Error, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+};
 
 use crate::command::{listed, parse_ids, send, stop};
 use crate::render::{self, TABLE_HEADER, one_line};
@@ -13,12 +15,17 @@ use crate::start::{Agents, Options};
 const SUMMARY: &str = "List the agents working for this session, start one, message one, or stop \
      one.";
 const USAGE: &str = "[list | start [options] <task> | send <id> <message> | stop <id>]";
-const DETAILS: &str = "With no arguments, `/agents` lists every agent below this session, those \
-     that agents started included, and the definition files an agent can be started from. \
-     `/agents list` and `/agents ls` do the same. `/agents start [options] <task>` starts one \
-     without the model, and its answer arrives in the conversation. `/agents send <id> <message>` \
-     tells one something, and `/agents stop <id>` stops one and everything it started. The model \
-     is told what you do here at its next request.";
+const DETAILS: &str = "Lists, starts, messages, and stops this session's agents.\n\n\
+     - `/agents` lists every agent below this session, those that agents started included, and \
+     the definition files one can be started from\n\
+     - `/agents start [options] <task>` starts one without the model; its answer arrives in the \
+     conversation\n\
+     - `/agents send <id> <message>` tells one something\n\
+     - `/agents stop <id>` stops one and everything it started\n\
+     - The model is told what you do here at its next request";
+
+/// What the list says when it has nothing to show.
+const NONE: &str = "No agents";
 
 /// The `/agents` slash command.
 pub(crate) struct AgentsSlash {
@@ -30,8 +37,8 @@ impl AgentsSlash {
         Self { agents }
     }
 
-    async fn answer(&self, args: &str, session: &dyn SessionHandle) -> Result<String> {
-        match parse(args).map_err(servo_agent_sdk::Error::Invalid)? {
+    async fn answer(&self, request: Request, session: &dyn SessionHandle) -> Result<String> {
+        match request {
             Request::List => self.list(session).await,
             Request::Start { options, task } => {
                 let agent = self.agents.start(session, options, task, false).await?;
@@ -56,7 +63,7 @@ impl AgentsSlash {
         let redact = |text: &str| session.redact_text(text);
         let agents = listed(session, true).await?;
         let mut out = if agents.is_empty() {
-            "No agents".to_owned()
+            NONE.to_owned()
         } else {
             let rows = agents
                 .iter()
@@ -137,9 +144,18 @@ impl SlashCommand for AgentsSlash {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        match self.answer(args, session.as_ref()).await {
-            Ok(said) => services.print(&said),
-            Err(error) => services.print(&session.redact_text(error.message())),
+        let request = parse(args);
+        let lists = matches!(request, Ok(Request::List));
+        let answered = match request {
+            Ok(request) => self.answer(request, session.as_ref()).await,
+            Err(problem) => Err(Error::Invalid(problem)),
+        };
+        match answered {
+            Ok(said) if lists && said != NONE => services.print(&said),
+            Ok(said) => services.notice(NoticeKind::Feedback, &said),
+            Err(error) => {
+                services.notice(NoticeKind::Feedback, &session.redact_text(error.message()));
+            }
         }
         Ok(())
     }

@@ -14,7 +14,8 @@ const latest = defineCollection({
   loader: glob({
     pattern: '**/*.{md,mdx}',
     base: './content/latest',
-    retainBody: false,
+    // The `.md` pages are made from each body.
+    retainBody: true,
     generateId: ({ entry }) => entry.replace(/\.(md|mdx)$/, ''),
   }),
   schema: docSchema,

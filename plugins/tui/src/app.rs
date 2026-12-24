@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving};
 use crate::mention::{self, Mentioned};
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
@@ -61,7 +62,7 @@ const EXPAND: u64 = 64 * 1024;
 /// Two, not the scrollback's three: a transcript row is a wrapped line of a
 /// conversation rather than a line of output, so a notch is worth less of it and
 /// a reader who over-scrolls has further to walk back.
-const WHEEL: usize = 2;
+pub(crate) const WHEEL: usize = 2;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -71,9 +72,9 @@ const WHEEL: usize = 2;
 /// harness wake.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
-    /// The machine saying what it did to itself: a session started, a leftover
-    /// command stopped. True, and not news.
-    Remark,
+    /// The harness talking: what a command did or why it did nothing, a session
+    /// started, a leftover command stopped. True, and not news.
+    Feedback,
     /// The surface is asking, and will not go on without an answer.
     Question,
     /// Context was compacted, or the request had nothing to do.
@@ -143,6 +144,10 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
+        /// The stretches of `text` that name a real command or skill, drawn in
+        /// the tone the field gave them. Only a line the surface echoed knows
+        /// which of its bytes were typed, so a line read back from a log has none.
+        marks: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -267,6 +272,9 @@ pub(crate) struct Tool {
     /// Counted when the nested `job start` invocation records a zero exit, so a
     /// failed or unclosed start is not rolled up as a job.
     pub(crate) background_jobs: usize,
+    /// How many MCP tools this call ran cleanly, counted as
+    /// [`Tool::background_jobs`] is.
+    pub(crate) mcp_calls: usize,
 }
 
 /// How a command ended.
@@ -603,6 +611,8 @@ pub(crate) struct Summary {
     pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
+    /// How many MCP tools were called cleanly.
+    pub(crate) mcp_calls: usize,
 }
 
 impl Summary {
@@ -613,6 +623,7 @@ impl Summary {
             || self.questions > 0
             || self.background_jobs > 0
             || self.skills > 0
+            || self.mcp_calls > 0
     }
 }
 
@@ -661,6 +672,10 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 }
                 if tool.background_jobs > 0 {
                     summary.background_jobs += tool.background_jobs;
+                    ordinary = false;
+                }
+                if tool.mcp_calls > 0 {
+                    summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
                 if ordinary {
@@ -927,13 +942,21 @@ impl Approval {
         }
         choices.push("Run once without the sandbox".to_owned());
         decisions.push(ApprovalDecision::AllowUnsandboxed);
-        Self {
-            id,
-            question: StartupQuestion::new(
+        // Nothing refused and no status is a command asked about before it has run.
+        let (title, question) = if detail.denials.is_empty() && detail.exit_code.is_none() {
+            (
+                "This line reads a secret, which the sandbox blocks".to_owned(),
+                "Run it without the sandbox?",
+            )
+        } else {
+            (
                 format!("The sandbox refused: {}", denied.join(", ")),
                 "Run the whole command again? What it already did will happen twice.",
-                choices,
-            ),
+            )
+        };
+        Self {
+            id,
+            question: StartupQuestion::new(title, question, choices),
             decisions,
             pick: 0,
             opened: Instant::now(),
@@ -1031,6 +1054,28 @@ impl Question {
     pub(crate) fn is_choice(&self) -> bool {
         !self.choices.is_empty()
     }
+
+    /// Move to the next choice, or the next line of a written answer, stopping at
+    /// the ends. `None` when there is nothing here for the wheel to move.
+    fn wheel(&mut self, down: bool) -> Option<bool> {
+        if self.is_choice() {
+            let last = self.choices.len() - 1;
+            let next = match down {
+                true => (self.pick + 1).min(last),
+                false => self.pick.saturating_sub(1),
+            };
+            let moved = next != self.pick;
+            self.pick = next;
+            return (last > 0).then_some(moved);
+        }
+        if !self.answer.text().contains('\n') {
+            return None;
+        }
+        Some(match down {
+            true => self.answer.down_line(),
+            false => self.answer.up_line(),
+        })
+    }
 }
 
 /// A live question that is waiting for the one on screen to close.
@@ -1041,6 +1086,16 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+}
+
+/// Which way a notch of the wheel turns, `true` for down, or `None` for any other
+/// mouse report.
+pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
+    match event.kind {
+        MouseEventKind::ScrollUp => Some(false),
+        MouseEventKind::ScrollDown => Some(true),
+        _ => None,
+    }
 }
 
 /// A surface's state for one session.
@@ -1066,6 +1121,10 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// What the surface itself is waiting on, such as a command or a session
+    /// being opened. Apart from [`Status`], which is the session's and decides
+    /// what a key does.
+    pub(crate) activity: Option<String>,
     /// A command that can be cancelled is running, and takes every other key.
     pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -1106,6 +1165,8 @@ pub(crate) struct App {
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// What the command on the line offers for its arguments.
+    pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Index,
     /// What the sandbox keeps from commands, which a mention is kept from too.
@@ -1113,6 +1174,9 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
+    /// Where the line just submitted typed the name of a skill, for the row
+    /// that echoes it.
+    skill_marks: Vec<Range<usize>>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1173,6 +1237,8 @@ pub(crate) struct App {
     /// Whether the last draw actually showed the force-stop question, so Enter
     /// cannot confirm a prompt the reader has not seen.
     pub(crate) force_stop_shown: bool,
+    /// Where the box that took the field's place started on the last draw.
+    answer_top: Option<u16>,
 }
 
 /// The transcript's words for what activated the harness.
@@ -1256,6 +1322,7 @@ impl App {
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            activity: None,
             cancellable: false,
             scroll: 0,
             bottom: 0,
@@ -1269,9 +1336,11 @@ impl App {
             keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
+            offered: Offered::default(),
             files: Index::default(),
             protected: Vec::new(),
             attached: None,
+            skill_marks: Vec::new(),
             unsent: None,
             workspace: PathBuf::new(),
             scan: None,
@@ -1292,6 +1361,7 @@ impl App {
             adornment_ticks: 0,
             force_stop: false,
             force_stop_shown: false,
+            answer_top: None,
         }
     }
 
@@ -1360,6 +1430,18 @@ impl App {
             (self.startup_pick + 1) % count
         } else {
             (self.startup_pick + count - 1) % count
+        };
+    }
+
+    /// Move the startup choice one notch of the wheel, stopping at either end.
+    pub(crate) fn startup_wheel(&mut self, down: bool) {
+        let last = self
+            .startup
+            .as_ref()
+            .map_or(0, |question| question.choices.len().saturating_sub(1));
+        self.startup_pick = match down {
+            true => (self.startup_pick + 1).min(last),
+            false => self.startup_pick.saturating_sub(1),
         };
     }
 
@@ -1476,8 +1558,9 @@ impl App {
             changed |= screen.spin(crate::agents::now_ms());
         }
         if !self.status.busy() {
-            // A plugin's live status spins on an idle surface too.
-            if self.plugin_status.is_some() {
+            // A plugin's live status, or the surface's own wait, spins on an idle
+            // surface too.
+            if self.plugin_status.is_some() || self.activity.is_some() {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
             }
@@ -1531,6 +1614,7 @@ impl App {
         if let Some(screen) = &mut self.agents {
             screen.settle();
         }
+        self.answer_top = settled.answer_top;
         self.dirty = self.blocks.len();
         self.touched.clear();
     }
@@ -1573,21 +1657,52 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
-    /// What the wheel does: two rows a notch, the same way the arrows' page keys
-    /// count from the row the reader is on. Says whether the scroll moved, so a
-    /// notch that changed nothing draws no frame.
+    /// What the wheel does. A box that has something to move takes it; otherwise
+    /// it moves the transcript two rows a notch, counted from the row the reader is
+    /// on. Says whether anything moved, so a notch that changed nothing draws no
+    /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        let up = match event.kind {
-            MouseEventKind::ScrollUp => true,
-            MouseEventKind::ScrollDown => false,
-            _ => return false,
+        let Some(down) = notch(event) else {
+            return false;
         };
-        if let Some(screen) = &mut self.agents {
+        // A question goes over the `/agents` screen and gives the place back.
+        let asked = self.approval.is_some() || self.leaving.is_some() || self.question.is_some();
+        if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
+        if let Some(moved) = self.wheel_box(event.row, down) {
+            return moved;
+        }
         let before = (self.scroll, self.follow);
-        self.scroll_by(up, WHEEL);
+        self.scroll_by(!down, WHEEL);
         (self.scroll, self.follow) != before
+    }
+
+    /// Give a notch to the box that is up, or `None` when it is the transcript's.
+    ///
+    /// A box in the field's place takes it only over its own rows, since the
+    /// transcript above is what a person reads to answer it. The wheel never moves
+    /// an approval's choice: a scroll nobody meant must not change what `Enter`
+    /// grants.
+    fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
+        let over_answer = self.answer_top.is_some_and(|top| row >= top);
+        if let Some(approval) = &self.approval {
+            let scrolls = over_answer && approval.max_scroll() > 0;
+            return scrolls.then(|| {
+                let before = approval.scroll();
+                approval.scroll_by(if down { 1 } else { -1 } * WHEEL as isize);
+                approval.scroll() != before
+            });
+        }
+        if let Some(leaving) = &mut self.leaving {
+            return over_answer.then(|| leaving.wheel(down));
+        }
+        if let Some(question) = &mut self.question {
+            return over_answer.then(|| question.wheel(down)).flatten();
+        }
+        self.aside
+            .as_mut()
+            .and_then(|aside| aside.wheel(down, WHEEL))
     }
 
     /// Fold one stream item in.
@@ -1712,7 +1827,9 @@ impl App {
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
         let mut skills: Vec<String> = Vec::new();
-        for (_, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+        self.skill_marks.clear();
+        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
+            self.skill_marks.push(range);
             if !skills.contains(&name) {
                 skills.push(name);
             }
@@ -1868,12 +1985,37 @@ impl App {
     /// The line a prompt sent for a command, with the files it named shown beside it.
     pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
         self.recall(line);
+        // A line that opens with a slash is a command, and only its name is one:
+        // what follows are its arguments, which load no skill of their own.
+        let marks = match line.starts_with('/') {
+            true => self.command_name(line),
+            false => std::mem::take(&mut self.skill_marks),
+        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
             files,
             attachments: Vec::new(),
+            marks,
         });
+    }
+
+    /// The stretch of `line` that names a command or a skill this build has, or
+    /// nothing for a name it does not.
+    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        let name = &line[1..end];
+        let named = self.candidates.iter().any(|candidate| {
+            candidate.name.eq_ignore_ascii_case(name)
+                || candidate
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(name))
+        });
+        match named && !name.is_empty() {
+            true => vec![Range { start: 0, end }],
+            false => Vec::new(),
+        }
     }
 
     /// Drop what was said about a line that will never become a user message.
@@ -2356,7 +2498,8 @@ impl App {
             &self.files,
             self.input.text(),
             self.input.cursor(),
-        )?;
+        )
+        .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
@@ -2373,6 +2516,17 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// The command and its arguments as typed, for the surface to ask the
+    /// command about. A pasted line names no command.
+    pub(crate) fn completing(&self) -> Option<(&str, &str)> {
+        crate::menu::arguments_of(self.input.text()).filter(|_| self.input.typed_at(0))
+    }
+
+    /// Whether a row of the list has been moved to since the line last changed.
+    fn walked(&self) -> bool {
+        self.walk.is_some_and(|(at, ..)| at == self.input.edits())
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2431,7 +2585,14 @@ impl App {
                 // whole one closes it — so taking a row finishes the picked one. A
                 // line that already names its command has no list to take the key,
                 // and runs.
-                Some(KeyAction::Complete) if rows => {
+                // A command's arguments may be what was meant as typed, so the
+                // key that sends a line sends it until a row has been moved to.
+                Some(KeyAction::Complete)
+                    if rows
+                        && !(menu.source == Source::Arguments
+                            && !self.walked()
+                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
+                {
                     self.complete();
                     return Action::None;
                 }

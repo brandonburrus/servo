@@ -27,7 +27,7 @@ use servo_agent_sdk::{
     TranscriptVerbosity, read_only_mark,
 };
 
-use crate::app::{App, plain};
+use crate::app::{App, notch, plain};
 use crate::history::History;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -308,11 +308,26 @@ impl Screen {
         }
     }
 
-    /// Whether the wheel moved the open conversation.
+    /// Move the open conversation, or the cursor of the list, which stops at the ends
+    /// and holds still while the screen asks about its row. Says whether that moved.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        self.opened
-            .as_mut()
-            .is_some_and(|opened| opened.app.wheel(event))
+        if let Some(opened) = &mut self.opened {
+            return opened.app.wheel(event);
+        }
+        let Some(down) = notch(event) else {
+            return false;
+        };
+        let picked = self.window.get().picked;
+        let at_the_end = match down {
+            true => picked + 1 >= self.agents().len(),
+            false => picked == 0,
+        };
+        if at_the_end || self.stopping.is_some() {
+            return false;
+        }
+        self.notice = None;
+        self.step(down);
+        true
     }
 
     /// Move the clocks to `now_ms`, and say whether one that is drawn moved.

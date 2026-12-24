@@ -209,11 +209,16 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
                 host = host
                     .with_project(content.root().as_path(), true)
                     .with_approvals(approvals.into_iter().map(|approval| {
-                        ProjectApproval::new(
+                        let given = ProjectApproval::new(
                             approval.plugin(),
                             approval.entry(),
                             approval.definition_sha256().clone(),
-                        )
+                        );
+                        if approval.root() == content.root() {
+                            given
+                        } else {
+                            given.given_in(approval.root().as_path())
+                        }
                     }));
             }
             Ok(None) | Err(_) => {
@@ -432,6 +437,21 @@ fn tui_of(sources: &Sources) -> TuiConfig {
     load_tui_config(sources).unwrap_or_default()
 }
 
+/// The command index this build's prompt lists: what the plugins host, then the
+/// binary itself. The CLI adds that one because core can be linked without a
+/// `servo` to run.
+pub(crate) fn with_program(mut index: Vec<IndexEntry>) -> Vec<IndexEntry> {
+    let program = plugins::program();
+    index.push(IndexEntry::new(
+        program,
+        format!(
+            "Use to look up how Servo works (`{program} docs`, `{program} docs --grep <text>`) \
+             or to name this session (`{program} session rename --current <name>`)."
+        ),
+    ));
+    index
+}
+
 /// Render the prompt for a workspace from what the plugins contributed.
 ///
 /// The plugin set is an argument rather than something this reads itself, so
@@ -443,7 +463,7 @@ fn render_for(
     plugins: &PluginSet,
     owner: bool,
 ) -> Prompt {
-    let index = plugins.index_for(owner);
+    let index = with_program(plugins.index_for(owner));
     block_on(render(
         &env_for(cwd, &index),
         plugins.contributions(),
@@ -497,6 +517,7 @@ impl Prepared {
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
+        let index = with_program(index);
         block_on(render_with_blocks(
             &env_for(cwd, &index),
             self.plugins.contributions(),

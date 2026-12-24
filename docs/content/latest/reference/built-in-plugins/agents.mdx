@@ -131,6 +131,10 @@ and leaves out ignored ones. Your checkout, index, and stash are not touched.
 `agent start` says how many untracked files were copied. They are in a commit on
 the agent's branch, so pushing that branch pushes them.
 
+The worktree is [trusted](/reference/commands/trust/#worktrees) as any other is. An
+ignored `.servo.json`, `SKILL.md`, or definition file is only in your checkout, so
+the agent runs without it, and `agent start` names it.
+
 When the agent ends:
 
 1. Servo commits what the agent left uncommitted.

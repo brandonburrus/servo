@@ -81,6 +81,8 @@ mod provider;
 pub mod redaction;
 #[cfg(feature = "plugin")]
 mod sandbox;
+#[cfg(feature = "schema")]
+mod schema;
 #[cfg(feature = "plugin")]
 mod secrets;
 #[cfg(feature = "plugin")]
@@ -156,10 +158,11 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendHost, FrontendServices, FrontendStart, NewSession,
-    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Completion, Frontend, FrontendHost, FrontendServices, FrontendStart,
+    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -193,8 +196,8 @@ pub use paths::{
     EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR, META_FILE,
     NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
     SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny,
-    network_denials_path, resolve_read_deny,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, WORKTREES_DIR,
+    default_read_deny, network_denials_path, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -219,6 +222,8 @@ pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
     NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
+#[cfg(feature = "schema")]
+pub use schema::settings_schema;
 #[cfg(feature = "host")]
 pub use secrets::SecretsSlot;
 #[cfg(all(test, not(feature = "host")))]

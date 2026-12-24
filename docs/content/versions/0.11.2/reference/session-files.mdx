@@ -1,0 +1,170 @@
+---
+title: Session Files
+description: "The on-disk session layout, resume recovery, and verifiable request and reply records."
+order: 80
+---
+
+Each session keeps its state in its own directory under `$SERVO_HOME`. Servo
+writes the log and derived records there so a session can be inspected, audited,
+and resumed. Host-wide audit records such as
+`<servo_home>/logs/network-denials.jsonl` live under `$SERVO_HOME/logs/`.
+
+## Session directory
+
+Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
+26-character Crockford base32 ULID, which sorts by creation time.
+
+```text
+sessions/<ulid>/
+  meta.json              # index cache: what `session ls` reads
+  events.jsonl           # append-only event log, the source of truth
+  lock                   # flock held by the one process allowed to write
+  dropped                # torn-tail bytes a resume accounted for
+  reaped                 # what a resume found running in run/, until recorded
+  blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
+  outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
+  run/<pid>-<n>.guard    # process group of a command still running
+  jobs/<id>.log          # merged stdout and stderr of a background job
+  jobs/run/<id>.guard    # process group of a background job still running
+  plugins/<id>/          # a plugin's own state for this session
+  bin/                   # command shims, rebuilt at each start
+```
+
+`meta.json` is a cache written atomically on creation, title, status, or model
+change. It is derived from the log and rebuilt when lost. The title is the
+latest `session.renamed`, or the first line of the first message when the
+session was never named. A session is dated by the `ts` of its last event, not
+by the cache; a rename is not counted as an event for this. Session directories
+are mode `0700` and files `0600`. Each session directory is created exclusively,
+so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on a
+local filesystem with reliable `flock`; network mounts cannot enforce
+single-writer exclusion. Session-owned reads refuse symlinks and non-regular
+files and are bounded at 256 MiB.
+
+The id is the name the UI shows; `servo session ls` puts it last on the row,
+after the title, because a ULID is 26 cells of noise ahead of what the session
+is about.
+
+## Plugin state
+
+A plugin that keeps files for a session keeps them in `plugins/<plugin id>/`,
+for example the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)
+'s restore-point repository in `plugins/checkpoints/`. Servo creates nothing
+there: a plugin makes its own directory, mode `0700`, when it first writes.
+Under the `macos` executor, commands the model runs cannot write, rename, or
+remove anything in `plugins/`, so what a plugin finds there is what it left.
+
+The jobs plugin keeps per-job metadata in `plugins/jobs/<id>.json`, while the
+host-owned job logs and guards stay under `jobs/`. Both directories go with the
+session when the session is removed, and a fork does not copy either.
+
+## Forks
+
+A fork made by `servo session fork` is an ordinary session directory beside its
+source's, in the same working directory. Its `events.jsonl` is the source's log
+up to the turn it was cut at, with the first record, `session.created`, carrying
+the fork's own id and `forked_from` (the source's id, the turn, and the `seq` of
+the last record copied).
+
+Every other record keeps its `seq` and `ts`, except that
+`tool.finished.output_path` and `shell.finished.output_path` name the fork's own
+copy of a saved output.
+
+The fork holds its own copies of every blob and saved output its log cites, so
+`$SESSION/outputs/bash-<n>.txt` in a copied result reads the fork's file and
+`servo session inspect` verifies copied records. `run/`, `jobs/`, `plugins/`,
+`dropped`, and `reaped` are not copied, so a fork starts with none of its
+source's plugin state, background jobs, or restore points. The source directory
+is never written, and the log is written whole, so a crash leaves either no fork
+or a complete one.
+
+## Resume and recovery
+
+A session has one writer. Opening takes the `lock` before reading or repairing,
+so a second process learns who holds the session instead of interleaving with
+it.
+
+- A torn tail in `events.jsonl` is truncated to the last valid newline. The
+  dropped bytes are recorded in `dropped` and reported as `dropped_bytes` in
+  `session.resumed`.
+- A turn left open by a dead process is closed with synthesized events so the
+  folded transcript stays valid: tool calls and commands get their missing
+  endings before the turn's `turn.finished`.
+- Process groups left in `run/` are checked. If the group is confirmed to be the
+  recorded one, it is killed and `command.reaped` records `stopped`; if it
+  cannot be confirmed, nothing is signalled and the outcome is `unverified` with
+  a reason.
+- Sessions this one started are checked the same way. Each child session keeps
+  its own `run/` and `reaped` file, and the resume of the session above it stops
+  what the child left running and finishes the turn it left open. The resumed
+  session's log records each group with `session_id` naming the child; the
+  child's own log records its own groups without one.
+- Background job guards in `jobs/run/` are checked through the selected
+  executor's `reap`. A group confirmed stopped is recorded as killed and its
+  guard removed; a group that cannot be confirmed is not signalled, its guard
+  stays, and the job is reported as unverified with a reason rather than running
+  or stopped.
+
+  Descendant sessions' job guards are checked on the same resume, and unresolved
+  guards produce a `background_jobs` warning. At the end of a real session,
+  every background job is stopped regardless of whether the jobs plugin is
+  enabled.
+
+- `meta.json` is rebuilt from the log if missing or behind.
+
+The resume starts with the configuration and surface resolved from the session's
+stored `cwd`, not from wherever the command was typed. The stored
+reasoning-effort override is kept while the resolved model declares that level;
+an explicit `--effort` or `--thinking` replaces it, and an unsupported stored
+override is cleared with `reasoning.changed` so the model's configured default
+applies.
+
+## Verifiable records
+
+Stored requests and replies are hashed so `servo session inspect` can tell an
+intact record from an edited one.
+
+- `model.request` carries `body_sha256` over the encoded request body, the
+  post-hook canonical `reasoning_effort` when one was asked for, and blobs for
+  the message list and tool schema when they are large. `inspect request`
+  re-encodes the stored request from the canonical transcript and recipe, checks
+  the hash, and reports a mismatch as a failure.
+
+  Replay covers only the built-in `chat_completions` encoder, so a request a
+  plugin's provider encoded is refused. Replay keeps a frozen encoder for each
+  historical version (versions `1` through `6`), so an older request reproduces
+  the bytes its version wrote; a version it does not support is refused rather
+  than re-encoded with current rules. Version `4` writes the canonical effort
+  overriding `params` and `extra_body` for that key and removes a configured
+  `reasoning_effort` when none is asked for. Version `5` refuses a request with
+  `n` above 1, and version `6` writes a tool result's text parts as one
+  flattened string, ignoring its error flag. A request written in a non-default
+  dialect (the `developer` system role, another reasoning echo shape, or strict
+  tool schemas) records it as `dialect`, and the request knobs of a model's
+  `request` object are in `params`, so the replay needs neither your config nor
+  the models.dev cache.
+
+- `model.response` carries `reply_sha256`, the SHA-256 of the canonical parsed
+  reply: the ordered assistant blocks (with any provider metadata), finish
+  reason, and usage including `reasoning_tokens` when the provider reports the
+  split. The reply's `reasoning_details` are recorded on the event itself.
+  Schema v1 through v3 stored the parsed reply in a content-addressed blob in
+  `blobs/<sha256>` and carried `reply_blob` (originally `raw_blob`), which still
+  reads. `inspect response` rebuilds the parsed reply and checks the hash, or
+  reads and verifies an older blob against its address, and reports
+  `fidelity: "parsed_reply"` with `raw_wire_bytes: false` unless raw wire bytes
+  were recorded.
+
+Blob references are validated as sixty-four lowercase hex digits before being
+joined to `blobs/`, so a hand-edited record cannot name a file outside the
+session directory. A blob is trusted only when its bytes hash to its name; an
+empty, corrupt, or replaced blob is written again under a unique temporary name,
+synced, renamed into place, and its directory synced, so concurrent writes
+leave a complete copy and failures remove their temporary file.
+
+## Related
+
+- [Servo Events](/reference/servo-events/)
+- [Background jobs](/docs/use/background-jobs/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [servo session](/reference/commands/session/)

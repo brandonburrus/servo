@@ -49,6 +49,15 @@ pub trait Plugin: Send + Sync + 'static {
     /// host may drive this on a runtime that ends when the load does, so leave no
     /// task or I/O handle behind that a session needs later.
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+
+    /// The JSON Schema of this plugin's config block, without the host's `disabled`
+    /// and `hook_timeout_s`. `None`, the default, takes any key.
+    ///
+    /// The published config schema is made from it (`settings_schema`, behind the
+    /// `schema` feature, derives it from the type that reads the settings).
+    fn config_schema(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// Permission for one project-scoped plugin entry, bound to its exact definition.
@@ -62,6 +71,8 @@ pub struct ProjectApproval {
     plugin: String,
     entry: String,
     definition_sha256: Sha256Hex,
+    /// The checkout it was given in, when the project inherits it from there.
+    checkout: Option<PathBuf>,
 }
 
 impl ProjectApproval {
@@ -77,7 +88,17 @@ impl ProjectApproval {
             plugin: plugin.into(),
             entry: entry.into(),
             definition_sha256,
+            checkout: None,
         }
+    }
+
+    /// The same approval, given in `checkout` and inherited by the project, a
+    /// linked worktree of it.
+    #[must_use]
+    #[cfg(any(feature = "host", test))]
+    pub fn given_in(mut self, checkout: impl Into<PathBuf>) -> Self {
+        self.checkout = Some(checkout.into());
+        self
     }
 
     /// The plugin whose project-scoped entry is approved.
@@ -310,6 +331,28 @@ impl HostContext {
     #[must_use]
     pub fn approvals(&self) -> &[ProjectApproval] {
         &self.approvals
+    }
+
+    /// Whether an approval this project inherits covers the plugin entry as it
+    /// reads in the checkout the approval was given in: `definition_in` is that
+    /// checkout's digest of the entry, for one that differs by directory, such
+    /// as one with relative paths. An approval given in the project itself never
+    /// matches this way, and untrusted projects never do.
+    #[must_use]
+    pub fn approves_inherited(
+        &self,
+        plugin: &str,
+        entry: &str,
+        definition_in: impl Fn(&Path) -> Sha256Hex,
+    ) -> bool {
+        self.project_trusted
+            && self.approvals.iter().any(|approval| {
+                approval.plugin == plugin
+                    && approval.entry == entry
+                    && approval.checkout.as_deref().is_some_and(|checkout| {
+                        definition_in(checkout) == approval.definition_sha256
+                    })
+            })
     }
 
     /// Whether the current project's exact definition for this plugin entry is

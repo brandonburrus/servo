@@ -1722,6 +1722,28 @@ fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
 }
 
 #[test]
+fn rename_current_takes_every_word_as_the_name_wherever_the_flag_sits() {
+    for line in [
+        &["session", "rename", "--current", "fix", "the", "parser"][..],
+        &["session", "rename", "fix", "--current", "the", "parser"],
+        &["session", "rename", "fix the parser", "--current"],
+    ] {
+        assert_eq!(
+            parse_args(line).unwrap(),
+            Command::Session(SessionArgs::RenameCurrent {
+                name: "fix the parser".to_owned()
+            }),
+            "{line:?}"
+        );
+    }
+    let error = parse_args(&["session", "rename", "--current"]).unwrap_err();
+    assert_eq!(error.problem, "session rename needs a name");
+    assert_eq!(error.hint, "servo session rename --current <name>");
+    let rename = invoke(&["session", "rename", "--current", "a name"]).unwrap();
+    assert!(Access::AgentBash.denied(&rename).is_none());
+}
+
+#[test]
 fn an_agent_may_rename_a_session() {
     let rename = invoke(&["session", "rename", "01ABC", "a name"]).unwrap();
     assert!(Access::AgentBash.denied(&rename).is_none());

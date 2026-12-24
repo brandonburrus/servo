@@ -704,4 +704,6 @@ impl Row {
 }
 
 #[cfg(test)]
+mod config_schema_tests;
+#[cfg(test)]
 mod tests;
