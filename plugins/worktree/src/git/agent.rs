@@ -302,7 +302,7 @@ impl Repo {
         });
         if made && !in_use {
             // One that stays is in nobody's way.
-            let _ = self.write(&["update-ref", "-d", &reference], sandbox);
+            let _ = self.write(&["update-ref", "--no-deref", "-d", &reference], sandbox);
         }
     }
 
@@ -427,6 +427,87 @@ fn count(number: usize, one: &str) -> String {
         1 => format!("1 {one}"),
         number => format!("{number} {one}s"),
     }
+}
+
+/// A ref to what an agent of a deleted session started from, which is still there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// Its full name.
+    pub reference: String,
+    /// Whether nothing else leads to the commit. Otherwise git would not delete the ref.
+    pub only_copy: bool,
+}
+
+impl Kept {
+    /// The command that deletes it, for the owner to paste: a command the model ran can
+    /// have chosen the name.
+    #[must_use]
+    pub fn deletion(&self) -> String {
+        format!("git update-ref --no-deref -d {}", quoted(&self.reference))
+    }
+}
+
+/// As many refs of one session as are gone through, since each takes a git command or two.
+const MOST_KEPT: usize = 500;
+
+/// Let go of what the agents of `sessions`, which are being deleted, started from in the
+/// repository `source` is in, and say which refs are left. `refs` can write to the
+/// repository's refs.
+///
+/// A commit that a branch, a tag or a remote's branch has is not lost with the ref. Any
+/// other holds changes the owner had not committed, and may be the last copy of them.
+///
+/// A command the model ran can have written these refs. One that is a link to another ref
+/// goes without what it leads to.
+///
+/// # Errors
+///
+/// git could not say what is there, or it is more than agents leave.
+pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec<Kept>, Refusal> {
+    let repo = Repo::at(source)?;
+    let mut kept = Vec::new();
+    for session in sessions {
+        let folder = format!("{STARTS}/{session}/");
+        let held = repo.git(&[
+            "for-each-ref",
+            &format!("--count={}", MOST_KEPT + 1),
+            "--format=%(objectname) %(refname) %(symref)",
+            &folder,
+        ])?;
+        if held.lines().count() > MOST_KEPT {
+            return Err(Refusal::new(format!(
+                "more than {MOST_KEPT} refs are under {folder}"
+            )));
+        }
+        for line in held.lines() {
+            let mut fields = line.splitn(3, ' ');
+            let (Some(commit), Some(reference), Some(link)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let elsewhere = repo.git(&[
+                "for-each-ref",
+                "--count=1",
+                &format!("--contains={commit}"),
+                "refs/heads",
+                "refs/tags",
+                "refs/remotes",
+            ])?;
+            let only_copy = link.is_empty() && elsewhere.is_empty();
+            if only_copy
+                || repo
+                    .write(&["update-ref", "--no-deref", "-d", reference, commit], refs)
+                    .is_err()
+            {
+                kept.push(Kept {
+                    reference: reference.to_owned(),
+                    only_copy,
+                });
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// What an agent will start from, once there is room for it.
@@ -792,7 +873,9 @@ impl<'a> Tree<'a> {
             .unwrap_or_default();
         for reference in kept.lines() {
             // One that stays holds a commit and nothing else.
-            let _ = self.repo.write(&["update-ref", "-d", reference], refs);
+            let _ = self
+                .repo
+                .write(&["update-ref", "--no-deref", "-d", reference], refs);
         }
     }
 

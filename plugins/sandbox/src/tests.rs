@@ -2733,6 +2733,7 @@ fn layout_separates_user_home_from_servo_home() {
         &home.join(".gnupg"),
         &home.join("Library/Keychains"),
         &servo_home.join("sessions"),
+        &servo_home.join("deleted"),
     ] {
         std::fs::create_dir_all(dir).expect("dir");
     }
@@ -2762,6 +2763,7 @@ fn layout_separates_user_home_from_servo_home() {
         "secrets.json",
         "credentials.json",
         "sessions",
+        "deleted",
     ] {
         assert!(
             layout
@@ -2803,6 +2805,7 @@ fn layout_separates_user_home_from_servo_home() {
         "dropped.tmp",
         "reaped",
         "reaped.tmp",
+        "unsaved",
     ] {
         let path = canonical(&session).join(name);
         assert!(

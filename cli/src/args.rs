@@ -435,6 +435,8 @@ pub(crate) struct RunArgs {
     pub output_schema: Option<SchemaSource>,
     /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
     pub limits: SpendLimits,
+    /// `--no-session`: nothing of the session is kept once the run ends.
+    pub no_session: bool,
 }
 
 /// Which session `--resume` continues.
@@ -733,10 +735,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         attach: Vec::new(),
         output_schema: None,
         limits: SpendLimits::default(),
+        no_session: false,
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("no-session") => args.no_session = true,
             Long("attach") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -911,6 +915,12 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         return Err(Fail::new(
             "--worktree cannot be used with --resume",
             "a resumed session keeps the directory it was started in; drop --worktree",
+        ));
+    }
+    if args.resume.is_some() && args.no_session {
+        return Err(Fail::new(
+            "--no-session cannot be used with --resume",
+            "a resumed session is already saved; drop one of the two",
         ));
     }
     if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
@@ -1859,6 +1869,8 @@ Options:
                         started in this directory by a person, not a child
                         session (a child resumes by its id while the session
                         that started it is still stored)
+      --no-session      Delete the session and those of its agents when the run
+                        ends, so that it is never listed or resumed
       --worktree[=<name>]
                         Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:

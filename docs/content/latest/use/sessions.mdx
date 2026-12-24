@@ -44,6 +44,18 @@ Without an ID, `--resume` picks the latest session you started in the working
 directory. Sessions Servo creates on its own are not picked without an ID, and
 `servo session ls` still lists them.
 
+A script that runs often can fill that list with conversations nobody will
+reopen. Add `--no-session`, and Servo deletes the session when the run ends:
+
+```sh
+servo run --no-session "Suggest a name for this branch."
+```
+
+The answer is printed as usual, but you can't resume or inspect the run
+afterwards. See
+[Run without keeping a session](/reference/commands/run/#run-without-keeping-a-session)
+for what happens to worktrees and to a run that is killed.
+
 ## List and name sessions
 
 List sessions for the current directory, or every directory:
@@ -128,6 +140,7 @@ and output field.
 
 - `servo session resume` reopens the latest session; pass an ID to choose one.
 - `servo run --resume` continues a session without the terminal interface.
+- `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo session inspect` shows the prompt and the recorded requests.

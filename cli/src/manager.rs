@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use async_trait::async_trait;
 use servo_agent_core::{
     Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
-    ProjectConfigPolicy, RedactionBoundary, SessionStore, Started, StoredLog, TuiConfig,
+    ProjectConfigPolicy, RedactionBoundary, SessionStore, Started, StoreError, StoredLog,
+    TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -186,6 +187,15 @@ fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     Listing::default()
         .with_entries(entries)
         .with_warnings(warnings)
+        .with_unsaved(listed.unsaved)
+}
+
+/// What a session that is about to be made is.
+pub(crate) struct Fresh {
+    /// Where it works.
+    pub(crate) worktree: WorktreeChoice,
+    /// Whether it is deleted once it has ended.
+    pub(crate) unsaved: bool,
 }
 
 /// What an opener settled before the session itself is built.
@@ -680,7 +690,7 @@ impl Manager {
         &self,
         opening: Opening,
         prepared: app::Prepared,
-        worktree: WorktreeChoice,
+        new: Fresh,
         open: OpenOptions,
         prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail> + Send + 'static,
     ) -> std::result::Result<Assembled, Unopened> {
@@ -692,6 +702,7 @@ impl Manager {
             unsettled,
             ..
         } = opening;
+        let Fresh { worktree, unsaved } = new;
         // git runs on the blocking pool, off the thread driving the sessions.
         let asked = open.clone();
         let at_once = self.at_once;
@@ -722,13 +733,18 @@ impl Manager {
             let api = prepared.config.endpoint.api.clone();
             let creator = store.clone();
             tokio::task::spawn_blocking(move || {
-                creator.create(NewSession {
+                let new = NewSession {
                     cwd: workspace,
                     model: model_id,
                     provider,
                     api,
                     servo_version: SERVO_VERSION.to_owned(),
-                })
+                };
+                if unsaved {
+                    creator.create_unsaved(new)
+                } else {
+                    creator.create(new)
+                }
             })
             .await
             .map_err(|error| {
@@ -842,6 +858,7 @@ impl Manager {
             cwd: asked,
             model,
             worktree,
+            unsaved,
             open,
             ..
         } = opts;
@@ -888,7 +905,8 @@ impl Manager {
                 "the session could not be opened: {error}"
             )))
         })??;
-        self.create_prepared(opening, prepared, worktree, open, move |path| {
+        let new = Fresh { worktree, unsaved };
+        self.create_prepared(opening, prepared, new, open, move |path| {
             assemble::prepare_with_policy(model.as_deref(), Some(path), policy, &again)
         })
         .await
@@ -1166,9 +1184,11 @@ impl SessionControl for Manager {
         let id = id.clone();
         tokio::task::spawn_blocking(move || {
             let (store, _) = sessions::store().map_err(failed)?;
-            store
-                .holder(&id)
-                .map_err(|error| failed(sessions::fail(error)))
+            match store.holder(&id) {
+                // A run that is not saved can end between a listing and this.
+                Err(StoreError::NotFound(_)) => Ok(None),
+                held => held.map_err(|error| failed(sessions::fail(error))),
+            }
         })
         .await
         .map_err(|error| Error::Other(format!("the holder lookup did not finish: {error}")))?
@@ -1438,7 +1458,8 @@ impl Manager {
 }
 
 /// The session working in `path` or below it, with the process that holds it:
-/// one this manager has open, or a stored one whose lock a process holds.
+/// one this manager has open, or a stored one whose lock a process holds. A run that
+/// is not saved works in its directory like any other, so its sessions count too.
 fn holder_of(
     store: &SessionStore,
     live: &[(SessionId, PathBuf)],
@@ -1450,12 +1471,15 @@ fn holder_of(
         return Ok(Some((id.clone(), std::process::id())));
     }
     let listed = store.list(None).map_err(sessions::fail)?;
-    for meta in &listed.entries {
+    for meta in listed.entries.iter().chain(&listed.unsaved) {
         if !Path::new(&meta.cwd).starts_with(path) {
             continue;
         }
-        if let Some(pid) = store.holder(&meta.id).map_err(sessions::fail)? {
-            return Ok(Some((meta.id.clone(), pid)));
+        match store.holder(&meta.id) {
+            Ok(Some(pid)) => return Ok(Some((meta.id.clone(), pid))),
+            // One that was removed since it was listed holds nothing.
+            Ok(None) | Err(StoreError::NotFound(_)) => {}
+            Err(error) => return Err(sessions::fail(error)),
         }
     }
     Ok(None)
@@ -1602,4 +1626,4 @@ fn failed(fail: Fail) -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

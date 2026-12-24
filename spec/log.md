@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 
+- `servo run --no-session` keeps no session of the run or its agents, also after a crash
+  (`S291`), which completes the headless flags (`F91`). Servo deletes a session by moving it to
+  `<servo home>/deleted/` first ([visibility](tech/visibility.md#runs-that-are-not-saved)).
 - `servo run` takes `--max-requests`, `--max-tokens`, and `--max-cost`, which cover what that run
   spends and nothing from before it (`S290`,
   [visibility](tech/visibility.md#limits)).

@@ -29,6 +29,7 @@ servo run --attach standup.mp3 "list the action items"
 servo run --agent reviewer "review the changes since main"
 servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
 servo run --output-schema severity.json "how severe is the bug in issue.txt?"
+servo run --no-session "suggest a name for this branch"
 ```
 
 ## Options
@@ -44,6 +45,7 @@ servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
+| `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
@@ -245,6 +247,31 @@ These also exit `2`:
 Servo sends the schema's keys in alphabetical order, and a model tends to write
 properties in the order it was sent. If it should reason before it answers, choose
 names that sort that way, such as `analysis` before `verdict`.
+
+## Run without keeping a session
+
+`--no-session` deletes the session when the run ends, whatever the exit code, along with
+the sessions of the [agents](/docs/use/agents/) it started. Use it for scripts whose runs
+you will never come back to.
+
+```sh
+servo run --no-session "suggest a name for this branch"
+```
+
+While the run goes on, `servo session ls` and `servo usage` leave it out, and no other
+command can resume, fork, or inspect it. `--no-session` with `--resume` exits `2`.
+
+If the run is killed, or ended by a second Ctrl-C, its session stays on disk until you next
+start `servo` or `servo run`. Servo then stops any command it left running and deletes it. If
+a session cannot be deleted, stderr has a warning and the next start tries again.
+
+These are not deleted:
+
+- a worktree the run or one of its agents worked in, and its branch. stderr names an agent's
+  worktree that is still there;
+- the copy of your uncommitted changes that an agent with a worktree started from, when no
+  branch, tag, or remote branch has it. stderr names the git ref and how to delete it;
+- [diagnostic logs](/reference/configuration/config-json/#logging) and telemetry you turned on.
 
 ## Agents the run starts
 

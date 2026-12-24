@@ -249,6 +249,8 @@ statuses.
 | `params` | empty | `with_params` | Provider request parameters. |
 | `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
+| `limits` | none | `with_limits` | The `SpendLimits` of this run, its agents included. What the session used before does not count. |
+| `output_schema` | `None` | `with_output_schema` | The JSON Schema the answer has to fit, refused when the model is not known to support it. |
 | `forward` | `None` | `with_forward` | An `EventSink` that receives the session's events besides the log. |
 
 `Sessions::close` on a handle that is already closed does nothing. A command can
@@ -328,7 +330,7 @@ nothing carries or a file that does not load instead of substituting a default.
 |---|---|
 | `StoredSession` | `new(id)`; a stored session a command passes to `switch_to`, by id or unambiguous prefix |
 | `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`; what a command passes to `switch_to`. `cwd` unset is the manager's own directory |
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_open(OpenOptions)`; `worktree` is `WorktreeChoice::Auto` unless set |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `unsaved()`, `with_open(OpenOptions)`; `worktree` is `WorktreeChoice::Auto` unless set, and `unsaved` marks a session that is deleted when the run ends |
 | `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
 | `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
 | `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |
@@ -337,7 +339,7 @@ nothing carries or a file that does not load instead of substituting a default.
 | `ListFilter` | `all()`, `in_dir(path)`, `with_limit(n)`; directory and limit filtering |
 | `ForkOpts` | `new(source)`, `at(turn)`; `source` is an id or a prefix naming one session, `turn` counts from 1 and defaults to the latest finished |
 | `Forked` | `id` of the new session, `from: ForkedFrom` (`session_id`, `turn`, `seq`), and the `TurnReason` the turn ended with |
-| `Listing` | The session metadata rows and typed `Warning` values about sessions that could not be read |
+| `Listing` | The session metadata rows and typed `Warning` values about sessions that could not be read. `unsaved` has the sessions of `servo run --no-session` apart: do not show them, but count them when you ask whether a directory is in use |
 | `Opened` | `session: Arc<dyn SessionHandle>` and typed `Warning` values to surface |
 
 The CLI's concrete manager lives in `cli/src/manager.rs`; it is not part of the

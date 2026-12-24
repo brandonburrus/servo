@@ -926,6 +926,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             attach: Vec::new(),
             output_schema: None,
             limits: SpendLimits::default(),
+            no_session: false,
         })
     );
 }
@@ -2398,6 +2399,21 @@ fn an_output_schema_is_refused_twice_without_a_file_or_beside_a_task_on_stdin() 
         refusal(&["run", "--output-schema", "-", "-"]),
         "the task and the schema cannot both come from stdin"
     );
+}
+
+#[test]
+fn a_run_is_saved_unless_it_is_told_not_to_be() {
+    assert!(!run_of(&["run", "do it"]).no_session);
+    assert!(run_of(&["run", "--no-session", "do it"]).no_session);
+    for argv in [
+        ["run", "--no-session", "-r", "go on"],
+        ["run", "--resume=01ABC", "--no-session", "go on"],
+    ] {
+        assert_eq!(
+            parse_args(&argv).unwrap_err().to_string(),
+            "--no-session cannot be used with --resume"
+        );
+    }
 }
 
 #[test]

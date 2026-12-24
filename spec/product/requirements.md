@@ -87,7 +87,7 @@ These criteria describe intended behavior, not implementation status. Use the
 ## Session persistence and resume
 - Serves: resume after crash or close.
 - Independent test: start a headless task against a scripted model, kill the process during a command, then `servo run --resume` continues the stored session with every message before the kill plus an interrupted marker; `servo session resume` shows the same session in the frontend.
-- Description: every session is saved continuously and can be listed and resumed from the terminal UI or headless mode.
+- Description: every session, except one of `servo run --no-session`, is saved continuously and can be listed and resumed from the terminal UI or headless mode.
 - Acceptance criteria:
   - Every committed message, command, and result is saved as it happens, not at exit.
   - A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
@@ -96,7 +96,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - A session killed while a plugin's child session was working resumes cleanly: the resume stops what the child, and any session below it, left running, says so in the log of the session it resumed and in the result of the call that was waiting, and closes the turn each of them left open, so none of them lists as active forever, except a session another process holds: that one is left to its holder, the resume says so, and it does not claim the session's work stopped.
   - A session open in one Servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
-- Business rules: sessions are kept until the owner deletes them.
+- Business rules: sessions are kept until the owner deletes them. One of `servo run --no-session` is deleted when the run ends.
 - Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the frontend shows an error and refuses to send until the session log can be appended to again.
 - Dependencies: the agent loop.
 

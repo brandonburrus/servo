@@ -10,8 +10,10 @@
 //!   lock                   # flock held by the one process that may write
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
+//!   unsaved                # only in a run that is not saved: the id of its top session
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/bash-<n>.txt   # full bash output the log truncated
+//! <home>/deleted/<ulid>/   # a session on its way out, which nothing lists
 //! ```
 //!
 //! Two rules shape everything here. The log is authoritative, so `meta.json` is
@@ -52,16 +54,19 @@ pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
+pub(crate) use servo_agent_sdk::{DELETED_DIR, UNSAVED_FILE};
 
 mod blobs;
 mod catalog;
 mod codec;
+mod deleting;
 mod files;
 mod forking;
 mod locking;
 pub(super) mod open;
 mod projection;
 mod sidecars;
+mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
 use blobs::{blob_matches, blob_name};
@@ -76,21 +81,23 @@ use codec::{
     LogRecord, each_line, gate_log_header, gate_schema_line, last_activity, read_log,
     read_log_for_fork, spill_file, spill_name, truncate, write_log,
 };
+use deleting::remove_session;
 pub(crate) use files::create_dir_private;
 use files::{
     copy_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
     has_committed_event, is_initialized, open_bounded, open_private, read_private, same_workspace,
-    sync_dir, validate_id, within_limit,
+    sync_dir, validate_id, verify_private_dir, within_limit,
 };
 #[cfg(test)]
 use forking::publish_fork;
-use locking::{Discard, SessionLock};
+use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession};
 use projection::{activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache};
 use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,
     write_reaped,
 };
+use unsaved::{is_unsaved, mark_unsaved, unsaved_top};
 
 /// How much of a log's end a selection reads to date a session.
 ///
@@ -141,6 +148,8 @@ pub enum StoreError {
         /// Every id it starts.
         matches: Vec<SessionId>,
     },
+    /// The session belongs to a run that is not saved, so nobody can ask for it by id.
+    Unsaved(SessionId),
     /// A file exists but does not say what it should.
     Corrupt { path: PathBuf, reason: String },
     /// The event log was written by a newer Servo whose schema this build does
@@ -219,6 +228,7 @@ impl std::fmt::Display for StoreError {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Self::Unsaved(id) => write!(f, "session {id} is from a run that is not saved"),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
             Self::NewerLog {
                 schema_version,
@@ -290,6 +300,18 @@ pub struct Listed {
     /// Directories left out of it, one diagnostic each. One session that cannot
     /// be read is not a reason to withhold the others.
     pub skipped: Vec<Skipped>,
+    /// Sessions of runs that are not saved, newest activity first. They are in no
+    /// list a person sees; a caller that needs every session at work reads both.
+    pub unsaved: Vec<SessionMeta>,
+}
+
+/// The sessions one run that is not saved made, as their markers tell it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsavedRun {
+    /// The session the run started with, which may already be gone.
+    pub top: SessionId,
+    /// Every other session of the run still in the store.
+    pub members: Vec<SessionId>,
 }
 
 #[cfg(test)]

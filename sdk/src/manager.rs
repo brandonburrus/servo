@@ -81,12 +81,20 @@ pub struct Listing {
     /// than a failed listing or a session that silently disappeared from the
     /// frontend's history. Shown the same way as [`Opened::warnings`].
     pub warnings: Vec<Warning>,
+    /// The sessions of runs that are deleted when they end, which
+    /// [`CreateOpts::unsaved`] asks for, whatever the filter's limit is.
+    ///
+    /// They are kept apart because a frontend does not list them and nothing can
+    /// resume them. They still work in their directories, so a caller that asks
+    /// whether a directory is in use has to count them.
+    pub unsaved: Vec<SessionMeta>,
 }
 
 impl Listing {
     with_fields!(
         with_entries => entries: Vec<SessionMeta>,
         with_warnings => warnings: Vec<Warning>,
+        with_unsaved => unsaved: Vec<SessionMeta>,
     );
 }
 
@@ -252,6 +260,12 @@ pub struct CreateOpts {
     pub model: Option<String>,
     /// Whether the session gets a worktree of its own.
     pub worktree: WorktreeChoice,
+    /// Whether the session and those below it stay out of every list, cannot be
+    /// resumed, and are deleted once they have ended.
+    ///
+    /// The host deletes them, not [`SessionHandle::close`]: `servo run` as it exits,
+    /// and otherwise the next Servo a person starts.
+    pub unsaved: bool,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -288,6 +302,13 @@ impl CreateOpts {
     #[must_use]
     pub fn without_worktree(mut self) -> Self {
         self.worktree = WorktreeChoice::Off;
+        self
+    }
+
+    /// The same options, for a session that is not kept.
+    #[must_use]
+    pub fn unsaved(mut self) -> Self {
+        self.unsaved = true;
         self
     }
 
@@ -713,7 +734,8 @@ pub trait SessionControl: Send + Sync + 'static {
     ///
     /// The answer is a probe of the session's lock that never waits, so it is
     /// true of the moment it was asked and no longer. A holder that has not yet
-    /// written its process id is reported as `0`. The default knows of no holder.
+    /// written its process id is reported as `0`. A session that was deleted is held
+    /// by nobody. The default knows of no holder.
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         let _ = id;
         Ok(None)

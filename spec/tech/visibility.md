@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -313,16 +313,32 @@ from standard input, when the task does not come from there.
 
 ### Runs that are not saved
 
-`servo run --no-session` leaves nothing behind.
+`servo run --no-session` keeps no session, however the run ends.
 
-- While it runs, the session is an ordinary one in the session store, marked as unsaved. The
-  sandbox protects it, its limits read it, and its lock shows that it is live, all as today.
-  It is deleted when the run ends.
-- One left by a crash is marked and has no lock. The next `servo` that starts stops what it was
-  running, as a resume would, and deletes it.
-- It is in no list, cannot be resumed, and does not count in `servo usage`.
-- It cannot be combined with `--resume`. Its agents are not saved either. A worktree it made
-  stays, with its branch, because that is the owner's work.
+- **While it runs**, the session is an ordinary one in the session store, with a file `unsaved`
+  that names the run's top session. Its agents' sessions have the same mark. The sandbox
+  protects them, limits read them, and a lock shows that the run is live, all as for others.
+- **Nobody else sees it.** It is in no list and no total of `servo usage`, and its id cannot be
+  resumed, forked, renamed, or inspected. It asks for no title. What it works in still counts as
+  in use: `/worktree` names it there while it is live, and its worktree is not removed under
+  it. `--no-session` is refused with `--resume`.
+- **When it ends**, `servo run` deletes the session and those of its agents. If that fails, a
+  warning says so and the exit code stays.
+- **A run cut off by a crash or a second interrupt** is deleted by the next `servo` a person
+  starts in a terminal or with `servo run`, before that one opens anything. Whether a run is
+  over is judged by the lock of its top session alone, because an agent that has ended holds
+  none while the run goes on. What the run left running is stopped first, as a resume would,
+  and a process that could not be confirmed stopped is named.
+- **How one is deleted**: its directory moves to `<servo home>/deleted/`, the top session's
+  last, and what Servo wrote is removed there before the scratch files. A command can lock one
+  of those, and then only that is left, with a warning. What a crash leaves in that folder goes
+  at the next start.
+- **Worktrees and branches stay**, because they are the owner's work. A worktree that an agent
+  still has is named on stderr. The ref to the commit an agent
+  [started from](subagents.md#worktrees) goes when a branch, a tag, or a remote's
+  branch has that commit. It is kept and named when nothing else does, since the commit then
+  has the only copy of changes the owner had not committed.
+- The diagnostic log and any telemetry the owner turned on are written as always.
 
 ## SDK additions
 
@@ -348,7 +364,8 @@ pub trait SpendingSource: Send + Sync {
 
 - A source that cannot give a view returns an error with a reason the screen shows. `notes`
   carries what the first line says, such as a turn whose end was not seen.
-- A run takes three new options: its limits, an output schema, and unsaved.
+- A run takes three options: `OpenOptions` has its limits and an output schema, and
+  `CreateOpts::unsaved` is only for a new session.
 
 Each is additive, and every struct and enum is open to new fields and variants.
 
@@ -384,7 +401,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F125` a
 | Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
 | Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
 | Structured | A fit, a misfit, a refusal; a run with several turns; unsupported and unknown models; a bad schema; one the provider rejects; `--json` |
-| Unsaved | Nothing left after success, failure, and a crash; a live one is not deleted by another `servo`; not listed; agents; the worktree stays |
+| Unsaved | Nothing left after success, failure, an interrupt, and a crash; a live one is not deleted by another `servo`; not listed; agents; the worktree stays; what an agent started from |
 
 ## Decisions
 

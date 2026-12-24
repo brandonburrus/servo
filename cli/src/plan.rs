@@ -393,7 +393,9 @@ impl SessionPlan {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };
-        let auto_title = prepared.config.session.auto_title;
+        // No list ever shows a session that is not saved, so a title is a request for
+        // nobody.
+        let auto_title = prepared.config.session.auto_title && !open.is_unsaved();
         let context_policy = prepared.plugins.context_policy();
         let installed = Arc::new(Mutex::new(Installed::of(prepared)));
         Ok(Self {

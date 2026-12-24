@@ -34,6 +34,7 @@ mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod unsaved;
 mod usage;
 mod verbs;
 mod version;
@@ -49,8 +50,8 @@ use servo_agent_sdk::{
     SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
-use verbs::Needs;
+use args::{Access, Command, Fail, InspectArgs, PluginArgs, RunArgs, SandboxArgs, SessionArgs};
+use verbs::{Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -76,7 +77,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return as_command(&name, &argv);
     }
     let raw_args: Vec<std::ffi::OsString> = args.collect();
-    let access = args::Access::from_env();
+    let access = Access::from_env();
     // Refuse a denied verb path from the raw command line, before parsing can
     // answer with help or usage that names hidden sub-commands.
     if let Some(fail) = verbs::denied_before_parse(access, &raw_args) {
@@ -114,13 +115,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => match runtime(needs) {
-            Ok(runtime) => match runtime.block_on(run::run(run_args, access, verb, overrides)) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            },
-            Err(fail) => usage(fail),
-        },
+        Command::Run(run_args) => run_task(run_args, needs, access, verb, overrides),
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -220,6 +215,40 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+    }
+}
+
+/// Run one task, and leave nothing of a session that was not to be saved.
+fn run_task(
+    args: RunArgs,
+    needs: Needs,
+    access: Access,
+    verb: &Verb,
+    overrides: Vec<ConfigOverride>,
+) -> ExitCode {
+    // Not for the model: what a sweep stops and deletes is not part of its task.
+    if access == Access::Human {
+        unsaved::sweep();
+    }
+    let runtime = match runtime(needs) {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    let mut left = None;
+    let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
+    // Whatever still held the session goes with the tasks of the runtime.
+    drop(runtime);
+    if let Some(top) = left {
+        // Deleting can wait for git. The next start finishes one that is cut short.
+        let signals = self::runtime(needs);
+        if let Ok(signals) = &signals {
+            signals.spawn(run::exit_on_signal());
+        }
+        unsaved::delete(&top, &overrides);
+    }
+    match ran {
+        Ok(code) => ExitCode::from(code),
+        Err(fail) => usage(fail),
     }
 }
 
@@ -333,6 +362,7 @@ fn surface(
     needs: Needs,
     overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
+    unsaved::sweep();
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits

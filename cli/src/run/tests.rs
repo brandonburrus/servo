@@ -16,6 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::Manager;
+use crate::manager::tests::fresh;
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 
@@ -657,7 +658,7 @@ fn an_untagged_or_unknown_stop_exits_clean() {
         ),
     ] {
         assert_eq!(exit_code(TurnReason::Stopped, Some(&stop)), 0, "{stop:?}");
-        assert!(stop_lines(TurnReason::Stopped, Some(&stop)).is_empty());
+        assert!(stop_lines(TurnReason::Stopped, Some(&stop), true).is_empty());
     }
 }
 
@@ -677,7 +678,7 @@ fn a_stop_kind_only_means_something_on_a_stopped_turn() {
     assert_eq!(exit_code(TurnReason::Error, Some(&limit)), 1);
     assert_eq!(exit_code(TurnReason::Interrupted, Some(&limit)), 3);
     assert_eq!(exit_code(TurnReason::Completed, Some(&limit)), 0);
-    assert!(stop_lines(TurnReason::Error, Some(&limit)).is_empty());
+    assert!(stop_lines(TurnReason::Error, Some(&limit), true).is_empty());
 }
 
 /// A limit stop says what was reached, which is already worded as the plugin's
@@ -691,7 +692,7 @@ fn a_limit_stop_says_its_reason_and_the_hint_it_came_with() {
         Some("try again after `06:00`"),
     );
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&reached)),
+        stop_lines(TurnReason::Stopped, Some(&reached), true),
         [
             "Error: curfew reached: 22:00",
             "Hint: try again after 06:00"
@@ -699,7 +700,7 @@ fn a_limit_stop_says_its_reason_and_the_hint_it_came_with() {
     );
     let unadvised = tagged("curfew", StopKind::LIMIT, "curfew reached: 22:00", None);
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&unadvised)),
+        stop_lines(TurnReason::Stopped, Some(&unadvised), true),
         ["Error: curfew reached: 22:00"]
     );
 }
@@ -715,7 +716,7 @@ fn a_hook_fault_says_which_plugin_faulted_and_how_to_go_on() {
         None,
     );
     assert_eq!(
-        stop_lines(TurnReason::Stopped, Some(&faulted)),
+        stop_lines(TurnReason::Stopped, Some(&faulted), true),
         [
             "Error: the hook faulted: the hook panicked: boom",
             "Hint: check what the guard plugin reported, then resume the session with servo run -r",
@@ -723,12 +724,41 @@ fn a_hook_fault_says_which_plugin_faulted_and_how_to_go_on() {
     );
 }
 
+/// A session that is deleted when the run ends cannot be resumed.
+#[test]
+fn a_run_that_is_not_saved_is_not_told_to_resume() {
+    let budget = "raise or remove the limit under budgeting.limits in your config, then \
+                  resume the session with servo run -r";
+    for (kind, hint, said) in [
+        (
+            StopKind::HOOK_FAULT,
+            None,
+            "Hint: check what the guard plugin reported, then run it again",
+        ),
+        (
+            StopKind::LIMIT,
+            Some(budget),
+            "Hint: raise or remove the limit under budgeting.limits in your config, then run \
+             it again",
+        ),
+        (
+            StopKind::LIMIT,
+            Some("try again after six"),
+            "Hint: try again after six",
+        ),
+    ] {
+        let stop = tagged("guard", kind, "stopped", hint);
+        let lines = stop_lines(TurnReason::Stopped, Some(&stop), false);
+        assert_eq!(lines, ["Error: stopped", said]);
+    }
+}
+
 /// No stop, or a turn that ended another way, adds nothing here: each has its own
 /// account of itself.
 #[test]
 fn a_turn_with_no_stop_adds_no_lines() {
-    assert!(stop_lines(TurnReason::Stopped, None).is_empty());
-    assert!(stop_lines(TurnReason::Completed, None).is_empty());
+    assert!(stop_lines(TurnReason::Stopped, None, true).is_empty());
+    assert!(stop_lines(TurnReason::Completed, None, true).is_empty());
 }
 
 /// A log that could not be closed over a budget stop is still a budget stop:
@@ -1104,7 +1134,7 @@ impl Held {
             .create_prepared(
                 opening,
                 crate::assemble::tests::prepared_with(&base, &config),
-                WorktreeChoice::Off,
+                fresh(WorktreeChoice::Off),
                 OpenOptions::headless().with_forward(relay),
                 |_| panic!("nothing is prepared again"),
             )
@@ -1137,6 +1167,7 @@ impl Held {
             sink: &self.sink,
             cancel: &self.cancel,
             draws: false,
+            saved: true,
         }
     }
 
@@ -1329,7 +1360,7 @@ async fn auto_placed(
         .create_prepared(
             opening,
             crate::assemble::tests::prepared_with(dir, &config),
-            WorktreeChoice::Auto,
+            fresh(WorktreeChoice::Auto),
             OpenOptions::headless(),
             |_| panic!("nothing is prepared again"),
         )

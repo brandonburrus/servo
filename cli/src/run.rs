@@ -17,7 +17,7 @@ use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, Store
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
-use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
@@ -45,12 +45,14 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
     flag.unwrap_or(tui.bash_verbosity)
 }
 
-/// Run one task and return the exit code it earned.
+/// Run one task and return the exit code it earned. `unsaved` is left with the session
+/// the caller has to delete, once nothing holds it any more.
 pub(crate) async fn run(
     args: RunArgs,
     access: Access,
     verb: &Verb,
     overrides: Vec<ConfigOverride>,
+    unsaved: &mut Option<SessionId>,
 ) -> Result<u8, Fail> {
     let RunArgs {
         task,
@@ -67,6 +69,7 @@ pub(crate) async fn run(
         attach,
         output_schema,
         limits,
+        no_session,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
@@ -152,10 +155,12 @@ pub(crate) async fn run(
         let mut opts = CreateOpts::none().with_open(open);
         opts.worktree = worktree_choice(worktree, access);
         opts.model = model;
+        opts.unsaved = no_session;
         manager.create_in(Some(opening), opts).await
     }
     .map_err(Unopened::into_fail)?;
     let session = opened.session;
+    *unsaved = no_session.then(|| session.id());
     let (hint, tui) = manager
         .style(&session)
         .expect("the manager just opened this session");
@@ -218,6 +223,7 @@ pub(crate) async fn run(
         sink: &sink,
         cancel: &cancel,
         draws: !json && schema.is_none(),
+        saved: !no_session,
     };
     let mut answer = String::new();
     let mut finished = conversation
@@ -377,6 +383,8 @@ struct Conversation<'a> {
     cancel: &'a CancellationToken,
     /// Whether each turn's answer is printed as the turn ends.
     draws: bool,
+    /// Whether the session can be resumed.
+    saved: bool,
 }
 
 /// How often an interrupt is asked again while a turn has not ended.
@@ -440,7 +448,7 @@ impl Conversation<'_> {
                 print_answer(&turn.text, self.sink);
             }
             answer.clone_from(&turn.text);
-            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
                 eprintln!("{line}");
             }
             finished = Finished {
@@ -1070,13 +1078,18 @@ fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     }
 }
 
+/// How a hint tells a person to go on with the session.
+const RESUME: &str = "resume the session with servo run -r";
+
 /// What to say when a limit or a fault ended the turn: the reason it was given,
 /// and how to go on.
 ///
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
 /// drop a failed run's. A plugin words its own reason and hint, so they are the
 /// lines themselves rather than something prefixed to them.
-fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+///
+/// A session that is not `saved` cannot be resumed, whatever the advice was written for.
+fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -> Vec<String> {
     let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
@@ -1085,12 +1098,15 @@ fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String>
         // The host made this stop, so there is no plugin's advice to pass on.
         Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
             Some(format!(
-                "check what the {} plugin reported, then resume the session with \
-                 servo run -r",
+                "check what the {} plugin reported, then {RESUME}",
                 stop.plugin
             ))
         }),
         _ => return Vec::new(),
+    };
+    let hint = match hint {
+        Some(hint) if !saved => Some(hint.replace(RESUME, "run it again")),
+        hint => hint,
     };
     std::iter::once(style::error(&stop.reason))
         .chain(hint.map(style::hint))
@@ -1172,6 +1188,16 @@ fn watch_interrupt(cancel: CancellationToken) {
             }
         }
     });
+}
+
+/// End the process at the first termination signal, for what is left to do once the
+/// runtime that watched for them is gone. The default action does not come back with it.
+pub(crate) async fn exit_on_signal() {
+    if let Some(mut signals) = SignalWatcher::install()
+        && signals.recv().await.is_some()
+    {
+        std::process::exit(3);
+    }
 }
 
 #[cfg(test)]

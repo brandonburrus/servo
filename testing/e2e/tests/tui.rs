@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use servo_agent_e2e::common::agents::{Workspace, runs, to, told};
+use servo_agent_e2e::common::agents::{self, Workspace, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -5650,6 +5650,42 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     surface.wait_for("The user config sets nothing");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The person is told that the worktree is in use and stays in their session, although
+/// no list shows the run that uses it.
+#[test]
+fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
+    let workspace = Workspace::repo();
+    let mock = Mock::start(vec![runs("echo made > made; exec sleep 60")]);
+    let args = ["run", "--no-session", "--worktree=parser", "make it"];
+    let run = workspace.spawn(&mock, &args);
+    let worktree = workspace.worktree("parser");
+    agents::wait_until("the run is in its command", || {
+        worktree.join("made").exists()
+    });
+
+    let mut surface =
+        Surface::start_env("servo", &worktree, &workspace.home, &[], &mock, |command| {
+            command.env("SERVO_HOME", &workspace.home);
+            command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        });
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/worktree ls\r");
+    // The number alone: the table wraps the cell around it.
+    surface.wait_for(&format!("{})", run.pid()));
+    surface.type_at("/worktree rm agents/parser\r");
+    surface.wait_for("so it is not removed");
+    assert!(worktree.exists());
+
+    // Still the session that works in the worktree.
+    surface.type_at("/worktree\r");
+    surface.wait_for("Also open in this checkout");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    run.kill();
 }
 
 /// What a removal takes is read on a page when it is too long to read around the
