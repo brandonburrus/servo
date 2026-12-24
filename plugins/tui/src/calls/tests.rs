@@ -562,23 +562,27 @@ async fn a_turn_settles_at_its_close_or_once_nothing_more_is_said() {
     let began = Instant::now();
     desk.ends_unsaid(TurnReason::Completed);
     desk.rests().await;
-    let took = began.elapsed();
-    assert!(took >= Duration::from_millis(250), "{took:?}");
-    assert!(took < Duration::from_millis(350), "{took:?}");
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(250), "{waited:?}");
+    assert!(waited < Duration::from_millis(350), "{waited:?}");
 
     let desk = working().await;
     let began = Instant::now();
     desk.ends_unsaid(TurnReason::Completed);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(desk.busy());
-    desk.host.session().commit(CommittedPayload::TurnFinished {
+    desk.sends("and this");
+    desk.until("it waits", |desk| desk.waiting() == 1).await;
+    let session = Arc::clone(desk.host.session());
+    session.commit(CommittedPayload::TurnFinished {
         turn_id: TurnId::new("turn"),
         reason: TurnReason::Completed,
         stopped_by: None,
     });
-    desk.rests().await;
-    let took = began.elapsed();
-    assert!(took < Duration::from_millis(150), "{took:?}");
+    desk.until("sent", |_| took(&session) == ["go", "and this"])
+        .await;
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_millis(150), "{waited:?}");
 }
 
 /// The turn is over and nothing on screen says so yet, so a line sent now can neither

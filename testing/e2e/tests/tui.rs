@@ -6039,6 +6039,89 @@ fn clear_starts_over_and_names_the_session_it_leaves() {
     );
 }
 
+/// The session that was cleared goes on closing behind the one that took its place, for as
+/// long as its hooks take. It holds its log until then, so bringing it back waits for that,
+/// and so does the process when the person leaves.
+#[test]
+fn a_session_closes_behind_the_one_that_took_its_place() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let go = scratch.path().join("go");
+    let closed = scratch.path().join("closed");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("the config directory"))
+        .expect("a config directory");
+    let script = "while [ ! -e \"$1\" ]; do sleep 0.05; done; echo closed >> \"$2\"";
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "hooks": { "handlers": [{
+                "event": "session_end",
+                "type": "command",
+                "command": "/bin/sh",
+                "args": ["-c", script, "sh", go.to_string_lossy(), closed.to_string_lossy()],
+            }]}
+        })
+        .to_string(),
+    )
+    .expect("the user config");
+    let count = || std::fs::read_to_string(&closed).map_or(0, |text| text.lines().count());
+
+    let mock = Mock::start(vec![
+        saying("the first answer"),
+        saying("the second answer"),
+        saying("the third answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("first question\r");
+    surface.wait_for("the first answer");
+    finished(&mut surface);
+    let first = only_session(scratch.path());
+
+    surface.type_at("/clear\r");
+    surface.wait_for("opens it again");
+    surface.wait_for("Closing the previous session");
+    surface.type_at("second question\r");
+    surface.wait_for("the second answer");
+    finished(&mut surface);
+    assert_eq!(count(), 0, "the first session is still being closed");
+
+    surface.type_at(&format!("/resume {first}\r"));
+    surface.wait_for("Closing the previous session");
+    std::fs::write(&go, "").expect("the hook goes on");
+    surface.wait_for("the first answer");
+    let deadline = Instant::now() + PATIENCE;
+    while count() < 2 {
+        assert!(Instant::now() < deadline, "both that were left are closed");
+        surface.settle(Duration::from_millis(10));
+    }
+
+    // A session runs its end hooks only when it has run a turn.
+    surface.type_at("third question\r");
+    surface.wait_for("the third answer");
+    finished(&mut surface);
+    std::fs::remove_file(&go).expect("the hook waits again");
+    surface.type_at("/quit\r");
+    let deadline = Instant::now() + PATIENCE;
+    while surface.screen.alternate() {
+        assert!(Instant::now() < deadline, "the terminal was not given back");
+        surface.settle(Duration::from_millis(10));
+    }
+    assert_eq!(
+        surface
+            .child
+            .try_wait()
+            .expect("the child's status")
+            .map(|status| status.exit_code()),
+        None,
+        "it is still closing the session"
+    );
+    std::fs::write(&go, "").expect("the hook goes on");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(count(), 3, "no session is left open");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// Leaving a resume gives the terminal back at once, and the process does not end before
 /// what a killed servo left running has been stopped.
 #[test]
