@@ -157,7 +157,9 @@ dropping signatures there would fail the next request. Both keep all of their th
   right before a user message, and cannot go with tool results.
 - **Order**: between two replies, every tool result in call order, then the user's text and files.
 - **Thinking**: `generation_config.thinking_level`, with `thinking_summaries: "auto"`. `thought`
-  steps go back exactly as received, and so does a signature on a `function_call` step.
+  steps go back in their place with their signature, and so does a signature on a `function_call`
+  step. The summary goes back as one text part. An image in it is not kept, because nothing would
+  redact it.
 - **Calls from another provider** are sent with no signature and no placeholder. Google's reference
   lists no signature on a call, and does not say how it treats a call its model did not make.
   Repeated call IDs and arguments that are not a JSON object are handled as on `messages`.
@@ -172,11 +174,13 @@ dropping signatures there would fail the next request. Both keep all of their th
   tool result.
 - **Structured answers**: `response_format` with a schema. Google calls its use together with
   tools a preview, so a model counts as supporting it only where the catalog or the owner says
-  so. Anywhere else a configured one is refused when the config loads.
+  so. Anywhere else a configured one is refused when the config loads, except before the catalog
+  was first fetched, which happens only after a config loads.
 - **Endings**: `completed`, `requires_action`, and `incomplete`, which is cut off. `safety`,
   `recitation`, `language`, `prohibited_content`, `spii`, `blocklist`, and `content_blocked` are
   refusals, read from an error event, the final interaction, or an HTTP error, because Google does
-  not say which it uses. A malformed call is an error that is tried again.
+  not say which it uses. A malformed call is an error, tried again when
+  nothing of the reply has arrived yet.
 - **Usage**: Google counts thinking apart from output, and Servo adds the two.
 - **Too long** is not told apart from other invalid requests, because Google documents no code for it.
 

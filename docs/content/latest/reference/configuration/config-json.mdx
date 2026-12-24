@@ -238,7 +238,8 @@ The same settings apply as for `chat_completions`, with these differences:
   set an effort. `"generation_config": { "thinking_summaries": "none" }` in
   `extra_body` turns the summary off.
 - **`extra_body.generation_config`** is merged field by field with the settings Servo
-  sends there, and Servo's win.
+  sends there, and Servo's win. A `thinking_level` there is never sent. Set the level
+  with `/effort`, `--effort`, or `default_reasoning_effort`.
 - **Output limit**: `request.max_completion_tokens` counts thinking as well as the
   answer. Unset, Servo sends none and Google's own limit applies.
 - **Prompt caching** is automatic. A `caching.mode` of `markers` and a `caching.ttl`
@@ -247,7 +248,8 @@ The same settings apply as for `chat_completions`, with these differences:
   `parallel_tool_calls: false` is refused, because the API has no such setting.
 - **`response_format`**: a JSON format is refused unless the
   [models.dev catalog](#the-modelsdev-catalog) says the model supports structured
-  output, or `capabilities.request_params` names `response_format`. Google supports it
+  output, or `capabilities.request_params` names `response_format`. Before Servo has
+  fetched the catalog for the first time, it is sent. Google supports it
   together with tools on Gemini 3 and Gemini 4 models only.
 - **Refused in `extra_body`**: `store`, `background`, `previous_interaction_id`, and
   `continuation_token`, which need the conversation stored at Google, and
