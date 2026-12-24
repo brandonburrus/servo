@@ -5,6 +5,8 @@ use servo_agent_core::{
     AgentOpen, ChildHost as _, ChildRequest, Children, Place, ProjectContent, RedactionBoundary,
     SessionStore, TRUST_FILE, TrustStore,
 };
+#[cfg(target_os = "macos")]
+use servo_agent_core::{GuardedFile, PermissionsConfig};
 use servo_agent_sdk::{
     AgentDefinition, ApprovalReport, ChildSpawnSpec, ChildSpec, Sha256Hex, protocol::ApprovalPolicy,
 };
@@ -59,6 +61,7 @@ impl World {
             ProjectConfigPolicy::RequireTrust,
             Vec::new(),
             Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
+            Arc::<Permissions>::default(),
             Arc::new(Mutex::new(SandboxConfig {
                 mode: mode.to_owned(),
                 ..SandboxConfig::default()
@@ -76,6 +79,21 @@ impl World {
             home,
             project,
         }
+    }
+
+    /// Guard files from the session the agents are made for.
+    #[cfg(target_os = "macos")]
+    fn guard(&self, entries: &[(&str, PermissionAccess, PermissionVerdict)]) {
+        self.host.permissions.configure(&PermissionsConfig {
+            files: entries
+                .iter()
+                .map(|(glob, access, verdict)| GuardedFile {
+                    rule: FileRule::new(PathGlob::parse(glob).expect("a glob"), *access, *verdict),
+                    source: None,
+                })
+                .collect(),
+            ..PermissionsConfig::default()
+        });
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -678,6 +696,105 @@ fn a_filter_can_write_no_more_than_a_command_could() {
             for path in &tried {
                 assert!(!path.exists(), "{}", path.display());
             }
+        },
+    );
+}
+
+/// A commit is as good as the file to the model, which can print it with `git show`.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_the_owner_guards_is_not_put_in_a_commit_for_an_agent() {
+    in_world(
+        "a_file_the_owner_guards_is_not_put_in_a_commit_for_an_agent",
+        "macos",
+        |world| {
+            for (name, text) in [("secrets/old", "tracked\n"), ("migrations/1.sql", "one\n")] {
+                world.write(name, text);
+                commit(&world.project, name, text);
+                // Git reads a file again that is as new as its index, to be sure of it.
+                let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+                std::fs::File::open(world.project.join(name))
+                    .and_then(|file| file.set_modified(old))
+                    .expect("dated");
+                git_in(&world.project, &["add", name]);
+            }
+            world.guard(&[
+                (
+                    "secrets/**",
+                    PermissionAccess::Read,
+                    PermissionVerdict::Deny,
+                ),
+                (
+                    "migrations/**",
+                    PermissionAccess::Write,
+                    PermissionVerdict::Ask,
+                ),
+                ("**", PermissionAccess::Write, PermissionVerdict::Ask),
+            ]);
+            world.write("secrets/new", "owner only\n");
+            let refused = world
+                .prepare(&spec("parser"), &world.project)
+                .expect_err("it cannot be read")
+                .to_string();
+            assert!(refused.contains("secrets/new"), "{refused}");
+            assert_eq!(world.branches(), "");
+
+            // What git already holds is not taken from the owner's files, and git has to
+            // write the new checkout whole, its guarded files included.
+            std::fs::remove_file(world.project.join("secrets/new")).expect("rm");
+            world.write("draft", "d\n");
+            let (recorded, _) = world.start("parser");
+            let (_, cwd, _) = world.open(&recorded, None).expect("opened");
+            let path = Path::new(&cwd);
+            assert_eq!(read(path, "secrets/old"), "tracked\n");
+            assert_eq!(read(path, "migrations/1.sql"), "one\n");
+            assert_eq!(read(path, "draft"), "d\n");
+            put(path, "work", "w\n");
+            let left = world.close(&recorded);
+            assert_eq!(left.files, ["work"], "{left:?}");
+            world.retire(&recorded);
+            assert!(!path.exists());
+        },
+    );
+}
+
+/// A filter runs while git fills the worktree, which is another checkout than the one
+/// the entry was written for.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_filter_reads_no_file_the_owner_guards_in_their_checkout() {
+    in_world(
+        "a_filter_reads_no_file_the_owner_guards_in_their_checkout",
+        "macos",
+        |world| {
+            let script = world.home.join("smudge");
+            let key = world.project.join("secrets/key");
+            std::fs::write(
+                &script,
+                format!("cat '{}' 2>/dev/null\nexec cat\n", key.display()),
+            )
+            .expect("write");
+            git_in(&world.project, &["config", "filter.f.clean", "cat"]);
+            let smudge = format!("sh '{}'", script.display());
+            git_in(&world.project, &["config", "filter.f.smudge", &smudge]);
+            commit(&world.project, ".gitignore", "secrets/\n");
+            commit(&world.project, ".gitattributes", "*.txt filter=f\n");
+            commit(&world.project, "a.txt", "a\n");
+            world.write("secrets/key", "k\n");
+            let filled = |label: &str| {
+                let (recorded, _) = world.start(label);
+                let (_, cwd, _) = world.open(&recorded, None).expect("opened");
+                let text = read(Path::new(&cwd), "a.txt");
+                world.close(&recorded);
+                text
+            };
+            assert_eq!(filled("open"), "k\na\n", "nothing guards it yet");
+            world.guard(&[(
+                "secrets/**",
+                PermissionAccess::Read,
+                PermissionVerdict::Deny,
+            )]);
+            assert_eq!(filled("guarded"), "a\n");
         },
     );
 }

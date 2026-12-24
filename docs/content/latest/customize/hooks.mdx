@@ -19,7 +19,9 @@ Many events only report what happened. A few can make a decision:
 - `user_message`, `tool_before`, `pre_compaction`, `worktree_create`,
   `worktree_remove`, and `pre_model_switch` can block the action with a reason.
 - `permission_request` can allow once, deny, ask, or defer to your normal
-  permission flow.
+  permission flow. It fires when a command
+  [needs your permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+  and when the sandbox refused one that could be rerun.
 - `mcp_elicitation` can decline a request from an MCP server.
 
 A hook cannot rewrite the prompt, tool call, or request. It can only let the
@@ -74,11 +76,36 @@ A handler replies with JSON. To stop a block-capable action, return
 `stopReason`.
 
 For `permission_request`, return the decision under
-`hookSpecificOutput.permissionDecision`: `allow` grants only the offered
-capability once, never an unsandboxed run, `deny` refuses it, and `ask` or
-`defer` hands it back to you or the headless policy. `tool_before` and
-`mcp_elicitation` use the same field with `deny` to refuse a call or decline a
-request.
+`hookSpecificOutput.permissionDecision`. `deny` refuses, and `ask` or `defer`
+hands the question back to you or the headless policy. What `allow` does depends
+on the `kind` in the event:
+
+- For `command.permission`, it runs that line once. Only a handler in your own
+  config can do this. From a project's handler the question still comes to you.
+- For `sandbox.escalation`, it reruns the command once with only the access on
+  offer, never without the sandbox.
+
+A command that a `deny` entry refuses never reaches a hook, so a hook cannot
+allow it. In `servo run`, where nobody can be asked, your hook can answer
+instead:
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "permission_request",
+        "matcher": "^command\\.permission$",
+        "type": "command",
+        "command": "/usr/local/bin/check-command"
+      }
+    ]
+  }
+}
+```
+
+`tool_before` and `mcp_elicitation` use the same field with `deny` to refuse a
+call or decline a request.
 
 When a command handler exits with status 2 on a decision event, its stderr text
 becomes the reason. Unknown fields or a reply with no recognized decision are
@@ -119,7 +146,8 @@ never accepts a request on its own, and accepted answers are not logged.
 
 - Hooks run your command or HTTP endpoint at a session event, outside the
   sandbox.
-- They can observe, block, or decide permissions, but cannot rewrite a request.
+- They can observe, block, or decide permissions, but cannot rewrite a request or
+  allow what a `deny` entry refuses.
 - A reply of `"decision": "block"` or a command exit of 2 stops the action.
 - Project hooks wait for project trust; `hooks.disabled` turns hooks off.
 

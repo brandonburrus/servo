@@ -243,9 +243,9 @@ statuses.
 
 | Field | Default | Builder | Meaning |
 |---|---|---|---|
-| `asks` | `true`; `false` when headless | | A person approves tool calls. |
+| `asks` | `true`; `false` when headless | | A person answers approval and permission questions. When `false`, a command that needs permission is refused. |
 | `owner_questions` | `true`; `false` when headless | | A command may ask the owner a question. |
-| `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. |
+| `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. It answers sandbox reruns only, never a permission question. |
 | `params` | empty | `with_params` | Provider request parameters. |
 | `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
@@ -393,6 +393,14 @@ pub trait SessionDriver: SessionOps {
         approval_id: &ApprovalId,
         decision: ApprovalDecision,
     ) -> Result<()>;
+    async fn permissions(&self) -> Result<PermissionReport>;
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
+    async fn resolve_permission(
+        &self,
+        permission_id: &PermissionId,
+        answer: PermissionAnswer,
+    ) -> Result<()>;
     async fn resolve_question(
         &self,
         question_id: &QuestionId,
@@ -489,9 +497,9 @@ returns `Error::Reentrant`.
 
 `watch` is how a surface joins a session that is already working. It returns
 `Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
-events, the reply and command output still arriving (`live`), approvals and
-questions nobody has answered (`waiting`), messages the model has not read
-(`queue`), and the `position` of the last committed event. `events` continues from
+events, the reply and command output still arriving (`live`), approvals,
+permission questions, and other questions nobody has answered (`waiting`), messages
+the model has not read (`queue`), and the `position` of the last committed event. `events` continues from
 that moment, with nothing missed and nothing repeated.
 
 `page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
@@ -660,10 +668,50 @@ build them so a field added later does not break a frontend or a plugin.
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
 command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A
 frontend that draws the request answers it from the `approval.requested` event
-with `resolve_approval` while the turn waits. An answer to a request that is not
-pending is refused, as is `AllowOnce` when no narrow grant was offered. The
-handle a hosted command receives keeps the defaults, so a command cannot approve
-its own rerun.
+with `resolve_approval` while the turn waits.
+
+An answer to a request that is not pending is refused, as is `AllowOnce` when no narrow grant was offered. So is
+`AllowUnsandboxed` when the request's `detail` has `guarded`, so do not offer it
+then. The handle a hosted command receives keeps the defaults, so a command
+cannot approve its own rerun.
+
+#### Permissions
+
+Four `SessionDriver` methods let a frontend show and settle
+[command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+All of them work while a turn runs. The defaults return an error, and the last
+three refuse a caller running inside the session.
+
+| Method | Purpose |
+|---|---|
+| `permissions` | The `PermissionReport`: what decides the session's commands now. |
+| `set_permission_mode` | Choose `PermissionMode::All` or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
+| `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
+| `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
+
+`PermissionReport` carries:
+
+- `mode` and `mode_source` (`Default`, `Config(file)`, `Session`, or `Parent`);
+- `project_mode`, the mode a project asks for and its file, when the session is
+  in another;
+- `entries`, each a `PermissionEntry` of `pattern`, `verdict`, and `source`;
+- `answers`, the patterns allowed for the session;
+- `read_only_commands`, empty when the list is off;
+- `files_enforced`, whether the sandbox also holds the file entries.
+
+`PermissionAnswer` is one of:
+
+| Answer | Effect | Refused when |
+|---|---|---|
+| `Deny { reason }`, built with `PermissionAnswer::deny(reason)` | The line does not run, and the model reads the reason. | Never. |
+| `Once` | The line runs. | Never. |
+| `Session(patterns)` | It runs, and the session remembers each `PermissionPattern`. | The line could not be read, an item has no `suggested` glob, a pattern is invalid, or there is none. |
+| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config first, through `ConfigAdmin`. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
+
+Show the whole `line` with control characters spelled out, because the person
+answers on what they see. `CommandGlob::covers` and `PathGlob` say whether an
+edited glob still covers what was asked. Several questions can be pending at
+once; one is closed by its `permission.resolved`, whoever answered.
 
 `resolve_question` answers the separate owner question plane, not an approval: a
 frontend that draws a question box answers the `question.requested` event with a

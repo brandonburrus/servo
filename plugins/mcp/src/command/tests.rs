@@ -5,12 +5,13 @@ use crate::testing::{Fake, Step, entry};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    ChildSpec, CommandIo, ConfigScope, ElicitationOutcome, ElicitationRequest, Error, EventStream,
-    ModelInfo, SecretsHandle, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandEffect, CommandIo, ConfigScope, ElicitationOutcome, ElicitationRequest,
+    Error, EventStream, ModelInfo, SecretsHandle, SessionDriver, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, TurnId, TurnOutcome,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 const CWD: &str = "/work";
 
@@ -801,6 +802,218 @@ async fn a_host_that_stopped_reading_stdout_also_fails_help() {
         .expect_err("the listing cannot be written");
 
     assert!(error.to_string().contains("write to the host"), "{error}");
+}
+
+/// The fixture's command in a session that has started, so its directory is known.
+fn command_in_session(fake: &Arc<Fake>) -> McpCommand {
+    let connections = connections(fake);
+    connections.set_cwd(Path::new("/session"));
+    command_over(&connections)
+}
+
+#[tokio::test]
+async fn asking_what_a_server_offers_only_touches_the_session() {
+    let fake = Arc::new(Fake::serving());
+    let command = command_in_session(&fake);
+
+    for words in [
+        vec![],
+        vec!["--help"],
+        vec!["-h"],
+        vec!["--grep", "echo"],
+        vec!["--all"],
+        vec!["--all", "--grep", "echo"],
+        vec!["echo", "--help"],
+        vec!["die", "-h"],
+        vec!["nope", "--help"],
+    ] {
+        assert_eq!(
+            command.effect(&argv(&words)).await,
+            CommandEffect::Session,
+            "{words:?}"
+        );
+    }
+    assert_eq!(fake.attempts(), 0, "no tags are needed to know it");
+}
+
+#[tokio::test]
+async fn a_tool_only_touches_the_session_when_its_tags_say_it_only_reads() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("env", Some(true), None);
+    fake.tag("pid", Some(true), Some(false));
+    fake.tag("fail", Some(true), Some(true));
+    fake.tag("die", None, Some(true));
+    fake.tag("grow", Some(false), None);
+    let command = command_in_session(&fake);
+
+    for (words, effect) in [
+        (vec!["env", "--name", "HOME"], CommandEffect::Session),
+        (vec!["pid"], CommandEffect::Session),
+        (vec!["fail"], CommandEffect::Acts),
+        (vec!["die"], CommandEffect::Acts),
+        (vec!["grow"], CommandEffect::Acts),
+        // Says nothing.
+        (vec!["echo", "--text", "hi"], CommandEffect::Acts),
+        (vec!["nope"], CommandEffect::Acts),
+        // `--help` with company is an argument of the call.
+        (vec!["echo", "--help", "--text"], CommandEffect::Acts),
+    ] {
+        assert_eq!(command.effect(&argv(&words)).await, effect, "{words:?}");
+        assert_eq!(command.starts(&argv(&words)), None, "{words:?}");
+    }
+    assert_eq!(fake.attempts(), 1, "one connection answers for every tool");
+    assert_eq!(fake.dies(), 0, "judging a tool never calls it");
+}
+
+/// The server announces nothing, so only asking it again finds the change.
+#[tokio::test]
+async fn a_tag_that_changes_decides_the_next_check() {
+    let fake = Arc::new(Fake::serving());
+    let command = command_in_session(&fake);
+
+    for (destructive, effect) in [
+        (Some(false), CommandEffect::Session),
+        (Some(true), CommandEffect::Acts),
+        (None, CommandEffect::Session),
+    ] {
+        fake.tag("pid", Some(true), destructive);
+        assert_eq!(command.effect(&argv(&["pid"])).await, effect);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tool_whose_tags_cannot_be_read_is_not_vouched_for() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("pid", Some(true), None);
+    let command = command_in_session(&fake);
+    assert_eq!(
+        command.effect(&argv(&["pid"])).await,
+        CommandEffect::Session
+    );
+    fake.stall_listing(true);
+
+    assert_eq!(
+        command.effect(&argv(&["pid"])).await,
+        CommandEffect::Acts,
+        "the tags it had before are not used"
+    );
+}
+
+#[tokio::test]
+async fn a_line_that_names_no_tool_is_not_vouched_for() {
+    let fake = Arc::new(Fake::serving());
+    let command = command_in_session(&fake);
+
+    for words in [
+        vec!["--grep"],
+        vec!["--grep", "a", "b"],
+        vec!["--all", "a"],
+        vec!["--text", "hi"],
+        vec!["--help", "echo"],
+        vec![""],
+    ] {
+        assert_eq!(
+            command.effect(&argv(&words)).await,
+            CommandEffect::Acts,
+            "{words:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_cannot_be_reached_vouches_for_nothing() {
+    for step in [
+        Step::Refuse { retry: true },
+        Step::Refuse { retry: false },
+        Step::NeedsLogin,
+    ] {
+        let fake = Arc::new(Fake::serving().with_server("fixture", step));
+        fake.tag("pid", Some(true), None);
+        let command = command_in_session(&fake);
+
+        assert_eq!(
+            command.effect(&argv(&["pid"])).await,
+            CommandEffect::Acts,
+            "{step:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_check_is_remembered_by_the_call_that_follows() {
+    let fake = Arc::new(Fake::serving().with_server("fixture", Step::Refuse { retry: true }));
+    let command = command_in_session(&fake);
+
+    command.effect(&argv(&["pid"])).await;
+    let tried = fake.attempts();
+    let outcome = run(&command, &["pid"]).await;
+
+    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(fake.attempts(), tried, "the retries are not paid for twice");
+}
+
+/// The check is not told where the call would run, and a project's server starts
+/// there, so it must not start one in a directory it made up.
+#[tokio::test]
+async fn before_the_directory_is_known_no_server_is_started_to_read_tags() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("pid", Some(true), None);
+    let command = command(&fake);
+
+    assert_eq!(
+        command.effect(&argv(&["pid"])).await,
+        CommandEffect::Acts,
+        "nothing vouched for it"
+    );
+    assert_eq!(fake.attempts(), 0);
+
+    run(&command, &["pid"]).await;
+    let (io, _, _) = capture::io();
+    command
+        .invoke(invocation(&["pid"]), io)
+        .await
+        .expect("runs");
+    assert_eq!(fake.cwds(), [PathBuf::from(CWD)]);
+    assert_eq!(
+        command.effect(&argv(&["pid"])).await,
+        CommandEffect::Session
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_that_is_given_up_holds_nothing_back() {
+    let fake = Arc::new(Fake::scripted([Step::Hang]));
+    let command = command_in_session(&fake);
+
+    let given_up =
+        tokio::time::timeout(Duration::from_secs(1), command.effect(&argv(&["pid"]))).await;
+
+    assert!(given_up.is_err(), "the server never came up");
+    assert_eq!(
+        run(&command, &["echo", "--text", "hi"]).await.stdout,
+        "hi\n"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_does_not_wait_for_a_running_call() {
+    let fake = Arc::new(Fake::serving());
+    fake.tag("pid", Some(true), None);
+    let command = command_in_session(&fake);
+    run(&command, &[]).await;
+
+    let call = run(&command, &["slow", "--ms", "60000"]);
+    let started = tokio::time::Instant::now();
+    let check = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let effect = command.effect(&argv(&["pid"])).await;
+        (effect, started.elapsed())
+    };
+    let (outcome, (effect, took)) = tokio::join!(call, check);
+
+    assert_eq!(outcome.stdout, "slept 60000ms\n");
+    assert_eq!(effect, CommandEffect::Session);
+    assert!(took < Duration::from_secs(60), "{took:?}");
 }
 
 async fn run_read_only(command: &McpCommand, words: &[&str]) -> Outcome {

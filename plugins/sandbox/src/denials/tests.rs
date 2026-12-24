@@ -89,6 +89,7 @@ fn only_refusals_a_grant_could_answer_are_relevant() {
         ("file-write-data", "/opt/a", true),
         ("file-read-data", "/Users/a/.ssh/id", true),
         ("file-clone", "/Users/a", true),
+        ("file-link", "/work/migrations/1.sql", true),
         ("network-outbound", "/private/var/run/mDNSResponder", true),
         ("network-bind", "local:*:8080", true),
         ("file-write-data", "/dev/dtracehelper", false),

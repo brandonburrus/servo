@@ -1,12 +1,44 @@
 ---
 title: /permissions
-description: "Show who answers when the sandbox refuses a command, and which reruns this session has allowed."
+description: "Show what decides a command before it runs, change this session's permission mode, or take back an answer."
 order: 40
 ---
 
-`/permissions` reports who answers when the sandbox refuses a command and the
-command could be run again. `/permissions ls` and `/permissions list` are the
-same. It shows:
+`/permissions` shows what decides whether a command may run in this session. It
+also sets the session's permission mode and takes back what you allowed. It works
+while a turn is running, and a change applies from the next command.
+
+```text
+/permissions [ls]
+/permissions all | manual
+/permissions forget <glob> | --all
+```
+
+| Form | Action |
+|---|---|
+| `/permissions`, `ls`, `list` | Show the mode, the entries, this session's answers, and sandbox reruns. |
+| `all` | Run every command no entry stops. |
+| `manual` | Ask before a command no entry allows. |
+| `forget <glob>` | Take back one answer, spelled as the listing shows it. |
+| `forget --all` | Take back every answer. |
+
+`rm`, `remove`, and `delete` do the same as `forget`. Anything else is refused
+with the forms the command takes, and changes nothing.
+
+## What the listing shows
+
+| Row or table | Meaning |
+|---|---|
+| Mode | `all` or `manual`, and where it came from: the default, a config file, `-c`, this session, or the session that started this one. |
+| The project asks for | The mode in a project's `.servo.json`, shown when yours is different. |
+| Entries | Each `permissions.commands` and `permissions.files` entry with its verdict and the file that holds it. A file entry says `reading` or `writing`. An entry you just added with `Always` reads `allowed always in this session` until a reload finds it in your config. |
+| Allowed for this session | Each answer you gave with `This session`, as `forget` takes it. |
+| Read-only commands | The commands `manual` runs without asking, or `off`. |
+| File rules | Whether the sandbox holds file entries while a command runs, or they are checked only where a command names a path. |
+
+A second section, for commands the
+[sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command),
+shows:
 
 - whether a refused command asks you or the headless policy;
 - the headless policy, `never` or `always`, which child sessions and headless
@@ -18,14 +50,31 @@ same. It shows:
   of a resumed session, with who allowed it and what it could reach: the added
   write paths, network access, or hosts, or `no sandbox`.
 
-Each grant covered one run. The command is read-only: it cannot grant or revoke
-anything, and any other argument is refused. To widen access, answer the
-approval question when it appears or change the configuration. A child session's
-grants are recorded in the child's own log and are not listed here.
+Each of those grants covered one run. A child session's grants are recorded in
+the child's own log and are not listed here.
+
+## Setting the mode
+
+The mode you set is saved with the session, so a resume and a fork keep it. It
+can be looser than the one a project asks for; the reply then names the project's
+mode and its file. `permissions.mode` in your config sets the mode of new
+sessions, and [`Ctrl+P`](/reference/configuration/keybinds/#prompt) moves to the
+next mode.
+
+## Forgetting an answer
+
+`forget` drops answers given for this session, and says how many. A command it
+covered is asked about again. A glob that matches no answer is a warning and
+changes nothing.
+
+An entry in a config file is not an answer. Remove one with
+[`servo config unset`](/reference/commands/config/#servo-config-unset-key), such
+as `servo config unset 'permissions.commands."git push"'`, then run `/reload`.
 
 ## See also
 
-- [Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
-- [Slash commands](/reference/slash-commands/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
 - [config.json](/reference/configuration/config-json/#permissions)
+- [`servo run`](/reference/commands/run/#commands-that-need-permission)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
+- [Slash commands](/reference/slash-commands/)

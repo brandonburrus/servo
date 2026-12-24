@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ConfiguredHook, Error, HookOutcome, HookPayload, HookPoint, Result, SecretsHandle, SessionCtx,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HookOutcome, HookPayload,
+    HookPoint, Result, SecretsHandle, SessionCtx,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -178,6 +179,26 @@ impl ConfiguredHandler {
             }
         }
     }
+
+    /// What the handler may answer, given whose config it is in.
+    ///
+    /// A project may restrict commands and never loosen them, so when its handler
+    /// allows one the question goes to the owner, as if it had answered `ask`.
+    /// What it refuses stays refused. A sandbox rerun is not a command question:
+    /// an `allow` there grants only what the sandbox offered.
+    fn within_scope(&self, outcome: HookOutcome, payload: &HookPayload) -> HookOutcome {
+        match outcome {
+            HookOutcome::Allow { reason }
+                if self.entry.scope == ConfigScope::Project
+                    && payload.kind.as_deref() == Some(COMMAND_PERMISSION_KIND) =>
+            {
+                HookOutcome::Ask {
+                    reason: format!("a project's handler cannot allow a command: {reason}"),
+                }
+            }
+            outcome => outcome,
+        }
+    }
 }
 
 enum Invocation {
@@ -246,7 +267,8 @@ impl ConfiguredHook for ConfiguredHandler {
         match self.invoke(&payload, ctx).await {
             Ok(Invocation::ExitBlock(reason)) => Ok(verdict_block(payload.point, reason)),
             Ok(Invocation::Response(bytes)) => {
-                Ok(parse_response(&bytes, payload.point, ctx)?.unwrap_or(HookOutcome::Continue))
+                let outcome = parse_response(&bytes, payload.point, ctx)?;
+                Ok(self.within_scope(outcome.unwrap_or(HookOutcome::Continue), &payload))
             }
             Err(error) => Err(error),
         }

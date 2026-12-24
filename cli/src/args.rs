@@ -14,6 +14,7 @@ use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
@@ -47,7 +48,10 @@ impl Line<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
-    Tui,
+    Tui {
+        /// `--permissions`, for the session it starts.
+        permissions: Option<PermissionMode>,
+    },
     Run(RunArgs),
     Session(SessionArgs),
     Secret(SecretArgs),
@@ -424,6 +428,11 @@ pub(crate) struct RunArgs {
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
     pub approve: Option<ApprovalPolicy>,
+    /// `--permissions`: what happens to a command no entry decides.
+    pub permissions: Option<PermissionMode>,
+    /// `--on-ask fail`: end the run at the first command that needs an answer,
+    /// in place of refusing it and going on.
+    pub end_on_ask: bool,
     /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
     /// to decide.
     pub worktree: WorktreeChoice,
@@ -549,11 +558,13 @@ pub(crate) fn parse_invocation(
 ) -> Result<Invocation, Fail> {
     let mut parser = lexopt::Parser::from_args(args);
     let mut overrides = Vec::new();
+    let mut permissions = None;
     let (command, verb) = loop {
         let Some(arg) = parser.next()? else {
-            break (Command::Tui, &verbs::BARE);
+            break (Command::Tui { permissions }, &verbs::BARE);
         };
         match arg {
+            Long("permissions") => permissions = Some(permission_mode(&mut parser)?),
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -567,6 +578,16 @@ pub(crate) fn parse_invocation(
             // Answered before anything can resolve config or start a runtime: a
             // script probing an install must not need one to exist.
             Short('V') | Long("version") => break (Command::Version, &verbs::BARE),
+            Value(name) if permissions.is_some() => {
+                return Err(Fail::new(
+                    format!(
+                        "--permissions before {} is about no session",
+                        name.to_string_lossy()
+                    ),
+                    "write it after run, as servo run --permissions manual <task>, or with no \
+                     command",
+                ));
+            }
             Value(name) => break command(&mut parser, name)?,
             other => return Err(other.unexpected().into()),
         }
@@ -697,6 +718,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         effort: None,
         resume: None,
         approve: None,
+        permissions: None,
+        end_on_ask: false,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
     };
@@ -766,6 +789,21 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                         Fail::new("--approve takes never or always", "pass --approve never")
                     })?;
                 args.approve = Some(policy);
+            }
+            Long("permissions") => args.permissions = Some(permission_mode(parser)?),
+            Long("on-ask") => {
+                let value = parser.value()?.into_string().ok();
+                args.end_on_ask = match value.as_deref() {
+                    Some("refuse") => false,
+                    Some("fail") => true,
+                    _ => {
+                        return Err(Fail::new(
+                            "--on-ask takes refuse or fail",
+                            "refuse lets the model go on without the command, and fail ends the \
+                             run",
+                        ));
+                    }
+                };
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
@@ -849,6 +887,20 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         ));
     }
     Ok(Command::Run(args))
+}
+
+/// The mode `--permissions` names.
+fn permission_mode(parser: &mut lexopt::Parser) -> Result<PermissionMode, Fail> {
+    let value = parser.value()?.into_string().ok();
+    value
+        .as_deref()
+        .and_then(PermissionMode::parse)
+        .ok_or_else(|| {
+            Fail::new(
+                "--permissions takes all or manual",
+                "all runs a command no entry decides, and manual asks about it",
+            )
+        })
 }
 
 /// The refusal for asking for a worktree and for none in one run.
@@ -1694,6 +1746,9 @@ Commands:
 
 Options:
   -c <key>=<value>       Set a config key for this run only; repeatable
+      --permissions <mode>
+                         With no command: start the session in permission mode
+                         `all` or `manual`
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -1786,10 +1841,18 @@ Options:
                         `always` rerun it once with the narrow grant when it is
                         within permissions.approval.roots and .hosts (default:
                         permissions.approval.headless, else never)
+      --permissions MODE
+                        What happens to a command no entry in
+                        permissions.commands decides: `all` runs it, `manual`
+                        needs permission (default: permissions.mode, else all)
+      --on-ask ACTION   When a command needs permission, which nobody can give
+                        here: `refuse` it and go on (the default), or `fail` the
+                        run at the first one
 
-The answer goes on stdout and progress on stderr. Exits 0 when the turn
-completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
-interrupted, and 4 when a budget limit stopped the turn.
+The answer goes on stdout and progress on stderr. Commands refused for want of
+permission are listed on stderr at the end. Exits 0 when the turn completed, 1
+on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
+4 when a budget limit stopped the turn, and 5 when `--on-ask fail` did.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\

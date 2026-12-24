@@ -12,7 +12,7 @@ use std::path::Path;
 
 use servo_agent_sdk::{
     ApprovalId, AssistantBlock, CallId, Event, EventPayload, InspectedMessage, Inspection,
-    InvocationId, MsgId, StoredRecord,
+    InvocationId, MsgId, PermissionId, StoredRecord,
 };
 
 use crate::events::Fanout;
@@ -174,6 +174,21 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
                     ledger.note(position, event, seq);
                 }
             }
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id: Some(call_id),
+                ..
+            } => {
+                if let Some(&position) = ledger.calls.get(call_id) {
+                    ledger.permissions.insert(permission_id.clone(), position);
+                    ledger.note(position, event, seq);
+                }
+            }
+            EventPayload::PermissionResolved { permission_id, .. } => {
+                if let Some(&position) = ledger.permissions.get(permission_id) {
+                    ledger.note(position, event, seq);
+                }
+            }
             EventPayload::ContextEdit { edit } => {
                 // One record per message, however many times the edit names it.
                 let named: BTreeSet<usize> = edit
@@ -204,6 +219,7 @@ struct Ledger {
     calls: HashMap<CallId, usize>,
     invocations: HashMap<InvocationId, usize>,
     approvals: HashMap<ApprovalId, usize>,
+    permissions: HashMap<PermissionId, usize>,
 }
 
 impl Ledger {

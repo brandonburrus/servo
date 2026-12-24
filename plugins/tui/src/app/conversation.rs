@@ -1,5 +1,8 @@
 use super::*;
-use servo_agent_sdk::{Change, Message, ReportedAgent, SessionId, StoppedBy, Transcript};
+use servo_agent_sdk::{
+    Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
+    Transcript,
+};
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
 /// The headless conversation view-model of a session.
@@ -27,6 +30,16 @@ pub(crate) struct Conversation {
     pub(crate) frozen_high: usize,
     pub(crate) unseen: usize,
     pub(crate) approval: Option<Approval>,
+    /// The permission questions waiting for an answer, oldest first. The first is
+    /// the one on screen.
+    pub(crate) permissions: VecDeque<permission::Ask>,
+    /// What each question not settled yet was about, for the line its answer leaves.
+    /// The box is gone before the session says what the answer was.
+    pub(crate) asked: HashMap<PermissionId, permission::Asked>,
+    /// The permission mode in force.
+    pub(crate) mode: PermissionMode,
+    /// The mode the project asks for, when it is not the one in force.
+    pub(crate) project_mode: Option<PermissionMode>,
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
@@ -162,6 +175,10 @@ impl Conversation {
             frozen_high: 0,
             unseen: 0,
             approval: None,
+            permissions: VecDeque::new(),
+            asked: HashMap::new(),
+            mode: PermissionMode::default(),
+            project_mode: None,
             question: None,
             questions: VecDeque::new(),
             replaying: false,
@@ -640,6 +657,17 @@ impl Conversation {
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
+            EventPayload::PermissionRequested {
+                line,
+                items,
+                unreadable,
+                ..
+            } => permission::spell::spell_question(line, items, unreadable),
+            EventPayload::PermissionResolved { reason, .. } => Self::safe_option(reason),
+            EventPayload::PermissionRemembered { pattern, .. } => permission::spell::spell(pattern),
+            EventPayload::PermissionForgotten { pattern, .. } => {
+                pattern.iter_mut().for_each(permission::spell::spell);
+            }
             EventPayload::QuestionRequested {
                 question,
                 title,
@@ -828,11 +856,20 @@ impl Conversation {
                 plugin,
                 reason,
             } => {
-                self.push_block(Block::Failure {
-                    problem: format!("{plugin} refused a command: {reason}"),
-                    hint: format!(
-                        "adjust the {plugin} policy or change the command, then ask again"
-                    ),
+                // The session already says what was refused and which entry, mode, or
+                // person refused it.
+                self.push_block(if plugin == PERMISSIONS_ID {
+                    Block::Failure {
+                        problem: reason,
+                        hint: "/permissions shows what decides each command".to_owned(),
+                    }
+                } else {
+                    Block::Failure {
+                        problem: format!("{plugin} refused a command: {reason}"),
+                        hint: format!(
+                            "adjust the {plugin} policy or change the command, then ask again"
+                        ),
+                    }
                 });
                 let _ = call_id;
                 self.drop_composing();
@@ -933,6 +970,35 @@ impl Conversation {
                     self.show_next_question();
                 }
                 resolved
+            }
+            EventPayload::PermissionRequested {
+                permission_id,
+                call_id,
+                line,
+                items,
+                unreadable,
+                rerun,
+            } => self.permission_requested(permission::Ask::new(
+                permission_id,
+                call_id,
+                line,
+                items,
+                unreadable,
+                rerun,
+            )),
+            EventPayload::PermissionResolved {
+                permission_id,
+                answer,
+                by,
+                reason,
+            } => self.permission_resolved(&permission_id, answer, by, reason.as_deref()),
+            EventPayload::PermissionModeChanged { mode } => self.mode_changed(mode),
+            EventPayload::PermissionRemembered {
+                pattern, access, ..
+            } => {
+                let what = permission::used(&pattern, access);
+                self.feedback(format!("Allowed for this session: {what}"));
+                true
             }
             EventPayload::QuestionRequested {
                 question_id,
@@ -1441,7 +1507,9 @@ impl Conversation {
         reason: TurnReason,
         stopped_by: Option<StoppedBy>,
     ) -> bool {
-        self.approval = None;
+        if self.approval.take().is_some() {
+            self.stand_permission();
+        }
         self.clear_questions();
         // What the turn did not read, the session runs next as turns of
         // their own, ahead of what was queued behind it. The dock says the
@@ -1463,6 +1531,7 @@ impl Conversation {
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
             self.turn_start = self.blocks.len();
+            self.drop_call_permissions();
             self.drop_composing();
             self.finish_reply();
             self.turn_since = None;
@@ -1566,6 +1635,9 @@ impl Conversation {
     /// Put the next queued owner question on screen once nothing more urgent is
     /// there, keeping its draft (if one was already started) untouched.
     pub(crate) fn show_next_question(&mut self) {
+        // A box in front has just closed, so a permission question behind it is on
+        // screen from now.
+        self.stand_permission();
         if self.question.is_some() || self.approval.is_some() {
             return;
         }

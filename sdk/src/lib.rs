@@ -68,6 +68,8 @@ mod manifest;
 #[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
+mod permissions;
+#[cfg(feature = "plugin")]
 mod plugin;
 #[cfg(feature = "pricing")]
 mod pricing;
@@ -132,13 +134,14 @@ pub use attachment::{
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundState,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
+    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
+    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
     BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
 pub use command::{
-    CallTimeout, Command, CommandIo, CommandSpec, Invocation, QuestionHost, TimeoutPaused,
+    CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
+    TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{
@@ -197,7 +200,12 @@ pub use paths::{
     NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
     SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS,
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, WORKTREES_DIR,
-    default_read_deny, network_denials_path, resolve_read_deny,
+    default_read_deny, follow_links, network_denials_path, resolve_links, resolve_read_deny,
+};
+#[cfg(feature = "plugin")]
+pub use permissions::{
+    CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
+    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{

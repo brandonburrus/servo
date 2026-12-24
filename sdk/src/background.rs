@@ -265,6 +265,34 @@ impl BackgroundWakeEvent {
 /// What a session's host calls when a [`BackgroundWake`] request is satisfied.
 pub type BackgroundWakeListener = Arc<dyn Fn(BackgroundWakeEvent) + Send + Sync>;
 
+/// One background job to start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackgroundStart {
+    pub id: String,
+    /// The exact program and arguments, with no shell in between.
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+    /// The `bash` call that asked for it. A file the owner allowed for that call
+    /// is allowed for the job too.
+    pub origin: Option<crate::CallId>,
+}
+
+impl BackgroundStart {
+    /// Start `argv` in `cwd` as job `id`, for no call in particular.
+    #[must_use]
+    pub fn new(id: impl Into<String>, argv: Vec<String>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            id: id.into(),
+            argv,
+            cwd: cwd.into(),
+            origin: None,
+        }
+    }
+
+    with_fields!(with_origin => origin: Option<crate::CallId>);
+}
+
 /// The session-scoped background process service.
 ///
 /// One service belongs to a session and lives for as long as the session is
@@ -277,6 +305,13 @@ pub trait BackgroundProcesses: Send + Sync {
     /// between. The service refuses an id that is not a single safe path
     /// component or that already names a live job, log, or guard.
     async fn start(&self, id: &str, argv: &[String], cwd: &Path) -> Result<BackgroundStatus>;
+
+    /// Start a job as [`start`](Self::start) does, for the call that asked.
+    ///
+    /// A service that does not track calls starts it for none.
+    async fn start_for(&self, job: &BackgroundStart) -> Result<BackgroundStatus> {
+        self.start(&job.id, &job.argv, &job.cwd).await
+    }
 
     /// The current status of `id`, or `None` for an id this session does not
     /// know.

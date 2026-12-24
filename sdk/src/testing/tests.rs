@@ -1,5 +1,5 @@
 use super::*;
-use crate::EventPayload;
+use crate::{EventPayload, PermissionPattern};
 
 fn test_fold(events: Vec<Event>) -> SessionSnapshot {
     use crate::{SessionInfo, TurnRecord};
@@ -1044,5 +1044,271 @@ async fn a_question_capable_fake_session_hands_out_scripted_outcomes_in_order() 
             (third, QuestionReply::Declined),
             (QuestionId::from("q_4"), QuestionReply::Declined),
         ]
+    );
+}
+
+fn asked(id: &str, items: Vec<crate::PermissionItem>) -> CommittedPayload {
+    CommittedPayload::PermissionRequested {
+        permission_id: id.into(),
+        call_id: None,
+        line: "git push origin main".to_owned(),
+        items,
+        unreadable: None,
+        rerun: false,
+    }
+}
+
+fn push(cause: crate::PermissionCause) -> crate::PermissionItem {
+    crate::PermissionItem::command(
+        ["git", "push", "origin", "main"]
+            .map(|word| Some(word.to_owned()))
+            .to_vec(),
+        crate::PermissionVerdict::Ask,
+        cause,
+    )
+    .suggesting("git push")
+}
+
+fn by_mode() -> crate::PermissionCause {
+    crate::PermissionCause::mode(PermissionMode::Manual, None)
+}
+
+fn payloads(session: &FakeSession) -> Vec<EventPayload> {
+    FakeSession::lock(&session.events)
+        .iter()
+        .map(|event| event.payload.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_fake_session_starts_with_no_permissions_and_a_mode_it_can_change() {
+    let session = FakeSession::new(test_fold);
+    assert_eq!(
+        session.permissions().await.unwrap(),
+        PermissionReport::default()
+    );
+
+    session
+        .set_permission_mode(PermissionMode::Manual)
+        .await
+        .unwrap();
+
+    let report = session.permissions().await.unwrap();
+    assert_eq!(report.mode, PermissionMode::Manual);
+    assert_eq!(report.mode_source, PermissionModeSource::Session);
+    assert!(payloads(&session).iter().any(|payload| matches!(
+        payload,
+        EventPayload::PermissionModeChanged {
+            mode: PermissionMode::Manual
+        }
+    )));
+}
+
+#[tokio::test]
+async fn choosing_the_mode_already_chosen_records_nothing() {
+    let session = FakeSession::new(test_fold);
+    for _ in 0..2 {
+        session
+            .set_permission_mode(PermissionMode::Manual)
+            .await
+            .unwrap();
+    }
+    let changes = payloads(&session)
+        .iter()
+        .filter(|payload| matches!(payload, EventPayload::PermissionModeChanged { .. }))
+        .count();
+    assert_eq!(changes, 1);
+}
+
+/// A report names the project's mode only while the owner is on another.
+#[tokio::test]
+async fn a_fake_session_names_the_projects_mode_only_while_it_differs() {
+    let report = PermissionReport {
+        project_mode: Some((PermissionMode::Manual, ".servo.json".to_owned())),
+        ..PermissionReport::default()
+    };
+    let session = FakeSession::new(test_fold).with_permissions(report);
+    assert_eq!(
+        session.permissions().await.unwrap().project_mode,
+        Some((PermissionMode::Manual, ".servo.json".to_owned()))
+    );
+
+    session
+        .set_permission_mode(PermissionMode::Manual)
+        .await
+        .unwrap();
+    assert_eq!(session.permissions().await.unwrap().project_mode, None);
+    session
+        .set_permission_mode(PermissionMode::All)
+        .await
+        .unwrap();
+    assert!(session.permissions().await.unwrap().project_mode.is_some());
+}
+
+#[tokio::test]
+async fn an_answer_for_the_session_is_recorded_and_remembered_until_it_is_forgotten() {
+    let session = FakeSession::new(test_fold);
+    session.commit(asked("perm_1", vec![push(by_mode())]));
+    let answer = PermissionAnswer::Session(vec![PermissionPattern::command("git push")]);
+    session
+        .resolve_permission(&"perm_1".into(), answer.clone())
+        .await
+        .unwrap();
+
+    assert_eq!(session.resolved_permissions(), [("perm_1".into(), answer)]);
+    assert_eq!(
+        session.permissions().await.unwrap().answers,
+        [PermissionPattern::command("git push")]
+    );
+    let recorded = payloads(&session);
+    assert!(
+        matches!(
+            &recorded[recorded.len() - 2..],
+            [
+                EventPayload::PermissionResolved {
+                    answer: PermissionDecision::Session,
+                    ..
+                },
+                EventPayload::PermissionRemembered { pattern, .. },
+            ] if pattern == "git push"
+        ),
+        "{recorded:?}"
+    );
+
+    assert_eq!(session.forget_permission(Some("npm")).await.unwrap(), 0);
+    assert_eq!(
+        session.forget_permission(Some("git  push")).await.unwrap(),
+        1
+    );
+    assert!(session.permissions().await.unwrap().answers.is_empty());
+    assert!(matches!(
+        payloads(&session).last(),
+        Some(EventPayload::PermissionForgotten { pattern: Some(pattern), .. })
+            if pattern == "git push"
+    ));
+}
+
+#[tokio::test]
+async fn forgetting_everything_says_how_much_there_was() {
+    let report = PermissionReport {
+        answers: vec![
+            PermissionPattern::command("git push"),
+            PermissionPattern::command("npm"),
+        ],
+        ..PermissionReport::default()
+    };
+    let session = FakeSession::new(test_fold).with_permissions(report);
+    assert_eq!(session.forget_permission(None).await.unwrap(), 2);
+    assert_eq!(session.forget_permission(None).await.unwrap(), 0);
+    let forgotten = payloads(&session)
+        .iter()
+        .filter(|payload| matches!(payload, EventPayload::PermissionForgotten { .. }))
+        .count();
+    assert_eq!(forgotten, 1, "forgetting nothing records nothing");
+}
+
+#[tokio::test]
+async fn an_answer_for_always_becomes_an_allow_entry() {
+    let session = FakeSession::new(test_fold);
+    session.commit(asked("perm_1", vec![push(by_mode())]));
+    session
+        .resolve_permission(
+            &"perm_1".into(),
+            PermissionAnswer::Always(vec![PermissionPattern::command("git push")]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        session.permissions().await.unwrap().entries,
+        [PermissionEntry::new(
+            PermissionPattern::command("git push"),
+            PermissionVerdict::Allow,
+            None
+        )]
+    );
+}
+
+/// The same refusals a real session gives, so a surface that answers wrongly
+/// fails against the fake as well.
+#[tokio::test]
+async fn an_answer_that_does_not_fit_the_question_is_refused_and_leaves_it_waiting() {
+    let session = FakeSession::new(test_fold);
+    let remember = || vec![PermissionPattern::command("git push")];
+    let entry = crate::PermissionCause::entry("git push", None);
+    session.commit(asked("perm_1", vec![push(entry)]));
+    for answer in [
+        PermissionAnswer::Always(remember()),
+        PermissionAnswer::Session(Vec::new()),
+        PermissionAnswer::Session(vec![PermissionPattern::command("")]),
+    ] {
+        session
+            .resolve_permission(&"perm_1".into(), answer)
+            .await
+            .unwrap_err();
+    }
+    let mut unnamed = push(by_mode());
+    unnamed.suggested = None;
+    session.commit(asked("perm_2", vec![unnamed]));
+    session
+        .resolve_permission(&"perm_2".into(), PermissionAnswer::Session(remember()))
+        .await
+        .unwrap_err();
+    assert!(session.resolved_permissions().is_empty());
+
+    session
+        .resolve_permission(&"perm_1".into(), PermissionAnswer::Once)
+        .await
+        .unwrap();
+    let error = session
+        .resolve_permission(&"perm_1".into(), PermissionAnswer::Once)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("no permission perm_1 is pending")
+    );
+}
+
+#[tokio::test]
+async fn a_question_resolved_elsewhere_is_no_longer_the_surfaces_to_answer() {
+    let session = FakeSession::new(test_fold);
+    session.commit(asked("perm_1", vec![push(by_mode())]));
+    session.commit(CommittedPayload::PermissionResolved {
+        permission_id: "perm_1".into(),
+        answer: PermissionDecision::Deny,
+        by: crate::ApprovalBy::Hook,
+        reason: None,
+    });
+    session
+        .resolve_permission(&"perm_1".into(), PermissionAnswer::Once)
+        .await
+        .unwrap_err();
+}
+
+#[tokio::test]
+async fn a_fake_session_can_refuse_every_change_to_its_permissions() {
+    let session = FakeSession::new(test_fold);
+    session.refusing_permissions("the session log could not be written");
+    session.commit(asked("perm_1", vec![push(by_mode())]));
+    for error in [
+        session
+            .set_permission_mode(PermissionMode::Manual)
+            .await
+            .unwrap_err(),
+        session.forget_permission(None).await.unwrap_err(),
+        session
+            .resolve_permission(&"perm_1".into(), PermissionAnswer::Once)
+            .await
+            .unwrap_err(),
+    ] {
+        assert!(
+            error.to_string().contains("could not be written"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        session.permissions().await.unwrap().mode,
+        PermissionMode::All
     );
 }

@@ -15,6 +15,7 @@ through the interactive terminal session surface.
 | Option | Meaning |
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
+| `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. It is about that session only: `/new` goes back to `permissions.mode`. Before a command it is a usage error; for a headless run, write it after `run`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
 
@@ -32,7 +33,7 @@ through the interactive terminal session surface.
 | [`servo trust`](/reference/commands/trust/) | Show, grant, or revoke trust in a project directory |
 | [`servo secret`](/reference/commands/secret/) | Store, list, show, and remove secrets from the OS keychain |
 | [`servo config`](/reference/commands/config/) | List, read, set, unset, or edit keys in the user config file |
-| [`servo doctor`](/reference/commands/doctor/) | Check the installation, configuration, plugins, credentials, trust, terminal, Git, and diagnostic log without changing anything |
+| [`servo doctor`](/reference/commands/doctor/) | Check the installation, configuration, plugins, credentials, trust, permissions, terminal, Git, and diagnostic log without changing anything |
 | [`servo docs`](/reference/commands/docs/) | Read or search the manual built into servo |
 | [`servo help`](/reference/help/) | Show root help, or the help for one command |
 
