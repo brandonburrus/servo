@@ -384,15 +384,18 @@ impl Manager {
             &self.inner.overrides,
         )
         .and_then(|sources| self.settle_project(&sources))
-        .map_err(|fail| {
-            let error = failed(fail.clone());
-            *self
-                .inner
-                .unsettled
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = Some(fail);
-            error
-        })
+        .map_err(|fail| self.unsettled(fail))
+    }
+
+    /// `fail` as a frontend is given it, and kept as it is for the command line.
+    fn unsettled(&self, fail: Fail) -> Error {
+        let error = failed(fail.clone());
+        *self
+            .inner
+            .unsettled
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(fail);
+        error
     }
 
     /// Delete the runs that are over and were not to be saved, and give back what there is
@@ -1405,7 +1408,9 @@ impl SessionControl for Manager {
             else {
                 return Ok(StartupAnswer::proceed());
             };
-            let decision = question.answer(accept).map_err(failed)?;
+            let decision = question
+                .answer(accept)
+                .map_err(|fail| manager.unsettled(fail))?;
             let (config, warning) = match decision {
                 trust::Decision::Quit(farewell) => {
                     let _ = manager.inner.farewell.set(farewell);
@@ -1413,7 +1418,9 @@ impl SessionControl for Manager {
                 }
                 trust::Decision::Continue { loaded, warning } => (*loaded, warning),
             };
-            manager.start_from(config, warning).map_err(failed)
+            manager
+                .start_from(config, warning)
+                .map_err(|fail| manager.unsettled(fail))
         })
         .await
     }

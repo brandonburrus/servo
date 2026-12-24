@@ -262,6 +262,61 @@ fn a_start_that_fails_keeps_what_the_command_line_says_about_it() {
     );
 }
 
+/// What comes of the answer can fail as startup can, and the command line prints it the
+/// same way: with the hint it was made with, and not one for any session that cannot start.
+#[test]
+fn an_answer_that_fails_keeps_what_the_command_line_says_about_it() {
+    in_a_place(
+        "an_answer_that_fails_keeps_what_the_command_line_says_about_it",
+        async |place| {
+            let fails = async |accept: bool, breaks: &dyn Fn(), problem: &str, hint: &str| {
+                place.user_config(SHOWS_DESCRIPTIONS);
+                place.project("project", SHOWS_OUTPUT);
+                let manager = for_surface(None);
+                asked(manager.startup().await.expect("settled"));
+                breaks();
+
+                let error = manager
+                    .answer_startup(accept)
+                    .await
+                    .expect_err("it cannot be acted on");
+
+                let fail = manager.unsettled_by(&error).expect("what went wrong");
+                assert!(fail.to_string().contains(problem), "{fail}");
+                assert!(fail.message().contains(hint), "{}", fail.message());
+                assert_eq!(error, Error::Other(fail.message()));
+                assert_eq!(manager.farewell(), None);
+            };
+
+            fails(
+                true,
+                &|| place.project("project", r#"{"tui": {"theme": "mono"}}"#),
+                "the project content changed while waiting for the trust answer",
+                "run servo again to review the current project content",
+            )
+            .await;
+
+            // Declined, the config is read again without the project's.
+            fails(
+                false,
+                &|| place.user_config("{nope"),
+                "config.json",
+                "config.json",
+            )
+            .await;
+
+            // Trusted, and what is loaded for the session is what fails.
+            fails(
+                true,
+                &|| crate::plugins::install("servo", vec![Arc::new(Missing)]),
+                "points at /no/such/program",
+                "gone",
+            )
+            .await;
+        },
+    );
+}
+
 /// The session runs where it was stored, so that is the project it brings back with it.
 #[test]
 fn a_resume_settles_the_project_its_session_is_stored_in() {
