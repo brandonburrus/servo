@@ -16,7 +16,7 @@ Open, not forgotten: each item below changes scope if answered the other way. An
 
 Only items the owner explicitly deferred or the interview left as assumptions to test.
 
-- **Desktop app details** (canvas and extension interfaces): deferred to desktop design, because they depend on how the plugin interface holds up.
+- **Canvas and extension interfaces** (`F68`): deferred to their own design, after the [Mac app](../tech/mac-app.md) and the web interface.
 - **WASM plugins**: deferred; reconsider only if out-of-process plugins prove too slow or too hard to distribute.
 - **Programmatic tool calling** (`F132`): deferred, at the priority of cross-session memory. The model would write code, in Python or JavaScript, that calls Servo's commands and works on their results. It may mean a second tool, which would change [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), and it needs an answer for sandboxing. A script the model runs in `bash` can already call any hosted command through its shim on `PATH`, so the design starts from what that lacks, such as typed results.
 - **Cross-session memory** (`F131`): deferred until after the plugin RPC work. `AGENTS.md`, skills, and MCP servers cover it until then.

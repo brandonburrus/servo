@@ -27,7 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own.
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
-- [ ] **F138 — Cloud sessions (proposed)** (M18) (P5) (after `F137`)
+- [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
 - [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0063](../../adr/0063-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
   - [ ] **S23** — Run a session through an Anthropic Messages provider plugin (`messages`).
@@ -45,8 +45,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
   - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
   - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.
-- [ ] **F132 — Programmatic tool calling (proposed)** (M16) (P4)
+- [ ] **F132 — Programmatic tool calling (proposed)** (M19) (P4)
   - [ ] **S538** — Decide whether the model can call commands from code with typed results through `bash`, or needs a second tool, and how that is sandboxed; a second tool needs an ADR that amends [ADR-0001](../../adr/0001-single-bash-tool-progressive-disclosure.md).
-- [ ] **F130 — Bedrock and Vertex sign-in** (M18) (P5) (after `F9`)
+- [ ] **F130 — Bedrock and Vertex sign-in** (M21) (P5) (after `F9`)
   - [ ] **S535** — Sign in to Amazon Bedrock with AWS credentials.
   - [ ] **S536** — Sign in to Google Vertex AI with Google Cloud credentials.

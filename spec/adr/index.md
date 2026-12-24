@@ -16,7 +16,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Accepted | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Accepted, amended by 0030, 0044, 0046 | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Accepted, amended by 0063 | 2026-12-08 |
-| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062 | 2026-12-08 |
+| 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062, 0082 | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Accepted, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Accepted, amended by 0027, 0036 | 2026-12-09 |
@@ -61,7 +61,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0047 | [Feature-gated SDK crate](0047-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
 | 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049, 0052, 0063 | 2026-12-21 |
 | 0049 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0049-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0045, 0048 | 2026-12-22 |
-| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062 | 2026-12-22 |
+| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062, 0082 | 2026-12-22 |
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
@@ -88,4 +88,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0078 | [A sandboxed command reads the arguments and environment of only its own processes](0078-a-command-reads-only-its-own-processes.md) | Accepted, amends 0015, 0074 | 2026-12-23 |
 | 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080 | 2026-12-23 |
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
-| 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014 | 2026-12-24 |
+| 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082 | 2026-12-24 |
+| 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Proposed, amends 0005, 0050, 0081 | 2026-12-24 |

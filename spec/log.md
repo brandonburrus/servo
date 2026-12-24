@@ -59,6 +59,12 @@
   in a workflow with the Servo of the same version, refuses a run that an outsider started or whose code is not
   the repository's own, and returns outputs and a patch that a second job without a model can post. A built-in
   pull request review, `@servo` in comments, and a Marketplace repository are parked.
+- Replaced the plan of one Tauri app with a native [Mac app](tech/mac-app.md) (`F66`, `F158`) over
+  [`servo rpc`](tech/rpc.md) (`F157`), by owner decision ([ADR-0082](adr/0082-native-mac-app-over-servo-rpc.md)). Linux and
+  Windows get the web interface in a window later (`F160`, `F161`). The conversation is made in the session's host as blocks,
+  so every surface shows the same one. The milestone for desktop and web became four, and those after it were renumbered: Mac app
+  (`M14`), automations (`M15`, as before), web interface (`M16`), canvases (`M17`), Linux app (`M18`), plugin RPC (`M16` to
+  `M19`), workflows (`M17` to `M20`), and platforms (`M18` to `M21`). `F69` is folded into `F66`. `/usage` (`S330`) has a design.
 
 ## 2026-12-23
 

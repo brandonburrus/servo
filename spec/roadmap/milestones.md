@@ -115,19 +115,32 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Close every finding of the security review.
   - [ ] Record the first benchmark baseline.
   - [ ] Install a release binary, complete first run, and update it.
-- [ ] **M14 — Desktop and web.** Drive Servo from a desktop app and a browser over the session connection. **Requires:** `F27`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86`.
-  The session connection (`F65`) ships earlier, with detached sessions. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
+- [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app. **Requires:** `F27`, `F66`, `F67`, `F86`, `F157`, `F158`.
+  The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
   **Exit gate:**
-  - [ ] Inspect and control a session through the shared session API.
-  - [ ] Send a turn, inspect the result, and interrupt it from the desktop app and from the browser.
-  - [ ] Share a desktop session with extensions and canvases.
-  - [ ] Use the unified surface entry points.
+  - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
+  - [ ] See every session that needs an answer, and answer one from a notification.
+  - [ ] Install a signed release, and update it.
+  - [ ] Start a session from Shortcuts and from Finder, and see what is working in a widget.
+  - [ ] Inspect a session's events and requests.
   - [x] Apply a theme.
 - [ ] **M15 — Automations.** Start or wake a session on a schedule or a trigger, inside the owner's limits. **Requires:** `F100`.
   It needs its own ADR first. Triggers need a small service that listens. It may start sessions and never holds one, so running sessions do not depend on it. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Run a scheduled automation, review what it did, and stop it.
-- [ ] **M16 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
+- [ ] **M16 — Web interface.** Use Servo from a browser. **Requires:** `F71`.
+  It needs a design first. It is built on `servo rpc` (`F157`), and the Linux and Windows apps share it. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
+  **Exit gate:**
+  - [ ] Send a turn, inspect the result, and interrupt it from the browser.
+  - [ ] Refuse everyone else who can reach the address.
+- [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`.
+  It needs a design first, for the Mac app and the web interface together.
+  **Exit gate:**
+  - [ ] Open a page the model made, a browser the model drives, and a panel from a plugin.
+- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`.
+  **Exit gate:**
+  - [ ] Install the app on Linux, and work in a session with notifications.
+- [ ] **M19 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
   Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
@@ -135,15 +148,15 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Publish the Python SDK under the version-compatibility policy.
   - [ ] Publish the TypeScript SDK under the version-compatibility policy.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
-- [ ] **M17 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
+- [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
   Workflows, auto-merge, and web search each need a design before they are built.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
   - [ ] Search the web and read a page inside the network policy.
   - [ ] Resolve GitHub issue and PR mentions.
-- [ ] **M18 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
-  Cloud sessions (`F138`) are a proposal. Native Windows runtime (`F41`) and its distribution (`F120`) are optional, come last, and do not gate.
+- [ ] **M21 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
+  Cloud sessions (`F138`) are a proposal. Native Windows runtime (`F41`), its distribution (`F120`), and an app for it (`F161`) are optional, come last, and do not gate.
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Sign in to Bedrock and Vertex.

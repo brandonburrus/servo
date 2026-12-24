@@ -19,7 +19,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | Command | Behavior |
 |---|---|
 | `servo` | Start a new interactive session in the TUI |
-| `servo app` | Planned: open the desktop app against the current workspace, reusing the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix |
+| `servo app` | Planned: open the [Mac app](mac-app.md) on the current folder, or say where to get it |
+| `servo rpc` | Planned: serve an app over standard input and output, for every session ([servo rpc](rpc.md)). Refused under `SERVO_BASH` |
 | `servo web` | Planned: serve the web app on loopback, print its URL only once listening, exit non-zero when the port cannot be bound, and apply the existing access boundary (`S192`) rather than a second one; binding a non-loopback address requires an explicit flag naming the exposure |
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version`, `servo -V` | Print `<version> (<build target>)` from the build itself, before any config or credential is read; needs no command, so a script can probe an install |

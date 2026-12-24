@@ -42,6 +42,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.
   - [ ] **S292** — Return an answer that fits `--output-schema` on models whose provider enforces it, refusing others before anything is sent, and exit `6` when the answer does not fit.
-- [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`)
-  - [ ] **S269** — Route bare `servo`, `servo app`, and `servo web` to their surfaces, reporting unavailable surfaces with fixes.
-  - [ ] **S358** — Launch the desktop app from `servo app`, reusing the CLI session store and reporting missing dependencies.
+- [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
+  - [ ] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
+  - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.
+  - [ ] **S719** — Add what an app cannot read from files: completion of files and arguments, full output, attached files, progress, and startup warnings.
+  - [ ] **S720** — Offer config, providers, prompt history, usage, storage, and diagnosis over the same process.
+  - [ ] **S721** — Name every event, block, and call in the schema, and generate Swift and TypeScript types from it.
+- [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
+  - [ ] **S269** — Route bare `servo`, `servo app`, and, with `F71`, `servo web` to their surfaces, reporting unavailable surfaces with fixes.
+  - [ ] **S358** — Open the Mac app on the current folder with `servo app`, and say where to get it when there is none.

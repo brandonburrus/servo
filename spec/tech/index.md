@@ -34,6 +34,8 @@ the topic that owns the contract you are changing.
 * [Editing from /inspect](inspect-editing.md) - The planned actions on the /inspect page: marking messages, then dropping, summarizing, or pinning them through context edits, with a preview of the effect and what is refused.
 * [Vim-style editing](vim-editing.md) - The planned modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title and status rows](title-and-status-rows.md) - The planned tui.components layout of the title and status rows: named built-in components, programs as components, and who may configure them.
+* [servo rpc](rpc.md) - The planned servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files.
+* [Mac app](mac-app.md) - The planned native Mac app: its window, how a conversation is shown and driven, approvals, notifications, the menu bar and quick window, and how it carries and updates Servo.
 * [Voice input](voice.md) - The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.
 * [Extension design notes](extensions.md) - How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API.

@@ -31,7 +31,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S333** — Keep pruning changes to the model view only, replaying identically and refusing required-event removal. ([spec](../../tech/inspect-editing.md))
 - [ ] **F116 — Plan mode (deferred)**
   - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
-- [ ] **F115 — Diff review (proposed)** (M14) (P3) (after `F125`)
+- [ ] **F115 — Diff review (proposed)** (M16) (P3) (after `F125`)
   - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
 - [ ] **F93 — Keybindings** (M12) (P2) ([keymap](../../../plugins/tui/src/keymap.rs), [loader and writer](../../../plugins/tui/src/keymap_file.rs), [screen](../../../plugins/tui/src/keybinds.rs), [docs](../../../docs/content/latest/reference/configuration/keybinds.mdx))
   - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))

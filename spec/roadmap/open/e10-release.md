@@ -23,5 +23,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S714** — Refuse a run that someone without write access started or whose code is not the repository's own, unless `allow-untrusted` is set, and never give Servo a GitHub token.
   - [ ] **S715** — Return the answer, status, cost, and a patch as outputs and an artifact.
   - [ ] **S716** — Post the answer or open a draft pull request from a job without a model with `action/publish`, or directly when the workflow asks for it.
-- [ ] **F120 — Native Windows distribution** (M18) (P5) (after `F41`, `F75`)
+- [ ] **F120 — Native Windows distribution** (M21) (P5) (after `F41`, `F75`)
   - [ ] **S202** — Package and smoke-test native Windows; a build recipe is not a published artifact.

@@ -171,6 +171,18 @@ Cost                                                    Unknown
 Priced rows still show their cost. Requests, tokens, and the cache rate are still given, and
 savings are not. Every model without a price is named. A price of `0` is a known price.
 
+## The `/usage` page
+
+`/cost` is about this session and what limits it. `/usage` (`S330`, in `F26`) is about what was spent over time, as
+`servo usage` tells it.
+
+- **`/usage`** opens a page with the totals of this session. `Tab` changes between `This session` and `All sessions`,
+  and the first line names the one in view. `--since <date>` works as in `servo usage` and opens on all sessions.
+- **The numbers are those of `servo usage`**: turns, requests, tokens, cache reads and writes, the hit rate, and cost, for
+  each model and in total. With an unknown price there is no total, as in `/cost`.
+- **All sessions are read in the background**, with a count while it goes on, and `Esc` stops it. Nothing is asked of a
+  provider.
+
 ## The title row
 
 The right side of the title row gains two figures, with cost last, at the edge:
@@ -384,4 +396,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 - **A diff of one agent's worktree.** `git diff` shows it.
 - **Changing files from `/diff`.** Accept and reject come with `F115`.
 - **Built-in alerts to a phone or chat.** A hook runs the owner's script.
-- **Totals across sessions.** `S330` adds them to the terminal. `servo usage` has them now.
+- **A budget over several sessions.** [`/usage`](#the-usage-page) shows what they cost and limits nothing.

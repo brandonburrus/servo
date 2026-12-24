@@ -105,7 +105,8 @@ plain POSIX `sh`.
   opens the [guided setup](provider-setup.md) when no model is configured.
 - **A download that is cut off runs nothing**, because the last line of the script starts it.
 
-**On macOS the binary has no Apple signature.** Neither the script nor `servo update` is affected,
+**On macOS the binary has no Apple signature** until the [Mac app](mac-app.md#getting-and-updating-it) ships, which
+brings one for both. Neither the script nor `servo update` is affected,
 since macOS marks only what a browser or a similar app downloads. For a file from a browser the docs
 give the one command that removes the mark. macOS may also ask again for access to the keychain
 after an update, as it does after `cargo install` today, because it tells unsigned programs apart by
