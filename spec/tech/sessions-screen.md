@@ -16,6 +16,10 @@ Once sessions run without a terminal, the owner needs one place that says what i
 them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
+**Typing filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
+session library (`F23`) comes after this screen and widens the same field to everything said in a
+session, archived ones included.
+
 The owner approved the commands, flags, keys, and config keys below. A change to one goes back to the
 owner before it is built.
 
@@ -48,7 +52,7 @@ Sessions                                              4 running · 1 needs you
   that was started in another project would vanish from the screen 10 minutes after it was done.
 - **Then this project's saved sessions**, the most recently used first. A project is a repository with
   all of its worktrees, so a session that got one is still found here. `Tab` changes between this
-  project and all of them, also for a search. Archived sessions appear only in a search.
+  project and all of them, also for a search. Archived sessions appear only in a search, with `F23`.
 - **The line for each session costs nothing to make.** It is the question that waits, else the
   description of the command that runs, which the model writes for every command, else the first words
   of the last reply, or the error. No model is asked for a summary.

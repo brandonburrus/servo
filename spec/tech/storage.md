@@ -81,8 +81,10 @@ outputs were removed.
 
 When its checkpoints and snapshots pass `session_limit`, the session drops its own oldest snapshots,
 then its oldest checkpoints, and frees their space at once. It drops only the kinds that `trim`
-lists, and never the restore point from the owner's latest message, which
-[auto permissions](auto-permissions.md#plain-project-edits) rely on.
+lists. It never drops the restore point from the owner's latest message, which
+[auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
+compares with: the session's start, and the start and end of the latest turn
+([visibility](visibility.md)). After the session closes they go with its checkpoints.
 
 If what has to stay is too large by itself, new checkpoints and snapshots stop, and the session says
 so once, with the reason. `/undo` does not cover changes made then, so in `auto`, project edits are

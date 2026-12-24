@@ -170,6 +170,27 @@ dropping signatures there would fail the next request. Both keep all of their th
   `PROHIBITED_CONTENT`, `SPII`, and a blocked prompt are refusals.
   `MISSING_THOUGHT_SIGNATURE` and `MALFORMED_FUNCTION_CALL` are errors.
 
+## Request settings
+
+The settings a person already has for `chat_completions` ([providers](providers.md#providers)) mean the
+same on each API. One an API has no way to carry is refused when config loads, as a setting a model lacks
+is today. The fields were checked against each vendor's documentation on 2026-12-24.
+
+| Setting | `messages` | `responses` | `interactions` | `generate_content` |
+|---|---|---|---|---|
+| `tool_choice`: `auto`, `none`, `required` | `tool_choice.type`: `auto`, `none`, `any` | `tool_choice`, same words | `generation_config.tool_choice`: `auto`, `none`, `any` | `toolConfig.functionCallingConfig.mode`: `AUTO`, `NONE`, `ANY` |
+| `parallel_tool_calls: false` | `tool_choice.disable_parallel_tool_use: true` | `parallel_tool_calls` | Refused | Refused |
+| `strict_tools` | `strict` on the tool | `strict` on the tool | Refused | Refused |
+| `seed` | Refused | Refused | `generation_config.seed` | `generationConfig.seed` |
+| `max_completion_tokens` | `max_tokens` | `max_output_tokens` | `generation_config.max_output_tokens` | `generationConfig.maxOutputTokens` |
+
+- **`required` is refused for a Claude model that rejects it**: Opus and Sonnet from 5.5, and Fable and
+  Mythos from 5.1. Others answer a forced call with no thinking.
+- **`responses` always sends `strict`**, `false` when `strict_tools` is off. Left out, OpenAI makes the
+  schema strict by itself, which changes what the model may leave out.
+- **`caching.mode`** on `messages` is `markers` unless set, and `prefix` and `none` send no breakpoint.
+  The other three cache by themselves, so `markers` is refused there.
+
 ## Contract changes
 
 | Change | Why |
@@ -180,6 +201,7 @@ dropping signatures there would fail the next request. Both keep all of their th
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
 | `ProviderFactory` can list models | ADR-0053 |
 | `caching.ttl` in config | Above |
+| A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the encoder can read an API's own codes. Today core tells quota and length apart and calls the rest `http_status` |
 
 **The first two changed published types** and are made: the text and reasoning variants of
 `AssistantBlock` and `ModelDelta` hold structs, so a later field breaks no plugin. The third can be
@@ -194,9 +216,24 @@ not, because four more sets are not worth keeping for a debugging command.
 ## Errors
 
 Each encoder maps its API's errors to the kinds that retry and [backup](provider-setup.md#backup-models)
-use: rate limit, overloaded, server, network, invalid key, no credit, invalid request, too
-long, and refusal. An error that arrives inside a stream is mapped the same way. Text from a
-provider is redacted and has control characters removed before it is shown.
+use. `chat_completions` does the same. `connect`, `timeout`, `stream`, and `decode` stay as they are.
+
+| Kind | `messages` | `responses` | `interactions` | `generate_content` |
+|---|---|---|---|---|
+| `rate_limit` | `rate_limit_error` | `rate_limit_exceeded`, `slow_down` | `rate_limit_exceeded`, `too_many_requests` | `RESOURCE_EXHAUSTED` with 429 |
+| `overloaded` | `overloaded_error` | `server_is_overloaded` | `service_unavailable` | `UNAVAILABLE` |
+| `invalid_key` | `authentication_error` | 401 | `authentication` | `API_KEY_INVALID` in the details, or `PERMISSION_DENIED` |
+| `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | `RESOURCE_EXHAUSTED` with 402, or a spend limit |
+| `context_length` | `invalid_request_error` that says the prompt is too long, or 413 | `context_length_exceeded` | Not documented† | `INTERNAL` that says the input is too long† |
+| `server` | Any other 5xx | Same | Same | Same |
+| `invalid_request` | Any other 4xx | Same | Same | Same |
+
+- **The API's own code decides, never the status alone.** A 429 also means that there is no credit, and
+  that is never retried.
+- **An error inside a stream**, after a 200, is mapped the same way.
+- **`model.error` and `model.retry` record the kind.** A log written before has `http_status`.
+- **A refusal is an ending, not an error**, as today.
+- Text from a provider is redacted and has control characters removed before it is shown.
 
 ## Performance targets
 

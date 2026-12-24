@@ -30,15 +30,16 @@ servo session take <id> [--yes | --undo]
 ```
 
 - **A fork gets its own worktree** on its own branch, made by the same host path as
-  every other Servo worktree. It inherits the source's trust when its config and skill files are the
-  same as the source's, compared once the fork's files are in place
-  ([ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)). Otherwise, as when an
-  earlier turn had another config, the owner is asked.
+  every other Servo worktree. It is trusted as any linked worktree is
+  ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)): while the main checkout is trusted and
+  every file that trust covers has the same content there, compared once the fork's files are in
+  place. Otherwise, as when an earlier turn had another config, the owner is asked.
 - **It opens in the same subfolder** of the checkout as its source.
 - **`--here`** keeps the source's folder, as today. It cannot be combined with `--files turn`, which
   would rewrite files the source is using.
 - Both commands print the worktree, the branch, and which files it started with.
-- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox.
+- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox. Today
+  `servo session fork` is allowed there, so this changes it.
 
 **When a worktree cannot be made**, the fork works in place and says why: the folder is not a Git
 checkout, has no commit, is in the middle of a merge or rebase, or the `worktree` plugin is off.
@@ -163,8 +164,9 @@ first, and `take` says so when it names the branch.
 - **A worktree stays until the owner removes it** with `/worktree rm`, which reports unmerged and
   uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
-  when nothing changed since the start, it holds no ignored files, which could be something the
-  owner put there, and no other stored session works in it.
+  when nothing changed since the start, it holds no ignored file, which could be something the
+  owner put there, and no other stored session works in it. A folder that is ignored as a whole, such
+  as `target/`, is build output and does not count, as with [agents](subagents.md).
 - **What it started from is kept** under `refs/servo/forks/<session>/`, with what was last taken, until
   the session is deleted. Git would otherwise clean them up, and the start can be the only copy of
   the owner's uncommitted work from that moment.
@@ -207,7 +209,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F8`.
 | Snapshots | The count, and `0`; a repository that uses SHA-256; A submodule, a tracked and ignored file, and a file with a filter survive a merge of the fork's branch; a filter in the project runs in the sandbox; nothing is written in the repository; after `git gc --prune=now` |
 | Told | The first request names the folders; a write to the source is refused by the sandbox |
 | Take | Committed and uncommitted work; from and to a subfolder; twice; undone and taken again; a conflict changes nothing; binary, renamed, linked, and deleted files; the owner's `diff` settings; after a merge from the source; either session running, in another process |
-| Cleanup | Unused; unused with an ignored file; unused with another session in it; used; the branch checked out elsewhere; resumed after each kind of removal; a crash |
+| Cleanup | Unused; unused with an ignored file; unused with only a folder that is ignored as a whole; unused with another session in it; used; the branch checked out elsewhere; resumed after each kind of removal; a crash |
 
 ## Decisions
 

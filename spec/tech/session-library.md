@@ -149,7 +149,7 @@ Delete "Rate limiter for the API"?
 | Goes | Stays, and is named |
 |---|---|
 | The session and its agents' sessions, with everything stored in them | Forks of it, which are copies |
-| Its prompts in prompt recall, found by their text in its log | A worktree with unmerged or uncommitted work, with ignored files such as `.env`, that another session works in, or that Servo did not make |
+| Its prompts in prompt recall, found by their text in its log | A worktree with unmerged or uncommitted work, with an ignored file such as `.env`, that another session works in, or that Servo did not make. A folder that is ignored as a whole, such as `target/`, does not keep it |
 | Servo's own refs for it, under `refs/servo/forks/` and `refs/servo/agents/` | Branches that are not merged, its agents' included |
 | An empty worktree that Servo made, with its trust entry | |
 
@@ -158,8 +158,10 @@ Delete "Rate limiter for the API"?
   A repository that cannot be read counts as that case.
 - **A running session is refused.** The message names `servo session stop`, or the process when it is a
   plain `servo run` or an older Servo. The session that is open cannot delete itself.
-- **`--yes` skips the question** for scripts. It refuses a session whose deletion would lose the only
-  copy of some work.
+- **A session kept with `/session keep`** can be deleted, and the first line of the box says that it is
+  kept. `keep` protects it from [trimming](storage.md), not from its owner.
+- **`--yes` skips the question** for scripts. It refuses a session that is kept, and one whose deletion
+  would lose the only copy of some work.
 - Several IDs are shown and confirmed together.
 
 **A crash cannot leave half a session in the lists.** With every lock of the unit held, Servo first

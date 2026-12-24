@@ -42,6 +42,14 @@
   the planned `tui.components` key an owner: named components, and programs as components from user
   config only. `F94` no longer lists `S40`, which it never needed. The designs were reviewed against
   `main` after subagents (`F54`) landed.
+- Closed the gaps the review left in approved designs, by owner decision. The sessions screen filters by
+  title and folder until the session library widens it. Forks and session deletion follow the rule
+  subagents shipped: a folder ignored as a whole does not keep a worktree. A review in `auto` is a side
+  request, and a project can ask for `manual` but never for `auto`. A kept session can be deleted after a
+  question that says so. [Provider APIs](tech/provider-apis.md) says what each request setting does on
+  each new API and how each API's errors become kinds, five of them new. Without a decision needed: a
+  fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
+  `--on-ask wait` needs `--detach`.
 
 ## 2026-12-23
 

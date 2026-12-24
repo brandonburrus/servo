@@ -171,7 +171,8 @@ keychain that needs unlocking also counts as needing the owner.
 - **In [`auto`](auto-permissions.md#when-a-command-is-flagged)** it decides only what happens when the
   owner would be asked. A flagged command is still refused first with its reason.
 
-It is user-only. `--on-ask` overrides it for a detached run.
+It is user-only. `--on-ask` overrides it for a detached run. `--on-ask wait` without `--detach` is
+refused with exit `2`, because nobody could ever answer.
 
 **The owner is told** when the work ends, fails, or needs an answer, with the events, delays, and
 fixed wording of [notifications](visibility.md#notifications):

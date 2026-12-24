@@ -56,6 +56,11 @@ owner before it is built.
 | `permissions.auto.flag` | What to be careful about, in plain words | Add entries |
 | `flag_above`, on a model | The score at which a decision model's answer counts as risky, above 0 and at most 0.5 | Not set it |
 
+**A project cannot turn `auto` on.** The stricter mode a trusted project may ask for
+([permissions](permissions.md)) is `manual` only, over `all` or over `auto`. A project's `auto` is
+refused with a hint that names `manual`. Otherwise a repository could spend the owner's money and
+send their messages to another model.
+
 `allow` and `flag` are advice that a model interprets. What must never run belongs in
 `permissions.commands` as `deny`, which no reviewer can override. Each list holds at most 50
 entries of 500 characters.
@@ -319,9 +324,10 @@ A review counts toward the session's tokens and cost, and toward their limits, b
 `turns` or `requests`, which measure the working model. `/cost` shows the reviewer as its own
 row.
 
-`budgeting` counts through the `ModelRequest` and `ModelResponse` hooks, so a review runs both,
-marked with the purpose `review`. A hook can stop a review, which ends the turn as it does today,
-and cannot change it. Reading the log for totals includes `permission.reviewed`.
+A review is a side request, as compaction's is: it is priced, counted through the whole tree of
+agents, and logged as `model.side_request` with the purpose `review`. The model hooks do not run for
+it, so none can stop or change it. A limit takes effect at the next model request, so a session can
+pass its limit by one review.
 
 A provider that reports a request's cost is believed. Otherwise the price is the config's, the
 catalog's, or the one the `typesafe` preset ships.
@@ -342,7 +348,8 @@ Claude Haiku 5.5 before caching.
 ## Records
 
 `permission.reviewed` holds the line, the context level, each question's answer, the cutoff, the
-result, the reason, the model, the wording's version, the time, and the usage. What the reviewer
+result, the reason, the wording's version, the time, and the `req_id` of its `model.side_request`,
+which has the model and the usage. What the reviewer
 saw can be rebuilt from the log, and what the log does not hold, such as a script's text, is kept
 beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can
 name the reviewer as its cause. A resume restores the counts from these events.
@@ -364,7 +371,6 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
 | `Decider`, a host extension | Asks the model of a role some questions, whichever kind it is |
 | A checkpoint query | Whether these paths could be put back as they are now |
 | `user.message.typed` | What the owner typed, before hooks and expansion. It takes up part of what [ADR-0050](../adr/0050-accepted-review-risks.md) left as it was (`ARCH-30`), because now something needs it |
-| A purpose on model hooks | Tells a review from a turn's request |
 | `NarrowCheck::UserOnly` | A plugin's setting that no project may set, such as `checkpoints.max_history`. Today a plugin can only declare that a project may lower a number or turn a safeguard on |
 
 ## Security
