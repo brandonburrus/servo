@@ -735,8 +735,9 @@ pub trait SessionControl: Send + Sync + 'static {
     /// adornments and statuses to use in place of the installed ones.
     ///
     /// It can take seconds in a large project. Keep drawing and reading keys beside it. A
-    /// call that is dropped gives up its answer, and the host does not wait for one that is
-    /// still running when the frontend returns.
+    /// call that is dropped gives up its answer. When the frontend returns with one still
+    /// running, the host does not wait for the project to be settled, but it does finish
+    /// cleaning up after earlier runs, which is where a call starts.
     ///
     /// Return the error of a failed one from [`Frontend::run`](crate::Frontend::run):
     /// the host then says what is wrong, and how to fix it, where the terminal is the
