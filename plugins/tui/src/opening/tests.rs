@@ -9,7 +9,7 @@ use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
-    NoticeKind, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
+    NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
     SlashCommand,
 };
@@ -1065,6 +1065,9 @@ enum Did {
     Prints,
     WarnsAndPrints,
     AsksAndPrints,
+    Pages,
+    PagesAndAsks,
+    AsksAndPages,
     Floats(bool),
 }
 
@@ -1087,6 +1090,8 @@ impl SlashCommand for Does {
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let warning = Warning::new("it is not so", "try again");
+        let rows = vec![PickItem::new("Keep"), PickItem::new("Remove")];
+        let page = Page::text("What it takes", "words");
         match self.0 {
             Did::Nothing => {}
             Did::Says => services.notice(NoticeKind::Feedback, "nothing was changed"),
@@ -1097,9 +1102,17 @@ impl SlashCommand for Does {
                 services.print("the report");
             }
             Did::AsksAndPrints => {
-                let rows = vec![PickItem::new("Keep"), PickItem::new("Remove")];
                 services.pick("Remove it?", rows).await?;
                 services.print("the report");
+            }
+            Did::Pages => services.page(page).await?,
+            Did::PagesAndAsks => {
+                services.page(page).await?;
+                services.pick("Remove it?", rows).await?;
+            }
+            Did::AsksAndPages => {
+                services.pick("Remove it?", rows).await?;
+                services.page(page).await?;
             }
             Did::Floats(answers) => {
                 let reply = async move {
@@ -1158,6 +1171,37 @@ async fn what_waits_behind_a_question_comes_back_unless_something_was_done() {
         desk.draft_is("then this").await;
         settled().await;
         assert!(desk.host.took().is_empty(), "{key:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_page_is_sent_once_it_is_closed() {
+    let desk = behind_does(Did::Pages);
+    desk.shows("What it takes").await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.until("sent", |desk| !desk.host.took().is_empty())
+        .await;
+    assert_eq!(desk.host.took(), ["then this"]);
+}
+
+/// A page says no more of how the question went than printed text does, so keeping what
+/// the command offered to remove holds what waits, whichever of the two came first.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_a_page_and_a_question_comes_back() {
+    let read = ("What it takes", KeyCode::Esc);
+    let keep = ("Remove it?", KeyCode::Enter);
+    for (did, steps) in [
+        (Did::PagesAndAsks, [read, keep]),
+        (Did::AsksAndPages, [keep, read]),
+    ] {
+        let desk = behind_does(did);
+        for (shown, key) in steps {
+            desk.shows(shown).await;
+            desk.press(key, KeyModifiers::NONE);
+        }
+        desk.draft_is("then this").await;
+        settled().await;
+        assert!(desk.host.took().is_empty(), "{did:?}");
     }
 }
 

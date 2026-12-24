@@ -6,8 +6,9 @@
 //! have done its work: by what it asked of the surface, or, for one of the surface's own
 //! that only says a word about it, by [`done`].
 //!
-//! Printing counts, unless the command also asked something first: what one prints after
-//! a question is as often what it kept as what it did.
+//! Printing counts, and so does showing a page, unless the command also asked something,
+//! before or after: what goes with a question is as often what it would do, or what it
+//! kept, as what it did.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -64,6 +65,7 @@ pub(crate) fn refused() {
     note(|seen| seen.refused = true);
 }
 
+/// The command printed something, or showed a page that was read and closed.
 pub(crate) fn printed() {
     note(|seen| seen.printed = true);
 }

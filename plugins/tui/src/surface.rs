@@ -1096,7 +1096,7 @@ impl FrontendServices for Shared {
         self.app().page = None;
         self.draw()?;
         if shown.is_ok() {
-            seen::done();
+            seen::printed();
         }
         shown
     }
