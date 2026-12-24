@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+- Under the macOS sandbox a session is no longer resumed or reloaded when its directory, or a
+  folder above it, has been replaced by a link, which had let it write wherever the link led
+  ([ADR-0080](adr/0080-a-directory-that-became-a-link-is-refused.md)).
 - A session in a worktree at the default `worktree.root` can write in it under the macOS
   sandbox, which had denied every write there since 0.11.0 along with the rest of the Servo
   home ([ADR-0079](adr/0079-a-session-writes-in-its-own-worktree.md)). The rest of the home,

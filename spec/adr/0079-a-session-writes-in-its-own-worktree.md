@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0028](0028-worktree-plugin.md)
+**Amended by**: [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md)
 
 ## Context
 
@@ -75,7 +76,7 @@ in, and a resume would follow the link into another worktree.
   sandboxed commands.
 - A resumed session still follows a link left in its recorded path to somewhere
   outside the Servo home, in a worktree as in any checkout. Closing that means
-  refusing the resume, which is not decided here.
+  refusing the resume, decided in [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md).
 
 ## Related
 

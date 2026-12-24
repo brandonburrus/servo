@@ -46,6 +46,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
             own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -119,6 +120,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
             own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -171,6 +173,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             protected: Vec::new(),
             read_deny: Vec::new(),
             own_session: None,
+            redirected: None,
             own_worktree: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
@@ -491,6 +494,7 @@ fn executor_with_broker() -> MacosExecutor {
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                redirected: None,
                 own_worktree: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
@@ -1397,17 +1401,58 @@ fn home_scratch(name: &str) -> tempfile::TempDir {
 #[cfg(target_os = "macos")]
 fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
     MacosExecutorFactory
-        .create(
-            &ExecutorContext::new(
-                workspace.to_path_buf(),
-                Some(root.join("home")),
-                Some(root.join("home/.servo")),
-                None,
-                std::env::temp_dir(),
-            )
-            .with_read_deny(Vec::new()),
-        )
+        .create(&context_in(root, workspace))
         .expect("executor")
+}
+
+#[cfg(target_os = "macos")]
+fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
+    ExecutorContext::new(
+        workspace.to_path_buf(),
+        Some(root.join("home")),
+        Some(root.join("home/.servo")),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_read_deny(Vec::new())
+}
+
+/// A session records where its directory resolves to, so a link found there later
+/// was put there by someone else, here by a command in a session above it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_directory_swapped_for_a_link_is_refused() {
+    let root = home_scratch("servo-planted-link");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let project = base.join("project");
+    let victim = base.join("victim");
+    std::fs::create_dir_all(project.join("sub")).expect("dir");
+    std::fs::create_dir_all(project.join("outer/inner")).expect("dir");
+    std::fs::create_dir_all(victim.join("inner")).expect("dir");
+    let above = executor_in(root.path(), &project);
+    let (ok, output) = shell(
+        &above,
+        &project,
+        "mv sub sub.real && ln -s ../victim sub && \
+         mv outer outer.real && ln -s ../victim outer",
+    )
+    .await;
+    assert!(ok, "{output}");
+
+    // The directory itself, and one above it.
+    for workspace in [project.join("sub"), project.join("outer/inner")] {
+        match MacosExecutorFactory.create(&context_in(root.path(), &workspace)) {
+            Err(refusal) => assert!(refusal.to_string().contains("victim"), "{refusal}"),
+            Ok(executor) => {
+                let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
+                panic!(
+                    "{} opened: write ok={ok}, landed={}: {output}",
+                    workspace.display(),
+                    victim.join("planted").exists() || victim.join("inner/planted").exists()
+                );
+            }
+        }
+    }
 }
 
 /// A repository at `main` with one commit, and a linked worktree at each of
@@ -1654,7 +1699,7 @@ async fn a_worktree_under_the_servo_home_opens_nothing_else_there() {
 /// can, and leave a link there for a resumed session to follow.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn a_workspace_reached_through_a_link_is_not_excepted() {
+async fn a_link_into_another_worktree_is_refused() {
     let root = home_scratch("servo-linked-workspace");
     let (_, own, other) = servo_home_worktrees(root.path());
     let below = own.join("docs");
@@ -1667,11 +1712,81 @@ async fn a_workspace_reached_through_a_link_is_not_excepted() {
     std::os::unix::fs::symlink(&other, &from_checkout).expect("link");
 
     for workspace in [below, from_checkout] {
-        let executor = executor_in(root.path(), &workspace);
-        let (ok, output) = shell(&executor, &workspace, "echo x > planted").await;
-        assert!(!ok, "{}: {output}", workspace.display());
+        let refused = MacosExecutorFactory.create(&context_in(root.path(), &workspace));
+        assert!(refused.is_err(), "{}", workspace.display());
     }
-    assert!(!other.join("planted").exists());
+}
+
+/// An executor is not made again for every command, so the same swap during a
+/// session has to be harmless to the one already made: the kernel judges where a
+/// write lands, and the rules name where the directory was.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_link_made_during_a_session_leads_its_commands_nowhere() {
+    let root = home_scratch("servo-live-swap");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let project = base.join("project");
+    let sub = project.join("sub");
+    let victim = base.join("victim");
+    for directory in [&sub, &victim] {
+        std::fs::create_dir_all(directory).expect("dir");
+    }
+    let above = executor_in(root.path(), &project);
+    let below = executor_in(root.path(), &sub);
+    let (ok, output) = shell(&below, &sub, "echo x > before").await;
+    assert!(ok, "{output}");
+
+    let (ok, output) = shell(&above, &project, "mv sub sub.real && ln -s ../victim sub").await;
+    assert!(ok, "{output}");
+    // Started in the swapped directory, and by the full path through the link.
+    let by_path = format!("echo x > '{}/by-path'", sub.display());
+    for command in ["echo x > relative", by_path.as_str()] {
+        let (ok, output) = shell(&below, &sub, command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+
+    assert!(!victim.join("relative").exists() && !victim.join("by-path").exists());
+}
+
+/// `/tmp` and `/var` are links in `/` that no command can touch, and a temporary
+/// directory is commonly named through the second.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_directory_named_through_a_system_link_still_opens() {
+    let root = home_scratch("servo-system-link");
+    let through = tempfile::tempdir().expect("dir");
+    assert!(through.path().starts_with("/var"), "{:?}", through.path());
+
+    let executor = executor_in(root.path(), through.path());
+    let (ok, output) = shell(&executor, through.path(), "echo ok > made").await;
+
+    assert!(ok, "{output}");
+}
+
+/// A session whose directory was removed opens as it did before: there is no
+/// link to follow anywhere.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_directory_that_is_gone_still_opens() {
+    let root = home_scratch("servo-gone");
+    let gone = std::fs::canonicalize(root.path())
+        .expect("canonical")
+        .join("removed/below");
+
+    executor_in(root.path(), &gone);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_linked_directory_is_refused_a_posture_too() {
+    let root = home_scratch("servo-linked-posture");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    std::fs::create_dir_all(base.join("real")).expect("dir");
+    std::os::unix::fs::symlink(base.join("real"), base.join("link")).expect("link");
+
+    let refused = MacosExecutorFactory.posture(&context_in(&base, &base.join("link")));
+
+    assert!(refused.is_err());
 }
 
 #[cfg(target_os = "macos")]
@@ -3069,6 +3184,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             ],
             read_deny: Vec::new(),
             own_session: Some(own_session.clone()),
+            redirected: None,
             own_worktree: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
@@ -3164,6 +3280,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 protected: Vec::new(),
                 read_deny: Vec::new(),
                 own_session: None,
+                redirected: None,
                 own_worktree: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
