@@ -22,7 +22,7 @@ expression: "drawn_at(&View::from(&trusting(None)), 80, 24)"
 │ Trust this project?                                                          │
 │                                                                              │
 │   Trust                                                                      │
-│   Decline                                                                    │
+│   Decline and quit                                                           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 claude-sonnet-5                           ↑/↓ Choose  Enter Confirm  Esc Decline

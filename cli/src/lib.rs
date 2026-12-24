@@ -523,7 +523,12 @@ fn attend(
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        runtime.block_on(frontend.run(host, start))
+        let ran = runtime.block_on(frontend.run(host, start));
+        if let Some(farewell) = manager.farewell() {
+            // Not `eprintln`, which panics once the terminal is gone.
+            let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
+        }
+        ran
     };
     // Dropping the runtime waits for what is on its blocking pool, which a config write
     // still under way needs. A frontend that left before the project was settled has sent

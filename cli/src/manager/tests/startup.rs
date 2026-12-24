@@ -143,7 +143,10 @@ fn an_untrusted_project_is_asked_about_before_it_brings_anything() {
                         question.detail
                     );
                     assert_eq!(question.detail.contains("secrets"), gated);
-                    assert_eq!(question.choices, ["Trust", "Decline"]);
+                    assert_eq!(
+                        question.choices,
+                        ["Trust", "Decline and open without its config"]
+                    );
                     assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
                     assert_eq!(
                         place.commands(&manager, "project"),
@@ -155,6 +158,7 @@ fn an_untrusted_project_is_asked_about_before_it_brings_anything() {
                     let answer = manager.answer_startup(accept).await.expect("answered");
 
                     assert!(answer.proceed);
+                    assert_eq!(manager.farewell(), None);
                     assert_eq!(is_the_projects(&answer), accept, "gated: {gated}");
                     assert_eq!(answer.warnings.is_empty(), accept);
                     if accept {
@@ -176,10 +180,13 @@ fn a_declined_project_that_should_quit_stops_the_surface() {
             place.user_config("{}");
             let manager = for_surface(None);
             asked(manager.startup().await.expect("settled"));
+            assert_eq!(manager.farewell(), None);
 
             let answer = manager.answer_startup(false).await.expect("answered");
 
             assert!(!answer.proceed);
+            let said = manager.farewell().expect("why it quit");
+            assert!(said.contains("servo trust grant"), "{said}");
             assert!(place.store().roots().expect("roots").is_empty());
         },
     );

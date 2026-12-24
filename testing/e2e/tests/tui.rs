@@ -3653,8 +3653,17 @@ fn a_tui_prompt_can_decline_trust_and_quit() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("Decline and quit");
     surface.type_at("\u{1b}");
     assert_eq!(surface.wait_for_exit(), 0);
+    let project = project.canonicalize().expect("a canonical project");
+    assert_eq!(
+        left_behind(&mut surface).trim_end(),
+        format!(
+            "servo quit because project {} is not trusted; run servo trust grant there to trust it",
+            project.display()
+        )
+    );
     assert!(
         !home.join(".servo/trust.json").exists(),
         "declining must not write the trust store"
@@ -3795,9 +3804,11 @@ fn a_declined_project_with_no_config_starts_and_names_the_skipped_keys() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("Decline and open without its config");
     surface.type_at("\u{1b}");
     surface.wait_until_ready();
     surface.wait_for("skipped config keys");
+    surface.wait_for("run servo trust grant");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(

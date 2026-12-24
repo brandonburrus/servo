@@ -109,6 +109,8 @@ struct Inner {
     /// Why startup failed, for the command line to say: what crosses the plugin API
     /// has lost which part of it was the hint.
     unsettled: Mutex<Option<Fail>>,
+    /// What the command line says once the surface is gone, if an answer to it ended it.
+    farewell: OnceLock<String>,
     /// The command line's `-c` overrides, which every config read is under.
     overrides: Vec<ConfigOverride>,
     /// The warnings about the process, rather than about any one session, that
@@ -310,6 +312,7 @@ impl Manager {
                 launch,
                 settling: Mutex::new(None),
                 unsettled: Mutex::new(None),
+                farewell: OnceLock::new(),
                 overrides,
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
@@ -476,6 +479,11 @@ impl Manager {
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
             .is_some_and(|work| !work.is_finished())
+    }
+
+    /// What to say to a person who has left the surface, in the terminal it gave back.
+    pub(crate) fn farewell(&self) -> Option<&str> {
+        self.inner.farewell.get().map(String::as_str)
     }
 
     /// What startup failed on, when that is the failure `error` is.
@@ -1399,7 +1407,10 @@ impl SessionControl for Manager {
             };
             let decision = question.answer(accept).map_err(failed)?;
             let (config, warning) = match decision {
-                trust::Decision::Quit => return Ok(StartupAnswer::stop()),
+                trust::Decision::Quit(farewell) => {
+                    let _ = manager.inner.farewell.set(farewell);
+                    return Ok(StartupAnswer::stop());
+                }
                 trust::Decision::Continue { loaded, warning } => (*loaded, warning),
             };
             manager.start_from(config, warning).map_err(failed)

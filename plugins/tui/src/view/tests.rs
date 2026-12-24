@@ -5041,7 +5041,7 @@ fn the_startup_question_replaces_the_prompt_field() {
     let question = StartupQuestion::new(
         "Project `/tmp/x` is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
@@ -5097,7 +5097,7 @@ fn a_detail_that_gives_up_rows_says_so() {
     let question = StartupQuestion::new(
         format!("Its config sets {}.", "word ".repeat(400)),
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
@@ -5137,7 +5137,7 @@ fn what_a_detail_opens_with_stays_when_rows_are_given_up() {
             "word ".repeat(80)
         ),
         "Trust this project and load its config?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
@@ -5201,7 +5201,7 @@ fn a_short_terminal_still_shows_the_startup_question() {
     let question = StartupQuestion::new(
         "Project `/tmp/x` is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     );
     let mut view = view(&blocks, &status);
     view.startup = Some(&question);
@@ -5222,7 +5222,7 @@ fn trusting(pick: Option<usize>) -> App {
     app.asking(StartupQuestion::new(
         "Project /Users/ada/src/servo is not trusted.",
         "Trust this project?",
-        vec!["Trust".to_owned(), "Decline".to_owned()],
+        vec!["Trust".to_owned(), "Decline and quit".to_owned()],
     ));
     app.startup_pick = pick;
     app
@@ -5255,7 +5255,7 @@ fn marking_a_startup_choice_adds_its_mark_and_moves_nothing() {
         };
         let unmarked = boxed(None);
         assert!(!unmarked.contains('›'), "{unmarked}");
-        for (pick, choice) in [(0, "Trust"), (1, "Decline")] {
+        for (pick, choice) in [(0, "Trust"), (1, "Decline and quit")] {
             let mark = format!("› {choice}");
             let marked = boxed(Some(pick));
             assert!(marked.contains(&mark), "{marked}");
@@ -5282,6 +5282,23 @@ fn the_startup_question_opens_with_no_choice_marked_at_forty_columns() {
 #[test]
 fn a_marked_startup_choice_carries_the_pointer_at_forty_columns() {
     insta::assert_snapshot!(drawn_at(&View::from(&trusting(Some(0))), 40, 16));
+}
+
+/// What declining does is said at the end of its choice, so a narrow terminal has to show
+/// all of it.
+#[test]
+fn the_longer_way_to_decline_is_whole_at_forty_columns() {
+    let mut app = trusting(Some(1));
+    app.asking(StartupQuestion::new(
+        "Project /Users/ada/src/servo is not trusted.",
+        "Trust this project?",
+        vec![
+            "Trust".to_owned(),
+            "Decline and open without its config".to_owned(),
+        ],
+    ));
+    app.startup_pick = Some(1);
+    insta::assert_snapshot!(drawn_at(&View::from(&app), 40, 16));
 }
 
 /// Nothing is marked at first, so the row has to say that an arrow comes before

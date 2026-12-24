@@ -21,8 +21,8 @@ use crate::style;
 /// What a surface does after its startup question is answered.
 #[derive(Debug)]
 pub(crate) enum Decision {
-    /// Stop without opening the surface.
-    Quit,
+    /// Stop without opening the surface, and say this once the terminal is given back.
+    Quit(String),
     /// Open the surface on this config, and show `warning` when one is set.
     Continue {
         loaded: Box<LoadedConfig>,
@@ -122,7 +122,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     ask: StartupQuestion::new(
                         format!("Project {root} is not trusted{why}."),
                         "Trust this project?",
-                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                        choices(setup.trust.deny_behavior),
                     ),
                     deny: setup.trust.deny_behavior,
                 }),
@@ -150,7 +150,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                         // can run long with what the repository called its files.
                         format!("This config sets {keys}. Project {root} is not trusted{why}."),
                         "Trust this project and load its config?",
-                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                        choices(setup.trust.deny_behavior),
                     ),
                     deny: setup.trust.deny_behavior,
                 }),
@@ -158,6 +158,15 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             })
         }
     }
+}
+
+/// The question's choices. Declining does as the user has set it, so its choice says what.
+fn choices(behavior: TrustDenyBehavior) -> Vec<String> {
+    let decline = match behavior {
+        TrustDenyBehavior::Quit => "Decline and quit",
+        TrustDenyBehavior::NoConfig => "Decline and open without its config",
+    };
+    vec!["Trust".to_owned(), decline.to_owned()]
 }
 
 fn read_under(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedConfig, Fail> {
@@ -171,7 +180,10 @@ fn decline(
     policy: ProjectConfigPolicy,
 ) -> Result<Decision, Fail> {
     match behavior {
-        TrustDenyBehavior::Quit => Ok(Decision::Quit),
+        TrustDenyBehavior::Quit => Ok(Decision::Quit(format!(
+            "servo quit because project {root} is not trusted; run servo trust grant there to \
+             trust it"
+        ))),
         TrustDenyBehavior::NoConfig => {
             let loaded = read_under(sources, policy)?;
             let mut listed = ProjectTrustGate::new(root.clone(), Vec::new());
@@ -190,7 +202,7 @@ fn decline(
                 loaded: Box::new(loaded),
                 warning: Some(Warning::new(
                     warning,
-                    "run servo trust in the project directory to trust it, then restart servo",
+                    "run servo trust grant in the project directory to trust it, then restart servo",
                 )),
             })
         }

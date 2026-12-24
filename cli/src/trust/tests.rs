@@ -157,6 +157,10 @@ fn declining_with_no_config_skips_the_project_config_and_warns() {
     );
     let warning = warning.expect("a warning names the skipped keys");
     assert!(warning.message.contains("hello.mine"), "{warning:?}");
+    assert_eq!(
+        warning.hint,
+        "run servo trust grant in the project directory to trust it, then restart servo"
+    );
     let root = ProjectRoot::resolve(dir.path()).expect("root");
     assert!(warning.message.contains(&root.to_string()), "{warning:?}");
     let store = TrustStore::for_env(&sources.env).expect("store");
@@ -194,6 +198,55 @@ fn declining_with_no_config_warns_about_every_skipped_project_key() {
     assert!(warning.message.contains("model.default"), "{warning:?}");
 }
 
+/// Declining closes servo or opens the project without its config, as the user has set it,
+/// so the choice says which. A config with keys only a trusted project may set is asked
+/// about another way, and says the same.
+#[test]
+fn the_choice_to_decline_says_what_it_does() {
+    for project in ["{}", r#"{"hello": {"mine": 1}}"#] {
+        for (behavior, decline) in [
+            ("quit", "Decline and quit"),
+            ("no_config", "Decline and open without its config"),
+        ] {
+            let user = format!(r#"{{"trust": {{"deny_behavior": "{behavior}"}}}}"#);
+            let dir = tree(&[
+                ("home/config.json", &user),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let question = inspect_with(&sources_in(&dir))
+                .expect("the workspace is inspected")
+                .expect("an untrusted repository asks");
+
+            assert_eq!(question.question().choices, ["Trust", decline], "{project}");
+
+            let quits = matches!(question.answer(false), Ok(Decision::Quit(_)));
+            assert_eq!(quits, behavior == "quit", "{project}");
+        }
+    }
+}
+
+/// Servo is gone after this answer, so the way back is said where the person then is.
+#[test]
+fn declining_and_quitting_says_how_to_trust_the_project() {
+    let dir = tree(&[("home/config.json", USER_CONFIG), (".git/HEAD", "")]);
+    let question = inspect_with(&sources_in(&dir))
+        .expect("the workspace is inspected")
+        .expect("an untrusted repository asks");
+
+    let Decision::Quit(said) = question.answer(false).expect("answered") else {
+        panic!("it quits unless the user has it otherwise");
+    };
+
+    let root = ProjectRoot::resolve(dir.path()).expect("root");
+    assert_eq!(
+        said,
+        format!(
+            "servo quit because project {root} is not trusted; run servo trust grant there to trust it"
+        )
+    );
+}
+
 #[test]
 fn accepting_an_untrusted_repository_without_config_grants_the_root() {
     let dir = tree(&[("home/config.json", USER_CONFIG), (".git/HEAD", "")]);
@@ -204,7 +257,7 @@ fn accepting_an_untrusted_repository_without_config_grants_the_root() {
     let asks = question.question();
     assert!(asks.detail.contains("is not trusted"), "{}", asks.detail);
     assert_eq!(asks.question, "Trust this project?");
-    assert_eq!(asks.choices, vec!["Trust", "Decline"]);
+    assert_eq!(asks.choices, vec!["Trust", "Decline and quit"]);
     let decision = question.answer(true).expect("the question is answered");
     let Decision::Continue {
         loaded: opened,
@@ -301,7 +354,7 @@ fn declining_with_the_default_deny_behavior_quits() {
         .expect("the workspace is inspected")
         .expect("untrusted config asks");
     let decision = question.answer(false).expect("the question is answered");
-    assert!(matches!(decision, Decision::Quit));
+    assert!(matches!(decision, Decision::Quit(_)));
     let store = TrustStore::for_env(&sources.env).expect("store");
     let content = ProjectContent::resolve(dir.path()).expect("content");
     assert!(!store.status(&content).expect("status"));
