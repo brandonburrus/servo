@@ -836,6 +836,8 @@ Future domains, owned by existing roadmap slices, are:
   rejected until the subprocess host exists).
 - **Updates** (`F76`): the user-only `update.check`, on by default
   ([distribution and updates](distribution.md#the-daily-check)).
+- **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
+  ([automations](automations.md#limits)).
 - **TUI:** `tui.components.titleline`/`statusline`
   (`F155`, [title and status rows](title-and-status-rows.md)) and the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)); the dedicated

@@ -33,11 +33,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/session keep`.
   - [ ] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
-- [ ] **F100 — Local automations (proposed)** (M15) (P3)
-  - [ ] **S337** — Define automations as inspectable schedule-plus-prompt data that wakes an existing session.
-  - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
-  - [ ] **S339** — Add `servo automation` and `/automation` lifecycle commands, recording every run as session events.
-  - [ ] **S340** — Bound automation permissions, limits, and missed-run reporting, requiring an ADR for timer-driven wakes.
+- [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [spec](../../tech/automations.md))
+  - [ ] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
+  - [ ] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.
+  - [ ] **S732** — Start a run for each new item that a check finds: a script, GitHub, a branch, files, or a session that ends.
+  - [ ] **S733** — Send a run to a new session or to one that goes on, or let a small model choose with `dispatch` among the automation's own.
+  - [ ] **S340** — Hold every run to the owner's rules and to limits for a run and a day, and wait or refuse when it asks, as the automation says.
+  - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
+  - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
 - [ ] **F91 — Headless run contract extensions** (M9) (P1) (after `F18`, `F54`) ([spec](../../tech/visibility.md#headless-runs))
   - [ ] **S290** — Limit what one `servo run` spends, agents included, with `--max-requests`, `--max-tokens`, and `--max-cost`, exiting `4`, and refused without the `budgeting` plugin (after `F12`).
   - [ ] **S291** — `servo run --no-session` runs without keeping a session, cleans up after a crash, and refuses to combine with `--resume`.

@@ -125,9 +125,11 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Inspect a session's events and requests.
   - [x] Apply a theme.
 - [ ] **M15 — Automations.** Start or wake a session on a schedule or a trigger, inside the owner's limits. **Requires:** `F100`.
-  It needs its own ADR first. Triggers need a small service that listens. It may start sessions and never holds one, so running sessions do not depend on it. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
+  The design is [automations](../tech/automations.md). Its tests are the acceptance test. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Run a scheduled automation, review what it did, and stop it.
+  - [ ] Let the model write a check, approve it, and have it start a run.
+  - [ ] Answer a run that waits, and reach a day's limit.
 - [ ] **M16 — Web interface.** Use Servo from a browser. **Requires:** `F71`.
   It needs a design first. It is built on `servo rpc` (`F157`), and the Linux and Windows apps share it. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
   **Exit gate:**

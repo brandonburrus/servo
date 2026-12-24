@@ -141,7 +141,7 @@ Every open feature, by priority, with deferred ones last:
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
 | [F157](roadmap/open/e02-cli.md) | `servo rpc` | P3 | M14 | `F136`, `F139` |
 | [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66` |
-| [F100](roadmap/open/e02-cli.md) | Local automations (proposed) | P3 | M15 |  |
+| [F100](roadmap/open/e02-cli.md) | Local automations | P3 | M15 | `F136`, `F91`, `F38` |
 | [F137](roadmap/open/e01-core.md) | Attach over SSH (proposed) | P3 | M15 | `F136` |
 | [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M16 | `F157`, `F36` |
 | [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M16 | `F125` |
@@ -235,6 +235,8 @@ decision before it becomes a feature.
 - **Standing goals.** A `/goal`-style objective that keeps working across turns
   is deferred. It needs the same execution model as self-waking loops, and a
   long-lived objective is not yet distinguishable from an automation (`F100`).
+- **Webhooks for automations.** Parked. Schedules and checks (`F100`) cover most of it without anything that listens for a
+  call from outside. A tunnel of the owner's own is the likely form.
 - **Self-waking loops.** A `/loop`-style command that re-runs a prompt on a timer
   from inside a turn is deferred. `F100` is the current answer for scheduled
   work; revisit only after its ADR settles the execution model.
