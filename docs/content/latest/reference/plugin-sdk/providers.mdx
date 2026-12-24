@@ -96,7 +96,8 @@ Three more fields hold what the host decided for the encoder. `max_output_tokens
 the model's output limit and `cache_ttl` the configured cache lifetime.
 `replay_thinking` lists the indexes in `messages` of the replies whose signed
 thinking may go back. The host fills `max_output_tokens` only for the built-in
-`messages` API, and `replay_thinking` only for `messages` and `interactions`.
+`messages` API, and `replay_thinking` only for an API whose thinking comes back
+signed or encrypted, such as `messages` and `interactions`.
 
 Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 `ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
