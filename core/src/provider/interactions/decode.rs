@@ -298,7 +298,14 @@ impl http::Decoder for Decoder {
                 self.ending = Some(refused(error));
                 return Ok(true);
             }
-            Event::Error { error } => return Err(error.in_stream()),
+            Event::Error { error } => {
+                let unnamed = error.code().is_empty();
+                return Err(match error.in_stream() {
+                    // It said nothing about itself, so it is a stream that broke.
+                    ProviderError::Decode(message) if unnamed => ProviderError::Stream(message),
+                    error => error,
+                });
+            }
             Event::Other => {}
         }
         Ok(false)

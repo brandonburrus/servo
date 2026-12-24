@@ -296,6 +296,10 @@ fn a_call_the_model_got_wrong_is_asked_for_again_and_an_unknown_failure_is_not()
         let error = stream(&[failure(code)]).1.expect_err("failed");
         assert_eq!(error.is_retryable(), retried, "{code}");
     }
+    // One that says nothing about itself is a stream that broke.
+    let unnamed = json!({"event_type": "error", "error": {"message": "words"}});
+    let error = stream(&[unnamed]).1.expect_err("failed");
+    assert!(matches!(&error, ProviderError::Stream(message) if message.contains("words")));
     let bare = json!({"event_type": "error", "error": {"code": "new_code"}});
     let error = stream(&[bare]).1.expect_err("failed");
     assert!(error.to_string().contains("new_code"), "{error}");
