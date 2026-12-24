@@ -4007,14 +4007,17 @@ fn two_working_turns() -> Vec<Reply> {
     ]
 }
 
-/// The summarizer's request for the work of the first turn: the message it followed
-/// and the command's output, and nothing of what came after.
+/// The summarizer's request for the work of the first turn: the message it followed,
+/// the reply it ended with, and the command's output, and nothing of the next turn.
 fn summarizes_the_first_turn() -> Reply {
     asserting(
         "the work on alpha",
         Assert {
             tools: Some(false),
-            ..body("(?s)first question.*alpha-1", Some("first answer|beta-"))
+            ..body(
+                "(?s)first question.*first answer.*The work to summarize.*alpha-1",
+                Some("second question|beta-"),
+            )
         },
     )
 }
