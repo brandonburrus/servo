@@ -472,6 +472,11 @@ impl Shared {
         self.frames().folded(at);
     }
 
+    /// The session is open and this surface shows it, so its frames are ready ones.
+    pub(crate) fn attached(&self) {
+        self.frames().attached();
+    }
+
     /// What the surface's timings are measured against.
     fn frames(&self) -> MutexGuard<'_, Frames> {
         self.frames
@@ -1280,6 +1285,8 @@ pub(crate) struct Frames {
     count: u64,
     input_at: Option<Instant>,
     delta_at: Option<Instant>,
+    /// Whether a session is open to send a prompt to.
+    ready: bool,
 }
 
 /// Now on the wall clock, in microseconds since the Unix epoch.
@@ -1305,6 +1312,7 @@ impl Frames {
             count: 0,
             input_at: None,
             delta_at: None,
+            ready: false,
         }
     }
 
@@ -1334,6 +1342,11 @@ impl Frames {
         self.delta_at.get_or_insert(at);
     }
 
+    /// A session is attached, so every frame from here on can send a prompt.
+    pub(crate) fn attached(&mut self) {
+        self.ready = true;
+    }
+
     /// One frame went up: how long it took, how long the run has been going, and
     /// how long the things it is drawing waited. Nothing subscribes unless the
     /// run named a trace file.
@@ -1341,7 +1354,8 @@ impl Frames {
     /// The frame also says when it landed on the wall clock, because that is the
     /// clock a harness outside the process can compare with its own: what a
     /// harness notices by polling is later than the frame by however long it took
-    /// to notice.
+    /// to notice. It says too whether a prompt could be sent when it landed, since
+    /// something on the screen is not yet a surface to work in.
     pub(crate) fn drawn(&mut self, render: Duration) {
         if !traced() {
             return;
@@ -1355,6 +1369,7 @@ impl Frames {
             at_unix_us = frame.at_unix_us,
             since_input_us = frame.input.map(|at| at.as_micros() as u64),
             since_delta_us = frame.delta.map(|at| at.as_micros() as u64),
+            ready = frame.ready,
         );
     }
 
@@ -1370,6 +1385,7 @@ impl Frames {
             at_unix_us: unix_us(),
             input: since(self.input_at.take()),
             delta: since(self.delta_at.take()),
+            ready: self.ready,
         }
     }
 }
@@ -1383,6 +1399,7 @@ struct Frame {
     at_unix_us: u64,
     input: Option<Duration>,
     delta: Option<Duration>,
+    ready: bool,
 }
 
 /// `reply`, with a panic in it caught and answered as the failure it is.

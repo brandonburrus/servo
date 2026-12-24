@@ -397,6 +397,7 @@ impl Interactive {
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
+        shared.attached();
 
         let mut attended = Attended {
             shared,

@@ -221,6 +221,35 @@ fn a_folded_batch_is_timed_from_the_fold() {
     );
 }
 
+/// A frame says whether a prompt could be sent when it went up, so a harness can
+/// tell the first thing on screen from a surface that is ready for work.
+#[test]
+fn a_frame_is_ready_from_the_moment_a_session_is_attached() {
+    let mut frames = Frames::new();
+    assert!(
+        !frames.frame(Duration::ZERO).ready,
+        "the startup question has no session to send to"
+    );
+
+    frames.attached();
+    assert!(frames.frame(Duration::ZERO).ready);
+    assert!(
+        frames.frame(Duration::ZERO).ready,
+        "it does not take a frame to use it up, as it does a key"
+    );
+}
+
+/// A key read while nothing can be sent is still timed, and does not make its
+/// frame a ready one.
+#[test]
+fn a_key_before_the_session_does_not_make_its_frame_ready() {
+    let mut frames = Frames::new();
+    frames.input();
+    let frame = frames.frame(Duration::ZERO);
+    assert!(frame.input.is_some());
+    assert!(!frame.ready);
+}
+
 /// The completion list walks the same canonical order as `/help`: sessions,
 /// models, daily drivers, security, then configuration and updates.
 #[test]
