@@ -7237,6 +7237,68 @@ async fn a_retryable_failure_is_tried_again_and_recorded() {
     assert_eq!(*retry_in_ms, 0, "the test policy does not wait");
 }
 
+/// A retry says why the attempt before it failed, past the same redaction as the
+/// failure that ends a turn: an endpoint can echo the key in either.
+#[tokio::test]
+async fn a_retry_records_its_redacted_reason_and_the_attempt_limit() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        vec![refusal(429, "slow down, session-secret", None)],
+        saying("done", FinishReason::STOP),
+    ]);
+    let mut session = session_with(&cwd, &keeps, provider);
+    session.set_redaction(test_redaction());
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("the second attempt answers");
+
+    let retries = committed_of(&keeps, on_retry);
+    let [
+        servo_agent_sdk::EventPayload::ModelRetry {
+            max_attempts,
+            message,
+            ..
+        },
+    ] = &retries[..]
+    else {
+        panic!("one retry: {retries:?}");
+    };
+    assert_eq!(*max_attempts, Some(6));
+    assert_eq!(message.as_deref(), Some("HTTP 429: slow down, [redacted]"));
+}
+
+/// A limit that resets in two weeks ends the turn on the first answer, and the
+/// one failure it records says why nothing was tried again.
+#[tokio::test]
+async fn a_limit_past_every_retry_ends_the_turn_on_the_first_attempt() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([vec![Err(super::Error::Status {
+        status: 429,
+        message: "usage limit reached".to_owned(),
+        retry_after_ms: Some(1_463_171_000),
+        api_error: None,
+    })]]);
+    let mut session = session_with(&cwd, &keeps, provider.clone());
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect_err("the limit is weeks away");
+
+    assert_eq!(provider.asked().len(), 1, "no second attempt was made");
+    assert!(committed_of(&keeps, on_retry).is_empty());
+    let errors = committed_of(&keeps, on_error);
+    let [servo_agent_sdk::EventPayload::ModelError { message, .. }] = &errors[..] else {
+        panic!("one model error: {errors:?}");
+    };
+    assert_eq!(
+        message,
+        "HTTP 429: usage limit reached. Not retried: the endpoint asked for a wait of 16d 22h."
+    );
+}
+
 /// A resume rebuilds the conversation from the log, so the next request cites
 /// what the previous process recorded rather than starting over.
 #[tokio::test]
@@ -11326,9 +11388,11 @@ fn commit_history(emitter: &Emitter) {
     emitter.commit(servo_agent_sdk::CommittedPayload::ModelRetry {
         req_id: req.clone(),
         attempt: 1,
+        max_attempts: None,
         error_kind: kind.clone(),
         status: None,
         retry_in_ms: 1,
+        message: None,
     });
     emitter.commit(servo_agent_sdk::CommittedPayload::ModelError {
         req_id: req,

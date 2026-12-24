@@ -70,8 +70,9 @@ fn unreachable_and_slow_endpoints_point_at_the_host() {
 #[test]
 fn a_retry_that_already_failed_says_where_to_look_next() {
     let limited = hint("http_status", Some(429));
-    assert!(limited.contains("rate limiting"), "{limited}");
-    assert!(limited.contains("already retried"), "{limited}");
+    assert!(limited.contains("limit to reset"), "{limited}");
+    // One that resets after every retry is not retried at all.
+    assert!(!limited.contains("already retried"), "{limited}");
 
     let failed = hint("http_status", Some(503));
     assert!(failed.contains("provider's status page"), "{failed}");

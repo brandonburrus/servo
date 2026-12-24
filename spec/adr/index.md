@@ -61,7 +61,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0047 | [Feature-gated SDK crate](0047-feature-gated-sdk-crate.md) | Accepted, amends 0010 | 2026-12-21 |
 | 0048 | [Canonical content blocks, opaque provider payloads, and protocol schema v3](0048-canonical-content-blocks-and-protocol-v3.md) | Accepted, amended by 0049, 0052, 0063 | 2026-12-21 |
 | 0049 | [A faulting redaction hook does not deny a tool result, and schema v4 stores the reply inline](0049-tool-after-redaction-faults-and-inline-replies.md) | Accepted, amends 0045, 0048 | 2026-12-22 |
-| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062, 0082, 0091 | 2026-12-22 |
+| 0050 | [Review findings accepted as recorded risks](0050-accepted-review-risks.md) | Accepted, amended by 0062, 0082, 0091, 0092 | 2026-12-22 |
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Proposed, amends 0041 | 2026-12-22 |
@@ -98,3 +98,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081 | 2026-12-24 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
 | 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
+| 0092 | [A wait longer than every retry left is not retried](0092-a-wait-past-every-retry-is-not-retried.md) | Accepted, amends 0050 | 2026-12-24 |

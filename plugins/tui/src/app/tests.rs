@@ -2838,9 +2838,11 @@ fn a_retry_starts_the_reply_from_nothing() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     app.apply(delta("Hi"));
     assert_eq!(replies(&app), ["Hi"]);
@@ -5133,9 +5135,11 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     assert_eq!(app.expanded_reply, None);
     assert_eq!(app.command, None);
@@ -6016,9 +6020,11 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
+        max_attempts: None,
         error_kind: ErrorKind::new(ErrorKind::CONNECT),
         status: None,
         retry_in_ms: 1,
+        message: None,
     }));
     assert!(matches!(
         &app.blocks[0],

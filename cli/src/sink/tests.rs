@@ -295,9 +295,11 @@ fn retry(attempt: u32) -> Event {
         CommittedPayload::ModelRetry {
             req_id: ReqId::from("req_1"),
             attempt,
+            max_attempts: None,
             error_kind: ErrorKind::new(ErrorKind::CONNECT),
             status: None,
             retry_in_ms: 500,
+            message: None,
         },
     )
 }
@@ -1216,6 +1218,36 @@ fn unreachable() -> Event {
             message: "connection refused".to_owned(),
         },
     )
+}
+
+/// A run that waits a minute between attempts says what it is waiting for, with
+/// nothing in the endpoint's words that a terminal would act on.
+#[test]
+fn a_retry_says_the_endpoints_reason() {
+    let mut out = writer(Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Command,
+    });
+    out.event(&Event::committed(
+        7,
+        "2026-01-01T00:00:00Z",
+        CommittedPayload::ModelRetry {
+            req_id: ReqId::from("req_1"),
+            attempt: 1,
+            max_attempts: Some(6),
+            error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+            status: Some(429),
+            retry_in_ms: 60_000,
+            message: Some("HTTP 429: slow\u{1b}[2J down".to_owned()),
+        },
+    ));
+    let text =
+        String::from_utf8(out.out).expect("the prose is text") + &String::from_utf8_lossy(&out.err);
+    assert!(
+        text.contains("retry 1 after http_status in 60000ms: HTTP 429: slow"),
+        "{text:?}"
+    );
+    assert!(!text.contains('\u{1b}'), "{text:?}");
 }
 
 /// The message names the symptom and nothing the person can act on; the hint

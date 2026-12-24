@@ -62,7 +62,7 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
             key
         ),
         ("http_status", Some(429)) => {
-            "the endpoint is rate limiting and servo has already retried: wait, or raise the account's limit"
+            "the endpoint is limiting this account: wait for the limit to reset, raise it with the provider, or pick another model with -m"
                 .to_owned()
         }
         ("http_status", Some(500..=599)) => {

@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 
+- A request whose endpoint asks for a longer wait than every retry left fails at once and names the wait, where it used to
+  be tried six times ([ADR-0092](adr/0092-a-wait-past-every-retry-is-not-retried.md)). `model.retry` carries the reason and the
+  attempt limit, so the [activity line](tech/surfaces.md) counts down and says why, and the terminal no longer draws one
+  failed request as both an error and a warning.
 - Corrected the new designs after a review on the pull request, without changing what the owner decided. Among them: no two
   file labels in a prompt are the same, a picture covers fields for passwords, cards, and codes, a limit is checked before
   each `auto` review, and a running automation's share is set aside from the new day at midnight. In the

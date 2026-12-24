@@ -623,9 +623,11 @@ fn failures_and_warnings_are_collected_in_order() {
             CommittedPayload::ModelRetry {
                 req_id: ReqId::from("req_1"),
                 attempt: 1,
+                max_attempts: None,
                 error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
                 status: Some(503),
                 retry_in_ms: 1000,
+                message: None,
             },
         ),
         committed(
