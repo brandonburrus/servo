@@ -4107,6 +4107,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
     surface.wait_for("skipped config keys");
     surface.type_at("ask the child\r");
     surface.wait_for("the parent answer");
+    surface.wait_until_idle();
     assert_eq!(mock.received(), 3, "the child ran its own turn");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
