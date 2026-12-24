@@ -842,28 +842,15 @@ fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
 
 /// A linked worktree is handed its main checkout's approvals, which were given
 /// for paths under the checkout: a server with a relative command is approved
-/// there too, and runs the worktree's own copy.
+/// there too, and runs the worktree's own copy. An approval the worktree was
+/// given itself is never read as the checkout would read the definition.
 #[test]
-fn an_approval_given_in_the_main_checkout_covers_its_linked_worktree() {
-    let temp = tempfile::tempdir().expect("temp");
-    let base = std::fs::canonicalize(temp.path()).expect("canonical");
-    let main = base.join("main");
-    let worktree = base.join("worktree");
-    let admin = main.join(".git/worktrees/worktree");
-    for directory in [&admin, &worktree] {
-        std::fs::create_dir_all(directory).expect("a directory");
-    }
-    std::fs::write(admin.join("commondir"), "../..\n").expect("commondir");
-    std::fs::write(
-        worktree.join(".git"),
-        format!("gitdir: {}\n", admin.display()),
-    )
-    .expect("pointer");
+fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
     let settings = json!({ "servers": { "local": { "command": "./bin/server", "cwd": "work" } } });
-    let resolve_in = |root: &Path, host: servo_agent_sdk::HostContext| {
+    let resolve_in = |root: &str, host: servo_agent_sdk::HostContext| {
         let layers = vec![layer(
             ConfigScope::Project,
-            root.join(".servo.json").to_str().expect("utf-8"),
+            &format!("{root}/.servo.json"),
             settings.clone(),
         )];
         resolve(
@@ -873,32 +860,37 @@ fn an_approval_given_in_the_main_checkout_covers_its_linked_worktree() {
         )
         .expect("resolves")
     };
-    let trusted = |root: &Path| servo_agent_sdk::HostContext::new().with_project(root, true);
-    let digest = resolve_in(&main, trusted(&main)).servers["local"]
+    let trusted = |root: &str| servo_agent_sdk::HostContext::new().with_project(root, true);
+    let digest = resolve_in("/main", trusted("/main")).servers["local"]
         .def
         .definition_sha256();
-    let approval = servo_agent_sdk::ProjectApproval::new("mcp", "local", digest);
+    let given = servo_agent_sdk::ProjectApproval::new("mcp", "local", digest);
 
     let inherited = resolve_in(
-        &worktree,
-        trusted(&worktree).with_approval(approval.clone()),
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone().given_in("/main")),
     );
     assert!(inherited.servers["local"].approved);
     assert!(
         matches!(&inherited.servers["local"].def.transport,
-                Transport::Stdio { command, .. } if command.ends_with("worktree/bin/server")),
+                Transport::Stdio { command, .. } if command == "/worktree/bin/server"),
         "{:?}",
         inherited.servers["local"].def
     );
 
-    // The host hands the approval over only when it decided the worktree
-    // inherits, so without it nothing here approves the server.
-    let not_handed = resolve_in(&worktree, trusted(&worktree));
-    assert!(!not_handed.servers["local"].approved);
+    // The same digest, recorded for the worktree itself, approves nothing: what
+    // would run is the worktree's file, which nobody approved.
+    let own = resolve_in(
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone()),
+    );
+    assert!(!own.servers["local"].approved);
 
-    // A directory that is no linked worktree takes no other directory's paths.
-    let other = base.join("other");
-    std::fs::create_dir_all(&other).expect("a directory");
-    let elsewhere = resolve_in(&other, trusted(&other).with_approval(approval));
-    assert!(!elsewhere.servers["local"].approved);
+    let untrusted = resolve_in(
+        "/worktree",
+        servo_agent_sdk::HostContext::new()
+            .with_project("/worktree", false)
+            .with_approval(given.given_in("/main")),
+    );
+    assert!(!untrusted.servers["local"].approved);
 }

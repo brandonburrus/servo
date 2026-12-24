@@ -1244,3 +1244,73 @@ fn a_main_checkout_that_changed_lends_no_approval() {
     fs::write(checkouts.main.path().join("SKILL.md"), "edited").expect("write");
     assert!(approved(&checkouts, &checkouts.worktree()).is_empty());
 }
+
+#[test]
+fn an_approval_names_the_root_it_was_given_in() {
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "from-main");
+    approve(&checkouts, &checkouts.worktree(), "its-own");
+    let given: Vec<(String, ProjectRoot)> = checkouts
+        .store
+        .approvals(&content(&checkouts.worktree()))
+        .expect("approvals")
+        .iter()
+        .map(|approval| (approval.entry().to_owned(), approval.root().clone()))
+        .collect();
+    assert!(given.contains(&("from-main".to_owned(), canonical(checkouts.main.path()))));
+    assert!(given.contains(&("its-own".to_owned(), canonical(&checkouts.worktree()))));
+}
+
+#[test]
+fn a_file_edited_after_it_was_fingerprinted_does_not_change_the_comparison() {
+    let checkouts = Checkouts::new();
+    fs::write(checkouts.worktree().join("SKILL.md"), "unreviewed").expect("write");
+    let worktree = content(&checkouts.worktree());
+    let checkout = content(checkouts.main.path());
+    // The checkout's file changes to what the worktree holds, after its digest
+    // was made: what was granted is still what is compared.
+    fs::write(checkouts.main.path().join("SKILL.md"), "unreviewed").expect("write");
+    assert_eq!(
+        difference(&worktree, &checkout).as_deref(),
+        Some("SKILL.md differs there")
+    );
+}
+
+#[test]
+fn a_main_checkout_that_cannot_be_read_leaves_the_worktree_to_its_own_decision() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let checkouts = Checkouts::new();
+    approve(&checkouts, checkouts.main.path(), "from-main");
+    let skill = checkouts.main.path().join("SKILL.md");
+    let mode = |mode| fs::set_permissions(&skill, fs::Permissions::from_mode(mode)).expect("mode");
+    mode(0o000);
+    let why = checkouts.why();
+    let approvals = approved(&checkouts, &checkouts.worktree());
+    mode(0o644);
+    assert!(why.contains("could not be read"), "{why}");
+    assert!(approvals.is_empty());
+}
+
+#[test]
+fn approving_again_saves_the_grant_a_stale_worktree_needs() {
+    let checkouts = Checkouts::new();
+    approve(&checkouts, &checkouts.worktree(), "server");
+    for root in [checkouts.main.path().to_path_buf(), checkouts.worktree()] {
+        fs::write(root.join("SKILL.md"), "an edited skill").expect("skill");
+    }
+    checkouts.grant(checkouts.main.path());
+
+    let changed = checkouts
+        .store
+        .approve(
+            &content(&checkouts.worktree()),
+            "mcp",
+            "server",
+            &Sha256Hex::new("a".repeat(64)),
+        )
+        .expect("approve");
+
+    assert!(changed, "the grant is a change");
+    assert_eq!(checkouts.standing(), Standing::Granted);
+}

@@ -209,11 +209,16 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
                 host = host
                     .with_project(content.root().as_path(), true)
                     .with_approvals(approvals.into_iter().map(|approval| {
-                        ProjectApproval::new(
+                        let given = ProjectApproval::new(
                             approval.plugin(),
                             approval.entry(),
                             approval.definition_sha256().clone(),
-                        )
+                        );
+                        if approval.root() == content.root() {
+                            given
+                        } else {
+                            given.given_in(approval.root().as_path())
+                        }
                     }));
             }
             Ok(None) | Err(_) => {

@@ -177,6 +177,12 @@ project, or a malformed trust store clears them. A plugin that starts host progr
 load or start the entry unless `approves(...)` is true; a digest change therefore
 invalidates the approval.
 
+A linked worktree that inherits its checkout's trust also gets the checkout's
+approvals. One whose definition differs by directory, such as a relative path,
+matches through `approves_inherited(plugin, entry, definition_in)`, where
+`definition_in(checkout)` is the digest the entry would have in that checkout.
+Only approvals inherited from there are compared that way.
+
 `HostContext::pricing()` returns the `PriceTable` the user's config and the
 cached models.dev catalog state, empty when neither states a price. Prices are
 user-only, so a project cannot add to it.

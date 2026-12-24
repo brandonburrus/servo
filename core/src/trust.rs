@@ -174,7 +174,8 @@ impl ProjectApproval {
 pub struct ProjectContent {
     root: ProjectRoot,
     digest: Sha256Hex,
-    files: Vec<String>,
+    /// A fingerprint of each file in `digest`, from the same read, sorted by path.
+    files: Vec<(String, [u8; 32])>,
 }
 
 impl ProjectContent {
@@ -182,8 +183,7 @@ impl ProjectContent {
     /// `.servo.json` and `SKILL.md` in that project.
     pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
         let root = ProjectRoot::resolve(cwd)?;
-        let files = project_files(root.as_path())?;
-        let digest = project_digest(root.as_path(), &files)?;
+        let (digest, files) = project_digest(root.as_path(), project_files(root.as_path())?)?;
         Ok(Self {
             root,
             digest,
@@ -227,13 +227,19 @@ fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
     Ok(files)
 }
 
-/// Fingerprint `files` by the path and exact bytes of each. Unreadable content
-/// fails closed rather than producing a digest that omits it.
-fn project_digest(root: &Path, files: &[String]) -> Result<Sha256Hex, TrustError> {
+/// Fingerprint `files` by the path and exact bytes of each, and each by its own
+/// bytes. Unreadable content fails closed rather than producing a digest that
+/// omits it.
+#[allow(clippy::type_complexity)]
+fn project_digest(
+    root: &Path,
+    files: Vec<String>,
+) -> Result<(Sha256Hex, Vec<(String, [u8; 32])>), TrustError> {
     let mut hasher = Sha256::new();
     hasher.update(b"servo-project-content-v1\0");
+    let mut fingerprinted = Vec::with_capacity(files.len());
     for relative in files {
-        let path = root.join(relative);
+        let path = root.join(&relative);
         let bytes = fs::read(&path).map_err(|error| content_error(&path, error))?;
         let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
         hasher.update(length.to_be_bytes());
@@ -241,8 +247,9 @@ fn project_digest(root: &Path, files: &[String]) -> Result<Sha256Hex, TrustError
         let content_length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         hasher.update(content_length.to_be_bytes());
         hasher.update(&bytes);
+        fingerprinted.push((relative, Sha256::digest(&bytes).into()));
     }
-    Ok(Sha256Hex::new(hex(&hasher.finalize())))
+    Ok((Sha256Hex::new(hex(&hasher.finalize())), fingerprinted))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -314,24 +321,19 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
 
 /// Why the trust files of `worktree` are not all content of `checkout`, or `None`
 /// when each is there with the same bytes. Only what the checkout's own digest
-/// covers counts, because only that was reviewed.
-fn difference(
-    worktree: &ProjectContent,
-    checkout: &ProjectContent,
-) -> Result<Option<String>, TrustError> {
-    for relative in &worktree.files {
-        if checkout.files.binary_search(relative).is_err() {
-            return Ok(Some(format!("{relative} is not there")));
+/// covers counts, because only that was reviewed, and the bytes compared are the
+/// ones each digest was made of, so a file edited meanwhile changes nothing here.
+fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<String> {
+    worktree.files.iter().find_map(|(relative, bytes)| {
+        match checkout
+            .files
+            .binary_search_by(|(path, _)| path.cmp(relative))
+        {
+            Err(_) => Some(format!("{relative} is not there")),
+            Ok(at) if checkout.files[at].1 != *bytes => Some(format!("{relative} differs there")),
+            Ok(_) => None,
         }
-        let read = |content: &ProjectContent| {
-            let path = content.root.as_path().join(relative);
-            fs::read(&path).map_err(|error| content_error(&path, error))
-        };
-        if read(worktree)? != read(checkout)? {
-            return Ok(Some(format!("{relative} differs there")));
-        }
-    }
-    Ok(None)
+    })
 }
 
 /// Where a project stands with the trust store.
@@ -474,23 +476,32 @@ impl StoreState {
 
     /// Whether `content` takes the trust of its repository's main checkout,
     /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
-    fn inheritance(&self, content: &ProjectContent) -> Result<Standing, TrustError> {
+    fn inheritance(&self, content: &ProjectContent) -> Standing {
         let Some(main) =
             main_checkout(content.root.as_path()).filter(|main| self.grants.contains_key(main))
         else {
-            return Ok(Standing::Untrusted(None));
+            return Standing::Untrusted(None);
         };
-        let checkout = ProjectContent::resolve(&main)?;
-        let worktree = format!("it is a worktree of {}", checkout.root);
+        let worktree = format!("it is a worktree of {}", main.display());
+        let untrusted = |why: String| Standing::Untrusted(Some(why));
+        let checkout = match ProjectContent::resolve(&main) {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                return untrusted(format!(
+                    "{worktree}, which could not be read: {}",
+                    error.problem()
+                ));
+            }
+        };
         if !self.granted(&checkout) {
-            return Ok(Standing::Untrusted(Some(format!(
+            return untrusted(format!(
                 "{worktree}, which has changed since it was trusted"
-            ))));
+            ));
         }
-        Ok(match difference(content, &checkout)? {
+        match difference(content, &checkout) {
             None => Standing::Inherited(checkout.root),
-            Some(why) => Standing::Untrusted(Some(format!("{worktree}, but {why}"))),
-        })
+            Some(why) => untrusted(format!("{worktree}, but {why}")),
+        }
     }
 }
 
@@ -548,7 +559,7 @@ impl TrustStore {
         if state.granted(content) {
             return Ok(Standing::Granted);
         }
-        state.inheritance(content)
+        Ok(state.inheritance(content))
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
@@ -603,9 +614,12 @@ impl TrustStore {
         validate_entry(entry)?;
         validate_sha256(definition_sha256.as_str(), "the approved definition hash")?;
         let root = content.root.clone();
-        let inherited = matches!(self.standing(content)?, Standing::Inherited(_));
         self.mutate(|state| {
-            if inherited {
+            // Decided against the store as it is under the lock: the checkout may
+            // have been revoked while this waited for it.
+            let inherits = !state.granted(content)
+                && matches!(state.inheritance(content), Standing::Inherited(_));
+            if inherits {
                 state
                     .grants
                     .insert(root.0.clone(), content.digest.as_str().to_owned());
@@ -621,7 +635,11 @@ impl TrustStore {
             }
             let key = (root.0.clone(), plugin.to_owned(), entry.to_owned());
             let digest = definition_sha256.as_str().to_owned();
-            Ok(state.approvals.insert(key, digest) != Some(definition_sha256.as_str().to_owned()))
+            let approved =
+                state.approvals.insert(key, digest) != Some(definition_sha256.as_str().to_owned());
+            // A grant written here is a change to save, even when the same
+            // approval was already recorded.
+            Ok(inherits || approved)
         })
     }
 
@@ -648,33 +666,29 @@ impl TrustStore {
     /// Returns an empty list when this exact content is not trusted, so a changed
     /// `.servo.json` cannot carry an old approval into new project behavior. A
     /// linked worktree that qualifies to inherit its checkout's trust has the
-    /// checkout's approvals too, beside any it was given itself. They cover
-    /// definitions, not the files those run, so a script they name runs as the
+    /// checkout's approvals too, beside any it was given itself. Each names the
+    /// root it was given in ([`ProjectApproval::root`]). An approval covers a
+    /// definition, not the files it runs, so a script it names runs as the
     /// worktree's branch has it.
     pub fn approvals(&self, content: &ProjectContent) -> Result<Vec<ProjectApproval>, TrustError> {
         let state = self.read_state()?;
-        let own = state.granted(content);
-        // A checkout that cannot be read lends a granted worktree nothing.
+        let own = state.granted(content).then(|| content.root.clone());
         let checkout = match state.inheritance(content) {
-            Ok(Standing::Inherited(checkout)) => Some(checkout),
-            Ok(_) => None,
-            Err(_) if own => None,
-            Err(error) => return Err(error),
+            Standing::Inherited(checkout) => Some(checkout),
+            _ => None,
         };
+        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
         Ok(state
             .approvals
             .into_iter()
-            .filter(|((root, _, _), _)| {
-                (own && root == content.root.as_path())
-                    || checkout
-                        .as_ref()
-                        .is_some_and(|checkout| root == checkout.as_path())
-            })
-            .map(|((_, plugin, entry), definition)| ProjectApproval {
-                root: content.root.clone(),
-                plugin,
-                entry,
-                definition_sha256: Sha256Hex::new(definition),
+            .filter_map(|((root, plugin, entry), definition)| {
+                let root = roots.iter().find(|given| given.as_path() == root)?;
+                Some(ProjectApproval {
+                    root: root.clone(),
+                    plugin,
+                    entry,
+                    definition_sha256: Sha256Hex::new(definition),
+                })
             })
             .collect())
     }
