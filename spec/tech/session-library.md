@@ -26,12 +26,12 @@ servo session search <text> [--here] [--since DATE] [--limit N] [--json]
 servo session export <id> [--out FILE] [--json] [--thinking]
 servo session archive <id>...
 servo session unarchive <id>...
-servo session delete <id>... [--yes]
+servo session rm <id>... [--yes]
 ```
 
-`/session search|export|archive|unarchive|delete` does the same in the terminal, beside `/session keep`,
+`/session search|export|archive|unarchive|rm` does the same in the terminal, beside `/session keep`,
 and so does the list that `Ctrl+K` opens in `/sessions`.
-`rm` and `remove` also mean `delete`, as everywhere. From a `bash` call all of them are refused. Letting
+`remove` and `delete` also mean `rm`, as everywhere. From a `bash` call all of them are refused. Letting
 the model read earlier sessions waits for the decision on memory (`F131`).
 
 **A session and its agents are one unit.** Archiving or deleting it takes them along. Neither

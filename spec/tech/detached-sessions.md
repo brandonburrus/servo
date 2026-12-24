@@ -58,16 +58,16 @@ Two words are used the same way everywhere below:
 
 ```
 /detach
-servo session attach [id]
+servo session attach [id]        an alias of servo session resume
 servo session ls [--running]
 servo session stop <id>... | --all
 ```
 
 - **`/detach`** leaves at once and prints how to come back. The session goes on.
 - **`servo session attach`** connects to a running session, or opens a saved one. Without an ID it
-  takes the running session of this folder, asks when there are several, and falls back to the latest
-  saved one. It is the same command as `servo session resume`, under a second name, so nobody has to
-  know which state a session is in.
+  takes the running session of this [checkout](starting-sessions.md#which-session-is-the-latest), asks
+  when there are several, and falls back to the latest saved one. It is an alias of `servo session
+  resume`, and `servo -r` is the short form of both, so nobody has to know which state a session is in.
 - **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
   switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
   `/new` look in the session's folder, not the one the terminal was opened in.
@@ -190,7 +190,7 @@ fixed wording of [notifications](visibility.md#notifications):
 ## `servo run --detach`
 
 ```
-servo run -d "Update the dependencies and fix what breaks"
+servo run -d --name "Update dependencies" "Update the dependencies and fix what breaks"
 01JFQ3M8K2T5V7W9XACDEFGHJK
 ```
 
@@ -200,6 +200,9 @@ servo run -d "Update the dependencies and fix what breaks"
 - **It takes the other flags of `servo run`**: a model, limits, `--agent`, `--worktree`,
   `--permissions`, `--attach`, `--output-schema`, and `--resume`. `--no-session` is refused, since
   there would be nothing to come back to.
+- **`--name TITLE`** names the session as `servo session rename` does, so a list of detached runs can be
+  read. It works without `--detach` too. No title is then made by a model. With `--resume` it renames the
+  session, and with `--no-session` it is refused.
 - **The run ends** at the first turn that fails or is stopped by a limit or a hook fault, or when
   the session is first finished. Its outcome is recorded then. Agents that still work after a
   failure go on, since the owner may come back to them.
@@ -213,8 +216,9 @@ servo run -d "Update the dependencies and fix what breaks"
 **`servo session wait <id>`** blocks until the run ends, or for any other session until it is
 finished. It prints the last answer and exits as `servo run` would have, with `--json` too. While
 the session needs an answer it says so on stderr and goes on waiting. `--timeout SECONDS` gives up
-with exit code `124` and leaves the session alone. The outcome is in the log, so `wait` also works
-after the host has ended.
+with exit code `124` and leaves the session alone. `--progress` writes what `servo run` writes to stderr
+while it waits, from the moment it connects, and nothing about what came before. The outcome is in the
+log, so `wait` also works after the host has ended.
 
 ## Sending from a script
 
@@ -452,7 +456,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F65` an
 | Coming back | In the middle of a reply and of a command; with a queued message; with a question waiting; after the host ended; after a stop with messages queued, which do not start; a fork of that session; without an ID, with none, one, and several running; from another folder |
 | Several | Two surfaces type; both answer one question; one takes back a message the other queued; a list opened in one; a slow one; one with another size |
 | Alone | Each kind of question waits and is answered later; each value of `on_ask_detached`, with a question open before leaving, one that comes later, and attaching before the time is up; set in a project; a notification for each event; none when attached; a line in another terminal |
-| `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; a job that never ends |
+| `run --detach` | The ID and exit codes; a missing key and a rejected one; each `--on-ask` value with a sandbox rerun; limits before and after the run ends, and after a crash in it; a turn that fails while an agent works; an armed `job wake`; `wait` during, after, and once the host has ended; its timeout; `--progress` from the start and from the middle; a job that never ends; `--name` with each kind of run, one that is too long, with `--resume`, and with `--no-session` |
 | `send` | To a working, idle, waiting, and saved session; `--steer`; `@` and `/` are plain text; `--from` excuses nothing in `auto`; a crash right after it; standard input |
 | Hosts | Two clients open one saved session; a client arrives as a host starts, and as one ends slowly; a reader that opened the file just before an update; a crash; one that hangs; a session held by `servo run`; a first prompt that makes a worktree, after the mode was changed |
 | Updates | The program is replaced, by a rename and by an overwrite, while a host runs, and its commands and agents still work; an unused copy is removed; an older host; an older client |
@@ -494,7 +498,8 @@ a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
   server and no new login.
 - **Cloud sessions** (`F138`). They also need a machine, credentials, and a way to move files.
 - **Schedules and triggers** (`F100`). They start sessions with what is defined here.
-- **A surface that can only watch.** Add it when someone needs it.
+- **A surface that can only watch.** `servo session wait --progress` follows a run in plain text. A screen
+  for it waits until someone needs one.
 - **Stopping unused MCP servers of a running host.** Some hold state, such as a browser that is signed
   in. They end with their host.
 - **Keeping the computer awake.**

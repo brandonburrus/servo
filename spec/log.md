@@ -2,6 +2,12 @@
 
 ## 2026-12-24
 
+- The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
+  checkout. Added small administration commands (`F170`), whose contracts are still open. For planned commands, `session attach`
+  is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
+  `automation test`, and `servo -s --cwd` are new. The [command table](tech/surfaces.md#cli-surface) lists the planned session
+  commands it had left out.
 - Corrected the new designs after a review on the pull request, without changing what the owner decided. Among them: no two
   file labels in a prompt are the same, a picture covers fields for passwords, cards, and codes, a limit is checked before
   each `auto` review, and a running automation's share is set aside from the new day at midnight. In the
