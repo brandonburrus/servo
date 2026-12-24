@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider APIs
-description: "The built-in messages encoder and the planned responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
+description: "The built-in messages and responses encoders and the planned interactions and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back."
 tags: [spec, tech, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider APIs
 
-**Status**: Approved by the owner on 2026-12-22. `messages` is built, the others are not · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. `messages` and `responses` are built, the others are not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F9`) · **Decisions**: [ADR-0063](../adr/0063-provider-apis-and-thinking.md), [ADR-0066](../adr/0066-provider-apis-are-built-into-core.md)
 
-Core speaks `chat_completions` and `messages`. Three more APIs will be built into it behind the same
+Core speaks `chat_completions`, `messages`, and `responses`. Two more APIs will be built into it behind the same
 [`Provider` trait](providers.md), so a model can be used with its maker's own thinking,
 caching, and file support. A plugin can still add another.
 
@@ -27,7 +27,8 @@ Google recommends Interactions for new work and still fully supports `generateCo
 Gateways serve the older one, so both are needed.
 
 Field names below were read from each provider's documentation on 2026-12-22. Those marked
-† could not be confirmed there, and have to be before they are built on.
+† could not be confirmed there, and have to be before they are built on. Those of `responses` were
+read again on 2026-12-24.
 
 ## Rules for every encoder
 
@@ -57,11 +58,12 @@ thinking that is not valid can fail the whole request, so each API has a rule fo
 | `chat_completions` | As `capabilities.reasoning.echo` says today |
 
 Everywhere else it is left out, and stays in the log and on screen. Switching back sends it
-again. Servo says once per switch that earlier thinking is not being sent.
+again. Servo will say once per switch that earlier thinking is not being sent (`S554`).
 
 **Two kinds are never sent**, on any API: thinking from a reply that broke off before its
 signature arrived, and thinking from a reply in which redaction changed something, since it no
-longer matches what was signed.
+longer matches what was signed. The same goes for a signature on that reply's text or calls. The
+`phase` of a message on `responses` signs nothing and stays.
 
 ### On `messages`, nothing before it may change
 
@@ -96,7 +98,7 @@ Google does not compare what came before, and requires the opposite: `interactio
 every thought to be sent back, and `generate_content` answers with a 400 when a call in the
 current turn has lost its signature. The model runs `context drop` in the middle of a turn, so
 dropping signatures there would fail the next request. Both keep all of their thinking.
-`responses` does the same.
+`responses` does the same. A thought the endpoint refuses there is recovered from as on `messages`.
 
 ## `messages`
 
@@ -131,18 +133,34 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **System prompt**: the first `developer` item in `input`. Developer messages are `developer`
   items in place.
 - **Thinking**: reasoning items come back with `encrypted_content`, and go back in their original
-  place before the call or message they led to. `reasoning.summary` is `auto`†.
+  place before the call or message they led to. One that led to nothing is left out. An endpoint
+  that does not encrypt sends the thought itself in `content`, which goes back the same way.
+  `reasoning.summary` is `auto`. `extra_body.reasoning` is merged over that, and `null` sends no
+  `reasoning`, effort included, for a model that does not reason.
+- **What is kept**: the item as it came, with each readable part's length in place of its text. The
+  text is the block's own, where redaction finds it, and the encoder puts it back by length. An item
+  whose text is not the one that was streamed is not kept.
 - **Phase**: assistant messages carry a `phase` of `commentary` or `final_answer`, which must go
   back unchanged.
 - **Effort**: `reasoning.effort`.
-- **Tool**: `function_call` and `function_call_output`, paired by `call_id`.
+- **Tool**: `function_call` and `function_call_output`, paired by `call_id`. `strict` is always
+  stated, since the API may turn it on where it is not.
+- **Calls from another provider**: an ID is cut to 64 characters, and one that repeats gets a number,
+  in the call and its result alike. A character that a function name may not have becomes `_`.
 - **Output limit**: `max_output_tokens`, sent only when configured.
-- **Caching**: automatic. `prompt_cache_key` is the top session's ID, which helps older models
-  find their cache.
+- **Caching**: automatic, so the `markers` mode and `ttl` are refused. `prompt_cache_key` is the ID of
+  the session at the top of the tree, and a fork keeps its source's. Older OpenAI models and xAI use
+  it to find the cache. From GPT-5.6 on it separates caches, so sessions with a key of their own do not
+  share the cache of a common prefix, and a fork without its source's key would start from nothing.
+  `extra_body.prompt_cache_key` replaces it, and `null` sends none.
 - **Files**: `input_image` and `input_file`, with base64 data. Audio is refused.
-- **Structured answers**: `text.format` with `json_schema` and `strict: true`.
+- **Structured answers**: `text.format` with `json_schema`, and `strict: true` unless the schema's own
+  `strict` says otherwise.
+- **Refused settings**: `store`, `previous_response_id`, `conversation`, and `background` keep the
+  conversation on the server. `seed` and `n` do not exist. `context_management`, `logprobs`, and
+  `top_logprobs` add output that Servo would discard.
 - **Endings**: `response.completed`, `response.incomplete` with its reason, and
-  `response.failed`†. A `refusal` part is a refusal.
+  `response.failed`. A `refusal` part is a refusal.
 
 ## `interactions`
 

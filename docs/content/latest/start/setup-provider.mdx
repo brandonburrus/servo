@@ -9,8 +9,8 @@ access to, then choose the model Servo uses by default. You should have finished
 [Installing Servo](/docs/install/) first.
 
 This page sets up an OpenAI-compatible Chat Completions endpoint first, then
-[Anthropic](#connect-to-anthropic). For every
-provider option, see the
+[OpenAI's Responses API](#use-openais-responses-api) and
+[Anthropic](#connect-to-anthropic). For every provider option, see the
 [config.json reference](/reference/configuration/config-json/).
 
 ## 1. Add a provider
@@ -71,6 +71,30 @@ Servo prints the model's reply and exits. A reply of `ready` confirms the
 provider, endpoint, and key all work. If Servo reports a missing key or an
 unknown provider, check that the environment variable is set in this terminal
 and that `model.default` uses the same provider key as your config.
+
+## Use OpenAI's Responses API
+
+OpenAI's reasoning models keep their thinking from one step to the next only on its
+Responses API. Add `"api": "responses"` to the provider to use it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  },
+  "providers": {
+    "openai": {
+      "api": "responses",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    }
+  }
+}
+```
+
+Run the same check as above. If OpenAI answers that your organization must be verified
+to see reasoning summaries, verify it, or go without them by adding
+`"extra_body": { "reasoning": { "summary": null } }` to the provider.
 
 ## Connect to Anthropic
 

@@ -126,6 +126,16 @@ Compacting the conversation leaves some of Claude's earlier thinking out of late
 requests, because Claude rejects thinking when something before it has changed.
 The messages and results themselves are still sent.
 
+## Use OpenAI models with the Responses API
+
+OpenAI's Responses API carries a reasoning model's thinking from one step to the next.
+Set `"api": "responses"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#use-openais-responses-api) shows.
+
+The thinking comes back encrypted, so only the model that wrote it can read it. When you
+switch models, Servo leaves the earlier model's thinking out until you switch back. Servo
+sends the whole conversation each time and asks OpenAI not to store it.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These
