@@ -46,12 +46,16 @@ Then list the agents Servo found:
   /agents list
 </Prompt>
 
-| Definition | File | Fields not used |
-|---|---|---|
-| reviewer | /Users/me/.servo/agents/reviewer.md | - |
+| Name | Model | Description | Commands |
+|---|---|---|---|
+| reviewer | inherit | Reviews a diff for bugs. | all |
 
-Check the last column. A misspelled setting shows up there and does nothing, and an
-agent with `readonly: true` in place of `read_only: true` can still write.
+`inherit` means the agent asks the same model as your session. `all` means it has every
+Servo command your session has.
+
+Check the spelling of your settings, because Servo passes over the ones it does not
+know and says nothing. An agent with `readonly: true` in place of `read_only: true` can
+still write.
 
 ### 3. Start it
 
@@ -83,6 +87,7 @@ session does not have.
 | `read_only: true` | Removes write access to the project. |
 | `worktree: true` | Gives the agent a [worktree](/docs/use/worktrees/) on a branch of its own. Cannot be combined with `read_only`. |
 | `commands` | Keeps only the Servo commands you list, such as `job` or `mcp-*`. |
+| `skills` | Loads the [skills](/docs/customize/skills/) you name before the agent starts. |
 | `limits` | Stops the agent at a number of `requests` or `tokens`, or at a `cost` in US dollars. |
 
 A second agent can do the fixing. This one changes files, so it gets its own branch.
@@ -109,6 +114,30 @@ must not change your files.
 
 Options you give at the start win over the file. `--model` replaces its model, for
 example, and `--max-requests` replaces its request limit.
+
+## Start with a skill loaded
+
+Your instructions may lean on a skill, such as a checklist your team already keeps for
+reviews. Name it under `skills`, and the agent has read it before it sees its task:
+
+```markdown title="~/.servo/agents/reviewer.md"
+---
+name: reviewer
+description: Reviews a diff for bugs. Use after a change is complete.
+read_only: true
+skills: [review-checklist]
+---
+
+Go through the review checklist above, one item at a time.
+```
+
+Without the setting, the agent decides for itself whether to load a skill, as your
+session does. A skill you list is loaded even when `commands` leaves out `skill`.
+
+If Servo cannot find a skill, the agent starts without it, and `/agents start` tells you
+which one is missing. A skill that
+[only you can run](/docs/customize/skills/#tips-for-a-skill-that-works) is not loaded
+either.
 
 ## Write a description the model can use
 
@@ -138,7 +167,7 @@ Servo finds the agents you wrote for Claude Code, Gemini, OpenCode, or Copilot. 
 reads the `agents/` folders under `.agents`, `.claude`, `.gemini`, `.opencode`,
 `.github`, and `.copilot`, both in the project and in your home directory.
 
-Two of their settings need a look:
+Their `skills` setting works here as it does there. Two others need a look:
 
 - `tools` does nothing in Servo, because it lists another program's tools. An agent
   that could only read there can write here until you add `read_only: true`.
@@ -153,8 +182,8 @@ Two of their settings need a look:
 }
 ```
 
-Servo warns at startup about settings it does not use, and `/agents list` shows which
-file has them.
+Servo ignores the settings it has no use for. It also ignores files in these folders
+that are not agents, such as notes.
 
 ## Run an agent from a script
 
@@ -173,7 +202,7 @@ end a run.
 
 | What you see | Why, and what to do |
 |---|---|
-| Your agent is not in `/agents list` | Read the warning Servo printed at startup. It names the file and what is wrong with it. A project's agents also stay out until you trust the project. |
+| Your agent is not in `/agents list` | Servo could not use the settings at the top of the file. For `reviewer.md`, run `/agents start --agent reviewer test`, and the answer says what is wrong. A project's agents also stay out until you trust the project. |
 | `no agent definition is called ...` | Servo goes by the `name` setting and ignores what the file is called. The message lists the names it knows. |
 | `... asks for the model sonnet, which has no provider` | Add the short name to `agents.models`, or write `provider/model` in the file. |
 | A read-only agent is refused | Nothing on this system can enforce it, which is the case on Linux. See [Take away write access](/docs/use/agents/#take-away-write-access). |
@@ -186,8 +215,9 @@ end a run.
 - The model chooses by the description, so say in it when to use the agent.
 - `read_only`, `commands`, and `limits` hold an agent back, and `worktree` keeps its
   edits on a branch.
-- A `tools` list from another program restricts nothing in Servo.
-- `/agents list` shows the agents Servo found and any settings it did not use.
+- `skills` names what the agent should have read before its task.
+- A `tools` list from another program restricts nothing in Servo, and neither does a
+  misspelled setting.
 
 ## Next
 
