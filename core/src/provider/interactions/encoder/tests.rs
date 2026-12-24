@@ -433,3 +433,21 @@ fn a_request_that_does_not_stream_says_so() {
     let wire = encode_body("m", &Map::new(), &req).expect("encodes");
     assert_eq!(wire.declared_stream(), Some(false));
 }
+
+#[test]
+fn a_configured_reasoning_effort_is_never_sent() {
+    let extra = json!({"reasoning_effort": "low"});
+    let mut req = request(vec![user("hi")]);
+    let body = body_with(extra.clone(), &req);
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+    assert!(
+        body["generation_config"].get("thinking_level").is_none(),
+        "{body}"
+    );
+
+    req.params = params(json!({"reasoning_effort": "medium"}));
+    req.reasoning_effort = Some(ReasoningEffort::parse("high").expect("effort"));
+    let body = body_with(extra, &req);
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+    assert_eq!(body["generation_config"]["thinking_level"], "high");
+}

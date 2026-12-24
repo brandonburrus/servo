@@ -33,6 +33,8 @@ pub(super) fn encode_body(
     params.remove("parallel_tool_calls");
     let response_format = params.remove("response_format");
     body.extend(params);
+    // The name Chat Completions has for the effort, which this API does not take.
+    body.remove("reasoning_effort");
 
     body.insert("model".to_owned(), json!(model));
     body.insert("store".to_owned(), json!(false));
