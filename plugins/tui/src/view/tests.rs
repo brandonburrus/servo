@@ -238,6 +238,8 @@ fn finished(output: &str) -> Tool {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     }
 }
 
@@ -4300,6 +4302,8 @@ fn a_call_is_drawn_while_it_is_being_written() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -6132,6 +6136,8 @@ fn a_summary_names_only_the_halves_it_has() {
                 skills,
                 background_jobs: 0,
                 mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
@@ -6172,6 +6178,8 @@ fn a_summary_names_only_the_halves_it_has() {
                 background_jobs,
                 skills,
                 mcp_calls: 0,
+                agents_started: 0,
+                agents_completed: 0,
             },
             false,
         )
@@ -6192,6 +6200,29 @@ fn a_summary_names_only_the_halves_it_has() {
         "Thought for 500ms, loaded 1 skill, called 2 MCP tools"
     );
     assert_eq!(called(None, 0, 1), "Called 1 MCP tool");
+
+    let with_agents = |thought: Option<u64>, commands, agents_started, agents_completed| {
+        summary_text(
+            Summary {
+                thought: thought.map(Duration::from_millis),
+                commands,
+                agents_started,
+                agents_completed,
+                ..Summary::default()
+            },
+            false,
+        )
+    };
+    assert_eq!(with_agents(None, 0, 1, 0), "Started 1 agent");
+    assert_eq!(with_agents(None, 0, 0, 2), "2 agents completed");
+    assert_eq!(
+        with_agents(Some(320), 2, 0, 1),
+        "Thought for 320ms, ran 2 commands, 1 agent completed"
+    );
+    assert_eq!(
+        with_agents(Some(200), 0, 3, 1),
+        "Thought for 200ms, started 3 agents, 1 agent completed"
+    );
 
     assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
     assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
@@ -7428,6 +7459,13 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     let blocks = vec![
         pure_thought(1_200, "the quiet reasoning"),
         Block::Tool(failed),
+        Block::Report {
+            title: "reviewer agent completed".to_owned(),
+            words: "Fine.".to_owned(),
+            state: Some(AgentState::Finished),
+            took_ms: Some(3_240),
+            expanded: false,
+        },
         Block::Reply {
             reasoning: "more working".to_owned(),
             text: "working on it".to_owned(),
@@ -7450,6 +7488,9 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(before.contains("Thought for 1.2s"), "{before}");
     assert!(before.contains("(exit 101) 1.4s"), "{before}");
     assert!(before.contains("2.0s"), "{before}");
+    assert!(before.contains("✓ 3.2s"), "{before}");
+    // Nothing in the transcript changes from here on, only what may be shown of it.
+    screen.dirty = blocks.len();
 
     let q = owner_question("Which target", None, &["Staging"], false);
     screen.question = Some(&q);
@@ -7460,6 +7501,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
     assert!(!hidden.contains("1.2s"), "{hidden}");
     assert!(!hidden.contains("1.4s"), "{hidden}");
     assert!(!hidden.contains("2.0s"), "{hidden}");
+    assert!(!hidden.contains("3.2s"), "{hidden}");
     assert!(hidden.contains("Thought"), "{hidden}");
     assert!(!hidden.contains("Thought for"), "{hidden}");
     assert!(hidden.contains("(exit 101)"), "{hidden}");
@@ -8138,14 +8180,24 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     assert_eq!(after, before);
 }
 
-/// An agent's words hang in the body's column with nothing in the mark's: no turn's
-/// diamond, no reply's disc, no band.
+/// An answer is a command's block without the command: the same mark, the same edge for
+/// how it went, and one row of what came back.
 #[test]
-fn an_agents_words_look_like_nobody_elses() {
-    let report = |expanded| Block::Report {
-        who: "Agent 1 (reviewer)".to_owned(),
-        words: "## Findings\n\n- an overflow in `lex`\n- a leak".to_owned(),
+fn an_agents_answer_is_drawn_as_a_commands_output_is() {
+    let ended = |title: &str, words: &str, state, expanded| Block::Report {
+        title: title.to_owned(),
+        words: words.to_owned(),
+        state,
+        took_ms: Some(3_240),
         expanded,
+    };
+    let report = |expanded| {
+        ended(
+            "reviewer agent completed",
+            "## Findings\n\n- an overflow in `lex`\n- a leak",
+            Some(AgentState::Finished),
+            expanded,
+        )
     };
     let blocks = vec![
         turn("review the parser"),
@@ -8155,19 +8207,19 @@ fn an_agents_words_look_like_nobody_elses() {
         },
         report(false),
         report(true),
+        ended("Agent 2 failed", "no key", Some(AgentState::Failed), false),
+        ended("Agent 3 was stopped", "", Some(AgentState::Stopped), false),
+        ended("Agent 4 answered", "Fine.", None, false),
     ];
-    let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 24);
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 30);
     insta::assert_snapshot!(drawn);
 
-    let frame = probe_at(&view(&blocks, &Status::Idle), 60, 24);
-    let row = (0..24)
-        .find(|&y| frame.row(y).contains("Agent 1 (reviewer) said"))
-        .expect("who said it");
-    assert!(
-        frame.row(row).starts_with("   Agent"),
-        "no mark: {}",
-        frame.row(row)
-    );
+    let hidden = View {
+        hide_timers: true,
+        ..view(&blocks, &Status::Idle)
+    };
+    let drawn = drawn_at(&hidden, 60, 30);
+    assert!(drawn.contains('✓') && !drawn.contains("3.2s"), "{drawn}");
     for width in [1, 6, 20] {
         drawn_at(&view(&blocks, &Status::Idle), width, 24);
     }

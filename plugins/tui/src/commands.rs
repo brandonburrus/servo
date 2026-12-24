@@ -1872,6 +1872,20 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// The instant a stamp names, in milliseconds since the epoch, to take one from another.
+pub(crate) fn millis_of(stamp: &str) -> Option<i64> {
+    let (day, clock) = stamp.strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between: char| -> Option<[i64; 3]> {
+        let parts: Option<Vec<i64>> = text.split(between).map(|part| part.parse().ok()).collect();
+        parts?.try_into().ok()
+    };
+    let [year, month, date] = numbers(day, '-')?;
+    let (clock, millis) = clock.split_once('.')?;
+    let [hours, minutes, seconds] = numbers(clock, ':')?;
+    let seconds = days(year, month, date) * 86_400 + hours * 3_600 + minutes * 60 + seconds;
+    Some(seconds * 1_000 + millis.parse::<i64>().ok()?)
+}
+
 /// `/model`: which model this session asks.
 struct Model;
 

@@ -500,9 +500,9 @@ const TUI: Node = Node::Object(&[
         doc(
             Json(r#""condensed""#),
             "How the interactive transcript groups work. In `condensed`, contiguous pure \
-             thoughts, working or succeeded commands, loaded skills, and MCP tool calls \
-             fold into one summary row, keeping the current action visible until the next \
-             arrives; \
+             thoughts, working or succeeded commands, loaded skills, MCP tool calls, and \
+             the agents that were started or completed fold into one summary row, keeping \
+             the current action visible until the next arrives; \
              `full` draws every block normally. Prose, notes, failures, and user turns \
              always stay visible.",
         ),

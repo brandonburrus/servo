@@ -4932,6 +4932,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5041,6 +5043,8 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -5086,6 +5090,8 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5164,6 +5170,8 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         questions: 0,
         background_jobs: 0,
         mcp_calls: 0,
+        agents_started: 0,
+        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5526,6 +5534,8 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
         })
     );
     assert!(matches!(
@@ -5605,6 +5615,8 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
         }),
         "questions have their own count and the asking call is not a command"
     );
@@ -5740,6 +5752,8 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
             background_jobs: 0,
             skills: 0,
             mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
         })
     );
 }
@@ -7172,15 +7186,15 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             trigger: Some(trigger),
             steered,
         }));
-        match app.blocks.pop() {
-            Some(Block::Note { kind, text }) => (kind, text),
+        app.blocks.pop().map(|block| match block {
+            Block::Note { kind, text } => (kind, text),
             _ => panic!("a note"),
-        }
+        })
     };
     let agents = |count| WakeTrigger::Agents { count };
+    // Their answers come next, and say it better.
+    assert_eq!(told(agents(1), true), None);
     for (trigger, steered, kind, text) in [
-        (agents(1), true, NoteKind::Feedback, "1 agent ended"),
-        (agents(2), true, NoteKind::Feedback, "2 agents ended"),
         (
             agents(2),
             false,
@@ -7194,7 +7208,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             "2 background jobs completed",
         ),
     ] {
-        assert_eq!(told(trigger, steered), (kind, text.to_owned()));
+        assert_eq!(told(trigger, steered), Some((kind, text.to_owned())));
     }
 }
 
@@ -7221,15 +7235,47 @@ fn reports(app: &App) -> Vec<(String, String)> {
     app.blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Report { who, words, .. } => Some((who.clone(), words.clone())),
+            Block::Report { title, words, .. } => Some((title.clone(), words.clone())),
             _ => None,
         })
         .collect()
 }
 
-/// An agent is named as `/agents` names it. Any other child has only its session.
+/// `item`, written `seconds` after noon.
+fn at(seconds: u64, item: StreamItem) -> StreamItem {
+    let StreamItem::Event { mut event, .. } = item else {
+        panic!("an event");
+    };
+    event.stamp.as_mut().expect("a committed event").ts =
+        format!("2026-12-23T12:00:{seconds:02}.250Z");
+    StreamItem::Event {
+        event,
+        queued_at_unix_us: None,
+    }
+}
+
+fn ended(id: &str, state: AgentState) -> StreamItem {
+    event(CommittedPayload::AgentEnded {
+        id: id.to_owned(),
+        state,
+        child_id: None,
+        turn: None,
+        reported: false,
+    })
+}
+
+/// One agent's answer, as the log has it.
+fn answered(id: &str, words: &str) -> StreamItem {
+    reported(
+        &format!("[k3 agent {id} begins]\n{words}\n[k3 agent {id} ends]"),
+        &[id],
+    )
+}
+
+/// The command that started an agent is on screen already. Any other child has nothing
+/// else to say that it was started.
 #[test]
-fn the_start_of_an_agent_names_it_and_not_its_session() {
+fn only_a_session_that_is_no_agent_is_said_to_have_started() {
     let mut app = app();
     app.apply(queued("1", "reviewer"));
     for agent_id in [Some("1".to_owned()), None] {
@@ -7248,7 +7294,99 @@ fn the_start_of_an_agent_names_it_and_not_its_session() {
             _ => None,
         })
         .collect();
-    assert_eq!(said, ["started agent 1 (reviewer)", "started session 01JQ"]);
+    assert_eq!(said, ["started session 01JQ"]);
+}
+
+#[test]
+fn an_answer_says_which_agent_ended_and_how_and_after_how_long() {
+    for (label, state, title) in [
+        ("ping", AgentState::Finished, "ping agent completed"),
+        ("agent", AgentState::Finished, "Agent 1 completed"),
+        ("ping", AgentState::Failed, "ping agent failed"),
+        ("ping", AgentState::Stopped, "ping agent was stopped"),
+        (
+            "ping",
+            AgentState::Limited,
+            "ping agent was stopped by a limit",
+        ),
+        (
+            "ping",
+            AgentState::Interrupted,
+            "ping agent was cut off when Servo exited",
+        ),
+    ] {
+        let mut app = app();
+        // What it did before it was given more to do is not counted.
+        app.apply(at(1, queued("1", label)));
+        app.apply(at(9, ended("1", AgentState::Finished)));
+        app.apply(at(10, answered("1", "ready")));
+        app.apply(at(20, queued("1", label)));
+        app.apply(at(23, ended("1", state)));
+        app.apply(at(24, answered("1", "pong")));
+        let Some(Block::Report {
+            title: said,
+            state: how,
+            took_ms,
+            ..
+        }) = app.blocks.last()
+        else {
+            panic!("an answer");
+        };
+        // The end of an interrupted one is written down whenever Servo runs again.
+        let took = (state != AgentState::Interrupted).then_some(3_000);
+        assert_eq!((said.as_str(), *how, *took_ms), (title, Some(state), took));
+    }
+}
+
+/// An answer that is held back can be overtaken: the agent is given more to do and ends
+/// again. Each answer says how its own work ended.
+#[test]
+fn answers_that_were_held_back_each_say_how_their_own_work_ended() {
+    let mut app = app();
+    app.apply(queued("1", "ping"));
+    app.apply(ended("1", AgentState::Finished));
+    app.apply(queued("1", "ping"));
+    app.apply(ended("1", AgentState::Failed));
+    app.apply(answered("1", "pong"));
+    app.apply(answered("1", "no key"));
+    let said: Vec<String> = reports(&app).into_iter().map(|(title, _)| title).collect();
+    assert_eq!(said, ["ping agent completed", "ping agent failed"]);
+}
+
+/// An agent that finished is work that went well, so it folds into the summary. One
+/// that did not stays where the person sees it.
+#[test]
+fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
+    let summary = |state| {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        app.apply(queued("1", "ping"));
+        app.apply(ended("1", state));
+        app.apply(event(CommittedPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: "An agent you started has ended".to_owned(),
+            trigger: Some(WakeTrigger::Agents { count: 1 }),
+            steered: true,
+        }));
+        app.apply(answered("1", "pong"));
+        let current = drawn(&mut app, 80, 24);
+        app.apply(turn_finished("t1"));
+        (current, drawn(&mut app, 80, 24))
+    };
+    let (current, folded) = summary(AgentState::Finished);
+    assert!(current.contains("ping agent completed"), "{current}");
+    assert!(current.contains("pong"), "{current}");
+    assert!(
+        folded.contains("Ran 1 command and 1 agent completed"),
+        "{folded}"
+    );
+    assert!(!folded.contains("pong"), "{folded}");
+
+    let (_, stays) = summary(AgentState::Failed);
+    assert!(stays.contains("Ran 1 command"), "{stays}");
+    assert!(stays.contains("ping agent failed"), "{stays}");
 }
 
 /// Each agent's words are a block of their own under its name, and none of them is a
@@ -7257,6 +7395,7 @@ fn the_start_of_an_agent_names_it_and_not_its_session() {
 fn what_agents_answered_is_drawn_as_their_words() {
     let mut app = app();
     app.apply(queued("1", "reviewer"));
+    app.apply(ended("1", AgentState::Finished));
     app.apply(reported(
         "[k3 agent 1 begins]\nTwo bugs.\n\nBoth in the lexer.\n[k3 agent 1 ends]\n\n\
          [k3 agent 4 begins]\nDone.\n[k3 agent 4 ends]",
@@ -7266,10 +7405,10 @@ fn what_agents_answered_is_drawn_as_their_words() {
         reports(&app),
         [
             (
-                "Agent 1 (reviewer)".to_owned(),
+                "reviewer agent completed".to_owned(),
                 "Two bugs.\n\nBoth in the lexer.".to_owned()
             ),
-            ("Agent 4".to_owned(), "Done.".to_owned()),
+            ("Agent 4 answered".to_owned(), "Done.".to_owned()),
         ]
     );
     assert!(
@@ -7296,8 +7435,8 @@ fn an_answer_that_copies_the_format_stays_in_its_own_block() {
     assert_eq!(
         reports(&app),
         [
-            ("Agent 1".to_owned(), words.to_owned()),
-            ("Agent 2".to_owned(), "Fine.".to_owned()),
+            ("Agent 1 answered".to_owned(), words.to_owned()),
+            ("Agent 2 answered".to_owned(), "Fine.".to_owned()),
         ]
     );
 }
@@ -7307,10 +7446,10 @@ fn an_answer_that_copies_the_format_stays_in_its_own_block() {
 fn an_answer_in_another_shape_is_shown_whole() {
     let mut app = app();
     app.apply(reported("They both said yes.\u{1b}[2J", &["1", "2"]));
-    let [(who, words)] = &reports(&app)[..] else {
+    let [(title, words)] = &reports(&app)[..] else {
         panic!("one block");
     };
-    assert_eq!(who, "Agent 1, 2");
+    assert_eq!(title, "Agent 1, 2 answered");
     assert!(words.starts_with("They both said yes."), "{words}");
     assert!(!words.contains('\u{1b}'), "{words:?}");
 }
@@ -7328,7 +7467,7 @@ fn a_long_answer_folds_until_it_is_opened() {
     ));
     let toggle = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
     let folded = drawn(&mut app, 80, 24);
-    assert!(folded.contains("Agent 1 (reviewer) said"), "{folded}");
+    assert!(folded.contains("reviewer agent answered"), "{folded}");
     assert!(folded.contains("Two bugs in the lexer."), "{folded}");
     assert!(folded.contains("(+ 2 lines)"), "{folded}");
     assert!(!folded.contains("The second is a leak."), "{folded}");
@@ -7849,6 +7988,43 @@ fn listing_searching_and_help_call_no_mcp_tool() {
     ]);
     assert_eq!(summary.mcp_calls, 0);
     assert_eq!(summary.commands, 1);
+}
+
+#[test]
+fn a_call_that_started_agents_counts_them_and_not_itself() {
+    let counted = |summary: Summary| {
+        (
+            summary.agents_started,
+            summary.agents_completed,
+            summary.commands,
+        )
+    };
+    assert_eq!(
+        counted(rolled_up(&[
+            ("agent", &["start", "look"], 0),
+            ("agent", &["start", "--name", "x", "look again"], 0),
+            ("agent", &["wake"], 0),
+        ])),
+        (2, 0, 0)
+    );
+    // It prints the answer itself, so the agent has come and gone.
+    assert_eq!(
+        counted(rolled_up(&[("agent", &["run", "look"], 0)])),
+        (0, 1, 0)
+    );
+    for (argv, exit) in [
+        (["start", "look"].as_slice(), 2),
+        (&["run", "look"], 3),
+        (&["start", "--help"], 0),
+        (&["list"], 0),
+        (&["wake"], 0),
+    ] {
+        assert_eq!(
+            counted(rolled_up(&[("agent", argv, exit)])),
+            (0, 0, 1),
+            "{argv:?}"
+        );
+    }
 }
 
 #[test]

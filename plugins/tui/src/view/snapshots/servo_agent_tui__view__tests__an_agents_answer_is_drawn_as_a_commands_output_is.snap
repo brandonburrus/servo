@@ -8,16 +8,22 @@ expression: drawn
 
  ↵ Servo activated from 1 agent ending
 
-   Agent 1 (reviewer) said
-     ## Findings                                 (+ 3 lines)
+ $ reviewer agent completed                           ✓ 3.2s
+   ## Findings                                   (+ 3 lines)
 
-   Agent 1 (reviewer) said
-     Findings
+ $ reviewer agent completed                           ✓ 3.2s
+   Findings
 
-     • an overflow in lex
-     • a leak
+   • an overflow in lex
+   • a leak
 
+ $ Agent 2 failed                                     ✗ 3.2s
+   no key
 
+ $ Agent 3 was stopped                                ■ 3.2s
+
+ $ Agent 4 answered
+   Fine.
 
 
 

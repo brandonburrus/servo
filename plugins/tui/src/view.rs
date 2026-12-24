@@ -44,6 +44,7 @@ use crate::menu::{Candidate, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
+use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
@@ -1873,8 +1874,8 @@ fn group_summary_text(
 }
 
 /// The one line a folded work group leaves behind: what was thought, what was run,
-/// which background jobs were started, what was asked, and what was loaded,
-/// naming only the parts there were.
+/// which background jobs were started, what was asked, what was loaded, and which
+/// agents were started and completed, naming only the parts there were.
 ///
 /// Two parts are joined with `and` and three run on as a list, so a group that
 /// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
@@ -1904,6 +1905,13 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
     parts.extend(how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
     parts.extend(
         how_many(summary.mcp_calls, "MCP tool", "MCP tools").map(|said| format!("called {said}")),
+    );
+    parts.extend(
+        how_many(summary.agents_started, "agent", "agents").map(|said| format!("started {said}")),
+    );
+    parts.extend(
+        how_many(summary.agents_completed, "agent", "agents")
+            .map(|said| format!("{said} completed")),
     );
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
@@ -3630,45 +3638,72 @@ fn block_lines_stream(
         }
         Block::Skill { name } => out.push(skill_row("Loaded", name, width, ink)),
         Block::Report {
-            who,
+            title,
             words,
+            state,
+            took_ms,
             expanded,
-        } => return report_lines(out, who, words, *expanded, width, ink),
+        } => {
+            let took = took_ms.filter(|_| !hide_timers);
+            return report_lines(out, (title, *state, took), words, *expanded, width, ink);
+        }
     }
     out.len() - before
 }
 
-/// What an agent answered: who said it, and its words folded the way a command's
-/// output is. Returns how many rows it has arrived in.
+/// What an agent answered, as a command's block with no command in it: which agent and
+/// how it ended, then its words folded the way output is. Returns how many rows it has
+/// arrived in.
 ///
-/// Nothing on it is a turn's or a reply's: no band, no mark, and the words stay
-/// quieter than either, because neither the person nor this session's model said them.
+/// Nothing on it is a turn's or a reply's, and the words stay quieter than either,
+/// because neither the person nor this session's model said them.
 fn report_lines(
     out: &mut Vec<Line<'static>>,
-    who: &str,
+    (title, state, took): (&str, Option<AgentState>, Option<u64>),
     words: &str,
     expanded: bool,
     width: usize,
     ink: Ink,
 ) -> usize {
-    out.push(Line::from(vec![
-        Span::raw(" ".repeat(MARK)),
-        Span::styled(
-            clip(&format!("{who} said"), width.saturating_sub(MARK)),
-            ink.prose,
-        ),
-    ]));
-    let indent = MARK + 2;
-    let room = width.saturating_sub(indent).max(1);
+    let mark = match state {
+        Some(AgentState::Finished) => Some(("✓", ink.mark)),
+        Some(AgentState::Failed) => Some(("✗", ink.alert)),
+        Some(_) => Some(("■", ink.warn)),
+        None => None,
+    };
+    let mut status: Vec<Span<'static>> = Vec::new();
+    if let Some((mark, style)) = mark {
+        status.push(Span::styled(mark, style));
+        status.extend(took.map(|took| Span::styled(format!(" {}", elapsed(took)), ink.dim)));
+    }
+    let status_width: usize = status.iter().map(Span::width).sum();
+    let title = clip(title, width.saturating_sub(MARK + status_width + 2));
+    let between = width.saturating_sub(MARK + cells(&title) + status_width);
+    let mut line = lead(CALL, ink.accent);
+    line.push(Span::styled(title, ink.prose));
+    line.push(Span::raw(" ".repeat(between)));
+    line.extend(status);
+    out.push(Line::from(line));
+    if words.is_empty() {
+        return 1;
+    }
+    let room = width.saturating_sub(MARK).max(1);
     let total = words.lines().count();
-    let rows = if expanded {
-        thought_layout(words, room, ink, ink.dim)
+    // What a failed one said is what went wrong, as a failed command's output is.
+    let quiet = if state == Some(AgentState::Failed) && !ink.plain {
+        ink.alert.add_modifier(Modifier::DIM)
     } else {
-        let first = words.lines().find(|line| !line.trim().is_empty());
-        let head: Vec<(char, Style)> = first
+        ink.dim
+    };
+    let rows = if expanded {
+        thought_layout(words, room, ink, quiet)
+    } else {
+        let head: Vec<(char, Style)> = words
+            .lines()
+            .next()
             .unwrap_or_default()
             .chars()
-            .map(|ch| (ch, ink.dim))
+            .map(|ch| (ch, quiet))
             .collect();
         vec![Line::from(with_more(
             &head,
@@ -3678,7 +3713,7 @@ fn report_lines(
         ))]
     };
     for row in rows {
-        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        let mut spans = vec![Span::raw(" ".repeat(MARK))];
         spans.extend(row.spans);
         out.push(Line::from(spans).style(row.style));
     }

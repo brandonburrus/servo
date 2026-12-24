@@ -8,6 +8,7 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
+use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
@@ -188,11 +189,15 @@ pub(crate) enum Block {
     Skill { name: String },
     /// What an agent answered the session that started it.
     ///
-    /// The words are the agent's and nobody else's, so they carry who said them and
-    /// none of the marks a turn or a reply has. They fold as a command's output does.
+    /// It is drawn as the command that did the work would be: the title says which agent
+    /// ended and how, and the words fold as a command's output does. They are the
+    /// agent's and nobody else's, so they have none of the marks of a turn or a reply.
     Report {
-        who: String,
+        title: String,
         words: String,
+        /// How it ended, when its end was seen.
+        state: Option<AgentState>,
+        took_ms: Option<u64>,
         expanded: bool,
     },
     /// Markdown a slash command printed.
@@ -275,6 +280,10 @@ pub(crate) struct Tool {
     /// How many MCP tools this call ran cleanly, counted as
     /// [`Tool::background_jobs`] is.
     pub(crate) mcp_calls: usize,
+    /// How many agents this call started, counted as [`Tool::background_jobs`] is.
+    pub(crate) agents_started: usize,
+    /// How many agents this call started, waited for, and had an answer from.
+    pub(crate) agents_completed: usize,
 }
 
 /// How a command ended.
@@ -516,7 +525,7 @@ pub(crate) fn group_start_at(
 
 /// Whether a block belongs in a condensed working group.
 ///
-/// Only pure thinking and commands that are working or succeeded may be hidden:
+/// Only pure thinking, and commands and agents that are working or succeeded, may be hidden:
 /// prose is the answer the reader came for, a note or failure is news, and a
 /// stopped or failed command is what went wrong.
 pub(crate) fn groupable(block: &Block) -> bool {
@@ -532,6 +541,8 @@ pub(crate) fn groupable(block: &Block) -> bool {
                 )
         }
         Block::Skill { .. } => true,
+        // Any other end is news.
+        Block::Report { state, .. } => *state == Some(AgentState::Finished),
         _ => false,
     }
 }
@@ -553,8 +564,8 @@ fn active_member(block: &Block) -> bool {
 /// A closed group, or one in an idle transcript, folds entirely. A group at the
 /// tail of the turn in flight keeps its newest active member rendered normally:
 /// streaming thought and running commands stay visible until the next action
-/// arrives. A settled command stays as the current result until something takes
-/// its place; a settled thought has no result of its own and folds into the
+/// arrives. A settled command, or an agent's answer, stays as the current result until
+/// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
     blocks: &[Block],
@@ -570,7 +581,11 @@ pub(crate) fn group_normal_start(
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
-                        matches!(blocks.get(end - 1), Some(Block::Tool(_))).then_some(end - 1)
+                        matches!(
+                            blocks.get(end - 1),
+                            Some(Block::Tool(_) | Block::Report { .. })
+                        )
+                        .then_some(end - 1)
                     })
                     .unwrap_or(end)
             } else {
@@ -603,7 +618,7 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill, asked the owner a question, or started background jobs.
+    /// skill, asked the owner a question, or started background jobs or agents.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
     pub(crate) questions: usize,
@@ -613,6 +628,10 @@ pub(crate) struct Summary {
     pub(crate) skills: usize,
     /// How many MCP tools were called cleanly.
     pub(crate) mcp_calls: usize,
+    /// How many agents were started cleanly and left to work.
+    pub(crate) agents_started: usize,
+    /// How many agents finished and gave their answer.
+    pub(crate) agents_completed: usize,
 }
 
 impl Summary {
@@ -624,6 +643,8 @@ impl Summary {
             || self.background_jobs > 0
             || self.skills > 0
             || self.mcp_calls > 0
+            || self.agents_started > 0
+            || self.agents_completed > 0
     }
 }
 
@@ -650,7 +671,8 @@ pub(crate) fn group_summary_stats(
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
 /// commands finished cleanly, how many background jobs were started, how many
-/// questions were asked, and how many skills were loaded.
+/// questions were asked, how many skills were loaded, and how many agents were started
+/// and completed.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -678,11 +700,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
+                if tool.agents_started + tool.agents_completed > 0 {
+                    summary.agents_started += tool.agents_started;
+                    summary.agents_completed += tool.agents_completed;
+                    ordinary = false;
+                }
                 if ordinary {
                     summary.commands += 1;
                 }
             }
             Block::Skill { .. } => summary.skills += 1,
+            Block::Report {
+                state: Some(AgentState::Finished),
+                ..
+            } => summary.agents_completed += 1,
             _ => {}
         }
     }
@@ -1254,12 +1285,13 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
     }
 }
 
-/// The same news when a turn was already running to read it.
-fn ended_caption(trigger: &WakeTrigger) -> String {
+/// The same news when a turn was already running to read it, or `None` when what comes
+/// next in the transcript says it better: each agent's answer has a block of its own.
+fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
     match trigger {
-        WakeTrigger::BackgroundJobs { count } => format!("{} completed", jobs(*count)),
-        WakeTrigger::Agents { count } => format!("{} ended", agents(*count)),
-        _ => "Background work ended".to_owned(),
+        WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
+        WakeTrigger::Agents { .. } => None,
+        _ => Some("Background work ended".to_owned()),
     }
 }
 

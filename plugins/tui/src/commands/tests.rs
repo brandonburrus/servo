@@ -2331,6 +2331,17 @@ fn an_alias_reaches_the_command_it_aliases() {
     assert!(named(&commands, "nothing").is_none());
 }
 
+#[test]
+fn a_stamp_is_an_instant_that_another_can_be_taken_from() {
+    assert_eq!(millis_of("1970-01-01T00:00:01.500Z"), Some(1_500));
+    let across = millis_of("2027-01-01T00:00:00.000Z").unwrap()
+        - millis_of("2026-12-31T23:59:59.750Z").unwrap();
+    assert_eq!(across, 250);
+    for bad in ["", "2026-12-23", "2026-12-23T12:00:00Z", "a-b-cTd:e:f.gZ"] {
+        assert_eq!(millis_of(bad), None, "{bad}");
+    }
+}
+
 /// A session's last change reads as a time on the day it happened, a day within
 /// the year, and a dated day once the year is the thing that tells it apart.
 #[test]
