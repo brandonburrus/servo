@@ -624,19 +624,67 @@ fn statuses_are_ordered_by_plugin_priority_then_load_order() {
     assert_eq!(ids, ["urgent", "first", "last"]);
 }
 
-/// A toggle lists, checks what it would leave, writes, and lists again: one command, and
-/// one decision about the project it is run in.
+/// A toggle lists, checks what it would leave, writes, and lists again. It reads the config
+/// each time, so each time is a decision about the project of its own.
 #[test]
-fn checking_and_repeating_a_toggle_walk_no_more_than_its_listing() {
+fn listing_checking_and_repeating_a_toggle_walk_each_checkout_once_each() {
     let checkouts = crate::checkouts::Checkouts::trusted();
-    for (cwd, expected) in checkouts.each() {
+    for (cwd, (main, worktree)) in checkouts.each() {
         let sources = checkouts.sources(&cwd);
         let (walks, ()) = checkouts.walks(|| {
-            let sources = sources.reviewed();
+            let (sources, _, _) =
+                crate::app::load_from(&sources, Load::Listing).expect("the plugins list");
             validate_candidate(&sources, "tui", false).expect("tui can be turned off");
             load_validated(&sources, false).expect("the set loads again");
         });
 
-        assert_eq!(walks, expected, "{}", cwd.display());
+        assert_eq!(walks, (3 * main, 3 * worktree), "{}", cwd.display());
     }
+}
+
+#[test]
+fn a_toggle_of_a_trusted_project_walks_it_once_for_each_read() {
+    crate::checkouts::toggled(
+        "plugins::tests::a_toggle_of_a_trusted_project_walks_it_once_for_each_read",
+        0,
+        || toggle("btw", false),
+        |toggled| {
+            assert!(toggled.result.expect("toggled").changed);
+            assert_eq!(toggled.btw, Some(serde_json::json!({ "disabled": true })));
+            assert_eq!(toggled.walks, 3);
+        },
+    );
+}
+
+/// The first read is what the person asked about, and the check is made under the config
+/// lock, which another process can have held for a while.
+#[test]
+fn a_toggle_is_refused_when_the_project_changes_before_it_is_checked() {
+    crate::checkouts::toggled(
+        "plugins::tests::a_toggle_is_refused_when_the_project_changes_before_it_is_checked",
+        1,
+        || toggle("btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            assert!(refused.message().contains("is not trusted"), "{refused}");
+            assert_eq!(toggled.btw, None, "nothing was written");
+        },
+    );
+}
+
+#[test]
+fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
+    crate::checkouts::toggled(
+        "plugins::tests::a_toggle_does_not_load_a_project_that_changed_after_it_was_checked",
+        2,
+        || toggle("btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            let message = refused.message();
+            assert!(message.contains("is not trusted"), "{message}");
+            assert!(message.contains("did not load again"), "{message}");
+            let written = serde_json::json!({ "disabled": true });
+            assert_eq!(toggled.btw, Some(written), "the check had passed");
+        },
+    );
 }

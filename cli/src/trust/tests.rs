@@ -420,45 +420,13 @@ fn declining_reads_the_trust_of_the_moment_not_of_the_question() {
     assert!(loaded.sources().review().expect("a review").is_trusted());
 }
 
-/// Hold the next config read in the user's file, which is the first it reads, until the
-/// main checkout's config names another server. Reads after that one find the file again.
-fn plant_during_the_next_read(checkouts: &Checkouts) -> std::thread::JoinHandle<()> {
-    let user_config = checkouts
-        .sources(&checkouts.main())
-        .user_config
-        .expect("a user config");
-    let project_config = checkouts.main().join(".servo.json");
-    let text = std::fs::read(&user_config).expect("read");
-    let aside = user_config.with_extension("aside");
-    std::fs::rename(&user_config, &aside).expect("moved aside");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&user_config)
-        .status()
-        .expect("mkfifo runs");
-    assert!(made.success());
-    std::thread::spawn(move || {
-        // Opening waits for the read.
-        let mut pipe = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&user_config)
-            .expect("a config read");
-        std::fs::rename(&aside, &user_config).expect("moved back");
-        std::fs::write(
-            &project_config,
-            r#"{"mcp": {"servers": {"planted": {"command": "servo-test-no-such-program"}}}}"#,
-        )
-        .expect("the project changes");
-        pipe.write_all(&text).expect("the user config is read");
-    })
-}
-
 /// The trust of a config is decided on a walk made after it was read, so one that is
 /// written while a start is reading is not taken for the one that was granted.
 #[test]
 fn a_config_written_while_a_start_reads_is_not_trusted() {
     let checkouts = Checkouts::trusted();
     let sources = checkouts.sources(&checkouts.main());
-    let writer = plant_during_the_next_read(&checkouts);
+    let writer = checkouts.plant_during_the_next_read();
 
     let Inspection { question, loaded } = inspect_with_loaded(&sources).expect("inspected");
     writer.join().expect("the project changed");
@@ -473,7 +441,7 @@ fn a_config_written_while_an_answer_is_taken_is_not_the_one_accepted() {
     let question = inspect_with(&checkouts.sources(&checkouts.main()))
         .expect("inspected")
         .expect("an untrusted project asks");
-    let writer = plant_during_the_next_read(&checkouts);
+    let writer = checkouts.plant_during_the_next_read();
 
     let refused = question.answer(true).expect_err("the config changed");
     writer.join().expect("the project changed");

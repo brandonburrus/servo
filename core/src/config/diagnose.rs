@@ -106,8 +106,11 @@ pub struct ConfigDiagnosis {
 ///
 /// Trust-gated project config from an untrusted root is skipped and recorded
 /// rather than refused: doctor reports trust separately and still validates the
-/// remaining configuration.
-pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
+/// remaining configuration. `sources` are left holding the review this was decided on,
+/// as [`LoadedConfig::read_reviewed`](super::LoadedConfig::read_reviewed) leaves them,
+/// so what is reported beside it is about the same project.
+pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
+    sources.held = None;
     let mut diagnosis = ConfigDiagnosis {
         layers: Vec::new(),
         errors: Vec::new(),
@@ -171,6 +174,8 @@ pub fn diagnose(sources: &Sources) -> ConfigDiagnosis {
         }
     }
 
+    // Not before the files are read, or one written since would pass for the trusted one.
+    sources.hold_review();
     if !project_layers.is_empty()
         && (!gated_keys.is_empty()
             || sources.project_config == ProjectConfigPolicy::IgnoreUntrusted)

@@ -9,6 +9,14 @@ use crate::trust::{Standing, project_walks};
 
 const GATED: &str = r#"{"hello": {"mine": 1}}"#;
 
+impl Sources {
+    /// These sources holding a review made before anything was read from them.
+    fn reviewed(mut self) -> Self {
+        self.hold_review();
+        self
+    }
+}
+
 /// A main checkout and a linked worktree of it with the same trust files, both setting a
 /// key only a trusted project may set, beside a home that trusts neither.
 struct Checkouts(tempfile::TempDir);
@@ -60,6 +68,12 @@ impl Checkouts {
     fn grant(&self, root: &Path) {
         let content = ProjectContent::resolve(root).expect("content");
         self.store().grant(&content).expect("grant");
+    }
+
+    /// Change the config the main checkout is trusted for.
+    fn rewrite_config(&self) {
+        let config = self.main().join(".servo.json");
+        fs::write(config, r#"{"hello": {"mine": 2}}"#).expect("project config");
     }
 
     fn sources(&self, cwd: &Path) -> Sources {
@@ -115,7 +129,7 @@ fn an_untrusted_project_is_walked_once_however_its_config_is_treated() {
 }
 
 #[test]
-fn sources_given_a_review_walk_no_more_for_a_load_a_diagnosis_or_an_edit() {
+fn sources_given_a_review_walk_no_more_for_a_load_or_an_edit() {
     let checkouts = Checkouts::trusted();
     let (walks, sources) = checkouts.walks(|| checkouts.sources(&checkouts.worktree()).reviewed());
     assert_eq!(walks, (1, 1));
@@ -123,7 +137,6 @@ fn sources_given_a_review_walk_no_more_for_a_load_a_diagnosis_or_an_edit() {
     let (walks, ()) = checkouts.walks(|| {
         let loaded = LoadedConfig::read(&sources).expect("a trusted project");
         assert!(loaded.sources().review().expect("a review").is_trusted());
-        assert!(diagnose(&sources).skipped.is_empty());
         let edit = SettingEdit::new(
             "hello",
             vec!["mine".to_owned()],
@@ -215,6 +228,49 @@ fn a_reviewed_read_that_is_refused_leaves_the_review_it_was_refused_on() {
 
     assert_eq!(review.standing(), &Standing::Untrusted(None));
     assert_eq!(walks, (1, 0));
+}
+
+/// A review says nothing of a file that was written after it was made, so a read that is
+/// acted on is decided by its own.
+#[test]
+fn a_reviewed_read_is_not_decided_by_a_review_made_before_it() {
+    let checkouts = Checkouts::trusted();
+    let mut sources = checkouts.sources(&checkouts.main()).reviewed();
+    checkouts.rewrite_config();
+
+    let refused = LoadedConfig::read_reviewed(&mut sources).expect_err("the project changed");
+
+    assert!(refused.trust_gate().is_some(), "{refused}");
+    assert!(!sources.review().expect("a review").is_trusted());
+}
+
+#[test]
+fn a_diagnosis_is_decided_by_the_review_it_leaves_and_not_by_one_made_before_it() {
+    let checkouts = Checkouts::trusted();
+    let mut sources = checkouts.sources(&checkouts.main()).reviewed();
+    checkouts.rewrite_config();
+
+    let (walks, (diagnosis, review)) =
+        checkouts.walks(|| (diagnose(&mut sources), sources.review().expect("a review")));
+
+    assert_eq!(diagnosis.skipped.len(), 1, "{:?}", diagnosis.layers);
+    assert!(!review.is_trusted());
+    assert_eq!(walks, (1, 0));
+}
+
+#[test]
+fn a_diagnosis_leaves_a_review_of_a_project_without_config() {
+    let checkouts = Checkouts::trusted();
+    let plain = checkouts.0.path().join("plain");
+    fs::create_dir_all(plain.join(".git")).expect("a repository without config");
+    let mut sources = checkouts.sources(&plain);
+
+    diagnose(&mut sources);
+    for _ in 0..2 {
+        assert!(!sources.review().expect("a review").is_trusted());
+    }
+
+    assert_eq!(project_walks(&plain), 1);
 }
 
 #[test]

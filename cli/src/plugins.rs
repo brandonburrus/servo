@@ -15,7 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
 use servo_agent_core::{
-    ConfigOverride, CorePlugin, PluginError, PluginSet, PluginSettings, Sources, admin,
+    ConfigOverride, CorePlugin, LoadedConfig, PluginError, PluginSet, PluginSettings, Sources,
+    admin,
 };
 use servo_agent_sdk::{
     Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable, PromptAdornment,
@@ -477,17 +478,19 @@ fn load_settings(
 }
 
 /// Load a config from disk and validate its plugin set against its provider and
-/// executor selections.
+/// executor selections, deciding on the project's trust after that read as
+/// [`validate_candidate`] does.
 pub(crate) fn load_validated(
     sources: &Sources,
     enabling: bool,
 ) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
-    let setup = servo_agent_core::load_prompt_config(sources).map_err(lift_config)?;
+    let loaded = LoadedConfig::read_reviewed(&mut sources.clone()).map_err(lift_config)?;
+    let setup = loaded.prompt_setup();
     let set = load_settings(
         &setup.plugins,
         &setup.runtime,
         &setup.pricing,
-        sources,
+        loaded.sources(),
         enabling,
     )?;
     Ok((setup, set))
@@ -496,13 +499,15 @@ pub(crate) fn load_validated(
 /// Validate the plugin set a toggle would produce before the config is written.
 ///
 /// The config is read here and not taken from the caller: the toggle runs this
-/// under the config lock, after any edit another process made in the meantime.
+/// under the config lock, after any edit another process made in the meantime. The
+/// project's trust is decided after that read, whatever review `sources` hold.
 pub(crate) fn validate_candidate(
     sources: &Sources,
     id: &str,
     enabled: bool,
 ) -> Result<(), PluginError> {
-    let setup = servo_agent_core::load_prompt_config(sources).map_err(lift_config)?;
+    let loaded = LoadedConfig::read_reviewed(&mut sources.clone()).map_err(lift_config)?;
+    let setup = loaded.prompt_setup();
     let mut settings = setup.plugins.clone();
     if enabled {
         if let Some(entry) = settings.get_mut(id) {
@@ -514,7 +519,14 @@ pub(crate) fn validate_candidate(
             .or_default()
             .insert("disabled".to_owned(), serde_json::Value::Bool(true));
     }
-    load_settings(&settings, &setup.runtime, &setup.pricing, sources, enabled).map(|_| ())
+    load_settings(
+        &settings,
+        &setup.runtime,
+        &setup.pricing,
+        loaded.sources(),
+        enabled,
+    )
+    .map(|_| ())
 }
 
 fn toggle_json(toggle: &PluginToggle) -> String {

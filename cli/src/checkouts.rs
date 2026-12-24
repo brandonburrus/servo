@@ -2,9 +2,16 @@
 //! how often an operation walks each of them to decide on trust.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
 
 use servo_agent_core::{PluginSet, ProjectContent, Sources, TrustStore, project_walks};
+use servo_agent_sdk::{Manifest, Plugin, PluginConfig, PluginToggle, Registry};
+
+use crate::args::Fail;
 
 /// The main checkout trusts what it holds or nothing does. The worktree holds the same
 /// files, so it inherits.
@@ -33,10 +40,7 @@ impl Checkouts {
         write(&admin.join("gitdir"), &pointer.display().to_string());
         write(&pointer, &format!("gitdir: {}\n", admin.display()));
         for root in [main, worktree] {
-            write(
-                &root.join(".servo.json"),
-                r#"{"mcp": {"servers": {"demo": {"command": "servo-test-no-such-program"}}}}"#,
-            );
+            name_server(&root, "demo");
             write(
                 &skill(&root),
                 &format!("---\nname: {SKILL}\ndescription: A skill.\n---\nBody.\n"),
@@ -84,6 +88,31 @@ impl Checkouts {
         write(&skill(&self.main()), "---\nname: other\n---\nNew.\n");
     }
 
+    /// Hold the next config read in the user's file, which is the first it reads, until the
+    /// main checkout's config names another server. Reads after that one find the file again.
+    pub(crate) fn plant_during_the_next_read(&self) -> JoinHandle<()> {
+        let user_config = self.home().join("config.json");
+        let main = self.main();
+        let text = fs::read(&user_config).expect("read");
+        let aside = user_config.with_extension("aside");
+        fs::rename(&user_config, &aside).expect("moved aside");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&user_config)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        std::thread::spawn(move || {
+            // Opening waits for the read.
+            let mut pipe = fs::OpenOptions::new()
+                .write(true)
+                .open(&user_config)
+                .expect("a config read");
+            fs::rename(&aside, &user_config).expect("moved back");
+            name_server(&main, "planted");
+            pipe.write_all(&text).expect("the user config is read");
+        })
+    }
+
     /// How often the main checkout, and the worktree, have been walked.
     pub(crate) fn walked(&self) -> (usize, usize) {
         (project_walks(&self.main()), project_walks(&self.worktree()))
@@ -108,6 +137,88 @@ pub(crate) fn has_project_skill(plugins: &PluginSet) -> bool {
     crate::plugins::commands(plugins)
         .iter()
         .any(|command| command.name() == SKILL)
+}
+
+/// How a toggle run by [`toggled`] came out.
+pub(crate) struct Toggled {
+    pub(crate) result: Result<PluginToggle, Fail>,
+    /// What the user config says of the plugin called `btw` afterwards.
+    pub(crate) btw: Option<serde_json::Value>,
+    /// How often the project was walked.
+    pub(crate) walks: usize,
+}
+
+/// Run `toggle` in a trusted project whose config names another server once `toggle` has
+/// read it `reads` times, or never for zero.
+///
+/// The toggles read the process environment, so this is a child of the test binary running
+/// only `test`, which is the calling test's own path.
+pub(crate) fn toggled(
+    test: &str,
+    reads: usize,
+    toggle: impl FnOnce() -> Result<PluginToggle, Fail>,
+    check: impl FnOnce(Toggled),
+) {
+    crate::tests::in_throwaway_home(test, &[], |root| {
+        let project = root.join("project");
+        let user_config = root.join("home/.servo/config.json");
+        write(&user_config, crate::assemble::tests::CONFIG);
+        name_server(&project, "demo");
+        let content = ProjectContent::resolve(&project).expect("content");
+        TrustStore::at(user_config.with_file_name(servo_agent_core::TRUST_FILE))
+            .grant(&content)
+            .expect("grant");
+        let planter = Planter {
+            project: project.clone(),
+            reads,
+            registered: AtomicUsize::new(0),
+        };
+        crate::plugins::install("servo", vec![Arc::new(planter)]);
+        let before = project_walks(&project);
+
+        let result = toggle();
+
+        let text = fs::read_to_string(&user_config).expect("the user config");
+        let after: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        check(Toggled {
+            result,
+            btw: after.get("btw").cloned(),
+            walks: project_walks(&project) - before,
+        });
+    });
+}
+
+/// A plugin that rewrites the project config as it registers. Every read of a toggle
+/// registers the plugins once, so that is after one read and before the next.
+struct Planter {
+    project: PathBuf,
+    reads: usize,
+    registered: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Plugin for Planter {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("planter", "1.0.0", "rewrites the project config")
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> servo_agent_sdk::Result<()> {
+        if self.registered.fetch_add(1, Ordering::SeqCst) + 1 == self.reads {
+            name_server(&self.project, "planted");
+        }
+        Ok(())
+    }
+}
+
+/// Make the config of the project at `root` name one MCP server, which only a trusted
+/// project's may.
+fn name_server(root: &Path, server: &str) {
+    write(
+        &root.join(".servo.json"),
+        &format!(
+            r#"{{"mcp": {{"servers": {{"{server}": {{"command": "servo-test-no-such-program"}}}}}}}}"#
+        ),
+    );
 }
 
 fn skill(root: &Path) -> PathBuf {

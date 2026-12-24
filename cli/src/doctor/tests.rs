@@ -137,3 +137,27 @@ fn a_report_walks_each_checkout_once() {
         assert_eq!(walks, expected, "{}", cwd.display());
     }
 }
+
+/// The report says what a start would find, and a start takes a config that changed for one
+/// nobody trusted.
+#[test]
+fn a_config_written_while_a_report_reads_is_not_trusted() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    let sources = checkouts.sources(&checkouts.main());
+    let writer = checkouts.plant_during_the_next_read();
+
+    let (output, _) = report_on(DoctorArgs::Json, &sources).expect("report");
+    writer.join().expect("the project changed");
+
+    let report: Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(
+        check(&report, "trust")["data"]["trusted"],
+        false,
+        "{output}"
+    );
+    assert_eq!(
+        check(&report, "config")["data"]["layers"][1]["skipped_keys"],
+        serde_json::json!(["mcp.servers"]),
+        "{output}"
+    );
+}

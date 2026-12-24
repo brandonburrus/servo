@@ -5,6 +5,11 @@ use serde_json::json;
 use super::*;
 use crate::trust::{ProjectTrust, TrustStore};
 
+/// The diagnosis alone. What it leaves in the sources is `review_tests`' to check.
+fn diagnose(sources: &Sources) -> ConfigDiagnosis {
+    super::diagnose(&mut sources.clone())
+}
+
 fn sources(dir: &Path) -> Sources {
     Sources::new(dir)
         .with_env("HOME", dir.to_str().expect("utf8"))

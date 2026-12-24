@@ -1229,7 +1229,7 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
-    /// The trust review one operation shares (see [`Sources::reviewed`]).
+    /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
 }
 
@@ -1354,27 +1354,24 @@ impl Sources {
     /// What the trust store says of the project `cwd` is in: the review these sources
     /// hold, or else one made now.
     ///
+    /// [`LoadedConfig::read_reviewed`] and [`diagnose()`] leave one held, so everything
+    /// decided from the sources after it comes from one walk of the project. Keep such
+    /// sources for a single start, reload, or command: a later decision has to see the
+    /// project as it then is. A review that failed is held as the failure it is, and
+    /// refuses each time it is asked for.
+    ///
+    /// [`LoadedConfig::read`] of sources that hold one trusts the project as it was before
+    /// that read. Where what it says will be acted on, use [`LoadedConfig::read_reviewed`].
+    ///
     /// `cwd` and `env` can be changed after a review was held, so a held one answers only
     /// for the root and the store it was made from.
     pub fn review(&self) -> Result<Arc<TrustReview>, TrustError> {
         self.current()?.outcome.clone()
     }
 
-    /// These sources holding their [`review`](Self::review), so everything decided from
-    /// them, and from what is loaded from them, comes from one walk of the project.
-    ///
-    /// Hold one for a single start, reload, or command. A later decision has to see the
-    /// project as it then is, so sources kept for one hold none. A review that failed is
-    /// held as the failure it is, and refuses each time it is asked for.
-    ///
-    /// A config read from these is trusted as the project was before the read. Where what
-    /// it says will be acted on, use [`LoadedConfig::read_reviewed`].
-    #[must_use]
-    pub fn reviewed(mut self) -> Self {
-        self.hold_review();
-        self
-    }
-
+    /// Hold a [`review`](Self::review) from here on. Only what reads the config may, once
+    /// it has read the files: a review held before that would answer for a file written
+    /// after it, so holding one is not public.
     pub(super) fn hold_review(&mut self) {
         // A directory that is gone has no project to hold anything about.
         self.held = self.current().ok();

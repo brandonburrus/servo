@@ -1827,6 +1827,51 @@ fn a_plugin_toggle_drops_the_startup_load() {
     assert!(sessions.take_startup().is_none());
 }
 
+#[test]
+fn a_toggle_of_a_trusted_project_walks_it_once_for_each_read() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_of_a_trusted_project_walks_it_once_for_each_read",
+        0,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            assert!(toggled.result.expect("toggled").changed);
+            assert_eq!(toggled.btw, Some(serde_json::json!({ "disabled": true })));
+            assert_eq!(toggled.walks, 3);
+        },
+    );
+}
+
+#[test]
+fn a_toggle_is_refused_when_the_project_changes_before_it_is_checked() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_is_refused_when_the_project_changes_before_it_is_checked",
+        1,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            assert!(refused.message().contains("is not trusted"), "{refused}");
+            assert_eq!(toggled.btw, None, "nothing was written");
+        },
+    );
+}
+
+#[test]
+fn a_toggle_does_not_load_a_project_that_changed_after_it_was_checked() {
+    crate::checkouts::toggled(
+        "manager::tests::a_toggle_does_not_load_a_project_that_changed_after_it_was_checked",
+        2,
+        || manager().toggle(None, "btw", false),
+        |toggled| {
+            let refused = toggled.result.expect_err("the project changed");
+            let message = refused.message();
+            assert!(message.contains("is not trusted"), "{message}");
+            assert!(message.contains("did not load again"), "{message}");
+            let written = serde_json::json!({ "disabled": true });
+            assert_eq!(toggled.btw, Some(written), "the check had passed");
+        },
+    );
+}
+
 /// A manager for a surface in the main checkout of `checkouts`, which has to ask.
 fn asking(checkouts: &Checkouts) -> Manager {
     let question = trust::inspect_with(&checkouts.sources(&checkouts.main()))
