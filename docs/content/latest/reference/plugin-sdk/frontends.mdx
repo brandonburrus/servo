@@ -249,6 +249,10 @@ statuses.
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
 | `forward` | `None` | `with_forward` | An `EventSink` that receives the session's events besides the log. |
 
+`Sessions::close` on a handle that is already closed does nothing. A command can
+close the session it runs in, as `/worktree rm` does, before the surface showing
+it closes it too.
+
 `EventSink::write` takes one stamped `Event` and must not block;
 `wants_transient` says whether it needs uncommitted events, and `sync` flushes
 it. `DiscardEvents` is the sink that drops everything.
@@ -288,10 +292,11 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   session's lock that never waits, so the answer is true only of the moment it
   was asked. A holder that has not yet written its process id is reported as `0`.
   The default answers `None`.
-- `WorktreeAdmin::remove_worktree` removes a worktree the host created, never
-  forced. A worktree a live session holds, one with uncommitted changes, and one
-  another tool created are refused. The branch it had checked out is deleted only
-  when git agrees it is merged.
+- `WorktreeAdmin::remove_worktree` removes a worktree the host created. A
+  worktree a live session holds and one another tool created are refused. One
+  with uncommitted changes is refused unless `force` is `true`, which deletes
+  them: pass it only after a person has confirmed. The branch it had checked out
+  is deleted only when git agrees it is merged.
 
 ### Administration
 

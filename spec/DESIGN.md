@@ -824,6 +824,9 @@ inferred from the words, and the kinds never trade places.
   gives way, not the question. The group is read from the keymap rather than
   written here, so those words are exactly what the defaults draw; a key moved in
   `keybinds.json` is the key named, and a part whose action has no key is left out.
+- **A destructive step is confirmed here, never by typing a word.** The first
+  row keeps (`Keep`, then what keeping means), so the `Enter` that opened the box
+  cannot go ahead, and the row below says what will be lost.
 - **One line per row.** The label at the left, the row's detail beside it in
   `FAINT`, and the trailing column against the right edge in `DIM` — `/resume`
   puts the session id there. Nothing doubles the height of a row.

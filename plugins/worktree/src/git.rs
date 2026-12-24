@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use crate::activity::ACTIVITY;
@@ -638,7 +639,7 @@ pub fn add(
     // Marked only once this call has made the branch, so one that loses a race
     // for the name never touches the winner's mark.
     if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
-        let _ = remove(source, &path);
+        let _ = remove(source, &path, false);
         let _ = delete_branch(source, &branch);
         return Err(refusal);
     }
@@ -713,6 +714,9 @@ pub struct Entry {
     pub main: bool,
     /// Whether it is a bare repository rather than a working tree.
     pub bare: bool,
+    /// Why it is locked, when it is: git refuses to remove it, forced or not.
+    /// Empty when the lock was given no reason.
+    pub locked: Option<String>,
 }
 
 /// Every worktree of the repository `dir` is in, the main checkout first.
@@ -735,6 +739,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
         head: None,
         main: true,
         bare: false,
+        locked: None,
     };
     let mut started = false;
     for field in out.split('\0') {
@@ -747,6 +752,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
                     head: None,
                     main: false,
                     bare: false,
+                    locked: None,
                 };
                 started = false;
             }
@@ -767,6 +773,10 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
             );
         } else if field == "bare" {
             entry.bare = true;
+        } else if field == "locked" {
+            entry.locked = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix("locked ") {
+            entry.locked = Some(reason.to_owned());
         }
     }
     Ok(entries)
@@ -834,6 +844,31 @@ pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
     )?
     .map_err(Refusal::new)?;
     Ok(parse_changes(&output, truncated))
+}
+
+/// One entry git reports as not committed, with the size and modification time
+/// of what it names, or `None` when there is nothing there to read.
+pub type Uncommitted = (String, Option<(u64, SystemTime)>);
+
+/// What the worktree at `path` holds that a forced removal would delete. Equal
+/// answers mean it would delete what was there when the first was taken: a file
+/// added, removed, or written since then changes one.
+///
+/// # Errors
+///
+/// `path` is not a working tree git can read.
+pub fn uncommitted(path: &Path) -> Result<Vec<Uncommitted>, Refusal> {
+    Ok(changes(path)?
+        .dirty
+        .into_iter()
+        .map(|line| {
+            let stamp = line
+                .get(3..)
+                .and_then(|name| fs::symlink_metadata(path.join(name)).ok())
+                .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+            (line, stamp)
+        })
+        .collect())
 }
 
 /// Split NUL-terminated porcelain output into ignored and changed entries.
@@ -956,15 +991,22 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
     .collect())
 }
 
-/// Remove the worktree at `path`, never with `--force`: git refuses one with
-/// uncommitted changes or untracked files.
+/// Remove the worktree at `path`. Without `force`, git refuses one with
+/// uncommitted changes or untracked files; with it, they are deleted too. A
+/// locked worktree is refused either way.
 ///
 /// # Errors
 ///
 /// git refused.
-pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
+pub fn remove(main: &Path, path: &Path, force: bool) -> Result<(), Refusal> {
     let _busy = ACTIVITY.removing();
-    git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
+    let path = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.extend(["--", &path]);
+    git(main, &args).map(|_| ())
 }
 
 /// Delete `branch` with `git branch -d`, which refuses a branch with commits

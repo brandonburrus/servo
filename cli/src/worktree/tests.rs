@@ -545,7 +545,7 @@ fn a_clean_worktree_is_removed_with_its_merged_branch_and_its_trust() {
         .path;
     assert!(fixture.trusted(&path));
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert_eq!(
         removed,
         WorktreeRemoved::new(path.clone())
@@ -584,7 +584,7 @@ fn an_unmerged_branch_is_kept_and_the_reason_named() {
         .path;
     commit(&path, "WORK", "work\n");
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert!(!path.exists());
     assert!(!removed.branch_deleted);
     let why = removed.kept_because.expect("a reason");
@@ -607,7 +607,7 @@ fn a_branch_under_the_old_prefix_is_still_deleted() {
         .path;
     git_in(&path, &["switch", "--quiet", "-c", "servo/older"]);
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert!(removed.branch_deleted, "{removed:?}");
 }
 
@@ -623,7 +623,7 @@ fn a_branch_servo_did_not_create_is_kept() {
         .path;
     git_in(&path, &["switch", "--quiet", "-c", "feature"]);
 
-    let removed = worktrees.remove(&path, unheld).expect("removed");
+    let removed = worktrees.remove(&path, false, unheld).expect("removed");
     assert_eq!(removed.branch.as_deref(), Some("feature"));
     assert!(!removed.branch_deleted);
     assert!(removed.kept_because.is_some());
@@ -650,7 +650,7 @@ fn a_worktree_servo_did_not_create_is_refused() {
     );
     let fail = fixture
         .worktrees(false)
-        .remove(&elsewhere, unheld)
+        .remove(&elsewhere, false, unheld)
         .expect_err("outside the root");
     assert!(
         fail.to_string().contains("not under the worktree root"),
@@ -667,14 +667,14 @@ fn a_worktree_servo_did_not_create_is_refused() {
         ..fixture.worktrees(false)
     };
     let fail = everything
-        .remove(&fixture.repo, unheld)
+        .remove(&fixture.repo, false, unheld)
         .expect_err("a main checkout");
     assert!(fail.to_string().contains("main checkout"), "{fail}");
     assert!(fixture.repo.join("README").exists());
 
     let fail = fixture
         .worktrees(false)
-        .remove(&fixture.root().join("proj/gone"), unheld)
+        .remove(&fixture.root().join("proj/gone"), false, unheld)
         .expect_err("not there");
     assert!(fail.to_string().contains("proj/gone"), "{fail}");
 }
@@ -692,7 +692,7 @@ fn a_worktree_a_session_holds_is_refused() {
         .path;
     let asked = std::cell::RefCell::new(None);
     let fail = worktrees
-        .remove(&path, |held: &Path| {
+        .remove(&path, true, |held: &Path| {
             *asked.borrow_mut() = Some(held.to_path_buf());
             Ok(Some((SessionId::from("01JHELD".to_owned()), 4242)))
         })
@@ -705,6 +705,29 @@ fn a_worktree_a_session_holds_is_refused() {
         "asked about the checkout"
     );
     assert!(path.exists());
+}
+
+/// Forced after a person agreed, the changes go with the checkout; the branch
+/// is still deleted only when git agrees it is merged, and locked still refuses.
+#[test]
+fn a_forced_removal_takes_uncommitted_work_and_keeps_an_unmerged_branch() {
+    let fixture = Fixture::new(false);
+    let worktrees = fixture.worktrees(false);
+    let path = worktrees
+        .create(&fixture.repo, Some("fix"))
+        .expect("created")
+        .created
+        .path;
+    commit(&path, "WORK", "work\n");
+    fs::write(path.join("scratch"), "x").expect("a dirty file");
+
+    let removed = worktrees.remove(&path, true, unheld).expect("removed");
+    assert!(!path.exists());
+    assert!(!removed.branch_deleted, "{removed:?}");
+    assert!(
+        git_in(&fixture.repo, &["branch", "--list", "agents/fix"]).contains("agents/fix"),
+        "its commit is still reachable"
+    );
 }
 
 /// git would refuse a dirty worktree anyway; the refusal names the files,
@@ -721,7 +744,7 @@ fn a_dirty_worktree_is_refused_naming_its_files() {
     for index in 0..25 {
         fs::write(path.join(format!("new-{index:02}")), "x").expect("write");
     }
-    let fail = worktrees.remove(&path, unheld).expect_err("dirty");
+    let fail = worktrees.remove(&path, false, unheld).expect_err("dirty");
     let text = fail.to_string();
     assert!(text.contains("new-00"), "{text}");
     assert!(text.contains("new-19"), "{text}");
@@ -806,4 +829,20 @@ fn auto_reports_any_other_failure() {
         .place(&fixture.repo)
         .expect_err("the root is a file");
     assert!(fail.to_string().contains("could not create"), "{fail}");
+}
+
+#[test]
+fn a_relative_servo_variable_is_named_and_an_absolute_or_empty_one_is_not() {
+    let with = |home: &str, config: &str| {
+        let (home, config) = (OsString::from(home), OsString::from(config));
+        relative_variable(move |name| match name {
+            "SERVO_HOME" => Some(home.clone()),
+            _ => Some(config.clone()),
+        })
+    };
+    assert_eq!(with("/abs", "/abs/config.json"), None);
+    assert_eq!(with("", ""), None);
+    assert_eq!(with(".servo-home", "/abs/config.json"), Some("SERVO_HOME"));
+    assert_eq!(with("/abs", "config.json"), Some("SERVO_CONFIG"));
+    assert_eq!(relative_variable(|_| None), None);
 }

@@ -35,6 +35,10 @@ There are three ways to get one:
 }
 ```
 
+You can also switch it from a session with `/worktree auto` and
+`/worktree auto off`, which counts for that session too if you have not sent a
+prompt or run a `!` command in it.
+
 With `auto` on, a bare `servo`, `/new`, and a plain `servo run` each get a
 worktree. Resuming keeps the directory a session already has. If the folder is
 not a git checkout, is already a worktree, or has no commit to branch from,
@@ -82,11 +86,17 @@ ones git ignores, make no difference.
 
 ## Clean up a worktree
 
-`/worktree rm` removes a worktree Servo made and never forces it. Servo refuses
-when the worktree has uncommitted changes, naming the files, or when a live
-session is working in it. Once removed, Servo deletes the branch it created if
-git agrees nothing else needs it and keeps the branch, named, otherwise. A
-branch you switched the worktree to is left for you to remove.
+`/worktree rm` removes a worktree Servo made. It first shows what you would
+lose, then asks from a list that starts on **Keep**. Uncommitted changes are
+deleted only if you pick **Remove**. Servo refuses when another live session is
+working in the worktree.
+
+You can remove the worktree you are in. Servo opens a session in the main
+checkout, switches you to it, and then removes the worktree.
+
+Once removed, Servo deletes the branch it created if git agrees nothing else
+needs it and keeps the branch, named, otherwise. A branch you switched the
+worktree to is left for you to remove.
 
 A worktree you made yourself with `git worktree add` is yours to remove with
 `git worktree remove`.
@@ -98,7 +108,7 @@ A worktree you made yourself with `git worktree add` is yours to remove with
 - `/worktree ls` and `servo session ls` show where each session works.
 - A worktree of a trusted project is trusted while its config and skill files
   match the main checkout's.
-- `/worktree rm` removes only clean worktrees with no live session.
+- `/worktree rm` asks before it removes, and unmerged branches are kept.
 
 ## Next
 
