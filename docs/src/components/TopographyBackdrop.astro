@@ -42,9 +42,43 @@ const { sweep = false } = Astro.props;
 </div>
 
 <script>
-  import { createTopography } from '../lib/topography';
+  import { FADE_HEIGHT, FADE_WIDTH } from '../lib/topography-fade';
+  import type { TopographyReply, TopographyRequest } from '../lib/topography.worker';
 
+  const worker = new Worker(new URL('../lib/topography.worker.ts', import.meta.url), { type: 'module' });
+  let requestId = 0;
   let cleanup: (() => void) | null = null;
+
+  /** Hands the worker a canvas over the contours, which it paints in the page color and dissolves. */
+  function createCover(root: HTMLElement): TopographyRequest['cover'] {
+    const canvas = document.createElement('canvas');
+    if (!canvas.transferControlToOffscreen) return undefined;
+    canvas.className = 'topography-cover';
+    canvas.width = FADE_WIDTH;
+    canvas.height = FADE_HEIGHT;
+    root.append(canvas);
+    root.dataset.fade = 'noise';
+    return {
+      canvas: canvas.transferControlToOffscreen(),
+      color: getComputedStyle(document.body).backgroundColor,
+    };
+  }
+
+  worker.addEventListener('message', ({ data: { id, paths } }: MessageEvent<TopographyReply>) => {
+    const root = document.querySelector<HTMLElement>('[data-topography]');
+    if (!root || id !== requestId) return;
+    if (!paths) {
+      root.querySelector('.topography-cover')?.remove();
+      return;
+    }
+    for (const weight of ['minor', 'major'] as const) {
+      root.querySelector(`[data-topography-${weight}]`)?.setAttribute('d', paths[weight]);
+      root
+        .querySelector(`[data-topography-pulse-${weight}]`)
+        ?.setAttribute('d', paths[weight]);
+    }
+    root.dataset.ready = 'true';
+  });
 
   function initTopography() {
     cleanup?.();
@@ -53,13 +87,12 @@ const { sweep = false } = Astro.props;
     const root = document.querySelector<HTMLElement>('[data-topography]');
     if (!root) return;
 
-    const paths = createTopography();
-    for (const weight of ['minor', 'major'] as const) {
-      root.querySelector(`[data-topography-${weight}]`)?.setAttribute('d', paths[weight]);
-      root
-        .querySelector(`[data-topography-pulse-${weight}]`)
-        ?.setAttribute('d', paths[weight]);
-    }
+    requestId += 1;
+    const cover = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? undefined
+      : createCover(root);
+    const request: TopographyRequest = { id: requestId, cover };
+    worker.postMessage(request, cover ? [cover.canvas] : []);
 
     const sweep = root.querySelector('[data-topography-sweep]');
     let reduced: MediaQueryList | null = null;
@@ -85,8 +118,6 @@ const { sweep = false } = Astro.props;
       reduced.addEventListener('change', updateMotion);
       updateMotion();
     }
-
-    root.dataset.ready = 'true';
 
     cleanup = () => {
       if (reduced && updateMotion) reduced.removeEventListener('change', updateMotion);
