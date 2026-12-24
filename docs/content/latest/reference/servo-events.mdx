@@ -123,7 +123,10 @@ is omitted when empty, and annotations are never sent to a provider.
 
 `approval.requested` and `approval.resolved` record a request to rerun a `bash`
 call the sandbox refused, or a [command a person ran](#commands-a-person-ran),
-whose `call_id` is its `shell_id`. `detail` has this shape:
+whose `call_id` is its `shell_id`. A person's line that reads a secret is also
+asked about before it runs: its `detail` has empty `denials` and no `exit_code`
+or `grant`, and the answers are `allow_unsandboxed` and `deny`. `detail` has this
+shape:
 
 ```json
 {

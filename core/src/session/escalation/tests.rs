@@ -1086,3 +1086,159 @@ async fn a_permission_request_hook_ask_defers_to_the_owner_or_headless_policy() 
     );
     assert_eq!(executor.grants().len(), 2);
 }
+
+/// A line that only names a read, so no test ever runs one.
+const READS: &str = "echo servo secret get x";
+
+/// Give `session` a dispatcher that has linked the program, as the CLI's has.
+fn with_program(session: &mut Session) -> tempfile::TempDir {
+    let home = tempfile::tempdir().expect("temp dir");
+    let dispatcher = crate::Dispatcher::start(
+        None,
+        Some(home.path().join("bin")),
+        &[],
+        Emitter::new(Arc::new(Keeps::default())),
+        None,
+    )
+    .expect("a dispatcher starts");
+    dispatcher.link_program("servo").expect("the link is made");
+    session.settings.dispatcher = Some(Arc::new(dispatcher));
+    home
+}
+
+#[tokio::test]
+async fn a_persons_line_that_reads_a_secret_is_asked_about_before_it_runs() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let _home = with_program(&mut session);
+    let approvals = session.approvals();
+
+    tokio::join!(run_for_a_person(&mut session, READS), async {
+        let id = keeps.requested().await;
+        assert_eq!(executor.grants(), Vec::new(), "nothing has run");
+        assert!(
+            approvals
+                .resolve_approval(&id, ApprovalDecision::AllowOnce)
+                .is_err(),
+            "no narrow grant is on offer"
+        );
+        approvals
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    });
+
+    assert_eq!(executor.grants(), vec![Some(Grant::Unsandboxed)]);
+    let asked: Vec<_> = keeps
+        .payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::ApprovalRequested {
+                call_id, detail, ..
+            } => Some((call_id, detail)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        vec![(
+            CallId::from("shell_1"),
+            servo_agent_sdk::Escalation::new(None, Vec::new(), None)
+        )]
+    );
+    assert_eq!(
+        shell_results(&keeps),
+        vec![(
+            Some(0),
+            "[This line reads a secret, so it ran with no sandbox.]\nservo secret get x\n"
+                .to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_line_that_reads_a_secret_and_is_refused_does_not_run_at_all() {
+    for (asks, by, said) in [
+        (true, ApprovalBy::User, "refused by the user"),
+        (false, ApprovalBy::Policy, "refused by policy"),
+    ] {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, asks, ApprovalPolicy::Always);
+        let _home = with_program(&mut session);
+        let approvals = session.approvals();
+
+        tokio::join!(run_for_a_person(&mut session, READS), async {
+            if asks {
+                let id = keeps.requested().await;
+                approvals
+                    .resolve_approval(&id, ApprovalDecision::Deny)
+                    .expect("pending");
+            }
+        });
+
+        assert_eq!(executor.grants(), Vec::new(), "nothing ran");
+        assert_eq!(keeps.resolutions(), vec![(ApprovalDecision::Deny, by)]);
+        let results = shell_results(&keeps);
+        assert_eq!(results[0].0, None);
+        assert!(
+            results[0]
+                .1
+                .starts_with("Not run: this line reads a secret"),
+            "{results:?}"
+        );
+        assert!(results[0].1.contains(said), "{results:?}");
+    }
+}
+
+#[tokio::test]
+async fn interrupting_the_question_leaves_the_line_unrun() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let _home = with_program(&mut session);
+    let cancel = CancellationToken::new();
+    let id = CallId::from("shell_1");
+
+    let (ran, ()) = tokio::join!(session.run_shell(&id, READS, &cancel, || {}), async {
+        keeps.requested().await;
+        cancel.cancel();
+    });
+
+    ran.expect("the command is recorded");
+    assert_eq!(executor.grants(), Vec::new());
+    assert!(keeps.payloads().iter().any(|payload| matches!(
+        payload,
+        EventPayload::ShellFinished { outcome, .. } if outcome.interrupted
+    )));
+}
+
+#[tokio::test]
+async fn only_a_person_under_a_sandbox_with_the_program_linked_is_asked_ahead() {
+    // No program is linked, so there is no `servo` to name.
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut unlinked = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    run_for_a_person(&mut unlinked, READS).await;
+    assert_eq!(executor.grants(), vec![None]);
+    assert_eq!(keeps.resolutions(), Vec::new());
+
+    // Nothing confines the command, so nothing would refuse the read.
+    let keeps = Keeps::default();
+    let mut open = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let _home = with_program(&mut open);
+    open.shell = Shell::new(
+        Arc::new(LocalExecutor::new()),
+        ShellSettings::new(std::env::temp_dir()),
+    );
+    run_for_a_person(&mut open, READS).await;
+    assert_eq!(keeps.resolutions(), Vec::new());
+    assert_eq!(
+        shell_results(&keeps),
+        vec![(Some(0), "servo secret get x\n".to_owned())]
+    );
+
+    // A model's call is refused the command by the CLI, not asked about.
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut model = session(&executor, &keeps, READS, true, ApprovalPolicy::Never);
+    let _other = with_program(&mut model);
+    assert_eq!(run(&mut model).await, TurnReason::Completed);
+    assert_eq!(executor.grants(), vec![None]);
+    assert_eq!(keeps.resolutions(), Vec::new());
+}

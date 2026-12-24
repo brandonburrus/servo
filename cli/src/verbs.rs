@@ -445,6 +445,17 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "docs",
+        aliases: &[],
+        topic: HelpTopic::Docs,
+        access: ALLOWED,
+        parse: args::docs_args,
+        help: args::DOCS_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "help",
         aliases: &[],
         topic: HelpTopic::Root,

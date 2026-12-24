@@ -54,41 +54,59 @@ impl McpCommand {
     }
 
     /// The listing `--help` and a bare `mcp-<server>` print.
-    async fn listing(&self, cwd: &Path, with_usage: bool, grep: Option<&str>) -> Outcome {
+    async fn listing(&self, cwd: &Path, with_usage: bool, narrow: render::Narrow<'_>) -> Outcome {
         match self.server.tools(cwd).await {
             Ok(tools) => Outcome::ok(render::tool_list_matching(
                 self.server.name(),
                 self.server.entry().def.transport.kind(),
                 &tools,
                 with_usage,
-                grep,
+                narrow,
             )),
             Err(error) => Outcome::failed(&error),
         }
     }
 
+    /// The listing a line of `--all` and `--grep <pattern>` asks for.
+    fn narrowing<'a>(&self, argv: &'a [String]) -> Result<render::Narrow<'a>, McpError> {
+        let mut narrow = render::Narrow::default();
+        let mut words = argv.iter();
+        while let Some(word) = words.next() {
+            match word.as_str() {
+                "--all" => narrow.all = true,
+                "--grep" if narrow.grep.is_none() => {
+                    let Some(pattern) = words.next() else {
+                        return Err(McpError::usage(
+                            "--grep needs a pattern",
+                            format!("run mcp-{} --grep <pattern>", self.server.name()),
+                        ));
+                    };
+                    narrow.grep = Some(pattern);
+                }
+                _ => {
+                    return Err(McpError::usage(
+                        "a listing takes --all and one --grep pattern",
+                        format!(
+                            "quote the pattern: mcp-{} --grep '<pattern>'",
+                            self.server.name()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(narrow)
+    }
+
     /// Run the command line, returning what to print rather than printing it.
     pub(crate) async fn run(&self, argv: &[String], stdin: Option<&[u8]>, cwd: &Path) -> Outcome {
         let Some((name, rest)) = argv.split_first() else {
-            return self.listing(cwd, false, None).await;
+            return self.listing(cwd, false, render::Narrow::default()).await;
         };
-        if name == "--grep" {
-            let Some(pattern) = rest.first() else {
-                return Outcome::failed(&McpError::usage(
-                    "--grep needs a pattern",
-                    format!("run mcp-{} --grep <pattern>", self.server.name()),
-                ));
+        if name == "--grep" || name == "--all" {
+            return match self.narrowing(argv) {
+                Ok(narrow) => self.listing(cwd, false, narrow).await,
+                Err(error) => Outcome::failed(&error),
             };
-            if rest.len() > 1 {
-                return Outcome::failed(&McpError::usage(
-                    "--grep takes one pattern",
-                    format!(
-                        "quote the pattern: mcp-{} --grep '<pattern>'",
-                        self.server.name()
-                    ),
-                ));
-            }
-            return self.listing(cwd, false, Some(pattern)).await;
         }
         if name.starts_with('-') {
             return Outcome::failed(&McpError::usage(
@@ -136,6 +154,7 @@ impl Command for McpCommand {
             "{summary}\n\n\
              Usage:\n  \
              {name}                            list the server's tools\n  \
+             {name} --all                      list every tool\n  \
              {name} --grep <pattern>           list tools whose name or description matches\n  \
              {name} <tool> --help              show a tool's description and input schema\n  \
              {name} <tool> --json '<object>'   call a tool with a JSON object\n  \
@@ -165,7 +184,7 @@ impl Command for McpCommand {
             .elicitation()
             .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
-        let outcome = self.listing(&cwd, true, None).await;
+        let outcome = self.listing(&cwd, true, render::Narrow::default()).await;
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
         Ok(Some(outcome.exit_code))

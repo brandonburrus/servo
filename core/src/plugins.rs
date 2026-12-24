@@ -1277,6 +1277,37 @@ impl RedactionBoundary {
             .clone()
     }
 
+    /// Read `name` from the session's secret stores, so its value is one the
+    /// redactor knows from here on (ADR-0074). A keychain read can wait for the
+    /// person, so it runs off the async threads.
+    pub(crate) async fn learn_secret(&self, name: &str) -> std::result::Result<(), String> {
+        if !self.is_active() {
+            return Err("this session has no redactor".to_owned());
+        }
+        let stores = self.family().stores();
+        let asked = name.to_owned();
+        let read = tokio::task::spawn_blocking(move || {
+            for store in stores {
+                if let Some(value) = store.get(&asked)? {
+                    return Ok(Some(value));
+                }
+            }
+            Ok::<_, Error>(None)
+        })
+        .await;
+        match read {
+            // Kept here: a store need not remember what it handed out, and one
+            // that does forgets a value once the secret changes.
+            Ok(Ok(Some(value))) => {
+                self.add_seeds([value.expose_secret()]);
+                Ok(())
+            }
+            Ok(Ok(None)) => Err(format!("the session finds no secret named {name}")),
+            Ok(Err(error)) => Err(self.redact_text(&error.to_string())),
+            Err(_) => Err("the session's secret store failed".to_owned()),
+        }
+    }
+
     /// Compatibility no-op retained for callers that used to refresh the store
     /// before an operation. Stores now expose only values they have already
     /// resolved, without backend reads at host boundaries.
@@ -1314,12 +1345,13 @@ impl RedactionBoundary {
         }
     }
 
-    /// Snapshot the redactor and the store's lazily resolved values for one
-    /// boundary crossing.
+    /// The redactor in force, over whatever this boundary knows at each use.
     pub(crate) fn pass(&self) -> Option<RedactionPass> {
         let redactor = self.redactor()?;
-        let known = self.known_values();
-        Some(RedactionPass { redactor, known })
+        Some(RedactionPass {
+            redactor,
+            boundary: self.clone(),
+        })
     }
 
     pub(crate) fn known_values(&self) -> Vec<String> {
@@ -1509,29 +1541,86 @@ fn without_notices(text: &str) -> String {
     kept
 }
 
-/// One redaction pass with the known values read when the boundary was crossed.
+/// A stream that also scrubs the values the session learns while it runs.
+///
+/// A redactor fixes a stream's values when the stream is opened, so when new ones
+/// appear another stage holding all of them is opened ahead of the others. The
+/// earlier stages keep what they were holding back and see only what the stages
+/// ahead of them release.
+struct Relearning {
+    pass: RedactionPass,
+    /// What the newest stage was opened with.
+    known: Vec<String>,
+    /// Newest first.
+    stages: Vec<Box<dyn servo_agent_sdk::RedactionStream>>,
+}
+
+impl servo_agent_sdk::RedactionStream for Relearning {
+    fn push(&mut self, text: &str) -> String {
+        let known = self.pass.known();
+        if known
+            .iter()
+            .any(|value| self.known.binary_search(value).is_err())
+            && let Some(stage) = self.pass.redactor.bounded_stream(&known)
+        {
+            self.known = known;
+            self.stages.insert(0, stage);
+        }
+        self.stages
+            .iter_mut()
+            .fold(text.to_owned(), |text, stage| stage.push(&text))
+    }
+
+    fn finish(&mut self) -> String {
+        self.stages
+            .iter_mut()
+            .fold(String::new(), |carried, stage| {
+                let mut released = stage.push(&carried);
+                released.push_str(&stage.finish());
+                released
+            })
+    }
+
+    fn holding(&self) -> bool {
+        self.stages.iter().any(|stage| stage.holding())
+    }
+
+    fn changed(&self) -> bool {
+        self.stages.iter().any(|stage| stage.changed())
+    }
+}
+
+/// The redactor in force, over the values the boundary knows.
+///
+/// The values are read at each use and not when the pass is made: a session can
+/// learn one while a command is still printing it (ADR-0074).
 #[derive(Clone)]
 pub(crate) struct RedactionPass {
     redactor: Arc<dyn Redactor>,
-    known: Vec<String>,
+    boundary: RedactionBoundary,
 }
 
 impl fmt::Debug for RedactionPass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RedactionPass")
             .field("redactor", &self.redactor.id())
-            .field("known", &self.known.len())
+            .field("known", &self.known().len())
             .finish()
     }
 }
 
 impl RedactionPass {
+    /// Sorted, as [`RedactionBoundary::known_values`] returns them.
+    fn known(&self) -> Vec<String> {
+        self.boundary.known_values()
+    }
+
     /// Redact a plain string in place, returning whether anything matched.
     pub(crate) fn text(&self, text: &mut String) -> bool {
         if text.is_empty() {
             return false;
         }
-        let redaction = self.redactor.redact(text, &self.known);
+        let redaction = self.redactor.redact(text, &self.known());
         if redaction.count == 0 {
             return false;
         }
@@ -1544,12 +1633,18 @@ impl RedactionPass {
         if text.is_empty() {
             return StreamRedaction::default();
         }
-        self.redactor.redact_stream(text, &self.known)
+        self.redactor.redact_stream(text, &self.known())
     }
 
     /// A bounded stateful stream when the redactor supports repeated chunks.
     pub(crate) fn streamer(&self) -> Option<Box<dyn servo_agent_sdk::RedactionStream>> {
-        self.redactor.bounded_stream(&self.known)
+        let known = self.known();
+        let stage = self.redactor.bounded_stream(&known)?;
+        Some(Box::new(Relearning {
+            pass: self.clone(),
+            known,
+            stages: vec![stage],
+        }))
     }
 
     /// A bounded stream for any redactor: built-in patterns stream statefully;
@@ -1609,7 +1704,7 @@ impl RedactionPass {
         if text.is_empty() {
             return 0;
         }
-        let redaction = self.redactor.redact(text, &self.known);
+        let redaction = self.redactor.redact(text, &self.known());
         if redaction.count > 0 {
             *text = redaction.text;
         }
@@ -1631,7 +1726,7 @@ impl RedactionPass {
         if let Some(redacted) = servo_agent_sdk::redaction::redact_tool_call_arguments(
             self.redactor.as_ref(),
             raw,
-            &self.known,
+            &self.known(),
         ) && redacted != *raw
         {
             *raw = redacted;

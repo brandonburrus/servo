@@ -117,11 +117,25 @@ Renamed 01J8Q2... to parser rewrite.
 - Renaming is not activity. The session keeps the date of its last turn, so it
   does not become the session `servo session resume` opens.
 - A session another Servo process is running is refused, as for any command that
-  writes to a session; use `/rename` inside it.
+  writes to a session; use `/rename` or `--current` inside it.
 
 `servo session rename` refuses, with exit 2, a name that is empty or holds a
 control character such as a line break, a session that was never started, a
 session another process is running, and an id that names no session.
+
+## `servo session rename --current <name>`
+
+Names the session the command is running in, from inside it: a command the model
+runs, or one you type with `!`. The command asks the running session to take the
+name, so it works while that session holds its lock and `rename <id>` is refused:
+
+```text
+$ servo session rename --current parser rewrite
+Renamed 01J8Q2... to parser rewrite.
+```
+
+`<name>` follows the same rules as above. Outside a session it is refused with
+exit 2 (`no session is running this command`).
 
 ## `servo session inspect <subject>`
 

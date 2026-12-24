@@ -187,6 +187,21 @@ so a background process it left does not keep access.
 One rerun may not be enough for a tool that writes to several folders one after
 another. Change configuration to grant broader access to every command.
 
+### Before a `!` line reads a secret
+
+The sandbox keeps commands away from the keychain, so a `!` line that names
+`servo secret get` would fail to read. In a pipeline it would not even fail: the
+line's status is the last program's, and that program would receive nothing.
+Servo asks before such a line runs, with two choices:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | Nothing runs. |
+| `Run once without the sandbox` | The whole line runs with no confinement, including any script it calls. |
+
+Servo reads the words of the line, so it does not ask about a read hidden in a
+script, a variable, or an alias.
+
 ### Runs with nobody to ask
 
 `servo run` never waits for an answer. `permissions.approval.headless` decides:
@@ -294,9 +309,15 @@ attempt is a configuration error naming the file and key.
   project and approved that server.
 - A rerun approval covers one run. Change the policy in configuration for
   broader access.
-- `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
-  guardrail rather than a security boundary. The executor's confinement and the
-  OS keychain's access controls are the boundary.
+- `SERVO_BASH`, which hides `servo secret` from model-started commands (not from
+  a command you run with `!`), is a guardrail rather than a security boundary.
+  The executor's confinement and the OS keychain's access controls are the
+  boundary.
+- On macOS a sandboxed command can read the environment of your other programs.
+  A model that searches it while one of your `!` commands is running can copy
+  what marks that command as yours. It could then make requests to Servo as you,
+  including testing guesses at a stored secret. [Servo
+  Protocol](/reference/servo-protocol/) describes the mechanism.
 
 ## Recap
 

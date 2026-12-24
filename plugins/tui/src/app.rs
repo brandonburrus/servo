@@ -930,13 +930,21 @@ impl Approval {
         }
         choices.push("Run once without the sandbox".to_owned());
         decisions.push(ApprovalDecision::AllowUnsandboxed);
-        Self {
-            id,
-            question: StartupQuestion::new(
+        // Nothing refused and no status is a command asked about before it has run.
+        let (title, question) = if detail.denials.is_empty() && detail.exit_code.is_none() {
+            (
+                "This line reads a secret, which the sandbox blocks".to_owned(),
+                "Run it without the sandbox?",
+            )
+        } else {
+            (
                 format!("The sandbox refused: {}", denied.join(", ")),
                 "Run the whole command again? What it already did will happen twice.",
-                choices,
-            ),
+            )
+        };
+        Self {
+            id,
+            question: StartupQuestion::new(title, question, choices),
             decisions,
             pick: 0,
             opened: Instant::now(),

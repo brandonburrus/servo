@@ -432,6 +432,21 @@ fn tui_of(sources: &Sources) -> TuiConfig {
     load_tui_config(sources).unwrap_or_default()
 }
 
+/// The command index this build's prompt lists: what the plugins host, then the
+/// binary itself. The CLI adds that one because core can be linked without a
+/// `servo` to run.
+pub(crate) fn with_program(mut index: Vec<IndexEntry>) -> Vec<IndexEntry> {
+    let program = plugins::program();
+    index.push(IndexEntry::new(
+        program,
+        format!(
+            "Use to look up how Servo works (`{program} docs`, `{program} docs --grep <text>`) \
+             or to name this session (`{program} session rename --current <name>`)."
+        ),
+    ));
+    index
+}
+
 /// Render the prompt for a workspace from what the plugins contributed.
 ///
 /// The plugin set is an argument rather than something this reads itself, so
@@ -446,7 +461,7 @@ fn render_for(
     block_on(render(
         &env_for(cwd),
         plugins.contributions(),
-        &plugins.index_for(owner),
+        &with_program(plugins.index_for(owner)),
         system_prompt_warn_limit,
     ))
 }
@@ -490,7 +505,7 @@ impl Prepared {
         block_on(render_with(
             &env_for(cwd),
             self.plugins.contributions(),
-            &index,
+            &with_program(index),
             self.config.budgets.system_prompt_warn_limit,
             base,
         ))
