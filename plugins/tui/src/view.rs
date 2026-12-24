@@ -1674,7 +1674,12 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
 /// clocks over the transcript are the ones that say what the time went to. Prompt
 /// adornments sit before it, and the clock gives way first when the row runs out
 /// of room.
+///
+/// Under the startup question it says that what was typed is kept, since the question
+/// stands where the prompt would show it.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let covered = view.startup.is_some() && !view.approving && !view.leaving;
+    let kept = covered && !view.prompt.trim().is_empty();
     let plugin = view.plugin_status;
     let waiting = if plugin.is_some() {
         None
@@ -1693,7 +1698,8 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         .or_else(|| view.status.activity());
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
-    if plugin.is_none()
+    if !kept
+        && plugin.is_none()
         && waiting.is_none()
         && activity.is_none()
         && above_left.is_empty()
@@ -1704,6 +1710,12 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let palette = view.palette;
     let mut left = Vec::new();
+    if kept {
+        left.push(vec![
+            Span::raw(" "),
+            Span::styled("Your message is kept", palette.style(Role::Dim)),
+        ]);
+    }
     if plugin.is_some() || waiting.is_some() || activity.is_some() {
         let word = if let Some(label) = plugin.or(waiting) {
             label.to_owned()

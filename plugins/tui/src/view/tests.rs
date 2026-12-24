@@ -5312,6 +5312,55 @@ fn the_startup_choices_are_dim_until_they_can_be_marked() {
     assert_eq!(tones(&app), [hue(Role::Prose); 2]);
 }
 
+/// What is typed under the question goes into the prompt, which the question covers, so
+/// a dim line says that it is there, and nothing moves when it comes and goes.
+#[test]
+fn a_line_typed_under_the_startup_question_is_said_to_be_kept() {
+    const KEPT: &str = "Your message is kept";
+    for (width, height) in [(80, 24), (60, 20), (40, 16)] {
+        let mut app = trusting(None);
+        app.palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+        let empty = drawn_at(&View::from(&app), width, height);
+        assert!(!empty.contains(KEPT), "{empty}");
+
+        for typed in "fix it".chars() {
+            let key = KeyEvent::from(KeyCode::Char(typed));
+            app.answer_startup(&crossterm::event::Event::Key(key));
+        }
+        let drawn = drawn_at(&View::from(&app), width, height);
+        assert_eq!(drawn.matches(KEPT).count(), 1, "{drawn}");
+        assert_eq!(
+            drawn.replace(&format!(" {KEPT}"), ""),
+            empty,
+            "nothing else moved"
+        );
+        let frame = probe_at(&View::from(&app), width, height);
+        let (x, y) = frame.find(KEPT);
+        assert_eq!(frame.hue(x, y), hue(Role::Dim));
+
+        app.input.clear();
+        app.input.insert(" \n");
+        let drawn = drawn_at(&View::from(&app), width, height);
+        assert!(!drawn.contains(KEPT), "a blank is no message:\n{drawn}");
+    }
+}
+
+/// The prompt is on screen again after the answer, and the other boxes take no typing.
+#[test]
+fn only_the_startup_question_says_that_a_line_is_kept() {
+    let mut app = trusting(Some(0));
+    app.input.insert("fix it");
+    app.startup = None;
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("is kept"), "{drawn}");
+
+    app.leaving = Some(crate::leaving::Leaving::new(
+        crate::leaving::Going::default(),
+    ));
+    let drawn = drawn_at(&View::from(&app), 80, 24);
+    assert!(!drawn.contains("is kept"), "{drawn}");
+}
+
 /// Which row is marked is said with a glyph and not only a colour, in a column the
 /// question keeps clear until then, so nothing moves under the reader's eye.
 #[test]
