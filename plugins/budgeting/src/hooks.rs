@@ -4,11 +4,11 @@
 //! about to be sent, and a reply is where the spend becomes known.
 //!
 //! Requests, tokens, and cost are judged from the account the host keeps for the
-//! whole tree of sessions, against the session's own limits and those of each session
-//! above it. Turns are the session's alone, so they are counted here, in the session's
-//! plugin state, which is rebuilt once from the session's own log so a cap holds
-//! across a resume. The other totals kept beside them are what is judged where a host
-//! keeps no account.
+//! whole tree of sessions, against the session's own limits, those of each session
+//! above it, and those of the run. Turns are the session's alone, so they are counted
+//! here, in the session's plugin state, which is rebuilt once from the session's own log
+//! so a cap holds across a resume. The other totals kept beside them are what is judged
+//! where a host keeps no account.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -19,14 +19,15 @@ use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{
     LimitReached, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
-    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, SpendLimit,
-    Spending, StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, SpendKind,
+    SpendLimit, Spending, StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use crate::UNCHECKABLE_PREFIX;
 use crate::UNPRICED_COST_PREFIX;
 use crate::UNPRICED_COST_SUFFIX;
 use crate::UNPRICED_GIVEN_SUFFIX;
+use crate::UNPRICED_RUN_SUFFIX;
 use crate::ledger;
 use crate::settings::Limits;
 use crate::totals;
@@ -104,6 +105,23 @@ impl Bounds {
 /// Whether how large a request is decides if it fits `limits`.
 fn limit_size(limits: &[SpendLimit]) -> bool {
     limits.iter().any(|limit| limit.cap.limits_size())
+}
+
+/// What to call the ones of `limits` that a reply with no usage does not count toward,
+/// when there are any.
+fn uncounted(limits: &[SpendLimit]) -> Option<&'static str> {
+    if !limit_size(limits) {
+        return None;
+    }
+    let only_the_run = limits
+        .iter()
+        .filter(|limit| limit.cap.limits_size())
+        .all(|limit| limit.run);
+    Some(if only_the_run {
+        "--max-tokens and --max-cost"
+    } else {
+        "budgeting.limits.tokens and budgeting.limits.cost"
+    })
 }
 
 /// What the plugin keeps for a session.
@@ -209,25 +227,33 @@ fn price_of(config: &Config, ctx: &SessionCtx) -> Option<Pricing> {
     config.prices.get(&model.provider, &model.model)
 }
 
-/// Why a cost cap in `limits` cannot be enforced for the session's current model,
-/// when it cannot: the cap requires a known price, including an explicit zero.
-fn uncheckable_cost(config: &Config, ctx: &SessionCtx, limits: &[SpendLimit]) -> Option<String> {
+/// Why a cost cap in `limits` cannot be enforced for the session's current model, and
+/// how a person goes on, when it cannot: the cap requires a known price, including an
+/// explicit zero.
+fn uncheckable_cost(
+    config: &Config,
+    ctx: &SessionCtx,
+    limits: &[SpendLimit],
+) -> Option<(String, &'static str)> {
     let limit = limits.iter().find(|limit| limit.cap.cost.is_some())?;
     if price_of(config, ctx).is_some() {
         return None;
     }
-    let suffix = if limit.given {
-        UNPRICED_GIVEN_SUFFIX
+    let (suffix, hint) = if limit.run {
+        (UNPRICED_RUN_SUFFIX, RERUN_PRICED)
+    } else if limit.given {
+        (UNPRICED_GIVEN_SUFFIX, PRICE)
     } else {
-        UNPRICED_COST_SUFFIX
+        (UNPRICED_COST_SUFFIX, PRICE)
     };
-    Some(match ctx.info().model {
+    let reason = match ctx.info().model {
         Some(model) => format!(
             "{UNPRICED_COST_PREFIX}{}/{} has no known price {suffix}",
             model.provider, model.model
         ),
         None => format!("{UNPRICED_COST_PREFIX}no session model is known {suffix}"),
-    })
+    };
+    Some((reason, hint))
 }
 
 /// How a person goes on after a limit that was reached.
@@ -235,6 +261,14 @@ const RAISE: &str = "raise or remove the limit under budgeting.limits in your co
                      resume the session with servo run -r";
 /// No config holds a limit an agent was started with, and it keeps that limit.
 const RESTART: &str = "start another agent with a higher limit, or with none";
+/// A limit on the run is an option of that run and in no config.
+const RERUN_REQUESTS: &str = "run it again with a higher --max-requests, or without it";
+const RERUN_TOKENS: &str = "run it again with a higher --max-tokens, or without it";
+const RERUN_COST: &str = "run it again with a higher --max-cost, or without it";
+/// [`PRICE`] for a limit on the run.
+const RERUN_PRICED: &str = "set a price for the model under \
+                            providers.<id>.models.<model>.pricing, or run it again without \
+                            --max-cost";
 /// Raising a cost cap does nothing for a model with no price.
 const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
                      remove budgeting.limits.cost, then resume the session with servo run -r";
@@ -244,7 +278,14 @@ const CHECK_LOG: &str = "check that the session log is readable, or remove the l
 
 /// How a person goes on after `reached`.
 fn hint(reached: &LimitReached) -> &'static str {
-    if reached.given { RESTART } else { RAISE }
+    if !reached.run {
+        return if reached.given { RESTART } else { RAISE };
+    }
+    match reached.kind {
+        SpendKind::Requests => RERUN_REQUESTS,
+        SpendKind::Tokens => RERUN_TOKENS,
+        _ => RERUN_COST,
+    }
 }
 
 /// Every stop here is a limit, whether reached or impossible to check: the owner
@@ -279,8 +320,8 @@ impl TurnStartHook for CheckTurn {
         if let Some(reached) = bounds.reached() {
             return Ok(stop_turn(totals::reason(&reached), hint(&reached)));
         }
-        if let Some(reason) = uncheckable_cost(&self.0, ctx, &bounds.spend) {
-            return Ok(stop_turn(reason, PRICE));
+        if let Some((reason, hint)) = uncheckable_cost(&self.0, ctx, &bounds.spend) {
+            return Ok(stop_turn(reason, hint));
         }
         Ok(TurnStartAnswer::Continue)
     }
@@ -320,8 +361,8 @@ impl ModelRequestHook for GateRequest {
         if let Some(reached) = bounds.reached() {
             return Ok(stop_request(totals::reason(&reached), hint(&reached)));
         }
-        if let Some(reason) = uncheckable_cost(config, ctx, &bounds.spend) {
-            return Ok(stop_request(reason, PRICE));
+        if let Some((reason, hint)) = uncheckable_cost(config, ctx, &bounds.spend) {
+            return Ok(stop_request(reason, hint));
         }
         let price = price_of(config, ctx);
         let predicts = config.predictive_stopping && limit_size(&bounds.spend);
@@ -373,13 +414,13 @@ impl ModelResponseHook for RecordReply {
         // An endpoint that ignores `stream_options.include_usage` says zero, and a
         // real reply always read at least its prompt. Nothing else shows that the
         // `tokens` and `cost` caps are counting nothing, so say so, once per model.
-        let limited = || match ctx.spending() {
-            Some(shared) => limit_size(&shared.limits()),
-            None => self.0.limits.cap().limits_size(),
+        let limits = || match ctx.spending() {
+            Some(shared) => uncounted(&shared.limits()),
+            None => uncounted(&[totals::own(&self.0.limits)]),
         };
         if reply.usage.input_tokens == 0
             && reply.usage.output_tokens == 0
-            && limited()
+            && let Some(limits) = limits()
             && let Some(model) = ctx.info().model
         {
             let first = ctx.with_state(|budget: &mut Budget| {
@@ -390,9 +431,8 @@ impl ModelResponseHook for RecordReply {
             if first {
                 ctx.warn(
                     &format!(
-                        "{provider}/{model} reported no token usage, so budgeting.limits.tokens and \
-                         budgeting.limits.cost cannot count its replies; turns and requests are \
-                         still enforced",
+                        "{provider}/{model} reported no token usage, so {limits} cannot count its \
+                         replies; turns and requests are still enforced",
                         provider = model.provider,
                         model = model.model,
                     ),

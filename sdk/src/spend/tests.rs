@@ -95,6 +95,54 @@ fn a_limit_above_names_its_session_and_the_sessions_own_does_not() {
     );
 }
 
+/// The run is what a person limited, whichever of its sessions asks, so no session is
+/// named.
+#[test]
+fn a_limit_on_a_run_names_the_run_and_never_a_session() {
+    let cap = SpendCap::new(Some(3), Some(100), None);
+    for above in [None, Some(SessionId::from("sess_1"))] {
+        let limit = SpendLimit::for_run(above.clone(), cap);
+        assert_eq!((limit.run, limit.given), (true, false));
+        let reached = limit.reached(Spend::new(3, 0, 0)).expect("reached");
+        assert!(reached.run);
+        assert_eq!(reached.above, above, "a reader can still tell whose it is");
+        assert_eq!(
+            reached.to_string(),
+            "3 of 3 requests, the limit on this run"
+        );
+        assert_eq!(
+            said(limit.exceeded(Spend::new(0, 90, 0), Spend::new(1, 11, 0))).as_deref(),
+            Some("the next request would bring tokens to about 101 of 100, the limit on this run")
+        );
+    }
+}
+
+#[test]
+fn a_limit_on_a_run_is_reached_at_the_cap_and_never_when_it_is_empty() {
+    let limit = SpendLimit::for_run(None, SpendCap::new(None, None, Some(DOLLAR)));
+    assert_eq!(limit.reached(Spend::new(9, 9, DOLLAR - 1)), None);
+    assert_eq!(
+        said(limit.reached(Spend::new(9, 9, DOLLAR))).as_deref(),
+        Some("$1.00 of $1.00, the limit on this run")
+    );
+    let top = Spend::new(u64::MAX, u64::MAX, u128::MAX);
+    assert_eq!(
+        SpendLimit::for_run(None, SpendCap::default()).reached(top),
+        None
+    );
+}
+
+#[test]
+fn any_other_limit_is_not_one_on_a_run() {
+    let limit = own(SpendCap::new(Some(1), None, None));
+    assert!(!limit.run);
+    assert!(
+        limit
+            .reached(Spend::new(1, 0, 0))
+            .is_some_and(|reached| !reached.run)
+    );
+}
+
 #[test]
 fn limits_on_an_agent_become_a_cap_in_exact_units() {
     let limits = SpendLimits::default()

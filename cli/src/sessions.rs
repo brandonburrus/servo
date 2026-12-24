@@ -119,6 +119,9 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         }
         StoreError::NothingToResume { .. } => "start one without --resume",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
+        StoreError::Unsaved(_) => {
+            "its sessions go when the run ends; servo session ls shows what is stored"
+        }
         StoreError::Fork { refusal, .. } => match refusal {
             ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
             ForkRefusal::NoSuchTurn { .. } => "turns are counted from 1, in the order they ran",

@@ -37,8 +37,9 @@ user permissions. When the sandbox refuses a command, Servo asks whether to deny
 it, allow the named access once, or run it without the sandbox. You can also have
 Servo ask before chosen commands run, or refuse them.
 
-Every session is saved, every change to a git checkout gets a restore point, and
-you can inspect the requests the model saw.
+Every session is saved, unless you run it with `servo run --no-session`. Every
+change to a git checkout gets a restore point, and you can inspect the requests the
+model saw.
 [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) and
 [Checkpoints](/docs/use/checkpoints/) cover those controls in detail.
 

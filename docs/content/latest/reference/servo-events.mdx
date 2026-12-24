@@ -67,6 +67,7 @@ Servo when the schema is newer.
 | `hook.completed` | Yes | `event`, `handler`, `outcome` (`continued` \| `stopped` \| `denied` \| `allowed` \| `asked` \| `error` \| `timeout`), `duration_ms`, `reason?`. One configured handler invocation finished, recorded before its decision is acted on |
 | `mcp.elicitation.requested` | Yes | `server`, `request_id`, `mode` (`form` \| `url`), `message` (redacted) |
 | `mcp.elicitation.resolved` | Yes | `server`, `request_id`, `mode`, `action` (`accept` \| `decline` \| `cancel`), `source` (`user` \| `hook` \| `policy` \| `cancel`), `reason?` |
+| `run.result` | Yes | `valid`, then `value` (the answer as JSON) when it is `true`, or `errors` [{`path`, `message`}] and `answer` (the reply as text) when it is `false`. Whether the answer of a finished [`servo run --output-schema`](/reference/commands/run/#get-the-answer-as-json) fits its schema. It is the last event of the run. `path` is a JSON pointer into the answer, empty for the whole of it |
 | `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |

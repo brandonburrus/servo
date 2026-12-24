@@ -678,3 +678,20 @@ fn a_locked_worktree_is_listed_with_its_reason() {
     );
     assert_eq!(locked(&repo).as_deref(), Some("on a drive"));
 }
+
+/// A command can leave one there, and reading it would never end.
+#[cfg(unix)]
+#[test]
+fn a_head_that_is_no_file_says_nothing() {
+    let dir = tempfile::tempdir().expect("temp");
+    fs::create_dir(dir.path().join(".git")).expect("mkdir");
+    let head = dir.path().join(".git/HEAD");
+    let made = std::process::Command::new("mkfifo").arg(&head).status();
+    assert!(made.expect("mkfifo runs").success());
+    let found = Checkout::detect(dir.path()).expect("a checkout");
+    assert_eq!(found.head, None);
+
+    fs::remove_file(&head).expect("rm");
+    fs::write(&head, format!("ref: refs/heads/{}\n", "b".repeat(5_000))).expect("written");
+    assert_eq!(Checkout::detect(dir.path()).expect("a checkout").head, None);
+}

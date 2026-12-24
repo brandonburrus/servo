@@ -5,24 +5,26 @@
 //! flags, its stream, its lines, and its exit code.
 
 use std::future::Future;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{ConfigOverride, Inherited, TuiConfig};
+use servo_agent_core::{ConfigOverride, Inherited, LastReply, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
+use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
-use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle};
+use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, Warning};
 use servo_agent_sdk::{StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
+use crate::answer::AnswerSchema;
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
 use crate::assemble::{self, StartPermissions};
@@ -30,6 +32,7 @@ use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
+use crate::table::printable_json;
 use crate::verbs::{Load, Owner, Verb};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
@@ -42,12 +45,14 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
     flag.unwrap_or(tui.bash_verbosity)
 }
 
-/// Run one task and return the exit code it earned.
+/// Run one task and return the exit code it earned. `unsaved` is left with the session
+/// the caller has to delete, once nothing holds it any more.
 pub(crate) async fn run(
     args: RunArgs,
     access: Access,
     verb: &Verb,
     overrides: Vec<ConfigOverride>,
+    unsaved: &mut Option<SessionId>,
 ) -> Result<u8, Fail> {
     let RunArgs {
         task,
@@ -64,6 +69,9 @@ pub(crate) async fn run(
         end_on_ask,
         worktree,
         attach,
+        output_schema,
+        limits,
+        no_session,
     } = args;
     // Before the store is touched: a run that may not start leaves nothing behind.
     let permissions = StartPermissions {
@@ -98,6 +106,7 @@ pub(crate) async fn run(
     }
     let resuming = opening.locked.is_some();
     let task = read_task(task)?;
+    let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
@@ -111,6 +120,17 @@ pub(crate) async fn run(
             worktree = defined_worktree(&spec, worktree, access)?;
             model = spec.model.take();
             effort = effort.or(spec.effort.take());
+            // A flag stands in for the definition's limit of the same kind, as it does
+            // for an agent. The others stay.
+            for (flag, defined) in [
+                (limits.requests, &mut spec.limits.requests),
+                (limits.tokens, &mut spec.limits.tokens),
+                (limits.cost_micros, &mut spec.limits.cost_micros),
+            ] {
+                if flag.is_some() {
+                    *defined = None;
+                }
+            }
             Some(spec)
         }
         None => None,
@@ -121,10 +141,14 @@ pub(crate) async fn run(
     let relay = Arc::new(RelaySink::default());
     let mut open = OpenOptions::headless()
         .with_params(params)
+        .with_limits(limits)
         .with_attachments(attachments.clone())
         .with_forward(relay.clone());
     if let Some(effort) = effort {
         open = open.with_effort(effort);
+    }
+    if let Some(schema) = &schema {
+        open = open.with_output_schema(schema.schema().clone());
     }
     if let Some(policy) = approve {
         open = open.with_approval(policy);
@@ -141,10 +165,12 @@ pub(crate) async fn run(
         let mut opts = CreateOpts::none().with_open(open);
         opts.worktree = worktree_choice(worktree, access);
         opts.model = model;
+        opts.unsaved = no_session;
         manager.create_in(Some(opening), opts).await
     }
     .map_err(Unopened::into_fail)?;
     let session = opened.session;
+    *unsaved = no_session.then(|| session.id());
     let (hint, tui) = manager
         .style(&session)
         .expect("the manager just opened this session");
@@ -172,7 +198,10 @@ pub(crate) async fn run(
             commands: command_level(commands, &tui),
         }
     };
-    let sink = Arc::new(StreamSink::new(mode, !no_stream, hint, &tui.theme));
+    // An answer that has to be checked is not drawn before it has been.
+    let stream = !no_stream && schema.is_none();
+    let sink = StreamSink::new(mode, stream, hint, &tui.theme).whole_replies(schema.is_some());
+    let sink = Arc::new(sink);
     relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
@@ -204,22 +233,67 @@ pub(crate) async fn run(
         session: &session,
         sink: &sink,
         cancel: &cancel,
-        json,
+        draws: !json && schema.is_none(),
+        saved: !no_session,
     };
-    let finished = conversation
+    let mut finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
             &mut hears,
             || background.as_ref().is_some_and(|b| b.has_more_to_say()),
         )
         .await;
+    let result = match &schema {
+        Some(schema) if finished.code == 0 => {
+            let reply = manager.last_reply(&session);
+            let result = checked(schema, &reply, &sink);
+            for line in misfit_lines(&result, json) {
+                eprintln!("{line}");
+            }
+            if !result.valid {
+                finished.code = MISFIT;
+                Some(result)
+            } else if json {
+                Some(result)
+            } else {
+                // Progress goes to stderr, and may still be on its way there.
+                sink.settle();
+                let write = move || write_answer(&mut std::io::stdout().lock(), &reply.text);
+                match unless_cancelled(write, &cancel).await {
+                    Some(written) => {
+                        finished.code = delivered(written.map_err(|error| error.to_string()));
+                        Some(result)
+                    }
+                    None => {
+                        finished = Finished {
+                            code: 3,
+                            reason: EndReason::Interrupted,
+                            named: false,
+                        };
+                        None
+                    }
+                }
+            }
+        }
+        Some(_) if finished.code == 1 && sink.schema_refused() => {
+            eprintln!(
+                "{}",
+                style::hint(
+                    "the endpoint did not take the --output-schema; leave out what it names, \
+                     or choose another model with -m"
+                )
+            );
+            finished.code = 2;
+            None
+        }
+        _ => None,
+    };
     if let Some(background) = &background {
         background.set_wake_listener(None);
     }
     for line in refused_lines(&sink.refused()) {
         eprintln!("{line}");
     }
-
     for agent in session.agents().await.unwrap_or_default() {
         if agent.state.is_live() && !agent.id.contains('.') {
             eprintln!(
@@ -238,7 +312,11 @@ pub(crate) async fn run(
     // would not stop is this run's record being short too. `end` writes as well,
     // so a sink that took everything until now can still fail here, and the exit
     // code is the last place a run can say its record is short.
-    let (stopping, log_failure) = manager.end(&session, finished.reason).await;
+    let answered = json && result.as_ref().is_some_and(|result| result.valid);
+    let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
+    if answered {
+        finished.code = delivered(sink.delivered());
+    }
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
     Ok(report_teardown_failure(
@@ -400,7 +478,10 @@ struct Conversation<'a> {
     session: &'a Arc<dyn SessionHandle>,
     sink: &'a StreamSink,
     cancel: &'a CancellationToken,
-    json: bool,
+    /// Whether each turn's answer is printed as the turn ends.
+    draws: bool,
+    /// Whether the session can be resumed.
+    saved: bool,
 }
 
 /// How often an interrupt is asked again while a turn has not ended.
@@ -458,10 +539,10 @@ impl Conversation<'_> {
                 held => return self.failed(held.err()),
             };
             seen = Some(turn.turn_id.clone());
-            if !self.json {
+            if self.draws {
                 print_answer(&turn.text, self.sink);
             }
-            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
                 eprintln!("{line}");
             }
             finished = Finished {
@@ -971,6 +1052,91 @@ fn print_answer(answer: &str, sink: &StreamSink) {
     }
 }
 
+/// The exit code of a run whose answer does not fit its schema.
+const MISFIT: u8 = 6;
+
+/// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
+/// text happens to parse as, and neither is one that had a secret: what is left of it is
+/// not what the model answered.
+fn checked(schema: &AnswerSchema, reply: &LastReply, sink: &StreamSink) -> AnswerResult {
+    let secret = reply
+        .redacted
+        .then_some("it has a secret, which Servo does not print");
+    let checked = match sink.cut_short().or(secret) {
+        Some(why) => Err(vec![AnswerError::new("", why)]),
+        None => schema.check(&reply.text),
+    };
+    match checked {
+        Ok(value) => AnswerResult::fits(value),
+        Err(errors) => AnswerResult::misfit(errors, reply.text.as_str()),
+    }
+}
+
+/// Write an answer that fits as the model wrote it, safe to read on a terminal.
+fn write_answer(out: &mut impl Write, answer: &str) -> std::io::Result<()> {
+    writeln!(out, "{}", printable_json(answer.trim().to_owned()))?;
+    out.flush()
+}
+
+/// What `write` came to, or `None` when the run was interrupted first. It has a thread of
+/// its own, since a pipe nobody reads holds it for good.
+async fn unless_cancelled(
+    write: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    cancel: &CancellationToken,
+) -> Option<std::io::Result<()>> {
+    let (done, written) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(write());
+    });
+    tokio::select! {
+        written = written => {
+            Some(written.unwrap_or_else(|_| Err(std::io::Error::other("the write did not end"))))
+        }
+        () = cancel.cancelled() => None,
+    }
+}
+
+/// The exit code of a run whose answer fits. It says that the answer was printed, so it
+/// is not `0` when that failed.
+fn delivered(written: Result<(), String>) -> u8 {
+    match written {
+        Ok(()) => 0,
+        Err(why) => {
+            eprintln!(
+                "{}",
+                style::error(format_args!("the answer could not be written: {why}"))
+            );
+            1
+        }
+    }
+}
+
+/// What to say about an answer that does not fit: why, then the answer itself, unless
+/// the log on stdout has it.
+fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
+    if result.valid {
+        return Vec::new();
+    }
+    let mut lines = vec![style::error("the answer does not fit --output-schema")];
+    // Both quote the model.
+    let safe = |text: &str| servo_agent_sdk::display_safe(text).into_owned();
+    lines.extend(
+        result
+            .errors
+            .iter()
+            .map(|error| format!("  {}", safe(&error.to_string()))),
+    );
+    if let Some(answer) = result
+        .answer
+        .as_deref()
+        .filter(|text| !json && !text.is_empty())
+    {
+        lines.push("the answer was:".to_owned());
+        lines.push(safe(answer));
+    }
+    lines
+}
+
 /// How a log the sink would not take is put to the person running it.
 fn log_failure_lines(failure: &SinkError) -> Vec<String> {
     vec![
@@ -1037,13 +1203,18 @@ fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     }
 }
 
+/// How a hint tells a person to go on with the session.
+const RESUME: &str = "resume the session with servo run -r";
+
 /// What to say when a limit or a fault ended the turn: the reason it was given,
 /// and how to go on.
 ///
 /// These are lines in words, so `-q` and `--json` do not drop them, as they do not
 /// drop a failed run's. A plugin words its own reason and hint, so they are the
 /// lines themselves rather than something prefixed to them.
-fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+///
+/// A session that is not `saved` cannot be resumed, whatever the advice was written for.
+fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -> Vec<String> {
     let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
@@ -1052,12 +1223,15 @@ fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String>
         // The host made this stop, so there is no plugin's advice to pass on.
         Some(StopKind::HOOK_FAULT) => stop.hint.clone().or_else(|| {
             Some(format!(
-                "check what the {} plugin reported, then resume the session with \
-                 servo run -r",
+                "check what the {} plugin reported, then {RESUME}",
                 stop.plugin
             ))
         }),
         _ => return Vec::new(),
+    };
+    let hint = match hint {
+        Some(hint) if !saved => Some(hint.replace(RESUME, "run it again")),
+        hint => hint,
     };
     std::iter::once(style::error(&stop.reason))
         .chain(hint.map(style::hint))
@@ -1139,6 +1313,16 @@ fn watch_interrupt(cancel: CancellationToken) {
             }
         }
     });
+}
+
+/// End the process at the first termination signal, for what is left to do once the
+/// runtime that watched for them is gone. The default action does not come back with it.
+pub(crate) async fn exit_on_signal() {
+    if let Some(mut signals) = SignalWatcher::install()
+        && signals.recv().await.is_some()
+    {
+        std::process::exit(3);
+    }
 }
 
 #[cfg(test)]

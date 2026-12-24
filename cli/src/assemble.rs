@@ -18,13 +18,14 @@ use servo_agent_core::{
     ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
     Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ResumeFindings, Session, SessionRefresh, SessionRefresher,
-    SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, turn_left_open,
+    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
-    Warning,
+    SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
@@ -597,6 +598,10 @@ pub(crate) struct Request {
     pub(crate) descendants: Vec<DescendantOpen>,
     /// What the request carries besides the prompt, such as a streamed reply.
     pub(crate) params: Map<String, Value>,
+    /// The JSON Schema this session's answers have to fit.
+    pub(crate) output_schema: Option<Map<String, Value>>,
+    /// What this run may spend, whatever the session had used before.
+    pub(crate) limits: SpendLimits,
     /// The explicit effort override a flag or surface asked for.
     pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
@@ -752,6 +757,10 @@ pub(crate) struct Built {
     pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// The name the request gives the output schema. The wire format needs one, and it means
+/// nothing to anything else.
+const SCHEMA_NAME: &str = "answer";
+
 /// How long a finished run waits for the catalog refresh it started: the fetch's
 /// own bound, so a run never waits on it longer than the fetch itself may take.
 const REFRESH_GRACE: Duration = Duration::from_secs(10);
@@ -790,7 +799,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         rewrite,
         unsettled,
         descendants,
-        params,
+        mut params,
+        output_schema,
+        limits,
         effort,
         forward,
         telemetry: telemetry_cell,
@@ -858,6 +869,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         None => crate::plan::Role::Top {
             owner: owner_questions,
             run_as: run_as_role,
+            limited: !limits.is_empty(),
         },
     };
 
@@ -868,10 +880,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         ..Place::default()
     };
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
-    if let Some(limits) = given.or(run_as.map(|spec| spec.limits)) {
-        child::check_limits_kept(&prepared.plugins, !limits.is_empty())?;
-        place.tree.join(&open.meta().id, None, limits.into());
+    if let Some(given) = given.or(run_as.map(|spec| spec.limits)) {
+        child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
+        place.tree.join(&open.meta().id, None, given.into());
     }
+    place.tree.limit_run(&open.meta().id, limits.into());
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -905,6 +918,15 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Arc::clone(&permissions),
         Arc::clone(&sandbox),
     );
+    // After the children have theirs: only this session answers in the schema.
+    if let Some(schema) = output_schema {
+        let format = ResponseFormat::JsonSchema {
+            name: SCHEMA_NAME.to_owned(),
+            schema,
+            strict: Some(true),
+        };
+        params.insert("response_format".to_owned(), format.wire());
+    }
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
         open: Arc::clone(&open),
         prepared: &prepared,
@@ -1246,13 +1268,31 @@ pub(crate) fn hook_timeouts(
 /// for it: its `context_window`, its `pricing`, and the capabilities the catalog
 /// has facts about (the reasoning echo, the input parts, and any request knob a
 /// fact could refuse). What is stated wins and settles that part; the rest is
-/// still the catalog's to supply. Cache rates alone do not price a model. The
-/// fetch is skipped while the cache is fresh and has prices and facts (one an
+/// still the catalog's to supply. Cache rates alone do not price a model. What it
+/// fetches is read by the next session: this one never waits for it.
+pub(crate) fn models_dev_refresh(
+    prepared: &app::Prepared,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    // Only what the config states is settled: a window, a price, or a fact the
+    // cache supplies is the very thing a refresh keeps current.
+    let model = &prepared.config.model;
+    let configured = prepared.config.configured_context_window(model).is_some()
+        && prepared.config.configured_pricing(model)
+        && prepared.config.configured_capabilities(model);
+    if configured {
+        return None;
+    }
+    due_catalog(prepared, now)
+}
+
+/// The catalog to fetch and the cache file to write, when the cache is due for it.
+///
+/// The fetch is skipped while the cache is fresh and has prices and facts (one an
 /// older build wrote lacks them), within a day of the last attempt (a failed one
 /// included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
-/// build's tests, when it is unset. What it fetches is read by the next session:
-/// this one never waits for it.
-pub(crate) fn models_dev_refresh(
+/// build's tests, when it is unset.
+pub(crate) fn due_catalog(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
 ) -> Option<(String, PathBuf)> {
@@ -1262,18 +1302,12 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    // Only what the config states is settled: a window, a price, or a fact the
-    // cache supplies is the very thing a refresh keeps current.
-    let model = &prepared.config.model;
-    let configured = prepared.config.configured_context_window(model).is_some()
-        && prepared.config.configured_pricing(model)
-        && prepared.config.configured_capabilities(model);
     let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config
         .catalog
         .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
-    (!configured && due).then_some((url, path))
+    due.then_some((url, path))
 }
 
 /// Each plugin's hook timeout: what its manifest declares, then what the config

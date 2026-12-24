@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -255,14 +255,20 @@ command-line program cannot send them under its own name.
 ### Limits
 
 `servo run` takes `--max-requests <n>`, `--max-tokens <n>`, and `--max-cost <usd>`, with the
-meaning they have on [`agent start`](subagents.md#the-agent-command).
+meaning they have on [`agent start`](subagents.md#the-agent-command). Giving one twice exits
+`2`.
 
 - They cover what **this run** spends, its agents included. On a resumed session, what came
-  before does not count.
+  before does not count, so a log of it that cannot be read does not stop the run.
 - Limits from config still apply, and the first one reached stops the run, with exit code `4`.
+  With `--agent`, a flag replaces the definition's limit of the same kind.
 - They need the `budgeting` plugin, and are refused without it. `--max-cost` is refused when
-  the run's model has no known price, with the same link as `/cost`. If an agent then uses
-  such a model, that request is stopped, as a configured cost limit does today.
+  the run's model has no known price, with the same link as `/cost`, once a models.dev catalog
+  that is due to be fetched has been. If an agent then uses such a model, that request is
+  stopped, as a configured cost limit does today.
+- Requests are exact. Tokens and cost can pass a limit by what the requests in flight use, as
+  configured ones can. The request for a session's title is not counted, and a `servo run` that
+  the model starts has limits of its own.
 
 ### Structured answers
 
@@ -270,36 +276,76 @@ meaning they have on [`agent start`](subagents.md#the-agent-command).
 from standard input, when the task does not come from there.
 
 - **Only where the provider enforces it.** The schema goes with every request in the
-  provider's own form, in strict mode. The run is refused before anything is sent when the
-  model is known not to support it, and also when nothing says whether it does. That message
-  names `capabilities.request_params`, where the owner can declare `response_format`.
+  provider's own form, in strict mode, under the name `answer`. The run is refused before
+  anything is stored or sent when the model is known not to support it, and also when nothing
+  says whether it does. A declaration in `capabilities.request_params` decides, and the
+  models.dev catalog where there is none
+  ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
+  where the owner can add `response_format`. When a fact is missing and the catalog is due to
+  be fetched, the run waits for it once, so a first run on a new machine is not refused for
+  nothing.
 - **The last turn's answer is the result.** A run can hold several turns, because an agent's
   result or a job's wake starts one. The schema goes with every request, so earlier answers fit
   it too, but only the last one is checked and printed, once the run is over.
 - **Servo checks the answer anyway**, since a gateway can accept a schema and ignore it. An
-  answer that does not fit, or a refusal, ends the run with exit code `6` and the reasons on
-  stderr. There is no second try.
-- **Standard output holds only the JSON.** With `--json`, the last line is
-  `{"type":"run.result","valid":true,"value":...}`, or `"valid":false` with `"errors"`, a list
-  of a path and a message. The session's log holds the outcome too, so that
+  answer that does not fit, a refusal, a cut-off answer, or none ends the run with exit code
+  `6`, and stderr has the reasons and then the answer. With `--json` the answer is in
+  `run.result` instead. There is no second try. A run that ends
+  `1`, `3`, `4`, or `5` is not checked, so exit `0` always means that a fitting answer was printed.
+  When it could not be written to standard output, the run exits `1`.
+- **Standard output holds only the JSON**, as the model wrote it. Control and direction
+  characters are written as JSON escapes, so a terminal does not act on them. `--json` leaves
+  out the `model.delta` events that have text, since a reply is redacted once it is whole.
+- **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
+  `errors`, a list of a path and a message, and the `answer`
+  ([protocols](protocols.md#event-schema)). The log has it so that
   [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
-- A schema that is not valid, or uses a feature Servo's checker does not know, exits `2`. A
-  provider's strict mode can accept less than JSON Schema does, such as requiring every
-  property. When it rejects the schema, the run exits `2` with the provider's message.
+- A schema that is not valid, uses a feature Servo's checker does not know, or refers to
+  another file or address exits `2`. Servo loads nothing a schema names. A provider's strict
+  mode can accept less than JSON Schema does, such as requiring every property. When it rejects
+  the schema, the run exits `2` with the provider's message: a 400 or 422 before any reply of
+  this run that mentions `response_format` or `schema`.
+- The check has bounds, so that neither the model nor a schema from somewhere else can hang it:
+  a schema of at most 256 KiB, an answer that nests at most 64 levels, and 10 seconds.
+- **Secrets.** A schema that has a secret Servo knows exits `2`, because it would be sent and
+  logged as it is. An answer that had one does not fit, and is shown and logged redacted. A
+  secret counts in any spelling JSON has for it, such as `\u0061` for `a`.
+- The keys of the schema are sent in alphabetical order, because Servo sorts JSON to keep
+  requests byte-identical. A model that should reason before it answers needs property names
+  that sort that way.
 
 ### Runs that are not saved
 
-`servo run --no-session` leaves nothing behind.
+`servo run --no-session` keeps no session, however the run ends.
 
-- While it runs, the session is an ordinary one in the session store, marked as unsaved. The
-  sandbox protects it, its limits read it, and its lock shows that it is live, all as today.
-  It is deleted when the run ends.
-- One left by a crash is marked and has no lock. The next `servo` that starts stops what it was
-  running, as a resume would, and deletes it.
-- It is in no list, cannot be resumed, and does not count in `servo usage`.
-- It cannot be combined with `--resume`. Its agents are not saved either. A worktree it made
-  stays, with its branch, because that is the owner's work.
+- **While it runs**, the session is an ordinary one in the session store, with a file `unsaved`
+  that names the run's top session. Its agents' sessions have the same mark. The sandbox
+  protects them, limits read them, and a lock shows that the run is live, all as for others.
+- **Nobody else sees it.** It is in no list and no total of `servo usage`, and its id cannot be
+  resumed, forked, renamed, or inspected. It asks for no title. What it works in still counts as
+  in use: `/worktree` names it there while it is live, and its worktree is not removed under
+  it. `--no-session` is refused with `--resume`.
+- **When it ends**, `servo run` deletes the session and those of its agents. If that fails, a
+  warning says so and the exit code stays. A session that left the store but was not deleted
+  whole does not keep the others.
+- **A run cut off by a crash or a second interrupt** is deleted by the next `servo` a person
+  starts in a terminal or with `servo run`, before that one opens anything. Whether a run is
+  over is judged by the lock of its top session alone, because an agent that has ended holds
+  none while the run goes on. What the run left running is stopped first, as a resume would,
+  and a process that could not be confirmed stopped is named.
+- **How one is deleted**: its directory moves to `<servo home>/deleted/`, the top session's
+  last, and what Servo wrote is removed there before the scratch files. A command can lock one
+  of those, and then only that is left, with a warning. What a crash leaves in that folder goes
+  at the next start.
+- **Work in git stays.** The worktree the run itself is in stays with its branch. An agent's
+  goes as it does at the end of [any session](subagents.md#worktrees): the worktree is removed
+  and a branch with commits is kept. An ignored file, or work that could not be committed,
+  keeps the worktree, which is then named on stderr. The ref to the commit an agent
+  [started from](subagents.md#worktrees) goes when a branch, a tag, or a remote's
+  branch has that commit. It is kept and named when nothing else does, since the commit then
+  has the only copy of changes the owner had not committed.
+- The diagnostic log and any telemetry the owner turned on are written as always.
 
 ## SDK additions
 
@@ -325,7 +371,8 @@ pub trait SpendingSource: Send + Sync {
 
 - A source that cannot give a view returns an error with a reason the screen shows. `notes`
   carries what the first line says, such as a turn whose end was not seen.
-- A run takes three new options: its limits, an output schema, and unsaved.
+- A run takes three options: `OpenOptions` has its limits and an output schema, and
+  `CreateOpts::unsaved` is only for a new session.
 
 Each is additive, and every struct and enum is open to new fields and variants.
 
@@ -361,7 +408,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F125` a
 | Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
 | Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
 | Structured | A fit, a misfit, a refusal; a run with several turns; unsupported and unknown models; a bad schema; one the provider rejects; `--json` |
-| Unsaved | Nothing left after success, failure, and a crash; a live one is not deleted by another `servo`; not listed; agents; the worktree stays |
+| Unsaved | Nothing left after success, failure, an interrupt, and a crash; a live one is not deleted by another `servo`; not listed; agents; the worktree stays; what an agent started from |
 
 ## Decisions
 

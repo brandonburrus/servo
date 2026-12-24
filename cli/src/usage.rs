@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources};
+use servo_agent_core::{
+    ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources, StoreError,
+};
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
 use servo_agent_sdk::{PriceTable, Warning};
 
@@ -36,18 +38,29 @@ fn requested<'a>(flag: Option<&'a str>, inside: Option<&'a str>) -> Option<&'a s
 /// Resolve `requested` against the store, or take every stored session.
 ///
 /// Every session is listed, children and forks included: a child spent real money,
-/// and a fork's copied prefix is skipped by the plugin when it reads the log.
-fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fail> {
+/// and a fork's copied prefix is skipped by the plugin when it reads the log. A run
+/// that is not saved counts in no total and answers nobody but itself: a session of
+/// one is reported on only to a command running `inside` it.
+fn gather(
+    store: &SessionStore,
+    requested: Option<&str>,
+    inside: Option<&str>,
+) -> Result<Gathered, Fail> {
     // Settled from the directory names alone, so a prefix that names no session
     // or several is said so before any log is read.
-    let wanted = requested
-        .map(|prefix| store.resolve(prefix))
-        .transpose()
-        .map_err(sessions::fail)?;
+    let wanted = match requested.map(|prefix| store.resolve(prefix)).transpose() {
+        Err(StoreError::Unsaved(id)) if inside == Some(id.as_str()) => Some(id),
+        resolved => resolved.map_err(sessions::fail)?,
+    };
     let listed = store.list(None).map_err(sessions::fail)?;
 
     let mut found = Vec::with_capacity(listed.entries.len());
-    for meta in &listed.entries {
+    let unsaved: &[_] = if wanted.is_some() {
+        &listed.unsaved
+    } else {
+        &[]
+    };
+    for meta in listed.entries.iter().chain(unsaved) {
         found.push(SessionSource {
             id: meta.id.to_string(),
             title: meta.title.clone(),
@@ -101,16 +114,24 @@ struct Said {
     warnings: Vec<Warning>,
 }
 
-/// The report for `requested`, as JSON or as a table.
+/// Which session a report is asked for.
+struct Asked<'a> {
+    /// An id or a prefix, or nothing for every stored session.
+    session: Option<&'a str>,
+    /// The session the command runs inside.
+    inside: Option<&'a str>,
+}
+
+/// The report for `asked`, as JSON or as a table.
 fn say(
     store: &SessionStore,
     prices: &PriceTable,
-    requested: Option<&str>,
+    asked: Asked<'_>,
     since: Option<Day>,
     json: bool,
     access: Access,
 ) -> Result<Said, Fail> {
-    let gathered = gather(store, requested)?;
+    let gathered = gather(store, asked.session, asked.inside)?;
     let single = matches!(gathered.scope, Scope::Session(_));
     let outcome = report(
         &Query {
@@ -220,7 +241,10 @@ fn report_for(
     say(
         &store,
         &setup.pricing,
-        requested(args.session.as_deref(), inside),
+        Asked {
+            session: requested(args.session.as_deref(), inside),
+            inside,
+        },
         args.since.clone(),
         args.json,
         access,

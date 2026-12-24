@@ -220,7 +220,7 @@ impl Checkout {
         let git_dir = if meta.is_dir() {
             dot_git
         } else if meta.is_file() {
-            let pointer = fs::read_to_string(&dot_git).ok()?;
+            let pointer = read_small(&dot_git)?;
             let target = pointer.trim().strip_prefix("gitdir:")?.trim();
             absolute(root, Path::new(target))
         } else {
@@ -229,16 +229,12 @@ impl Checkout {
         if !git_dir.is_dir() {
             return None;
         }
-        let common_dir = fs::read_to_string(git_dir.join("commondir"))
-            .ok()
-            .map_or_else(
-                || git_dir.clone(),
-                |common| absolute(&git_dir, Path::new(common.trim())),
-            );
+        let common_dir = read_small(&git_dir.join("commondir")).map_or_else(
+            || git_dir.clone(),
+            |common| absolute(&git_dir, Path::new(common.trim())),
+        );
         let common_dir = fs::canonicalize(&common_dir).unwrap_or(common_dir);
-        let head = fs::read_to_string(git_dir.join("HEAD"))
-            .ok()
-            .and_then(|head| parse_head(&head));
+        let head = read_small(&git_dir.join("HEAD")).and_then(|head| parse_head(&head));
         Some(Self {
             root: root.to_path_buf(),
             git_dir: fs::canonicalize(&git_dir).unwrap_or(git_dir),
@@ -290,6 +286,17 @@ impl Checkout {
 #[must_use]
 pub fn branch_at(dir: &Path) -> Option<String> {
     Checkout::detect(dir)?.branch().map(str::to_owned)
+}
+
+/// The text of one of git's one-line files. Anything but a small regular file is no
+/// answer: a command can put a FIFO or a device there, and reading one never ends.
+fn read_small(path: &Path) -> Option<String> {
+    const MOST: u64 = 4096;
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MOST {
+        return None;
+    }
+    fs::read_to_string(path).ok()
 }
 
 fn absolute(base: &Path, path: &Path) -> PathBuf {

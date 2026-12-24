@@ -402,6 +402,10 @@ and not by every session. The task never delays or fails a turn, and what it
 fetches is read by the next session. A response is read as it arrives and
 refused past 16 MiB.
 
+Some runs do wait for the catalog before they start: one with
+[`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model is not
+known to support it, and one with `--max-cost` whose model has no known price.
+
 A cache written before prices or capability facts were cached lacks them, so it
 counts as stale and the next refresh, within the same once-a-day bound, replaces
 it. Offline, the last cache is used, and a model the cache does not list has an

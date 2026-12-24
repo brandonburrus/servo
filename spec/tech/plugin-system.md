@@ -737,12 +737,14 @@ pub struct Opened {
 pub struct Listing {
     pub entries: Vec<SessionMeta>,          // newest activity first, after the limit
     pub warnings: Vec<Warning>,             // stored sessions the walk had to leave out
+    pub unsaved: Vec<SessionMeta>,          // of runs deleted when they end: not shown, but in their directories
 }
 
 pub struct CreateOpts {
     pub cwd: Option<PathBuf>,
     pub model: Option<String>,
     pub worktree: WorktreeChoice,          // Auto unless asked otherwise
+    pub unsaved: bool,                     // deleted when the run ends, with its agents' sessions
     pub open: OpenOptions,                 // `interactive()` unless asked otherwise
 }
 /// How a session is opened. `interactive()` (the default) has a person who answers;
@@ -755,6 +757,8 @@ pub struct OpenOptions {
     pub params: serde_json::Map<String, Value>, // provider request parameters
     pub effort: Option<ReasoningEffort>,
     pub attachments: Vec<Attachment>,      // a kind the model does not take is refused before a session is stored
+    pub limits: SpendLimits,               // what this run may spend, agents included
+    pub output_schema: Option<Map<String, Value>>, // what the answer has to fit
     pub forward: Option<Arc<dyn EventSink>>, // receives events besides the log
 }
 /// `Auto` follows `worktree.auto` on the first prompt; `Off` stays in `cwd`;
@@ -1005,7 +1009,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-agent-plugin-agents | `agent`, `/agents`, and agent definitions ([subagents](subagents.md)) |
 | `btw` | servo-agent-plugin-btw | `/btw` slash command: a question asked of an ephemeral fork and shown in an aside |
-| `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates when a `budgeting.limits` key is set, and in every session another one started (`Registry::in_children`), because a limit above it can come with a reload; the gates judge requests, tokens, and cost from the account the host keeps for the tree (`SessionCtx::spending`), and `Registry::limit_spending` tells the host what the config sets; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
+| `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates when a `budgeting.limits` key is set or the run has limits of its own, and in every session another one started (`Registry::in_children`), because a limit above it can come with a reload; the gates judge requests, tokens, and cost from the account the host keeps for the tree (`SessionCtx::spending`), and `Registry::limit_spending` tells the host what the config sets; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `anthropic`, `openai`, `google` | servo-agent-plugin-anthropic, -openai, -google | The `messages`, `responses`, and `interactions` with `generate_content` APIs ([provider APIs](provider-apis.md)) |
 | `reviewer`, `systemone` | servo-agent-plugin-reviewer, -systemone | The reviewer for the `auto` permission mode, and the API that decision models such as Jev speak ([auto permissions](auto-permissions.md)) |

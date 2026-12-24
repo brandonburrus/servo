@@ -28,8 +28,13 @@ impl SessionStore {
     /// rather than resolved to the first: continuing the wrong conversation is
     /// worse than being asked for more of the id.
     ///
-    /// Read from the directory names only. No lock is taken and nothing is read,
-    /// so this is the step that comes before a session is locked.
+    /// Read from the directory names, and whether each is marked unsaved. No lock is
+    /// taken and no log is read, so this is the step that comes before a session is
+    /// locked.
+    ///
+    /// A session of a run that is not saved is never the answer. It does not make a
+    /// prefix ambiguous either, and it is named in the refusal only when the prefix
+    /// starts nothing else.
     pub fn resolve(&self, prefix: &str) -> Result<SessionId, StoreError> {
         let wanted = SessionId::from(prefix.to_owned());
         validate_id(&wanted)?;
@@ -41,6 +46,7 @@ impl SessionStore {
             Err(error) => return Err(StoreError::io(&self.root, error)),
         };
         let mut matches = Vec::new();
+        let mut unsaved = None;
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -50,11 +56,16 @@ impl SessionStore {
             if let Some(name) = name.to_str()
                 && name.starts_with(prefix)
             {
-                matches.push(SessionId::from(name.to_owned()));
+                let id = SessionId::from(name.to_owned());
+                if !is_unsaved(&entry.path()) {
+                    matches.push(id);
+                } else if unsaved.as_ref().is_none_or(|first| id < *first) {
+                    unsaved = Some(id);
+                }
             }
         }
         match matches.len() {
-            0 => Err(StoreError::NotFound(wanted)),
+            0 => Err(unsaved.map_or(StoreError::NotFound(wanted), StoreError::Unsaved)),
             1 => Ok(matches.remove(0)),
             _ => Err(StoreError::Ambiguous {
                 prefix: prefix.to_owned(),
@@ -80,7 +91,7 @@ impl SessionStore {
     /// directory holding a lock, and a crash in that window leaves nothing a
     /// listing or a resume would pick up.
     pub fn create(&self, new: NewSession) -> Result<OpenSession, StoreError> {
-        self.create_under(new, None)
+        self.create_under(crate::id::new_session_id(), new, None, None)
     }
 
     /// Make a session directory for a child of `parent` at `depth`.
@@ -88,26 +99,36 @@ impl SessionStore {
     /// The child is an ordinary session in the store, one directory beside the
     /// parent's, and `parent_id` in its index is what makes it a child. It is
     /// listed, locked, resumed and recovered exactly like a session someone
-    /// started, because everything that reads a session reads it that way.
+    /// started, because everything that reads a session reads it that way. A child
+    /// of a session that is not saved is not saved either.
     pub fn create_child(
         &self,
         parent: &SessionId,
         depth: u8,
         new: NewSession,
     ) -> Result<OpenSession, StoreError> {
-        self.create_under(new, Some((parent.clone(), depth)))
+        let top = unsaved_top(&self.dir(parent)?)?;
+        let id = crate::id::new_session_id();
+        self.create_under(id, new, Some((parent.clone(), depth)), top)
     }
 
-    fn create_under(
+    /// Make the session `id`, below `parent` when there is one, and marked as one of
+    /// the run that started with `unsaved` when there is one.
+    pub(super) fn create_under(
         &self,
+        id: SessionId,
         new: NewSession,
         parent: Option<(SessionId, u8)>,
+        unsaved: Option<SessionId>,
     ) -> Result<OpenSession, StoreError> {
-        let id = crate::id::new_session_id();
         let dir = self.dir(&id)?;
         self.make_dirs(&dir)?;
 
         let lock = self.lock(&id, &dir)?;
+        let discard = Discard::made(dir.clone());
+        if let Some(top) = &unsaved {
+            mark_unsaved(&dir, top)?;
+        }
         let now = utc_now();
         let meta = SessionMeta::new(
             id.clone(),
@@ -125,7 +146,6 @@ impl SessionStore {
             new.servo_version,
         );
 
-        let discard = Discard::made(dir.clone());
         Ok(OpenSession {
             dir,
             meta: Arc::new(Mutex::new(meta)),
@@ -342,14 +362,7 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(StoreError::io(&path, error)),
         };
-        match Flock::lock(file, FlockArg::LockSharedNonblock) {
-            Ok(_released_on_drop) => Ok(None),
-            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
-                // A holder that has not written its pid yet is still a holder.
-                Ok(Some(read_pid(&path).unwrap_or(0)))
-            }
-            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
-        }
+        held_by(id, &path, file)
     }
 
     /// The newest session a person started in `cwd`, which is what `--resume`
@@ -387,7 +400,9 @@ impl SessionStore {
     /// caller is, and a directory holding only children and one such directory
     /// answers with that directory's error rather than with "only children".
     pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
-        let Listed { entries, skipped } = self.list(Some(cwd))?;
+        let Listed {
+            entries, skipped, ..
+        } = self.list(Some(cwd))?;
         let (children, started): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|meta| meta.parent_id.is_some());
@@ -436,6 +451,9 @@ impl SessionStore {
 
     /// Every session, newest activity first.
     ///
+    /// The sessions of a run that is not saved are kept apart in
+    /// [`Listed::unsaved`], and one of them that cannot be read is in neither half.
+    ///
     /// `cwd` restricts the listing to sessions started in that directory, named
     /// by any spelling of it: a session started through a symlink is a session in
     /// the directory the caller is in, and a resume in the real directory has to
@@ -477,51 +495,30 @@ impl SessionStore {
                 continue;
             }
             let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
-            // A missing or empty log is a session that was never started, and
-            // skipping it silently is right. Any other failure is a directory
-            // this listing owed the person, and hiding it would also hide it
-            // from the resume that promises to warn about what it bypassed.
-            match has_committed_event(&dir) {
-                Ok(true) => {}
-                Ok(false) => continue,
+            let unsaved = is_unsaved(&dir);
+            let meta = match listed_meta(&dir, &id) {
+                Ok(Some(meta)) => meta,
+                Ok(None) => continue,
+                // Nobody is owed word of a session no list shows.
+                Err(_) if unsaved => continue,
                 Err(error) => {
                     listed.skipped.push(Skipped { id, error });
                     continue;
-                }
-            }
-            // A cached `meta.json` is only trusted after the log's own header
-            // says this build reads its schema. The header is the first line,
-            // so this check is one read rather than a scan of the whole log.
-            if let Err(error) = gate_log_header(&dir) {
-                listed.skipped.push(Skipped { id, error });
-                continue;
-            }
-            let meta = match read_meta(&dir) {
-                Ok(meta) if meta.id == id => meta,
-                _ => {
-                    // The entry stays in memory: this listing holds no lock,
-                    // and the session may be one another process is writing to.
-                    let events = match read_log(&dir) {
-                        Ok(read) => read.events,
-                        Err(error) => {
-                            listed.skipped.push(Skipped { id, error });
-                            continue;
-                        }
-                    };
-                    if !is_initialized(&events) {
-                        continue;
-                    }
-                    rebuild_meta(&id, &events).0
                 }
             };
             if asked.as_ref().is_none_or(|(cwd, resolved)| {
                 same_workspace(&meta.cwd, cwd, resolved.as_deref(), &mut resolved_stored)
             }) {
-                listed.entries.push(meta);
+                if unsaved {
+                    listed.unsaved.push(meta);
+                } else {
+                    listed.entries.push(meta);
+                }
             }
         }
 
         listed.entries = self.ordered_by_activity(listed.entries);
+        listed.unsaved = self.ordered_by_activity(listed.unsaved);
         Ok(listed)
     }
 
@@ -552,29 +549,47 @@ impl SessionStore {
     /// The pid is written after the lock is held, so a process that reads the
     /// file is reading the current holder's and not a crashed process's, and
     /// [`SessionLock`] clears it before releasing the lock.
+    ///
+    /// A lock file is made for a session that has none, never for one that is gone:
+    /// [`SessionStore::remove`] takes a directory out of the store whole, so one that
+    /// is still here is all of it.
     pub(super) fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
-        let file =
-            open_private(&path, &mut options).map_err(|error| StoreError::io(&path, error))?;
+        let file = match open_private(&path, &mut options) {
+            Ok(file) => file,
+            // Only a missing directory keeps the file from being made.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::NotFound(id.clone()));
+            }
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        claim(id, &path, file)
+    }
+}
 
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(mut lock) => {
-                // The pid lands after the lock, so whatever a reader sees is the
-                // holder's, not a stale number from a process that died.
-                let _ = lock.set_len(0);
-                let _ = write!(lock, "{}", std::process::id());
-                let _ = lock.flush();
-                Ok(SessionLock(lock))
-            }
-            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
-                Err(StoreError::SessionLocked {
-                    id: id.clone(),
-                    pid: read_pid(&path),
-                })
-            }
-            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+/// The index entry a listing shows for the session in `dir`, or `None` for one that
+/// was never started.
+fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+    // A missing or empty log is a session that was never started, and
+    // skipping it silently is right. Any other failure is a directory
+    // the listing owed the person, and hiding it would also hide it
+    // from the resume that promises to warn about what it bypassed.
+    if !has_committed_event(dir)? {
+        return Ok(None);
+    }
+    // A cached `meta.json` is only trusted after the log's own header
+    // says this build reads its schema. The header is the first line,
+    // so this check is one read rather than a scan of the whole log.
+    gate_log_header(dir)?;
+    match read_meta(dir) {
+        Ok(meta) if meta.id == *id => Ok(Some(meta)),
+        _ => {
+            // The entry stays in memory: a listing holds no lock,
+            // and the session may be one another process is writing to.
+            let events = read_log(dir)?.events;
+            Ok(is_initialized(&events).then(|| rebuild_meta(id, &events).0))
         }
     }
 }
