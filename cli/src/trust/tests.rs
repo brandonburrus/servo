@@ -226,6 +226,24 @@ fn the_choice_to_decline_says_what_it_does() {
     }
 }
 
+/// Trust is asked for only where giving it would open the project. A config that would not
+/// load even then is refused before the person has granted anything.
+#[test]
+fn a_project_config_that_could_not_load_is_refused_before_trust_is_asked_for() {
+    let dir = tree(&[
+        ("home/config.json", USER_CONFIG),
+        (".git/HEAD", ""),
+        (
+            ".servo.json",
+            r#"{"hello": {"mine": 1}, "tui": {"bash_verbosity": "loud"}}"#,
+        ),
+    ]);
+
+    let fail = inspect_with(&sources_in(&dir)).expect_err("no question is asked");
+
+    assert!(fail.to_string().contains("tui.bash_verbosity"), "{fail}");
+}
+
 /// Servo is gone after this answer, so the way back is said where the person then is.
 #[test]
 fn declining_and_quitting_says_how_to_trust_the_project() {

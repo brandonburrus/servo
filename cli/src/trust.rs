@@ -137,6 +137,8 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             let review = reviewed.review().map_err(trust_fail)?;
             let keys = gate.named_keys();
             let why = because(gate.why().map(briefly).as_deref());
+            // More than a look at `deny_behavior`: this read has the project's other keys, and
+            // a mistake in those is refused here, before anybody is asked to trust it.
             let skipped_sources = reviewed
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
