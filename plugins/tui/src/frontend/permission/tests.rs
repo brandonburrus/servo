@@ -11,7 +11,6 @@ use servo_agent_sdk::{
 };
 
 use super::super::*;
-use super::{Saving, refresh};
 use crate::history::History;
 
 /// How a write to the config file goes.
@@ -141,7 +140,6 @@ async fn attended<'a>(
         dirty: false,
         arrived: false,
         resized: false,
-        saving: Saving::default(),
         session,
     }
 }
@@ -198,8 +196,8 @@ fn said(shared: &Shared) -> Vec<(String, String)> {
 
 /// Wait for every write, taking each in as the loop does.
 async fn saved(attended: &mut Attended<'_>) {
-    while let Some(written) = attended.saving.join_next().await {
-        attended.saved(written);
+    while let Some(landed) = attended.monitor.calls.next().await {
+        attended.land(landed);
     }
 }
 
@@ -414,7 +412,7 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
         .expect("changed");
     let mut session: Arc<dyn SessionHandle> = fake.clone();
     let mut attended = attended(&mut session, None).await;
-    refresh(&attended.shared, &**attended.session).await;
+    attended.refresh_permissions();
     assert_eq!(attended.shared.app().project_mode, None);
 
     fake.set_permission_mode(PermissionMode::All)
@@ -423,7 +421,7 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
     let changed: Vec<StreamItem> = drain(&mut attended.stream);
     assert_eq!(changed.len(), 1);
     for item in changed {
-        attended.fold(item).await;
+        attended.fold(item);
     }
     let app = attended.shared.app();
     assert_eq!(app.mode, PermissionMode::All);
@@ -477,7 +475,7 @@ fn screen(shared: &Shared) -> String {
 /// Fold what the session said since, draw, and press `keys` the way the loop does.
 async fn step(attended: &mut Attended<'_>, keys: &[KeyCode]) -> String {
     for item in drain(&mut attended.stream) {
-        attended.fold(item).await;
+        attended.fold(item);
     }
     let drawn = screen(&attended.shared);
     for key in keys {
@@ -520,7 +518,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
         .expect("changed");
     let mut session: Arc<dyn SessionHandle> = fake.clone();
     let mut attended = attended(&mut session, None).await;
-    refresh(&attended.shared, &**attended.session).await;
+    attended.refresh_permissions();
 
     fake.commit(ask("1", "npm test -- --watch"));
     let asked = step(
@@ -602,7 +600,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
         rerun: false,
     });
     for item in drain(&mut attended.stream) {
-        attended.fold(item).await;
+        attended.fold(item);
     }
     assert!(attended.shared.app().waiting.unsaid());
     assert!(attended.at_rest());

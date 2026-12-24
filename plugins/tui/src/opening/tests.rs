@@ -23,7 +23,7 @@ use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
-struct Step<T> {
+pub(crate) struct Step<T> {
     came: Mutex<Option<T>>,
     told: Notify,
     asked: AtomicUsize,
@@ -40,12 +40,12 @@ impl<T> Default for Step<T> {
 }
 
 impl<T> Step<T> {
-    fn comes_to(&self, value: T) {
+    pub(crate) fn comes_to(&self, value: T) {
         *self.came.lock().expect("not poisoned") = Some(value);
         self.told.notify_one();
     }
 
-    fn asked(&self) -> bool {
+    pub(crate) fn asked(&self) -> bool {
         self.asked.load(Ordering::SeqCst) > 0
     }
 
@@ -62,12 +62,12 @@ impl<T> Step<T> {
 
 /// A host that does nothing until it is told to, with one session to open.
 #[derive(Default)]
-struct Host {
+pub(crate) struct Host {
     startup: Step<Result<StartupStep>>,
     answered: Step<Result<StartupAnswer>>,
     /// Whether the person agreed, each time they were asked.
     agreed: Mutex<Vec<bool>>,
-    open: Step<Result<()>>,
+    pub(crate) open: Step<Result<()>>,
     /// Why the next session asked about has no place to go, when it has none.
     unplaced: Mutex<Option<Error>>,
     session: OnceLock<Arc<FakeTree>>,
@@ -78,23 +78,25 @@ struct Host {
     /// What the session says it has, when it can say.
     commands: Mutex<Option<Vec<Arc<SlashCommandEntry>>>>,
     /// The sessions it has stored.
-    stored: Mutex<Vec<SessionMeta>>,
+    pub(crate) stored: Mutex<Vec<SessionMeta>>,
     /// The session the next one opened is, when it is not the one it has.
-    other: Mutex<Option<Arc<FakeTree>>>,
+    pub(crate) other: Mutex<Option<Arc<FakeTree>>>,
     adornments: Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
     statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+    /// What closing a session comes to, when it takes until the test says so.
+    pub(crate) closes: Mutex<Option<Arc<Step<Result<()>>>>>,
 }
 
 impl Host {
-    fn session(&self) -> &Arc<FakeTree> {
+    pub(crate) fn session(&self) -> &Arc<FakeTree> {
         self.session.get_or_init(|| FakeTree::of([]))
     }
 
-    fn took(&self) -> Vec<String> {
+    pub(crate) fn took(&self) -> Vec<String> {
         self.session().took.lock().expect("not poisoned").clone()
     }
 
-    fn closed(&self) -> Vec<EndReason> {
+    pub(crate) fn closed(&self) -> Vec<EndReason> {
         let closed = self.closed.lock().expect("not poisoned");
         closed.iter().map(|(_, reason)| *reason).collect()
     }
@@ -105,7 +107,7 @@ impl Host {
     }
 
     /// The project is settled and the session opens.
-    fn goes_on(&self) {
+    pub(crate) fn goes_on(&self) {
         self.settles(StartupAnswer::proceed());
         self.open.comes_to(Ok(()));
     }
@@ -139,9 +141,15 @@ impl Sessions for Host {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
-        let mut closed = self.closed.lock().expect("not poisoned");
-        closed.push((session.id(), reason));
-        Ok(())
+        self.closed
+            .lock()
+            .expect("not poisoned")
+            .push((session.id(), reason));
+        let closes = self.closes.lock().expect("not poisoned").take();
+        match closes {
+            Some(closes) => closes.ask().await,
+            None => Ok(()),
+        }
     }
 
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -194,16 +202,16 @@ impl SessionSurfaces for Host {
 }
 
 /// A surface somebody is sitting at, on a host that has done nothing yet.
-struct Desk {
-    host: Arc<Host>,
-    shared: Arc<Shared>,
+pub(crate) struct Desk {
+    pub(crate) host: Arc<Host>,
+    pub(crate) shared: Arc<Shared>,
     typed: mpsc::UnboundedSender<io::Result<Input>>,
-    signals: Arc<Signals>,
-    running: JoinHandle<Result<u8>>,
+    pub(crate) signals: Arc<Signals>,
+    pub(crate) running: JoinHandle<Result<u8>>,
 }
 
 impl Desk {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with(FrontendStart::default())
     }
 
@@ -244,30 +252,30 @@ impl Desk {
         }
     }
 
-    fn press(&self, code: KeyCode, held: KeyModifiers) {
+    pub(crate) fn press(&self, code: KeyCode, held: KeyModifiers) {
         let key = Input::Key(KeyEvent::new(code, held));
         self.typed.send(Ok(key)).expect("the surface reads keys");
     }
 
-    fn writes(&self, text: &str) {
+    pub(crate) fn writes(&self, text: &str) {
         for c in text.chars() {
             self.press(KeyCode::Char(c), KeyModifiers::NONE);
         }
     }
 
     /// Type `text` and send it.
-    fn sends(&self, text: &str) {
+    pub(crate) fn sends(&self, text: &str) {
         self.writes(text);
         self.press(KeyCode::Enter, KeyModifiers::NONE);
     }
 
     /// The last frame.
-    fn screen(&self) -> String {
+    pub(crate) fn screen(&self) -> String {
         self.shared.drawn().pop().unwrap_or_default()
     }
 
     /// Wait until `done`, which `what` names.
-    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(crate) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
         for _ in 0..4000 {
             if done(self) {
                 return;
@@ -277,21 +285,21 @@ impl Desk {
         panic!("never {what}; the screen:\n{}", self.screen());
     }
 
-    async fn shows(&self, text: &str) {
+    pub(crate) async fn shows(&self, text: &str) {
         self.until(text, |desk| desk.screen().contains(text)).await;
     }
 
     /// The session is up in place of the opening.
-    async fn ready(&self) {
+    pub(crate) async fn ready(&self) {
         self.until("ready", |desk| desk.shared.is_attached()).await;
     }
 
-    async fn draft_is(&self, text: &str) {
+    pub(crate) async fn draft_is(&self, text: &str) {
         self.until(text, |desk| desk.shared.app().input.text() == text)
             .await;
     }
 
-    async fn ends(self) -> Result<u8> {
+    pub(crate) async fn ends(self) -> Result<u8> {
         tokio::time::timeout(Duration::from_secs(60), self.running)
             .await
             .expect("the surface ends")
@@ -998,16 +1006,16 @@ async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
 }
 
 /// Give the surface time to send more than it should.
-async fn settled() {
+pub(crate) async fn settled() {
     tokio::time::sleep(Duration::from_secs(2)).await;
 }
 
 impl Desk {
-    fn recall(&self) -> Vec<String> {
+    pub(crate) fn recall(&self) -> Vec<String> {
         self.shared.app().history.entries().to_vec()
     }
 
-    fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         self.shared.app().waiting.texts().count()
     }
 }

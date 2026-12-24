@@ -1,0 +1,424 @@
+//! The whole surface on a session that takes its time to answer.
+
+use std::sync::Arc;
+
+use crossterm::event::{KeyCode, KeyModifiers};
+use servo_agent_sdk::{
+    CommittedPayload, ContentPart, Denial, Error, Escalation, FrontendServices, MsgId,
+    PermissionCause, PermissionItem, PermissionMode, PermissionVerdict, TurnId, TurnReason,
+};
+
+use crate::agents::fake::FakeTree;
+use crate::opening::tests::{Desk, settled};
+
+/// A surface on a session whose first turn, `go`, is running.
+async fn working() -> Desk {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.sends("go");
+    desk.until("sent", |desk| desk.host.took() == ["go"]).await;
+    desk.host.session().commit(CommittedPayload::TurnStarted {
+        turn_id: TurnId::new("turn"),
+    });
+    desk.until("running", |desk| desk.shared.app().turn.is_some())
+        .await;
+    desk
+}
+
+impl Desk {
+    /// Wait until the session has heard of `call`.
+    async fn asks(&self, call: &str) {
+        self.until(call, |desk| asked(desk.host.session(), call) > 0)
+            .await;
+    }
+
+    /// Show a new session in place of the one that is up, and answer with it.
+    async fn is_put_away(&self) -> Arc<FakeTree> {
+        let next = FakeTree::of([]);
+        *self.host.other.lock().expect("not poisoned") = Some(Arc::clone(&next));
+        self.host.open.comes_to(Ok(()));
+        self.sends("/new");
+        self.until("closed", |desk| !desk.host.closed().is_empty())
+            .await;
+        next
+    }
+
+    /// The surface answers its keys and its clock.
+    async fn is_live(&self, typed: &str) {
+        let drawn = self.shared.drawn().len();
+        self.writes(typed);
+        self.shows(typed).await;
+        assert!(self.shared.drawn().len() > drawn, "a frame shows it");
+    }
+}
+
+/// How often `session` heard of `call`.
+fn asked(session: &Arc<FakeTree>, call: &str) -> usize {
+    session
+        .heard()
+        .iter()
+        .filter(|heard| *heard == call)
+        .count()
+}
+
+/// A person who wants the turn stopped is not made to wait for what they said before.
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_is_not_delayed_by_a_call_that_is_not_answered() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    desk.sends("be quick");
+    desk.asks("steer be quick").await;
+
+    desk.is_live("half a line").await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.asks("interrupt").await;
+    assert_eq!(asked(&session, "steer be quick"), 1);
+}
+
+fn took(session: &FakeTree) -> Vec<String> {
+    session.took.lock().expect("not poisoned").clone()
+}
+
+/// The lines in the steering dock, oldest first.
+fn steering(desk: &Desk) -> Vec<String> {
+    let app = desk.shared.app();
+    app.steering.iter().map(|line| line.text.clone()).collect()
+}
+
+/// The turn read `text`, which was steered into it.
+fn read(session: &FakeTree, text: &str) {
+    session.commit(CommittedPayload::UserMessage {
+        msg_id: MsgId::from(text),
+        content: vec![ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        steered: true,
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_steers_reach_the_session_in_the_order_they_were_sent() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer first");
+    session.sits_on("steer second");
+    desk.sends("first");
+    desk.sends("second");
+    desk.asks("steer second").await;
+    let mut steers = session.heard();
+    steers.retain(|heard| heard.starts_with("steer"));
+    assert_eq!(steers, ["steer first", "steer second"]);
+
+    session.answers("steer first", Ok(()));
+    session.answers("steer second", Ok(()));
+    desk.until("booked", |desk| steering(desk).len() == 2).await;
+    assert_eq!(took(&session), ["go", "first", "second"]);
+    assert_eq!(steering(&desk), ["first", "second"]);
+}
+
+/// A line that left the field and is nowhere to be seen reads as one that was lost.
+#[tokio::test(start_paused = true)]
+async fn a_steer_is_in_the_dock_from_the_moment_it_is_sent() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    desk.sends("be quick");
+    desk.asks("steer be quick").await;
+    desk.draft_is("").await;
+    desk.shows("be quick").await;
+
+    session.answers("steer be quick", Ok(()));
+    desk.until("booked", |desk| steering(desk) == ["be quick"])
+        .await;
+    settled().await;
+    assert_eq!(desk.screen().matches("be quick").count(), 1);
+    read(&session, "be quick");
+    desk.until("read", |desk| steering(desk).is_empty()).await;
+}
+
+/// The answer to a steer and the turn reading it can come in the same moment, and a line
+/// booked behind the message that read it would wait in the dock for good.
+#[tokio::test(start_paused = true)]
+async fn a_steered_line_leaves_the_dock_with_the_message_that_read_it() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    for nth in 0..12 {
+        let line = format!("line {nth}");
+        session.sits_on(&format!("steer {line}"));
+        desk.sends(&line);
+        desk.asks(&format!("steer {line}")).await;
+        session.answers(&format!("steer {line}"), Ok(()));
+        read(&session, &line);
+        desk.shows(&line).await;
+        settled().await;
+        assert!(steering(&desk).is_empty(), "{:?}", steering(&desk));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_the_session_refuses_is_reported() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    desk.sends("be quick");
+    desk.asks("steer be quick").await;
+    session.answers(
+        "steer be quick",
+        Err(Error::Other("no more room".to_owned())),
+    );
+    desk.shows("no more room").await;
+    assert!(steering(&desk).is_empty());
+}
+
+/// What an old session has to say is not the new one's: its person asked for another.
+#[tokio::test(start_paused = true)]
+async fn a_steer_that_fails_after_the_session_was_put_away_says_nothing_in_the_next() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("steer be quick");
+    desk.sends("be quick");
+    desk.asks("steer be quick").await;
+
+    let next = desk.is_put_away().await;
+    session.answers(
+        "steer be quick",
+        Err(Error::Other("no more room".to_owned())),
+    );
+    settled().await;
+    desk.sends("start over");
+    desk.until("sent", |_| took(&next) == ["start over"]).await;
+    let screen = desk.screen();
+    assert!(!screen.contains("no more room"), "{screen}");
+    assert!(steering(&desk).is_empty());
+}
+
+/// Put up the box that `asked` asks for, read by the person to its end.
+async fn asks_the_person(desk: &Desk, asked: CommittedPayload) {
+    desk.host.session().commit(asked);
+    // A choice can be taken once a frame has shown it.
+    settled().await;
+    assert!(desk.shared.app().read_the_box(), "{}", desk.screen());
+}
+
+fn approval() -> CommittedPayload {
+    CommittedPayload::ApprovalRequested {
+        approval_id: "apr_1".into(),
+        call_id: "call_1".into(),
+        detail: Escalation::new(
+            Some(1),
+            vec![Denial::new("file-write-create", "/opt/out/a")],
+            None,
+        ),
+    }
+}
+
+fn question() -> CommittedPayload {
+    CommittedPayload::QuestionRequested {
+        question_id: "que_1".into(),
+        call_id: "call_1".into(),
+        question: "Which one?".to_owned(),
+        title: None,
+        choices: vec!["This".to_owned(), "That".to_owned()],
+        multiple: false,
+        allow_blank: false,
+    }
+}
+
+fn permission() -> CommittedPayload {
+    let cause = PermissionCause::mode(PermissionMode::Manual, None);
+    let words = ["git", "push"].map(|word| Some(word.to_owned()));
+    CommittedPayload::PermissionRequested {
+        permission_id: "perm_1".into(),
+        call_id: None,
+        line: "git push".to_owned(),
+        items: vec![PermissionItem::command(
+            words.to_vec(),
+            PermissionVerdict::Ask,
+            cause,
+        )],
+        unreadable: None,
+        rerun: false,
+    }
+}
+
+/// What a box was answered with goes to the session once, however long it takes there, and
+/// the person has the keys back at once.
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_box_is_sent_once_and_does_not_hold_the_loop() {
+    for (asked_for, answer, after) in [
+        (approval(), "apr_1 deny", None),
+        (
+            question(),
+            r#"que_1 AnsweredChoices { choices: ["This"], context: None }"#,
+            None,
+        ),
+        (
+            permission(),
+            "perm_1 Once",
+            Some("perm_1 Deny { reason: None }"),
+        ),
+    ] {
+        let desk = working().await;
+        let session = Arc::clone(desk.host.session());
+        session.sits_on(answer);
+        asks_the_person(&desk, asked_for).await;
+        if after.is_some() {
+            // The first choice refuses.
+            desk.press(KeyCode::Down, KeyModifiers::NONE);
+        }
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        desk.asks(answer).await;
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+        desk.is_live("half a line").await;
+
+        let gone = Error::Invalid("nobody waits for it".to_owned());
+        session.answers(answer, Err(gone));
+        desk.shows("nobody waits for it").await;
+        desk.shows("no longer pending").await;
+        settled().await;
+        let mut sent = session.heard();
+        sent.retain(|call| call.contains("_1 "));
+        let expected: Vec<&str> = std::iter::once(answer).chain(after).collect();
+        assert_eq!(sent, expected);
+    }
+}
+
+/// A question is refused where it was asked when its answer is not taken, and the session
+/// that is up by then hears nothing of either.
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_was_not_taken_is_not_the_next_sessions() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("perm_1 Once");
+    asks_the_person(&desk, permission()).await;
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.asks("perm_1 Once").await;
+
+    let next = desk.is_put_away().await;
+    let gone = Error::Invalid("nobody waits for it".to_owned());
+    session.answers("perm_1 Once", Err(gone));
+    desk.asks("perm_1 Deny { reason: None }").await;
+    settled().await;
+    assert!(!next.heard().iter().any(|call| call.contains("perm_1")));
+    let screen = desk.screen();
+    assert!(!screen.contains("nobody waits for it"), "{screen}");
+}
+
+/// Each press moves on from the mode the one before it chose, and not from the one the
+/// session was in when it was pressed.
+#[tokio::test(start_paused = true)]
+async fn the_mode_key_moves_a_mode_for_each_press_on_a_slow_session() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("mode Manual");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.asks("mode Manual").await;
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.is_live("half a line").await;
+    assert_eq!(asked(&session, "mode All"), 0, "the first is not over");
+
+    session.answers("mode Manual", Ok(()));
+    desk.asks("mode All").await;
+    settled().await;
+    assert_eq!(asked(&session, "mode Manual"), 1);
+    assert_eq!(desk.shared.app().mode, PermissionMode::All);
+}
+
+/// A prompt sent after the mode key was pressed runs in the mode it chose. When the
+/// session does not take the mode, the prompt comes back instead of running in the old one.
+#[tokio::test(start_paused = true)]
+async fn a_line_sent_after_the_mode_key_waits_for_the_mode() {
+    for (answer, sent, draft) in [
+        (Ok(()), vec!["go", "push it"], ""),
+        (
+            Err(Error::Other("the log is full".to_owned())),
+            vec!["go"],
+            "push it",
+        ),
+    ] {
+        let desk = working().await;
+        let session = Arc::clone(desk.host.session());
+        session.sits_on("mode Manual");
+        desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        desk.asks("mode Manual").await;
+        desk.sends("push it");
+        settled().await;
+        assert_eq!(took(&session), ["go"]);
+        desk.shows("push it").await;
+
+        let refused = answer.is_err();
+        session.answers("mode Manual", answer);
+        settled().await;
+        assert_eq!(took(&session), sent);
+        assert_eq!(desk.shared.app().input.text(), draft);
+        assert_eq!(desk.screen().contains("the log is full"), refused);
+        assert_eq!(desk.waiting(), 0);
+    }
+}
+
+/// What the status row says of the permissions is asked for after an event, a turn, and a
+/// command, and none of them waits for it.
+#[tokio::test(start_paused = true)]
+async fn the_permissions_are_asked_for_without_holding_the_loop() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("permissions");
+    let asks = |desk: &Desk| asked(desk.host.session(), "permissions");
+
+    let before = asks(&desk);
+    session.commit(CommittedPayload::PermissionModeChanged {
+        mode: PermissionMode::Manual,
+    });
+    desk.until("asked after the event", |desk| asks(desk) > before)
+        .await;
+    desk.is_live("one").await;
+
+    session.finish_turn(TurnReason::Completed);
+    desk.until("over", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.is_live("two").await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.sends("/system-prompt");
+    desk.until("the command ran", |desk| {
+        desk.recall().contains(&"/system-prompt".to_owned())
+    })
+    .await;
+    desk.is_live("three").await;
+
+    *session.mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    session.answers("permissions", Ok(()));
+    desk.until("landed", |desk| {
+        desk.shared.app().mode == PermissionMode::Manual
+    })
+    .await;
+    desk.until("asked every time", |desk| asks(desk) >= before + 3)
+        .await;
+}
+
+/// A session that was put away can still be asked about its permissions, and they are not
+/// the ones of the session on screen.
+#[tokio::test(start_paused = true)]
+async fn the_mode_of_a_session_that_was_put_away_is_not_shown() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    let before = asked(&session, "permissions");
+    session.sits_on("permissions");
+    session.commit(CommittedPayload::PermissionModeChanged {
+        mode: PermissionMode::All,
+    });
+    desk.until("asked", |desk| {
+        asked(desk.host.session(), "permissions") > before
+    })
+    .await;
+
+    desk.is_put_away().await;
+    *session.mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    session.answers("permissions", Ok(()));
+    settled().await;
+    assert_eq!(desk.shared.app().mode, PermissionMode::All);
+}

@@ -1219,6 +1219,9 @@ pub(crate) struct App {
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
     pub(crate) activity: Option<String>,
+    /// The lines handed to the running turn that the session has not said it took,
+    /// oldest first.
+    pub(crate) handed: Vec<String>,
     /// A command that can be cancelled is running, and takes every other key.
     pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -1426,6 +1429,7 @@ impl App {
             palette: Palette::default(),
             plugin_status: None,
             activity: None,
+            handed: Vec::new(),
             cancellable: false,
             scroll: 0,
             bottom: 0,
@@ -2182,6 +2186,13 @@ impl App {
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
+        }
+    }
+
+    /// Take `line` out of the ones the session has yet to answer for.
+    pub(crate) fn answered_for(&mut self, line: &str) {
+        if let Some(at) = self.handed.iter().position(|handed| handed == line) {
+            self.handed.remove(at);
         }
     }
 

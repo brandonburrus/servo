@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::NoteKind;
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use servo_agent_sdk::StoredSession;
 use servo_agent_sdk::Warning;
 use servo_agent_sdk::{CommittedPayload, SlashCommand};
@@ -1523,12 +1524,13 @@ async fn a_prompt_whose_turn_has_not_started_does_not_hold_the_loop() {
     assert_eq!(original.sent(), ["fix it"]);
     assert!(shared.app().status.busy(), "a turn is owed");
     assert!(monitor.watching.is_some(), "the turn is watched");
-    assert_eq!(monitor.sending.len(), 1);
+    assert!(monitor.calls.busy(&session));
 
     start.send(()).expect("the send is still held");
-    let sent = within(monitor.sending.next()).await.expect("one send");
-    assert!(sent.is_ok(), "the turn started");
-    assert!(monitor.sending.is_empty());
+    let sent = within(monitor.calls.next()).await.expect("one send");
+    let started = matches!(sent.came, Came::Sent { taken: Ok(()), .. });
+    assert!(started, "the turn started");
+    assert!(!monitor.calls.busy(&session));
 }
 
 /// A turn the session gives up on after taking the prompt is still reported, with
@@ -1540,22 +1542,21 @@ async fn a_turn_that_fails_to_start_later_is_reported() {
         failed.await.expect("the test fails the turn");
         Err(Error::Other("the log is full".to_owned()))
     });
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    let session: Arc<dyn SessionHandle> = original;
+    let mut session: Arc<dyn SessionHandle> = original;
+    let mut attended = attended(&mut session, Signals::none());
+    let shared = Arc::clone(&attended.shared);
     shared
         .app()
         .restore_mention_notes("fix it", vec![note("read as text")]);
-    let mut monitor = Monitor::default();
 
-    monitor
-        .send(&session, "fix it".to_owned(), "fix it")
+    attended
+        .act(Action::Send("fix it".to_owned()))
+        .await
         .expect("nothing is refused yet");
+    assert!(!says_failed(&shared, "the log is full"));
     fail.send(()).expect("the send is still held");
-    let Some(Err(unsent)) = within(monitor.sending.next()).await else {
-        panic!("the failure is heard");
-    };
-    unsent.report(&shared);
+    let sent = within(attended.monitor.calls.next()).await;
+    attended.land(sent.expect("the failure is heard"));
 
     assert!(says_failed(&shared, "the log is full"));
     assert!(shared.app().take_mention_notes("fix it").is_empty());
@@ -1584,7 +1585,7 @@ async fn a_prompt_refused_at_once_is_reported_at_once() {
     .expect("the surface carries on");
 
     assert!(says_failed(&shared, "the session is gone"));
-    assert!(monitor.sending.is_empty());
+    assert!(!monitor.calls.busy(&session));
     assert!(monitor.watching.is_none(), "there is no turn to watch");
 }
 
@@ -3044,7 +3045,6 @@ fn attended(session: &mut Arc<dyn SessionHandle>, signals: Signals) -> Attended<
         dirty: false,
         arrived: false,
         resized: false,
-        saving: permission::Saving::default(),
     }
 }
 

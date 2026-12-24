@@ -21,8 +21,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use futures::future::BoxFuture;
-use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::{
@@ -34,6 +32,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block, Compactor, NoteKind};
+use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
 use crate::held::{Ending, Work};
@@ -247,7 +246,6 @@ async fn attend(
         dirty: true,
         arrived: false,
         resized: false,
-        saving: permission::Saving::default(),
     };
     // A failure from here on is a failure of a surface that is up, not of the
     // start: the session is open and has a log, so this is held until the
@@ -286,8 +284,6 @@ struct Attended<'a> {
     /// a window drag. Deferring it to the same tick coalesces the burst into one
     /// layout instead of laying the whole transcript out per step.
     resized: bool,
-    /// The "always" answers being written to config, each on a task of its own.
-    saving: permission::Saving,
 }
 
 impl Attended<'_> {
@@ -321,7 +317,12 @@ impl Attended<'_> {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
                 item = self.stream.next() => match item {
-                    Some(item) => self.fold(item).await,
+                    Some(item) => {
+                        // What the session answered comes before what it did next: a
+                        // steered line is booked before the turn that read it says so.
+                        self.hear_answers();
+                        self.fold(item);
+                    }
                     None => break,
                 },
                 event = self.shared.next_key() => match event {
@@ -363,16 +364,10 @@ impl Attended<'_> {
                     self.shared.app().offered = offered;
                     self.dirty = true;
                 }
-                Some(saved) = self.saving.join_next() => self.saved(saved),
-                // A turn that could not start, heard here because waiting for it
-                // where it was sent would hold the frame and the keys for as long
-                // as an OS keychain prompt stays up.
-                Some(sent) = self.monitor.sending.next() => {
-                    if let Err(unsent) = sent {
-                        unsent.report(&self.shared);
-                        self.dirty = true;
-                    }
-                }
+                // Heard here because waiting for it where it was made would hold the
+                // frame and the keys: a turn can take as long to start as an OS
+                // keychain prompt stays up.
+                Some(landed) = self.monitor.calls.next() => self.land(landed),
                 news = self.agents.next() => {
                     self.arrived |= self.agents.heard(&mut self.shared.app(), news);
                 }
@@ -398,7 +393,15 @@ impl Attended<'_> {
             self.hear().await;
         }
         let idle = self.at_rest();
-        let action = self.shared.app().release(idle);
+        let held = self.monitor.calls.hold_lines(self.session);
+        let action = {
+            let mut app = self.shared.app();
+            match held {
+                true => app.waiting.bar(),
+                false => app.waiting.unbar(),
+            }
+            app.release(idle)
+        };
         match action {
             Some(action) => self.act(action).await.map(|()| true),
             None => Ok(false),
@@ -411,7 +414,7 @@ impl Attended<'_> {
     /// screen yet, and a command for the shell is refused beside one.
     fn at_rest(&self) -> bool {
         !self.shared.app().status.busy()
-            && self.monitor.sending.is_empty()
+            && !self.monitor.calls.busy(self.session)
             && self.monitor.watching.is_none()
             && !self.reply.is_waiting()
             && self.session.wait_idle().now_or_never().is_some()
@@ -437,7 +440,7 @@ impl Attended<'_> {
             let Some(item) = next_before(&mut self.stream, deadline).await else {
                 break;
             };
-            self.fold(item).await;
+            self.fold(item);
         }
     }
 
@@ -461,7 +464,7 @@ impl Attended<'_> {
     }
 
     /// Fold one event in without drawing it.
-    async fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
+    fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
         let mode = permission::touches_mode(&item);
         let changed = self.shared.fold(item);
@@ -469,7 +472,7 @@ impl Attended<'_> {
             refresh_reasoning(&self.shared, &**self.session);
         }
         if mode {
-            permission::refresh(&self.shared, &**self.session).await;
+            self.refresh_permissions();
         }
         self.arrived |= changed || refresh || mode;
     }
@@ -519,7 +522,7 @@ impl Attended<'_> {
                     }
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
-                    permission::refresh(&self.shared, &**self.session).await;
+                    self.refresh_permissions();
                     self.shared.app().finished(&outcome);
                     self.dirty = true;
                 }
@@ -529,7 +532,7 @@ impl Attended<'_> {
                     absorb(&mut self.stream, &self.shared, None).await;
                     refresh_reasoning(&self.shared, &**self.session);
                     refresh_branch(&self.shared, &**self.session);
-                    permission::refresh(&self.shared, &**self.session).await;
+                    self.refresh_permissions();
                     self.shared.app().unreported();
                     self.dirty = true;
                 }
@@ -544,6 +547,85 @@ impl Attended<'_> {
         if !self.shared.app().status.busy() {
             self.shared.app().history.flush();
         }
+    }
+
+    /// Ask the session on screen for something, and go on.
+    fn call<F>(&mut self, kind: Kind, asking: impl FnOnce(Arc<dyn SessionHandle>) -> F)
+    where
+        F: Future<Output = Came> + Send + 'static,
+    {
+        if let Some(landed) = self.monitor.calls.make(self.session, kind, asking) {
+            self.hear_answers();
+            self.land(landed);
+        }
+    }
+
+    /// Take in every call that has been answered already, in the order they were.
+    fn hear_answers(&mut self) {
+        while let Some(landed) = self.monitor.calls.answered() {
+            self.land(landed);
+        }
+    }
+
+    /// Take in what a call came to.
+    fn land(&mut self, landed: Landed) {
+        // A session that was put away has nothing to say in the one that took its place.
+        if !Arc::ptr_eq(&landed.session, self.session) {
+            return;
+        }
+        match landed.came {
+            Came::Sent { taken: Ok(()), .. } | Came::Done { done: Ok(()), .. } => return,
+            Came::Sent {
+                line,
+                taken: Err(error),
+            } => {
+                self.shared.app().discard_mention_notes(&line);
+                failed(
+                    &self.shared,
+                    &error,
+                    "check the session is still running, then send it again",
+                );
+            }
+            // Booked after the answer, which says which dock the line waits in: a turn
+            // that had already decided its last reply cannot take it.
+            Came::Steered {
+                line,
+                taken: Ok(delivery),
+            } => {
+                let mut app = self.shared.app();
+                app.answered_for(&line);
+                app.delivered(line, &delivery);
+                drop(app);
+                self.monitor.watch(Arc::clone(self.session));
+            }
+            Came::Steered {
+                line,
+                taken: Err(error),
+            } => {
+                self.shared.app().answered_for(&line);
+                failed(
+                    &self.shared,
+                    &error,
+                    "retry the steer once the turn is running, or send the message after it finishes",
+                );
+            }
+            Came::Done {
+                done: Err(error),
+                hint,
+            } => failed(&self.shared, &error, hint),
+            Came::Permitted(taken) => self.permitted(taken),
+            Came::Saved(warnings) => {
+                for warning in warnings {
+                    self.shared.warn(&warning);
+                }
+            }
+            Came::Mode {
+                changed,
+                report,
+                ahead,
+            } => self.mode_settled(changed, report, ahead),
+        }
+        self.dirty = true;
     }
 
     /// Do what a key asked for.
@@ -565,22 +647,12 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Steer(line) => {
-                // Booked after the answer rather than before it, as
-                // a send is: the answer says which dock the line
-                // waits in, because a turn that had already decided
-                // its last reply cannot take it.
                 let wire = self.shared.app().wire(&line);
-                match self.session.steer(servo_agent_sdk::Input::new(wire)).await {
-                    Ok(delivery) => {
-                        self.shared.app().delivered(line, &delivery);
-                        self.monitor.watch(Arc::clone(self.session));
-                    }
-                    Err(error) => failed(
-                        &self.shared,
-                        &error,
-                        "retry the steer once the turn is running, or send the message after it finishes",
-                    ),
-                }
+                self.shared.app().handed.push(line.clone());
+                self.call(Kind::Ask, |session| async move {
+                    let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
+                    Came::Steered { line, taken }
+                });
                 self.dirty = true;
             }
             Action::Edit => {
@@ -595,13 +667,12 @@ impl Attended<'_> {
                 steer,
             } => self.send_skills(line, skills, steer).await?,
             Action::Interrupt => {
-                if let Err(error) = self.session.interrupt().await {
-                    failed(
-                        &self.shared,
-                        &error,
-                        "try stopping the turn again; /quit closes the session if it will not stop",
-                    );
-                }
+                self.call(Kind::Ask, |session| async move {
+                    Came::Done {
+                        done: session.interrupt().await,
+                        hint: "try stopping the turn again; /quit closes the session if it will not stop",
+                    }
+                });
                 self.dirty = true;
             }
             Action::Quit => self.shared.app().leave = true,
@@ -612,31 +683,29 @@ impl Attended<'_> {
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
                 // pending, which the reader should know.
-                if let Err(error) = self.session.resolve_approval(&id, decision).await {
-                    failed(
-                        &self.shared,
-                        &error,
-                        "the request is no longer pending; answer the prompt that is on screen",
-                    );
-                }
+                self.call(Kind::Ask, |session| async move {
+                    Came::Done {
+                        done: session.resolve_approval(&id, decision).await,
+                        hint: "the request is no longer pending; answer the prompt that is on screen",
+                    }
+                });
                 self.dirty = true;
             }
             Action::ResolveQuestion(id, reply) => {
-                if let Err(error) = self.session.resolve_question(&id, reply).await {
-                    failed(
-                        &self.shared,
-                        &error,
-                        "the question is no longer pending; answer the prompt that is on screen",
-                    );
-                }
+                self.call(Kind::Ask, |session| async move {
+                    Came::Done {
+                        done: session.resolve_question(&id, reply).await,
+                        hint: "the question is no longer pending; answer the prompt that is on screen",
+                    }
+                });
                 self.dirty = true;
             }
             Action::ResolvePermission(id, answer) => {
-                self.answer_permission(id, answer).await;
+                self.answer_permission(id, answer);
                 self.dirty = true;
             }
             Action::CyclePermissions => {
-                permission::cycle(&self.shared, &**self.session).await;
+                self.next_mode();
                 self.dirty = true;
             }
             Action::ForceStop => {
@@ -761,9 +830,9 @@ impl Attended<'_> {
         }
         if let Some((next, said)) = ran {
             self.stream = switch(&self.shared, &mut *self.session, next, said, &self.caps).await?;
-            // The turn being watched belonged to the session
-            // that was just put away.
-            self.monitor = Monitor::default();
+            self.monitor.put_away();
+        } else {
+            self.refresh_permissions();
         }
         // A `/reload` can change what the sandbox protects, and a
         // mention is kept from what it protects.
@@ -811,7 +880,7 @@ impl Attended<'_> {
             }
             Settled::Moved(next) => {
                 self.stream = next;
-                self.monitor = Monitor::default();
+                self.monitor.put_away();
                 true
             }
             Settled::Kept | Settled::AlreadyPlaced => true,
@@ -992,31 +1061,20 @@ pub(crate) fn finish(
 #[derive(Default)]
 struct Monitor {
     watching: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send>>>,
-    /// The sends whose turn has not started yet. Dropping one leaves its turn
-    /// running, so a session that was put away takes its sends with it.
-    sending: FuturesUnordered<BoxFuture<'static, std::result::Result<(), Unsent>>>,
-}
-
-/// A send the session took and could not start a turn for.
-struct Unsent {
-    /// The line it is shown as.
-    line: String,
-    error: Error,
-}
-
-impl Unsent {
-    /// Say why the turn did not start, and drop what was said about its line.
-    fn report(&self, shared: &Shared) {
-        shared.app().discard_mention_notes(&self.line);
-        failed(
-            shared,
-            &self.error,
-            "check the session is still running, then send it again",
-        );
-    }
+    /// What was asked of the session, and of the ones shown before it.
+    calls: Calls,
+    /// Whose turn it is to ask about the permission mode ([`Attended::next_mode`]).
+    modes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Monitor {
+    /// Forget the session that was watched, which another has taken the place of. What it
+    /// was asked goes on: an answer it is still owed has to reach it.
+    fn put_away(&mut self) {
+        self.watching = None;
+        self.modes = Arc::default();
+    }
+
     /// Start watching `session` for the turn that is running now.
     ///
     /// The probe holds its own handle rather than borrowing the one the loop
@@ -1037,23 +1095,19 @@ impl Monitor {
     /// counts the session as busy before anything after it asks either. A refusal
     /// already in hand is returned.
     fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
-        let session = Arc::clone(session);
-        let mut sending =
-            async move { session.send(servo_agent_sdk::Input::new(turn)).await }.boxed();
-        if let Some(sent) = sending.as_mut().now_or_never() {
-            return sent.map(drop);
-        }
         let line = line.to_owned();
-        self.sending.push(
-            async move {
-                sending
-                    .await
-                    .map(drop)
-                    .map_err(|error| Unsent { line, error })
-            }
-            .boxed(),
-        );
-        Ok(())
+        let sent = self.calls.make(session, Kind::Ask, |session| async move {
+            let sent = session.send(servo_agent_sdk::Input::new(turn)).await;
+            let taken = sent.map(drop);
+            Came::Sent { line, taken }
+        });
+        match sent {
+            Some(Landed {
+                came: Came::Sent { taken, .. },
+                ..
+            }) => taken,
+            _ => Ok(()),
+        }
     }
 
     /// The turn's outcome if it is in hand, and the probe let go of either way: a
@@ -1235,9 +1289,8 @@ async fn deliver(
             shared.app().unsent(line, problem, hint);
             return Ok(None);
         }
-        // The turn being watched belonged to the session that was just put away.
         Settled::Moved(stream) => {
-            *monitor = Monitor::default();
+            monitor.put_away();
             Some(stream)
         }
         Settled::Kept | Settled::AlreadyPlaced => None,
@@ -1321,7 +1374,7 @@ async fn send_command_turns(
     shared.app().waiting.sends_a_turn();
     let moved = match settle_placement(shared, session, caps).await {
         Ok(Settled::Moved(next)) => {
-            *monitor = Monitor::default();
+            monitor.put_away();
             Some(next)
         }
         Ok(Settled::Held { problem, hint }) => {
@@ -1378,7 +1431,7 @@ async fn send_inline_skill_turn(
     let notes = shared.app().take_mention_notes(line);
     let moved = match settle_placement(shared, session, caps).await {
         Ok(Settled::Moved(next)) => {
-            *monitor = Monitor::default();
+            monitor.put_away();
             // A move shows a fresh app, which never saw the line: show it and
             // what it named there, as the app it came from did.
             shared.app().slashed_with(line, files);
@@ -1517,7 +1570,6 @@ async fn slash(
     }
     refresh_reasoning(shared, &**session);
     refresh_branch(shared, &**session);
-    permission::refresh(shared, &**session).await;
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.

@@ -303,7 +303,12 @@ impl<'a> From<&'a App> for View<'a> {
                 .map(String::as_str)
                 .chain(app.waiting.texts())
                 .collect(),
-            steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
+            steering: app
+                .steering
+                .iter()
+                .map(|line| line.text.as_str())
+                .chain(app.handed.iter().map(String::as_str))
+                .collect(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),

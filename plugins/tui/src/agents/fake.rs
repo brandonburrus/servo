@@ -9,11 +9,12 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, BackgroundProcesses,
-    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
-    ChildHandle, ChildSpec, CommittedPayload, ContentPart, Error, Event, EventStream, ModelInfo,
-    MsgId, Result, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
-    StreamItem, TurnId, TurnOutcome, TurnReason,
+    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision, ApprovalId,
+    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
+    Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
+    PermissionMode, PermissionReport, QuestionId, QuestionReply, Result, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -168,6 +169,30 @@ pub(crate) struct FakeTree {
     pub(crate) exits: Mutex<Option<ExecOutcome>>,
     /// Why it takes no prompt, when it does not.
     pub(crate) refuses: Mutex<Option<String>>,
+    /// Every call made of it that a test can hold, in the order it heard of them.
+    pub(crate) heard: Arc<Mutex<Vec<String>>>,
+    /// The calls it sits on, each until the test says what it comes to.
+    slow: Arc<Slow>,
+    pub(crate) mode: Mutex<PermissionMode>,
+}
+
+type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
+
+/// Hear of `call`, and answer once the test lets it.
+async fn answered(heard: &Mutex<Vec<String>>, slow: &Slow, call: String) -> Result<()> {
+    let held = lock(slow)
+        .iter()
+        .find(|(name, _)| *name == call)
+        .map(|(_, answer)| answer.subscribe());
+    lock(heard).push(call);
+    let Some(mut held) = held else {
+        return Ok(());
+    };
+    let answer = held.wait_for(Option::is_some).await;
+    answer
+        .expect("the session outlives its calls")
+        .clone()
+        .expect("it is answered")
 }
 
 impl FakeTree {
@@ -184,11 +209,36 @@ impl FakeTree {
             ends: Mutex::new(TurnReason::Completed),
             exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
             refuses: Mutex::default(),
+            heard: Arc::default(),
+            slow: Arc::default(),
+            mode: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
         }
         Arc::new(tree)
+    }
+
+    /// Sit on `call` from now on, until [`FakeTree::answers`] says what it comes to.
+    pub(crate) fn sits_on(&self, call: &str) {
+        lock(&self.slow).push((call.to_owned(), watch::Sender::new(None)));
+    }
+
+    /// Answer every `call` it sits on, and any made later.
+    pub(crate) fn answers(&self, call: &str, answer: Result<()>) {
+        for (name, held) in lock(&self.slow).iter() {
+            if name == call {
+                held.send_replace(Some(answer.clone()));
+            }
+        }
+    }
+
+    pub(crate) fn heard(&self) -> Vec<String> {
+        lock(&self.heard).clone()
+    }
+
+    async fn hears(&self, call: String) -> Result<()> {
+        answered(&self.heard, &self.slow, call).await
     }
 
     /// Commit `payload` to whoever watches.
@@ -258,7 +308,11 @@ impl SessionRef for FakeTree {
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
-        Some(Arc::new(Jobs(Arc::clone(&self.jobs))))
+        Some(Arc::new(Jobs {
+            running: Arc::clone(&self.jobs),
+            heard: Arc::clone(&self.heard),
+            slow: Arc::clone(&self.slow),
+        }))
     }
 }
 
@@ -308,7 +362,42 @@ impl SessionDriver for FakeTree {
         Ok(TurnId::new("turn"))
     }
 
+    async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
+        self.hears(format!("steer {}", input.text)).await?;
+        if !*self.turn.borrow() {
+            return self.send(input).await.map(Delivery::Queued);
+        }
+        lock(&self.took).push(input.text);
+        Ok(Delivery::Steered(TurnId::new("turn")))
+    }
+
+    async fn resolve_approval(&self, id: &ApprovalId, decision: ApprovalDecision) -> Result<()> {
+        self.hears(format!("{id} {}", decision.as_str())).await
+    }
+
+    async fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        self.hears(format!("{id} {reply:?}")).await
+    }
+
+    async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
+        self.hears(format!("{id} {answer:?}")).await
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        self.hears("permissions".to_owned()).await?;
+        let mut report = PermissionReport::default();
+        report.mode = *lock(&self.mode);
+        Ok(report)
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        self.hears(format!("mode {mode:?}")).await?;
+        *lock(&self.mode) = mode;
+        Ok(())
+    }
+
     async fn run_shell(&self, command: &str) -> Result<CallId> {
+        self.hears(format!("!{command}")).await?;
         if *self.turn.borrow() {
             return Err(Error::Other("a turn is running".into()));
         }
@@ -350,6 +439,7 @@ impl SessionDriver for FakeTree {
     }
 
     async fn interrupt(&self) -> Result<()> {
+        self.hears("interrupt".to_owned()).await?;
         self.turn.send_replace(false);
         Ok(())
     }
@@ -365,7 +455,11 @@ impl SessionDriver for FakeTree {
 }
 
 /// As many running jobs as the counter says.
-struct Jobs(Arc<AtomicUsize>);
+struct Jobs {
+    running: Arc<AtomicUsize>,
+    heard: Arc<Mutex<Vec<String>>>,
+    slow: Arc<Slow>,
+}
 
 #[async_trait]
 impl BackgroundProcesses for Jobs {
@@ -396,7 +490,7 @@ impl BackgroundProcesses for Jobs {
     }
 
     fn active_ids(&self) -> Vec<String> {
-        (1..=self.0.load(Ordering::SeqCst))
+        (1..=self.running.load(Ordering::SeqCst))
             .map(|id| id.to_string())
             .collect()
     }
@@ -406,7 +500,8 @@ impl BackgroundProcesses for Jobs {
     }
 
     async fn stop_all(&self) -> Result<()> {
-        self.0.store(0, Ordering::SeqCst);
+        answered(&self.heard, &self.slow, "stop jobs".to_owned()).await?;
+        self.running.store(0, Ordering::SeqCst);
         Ok(())
     }
 

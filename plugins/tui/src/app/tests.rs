@@ -520,6 +520,14 @@ impl App {
     pub(crate) fn read_the_startup_question(&mut self) {
         self.startup_standing.stand();
     }
+
+    /// Leave the box that is up, if one is, standing long enough that `Enter` answers it.
+    pub(crate) fn read_the_box(&mut self) -> bool {
+        if let Some(standing) = self.standing() {
+            standing.stand();
+        }
+        self.approval.is_some() || self.question.is_some() || !self.permissions.is_empty()
+    }
 }
 
 /// What the startup question makes of a key with nothing held.

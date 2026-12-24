@@ -125,13 +125,18 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// Let nothing go until [`Held::unbar`]: there is nothing to send a line to.
+    /// Let nothing go until [`Held::unbar`]: there is nothing to send a line to, or
+    /// something is going on that a line has to come after.
     pub(crate) fn bar(&mut self) {
         self.barred = true;
     }
 
     pub(crate) fn unbar(&mut self) {
         self.barred = false;
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
     }
 
     /// Whether a line sent now has to wait: nothing may go, or one is waiting ahead of it.
