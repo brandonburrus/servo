@@ -22,14 +22,14 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
-    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, Message, ReportedAgent,
-    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
+    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, ReportedAgent, Result,
+    SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use mail::{Doorbell, Mail, Report};
-use record::Recorded;
+use record::{Owed, Recorded};
 
 use crate::actor::{Settled, Started};
 use crate::background::Background;
@@ -545,19 +545,6 @@ fn with_use(info: AgentInfo, used: Used) -> AgentInfo {
         .with_cost_micros(used.cost_micros)
 }
 
-/// The last thing the model said in `events`.
-fn last_words(events: &[Event]) -> Option<String> {
-    servo_agent_sdk::Transcript::from_events_ref(events)
-        .entries()
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.message {
-            Message::Assistant { .. } => Some(entry.message.text()),
-            _ => None,
-        })
-        .filter(|text| !text.trim().is_empty())
-}
-
 /// Start an agent below `lineage`'s session.
 pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<AgentHandle> {
     // Held until the agent is in the log, so a shutdown that begins now waits for it.
@@ -680,7 +667,7 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
     let _ = place.agents.0.host.set(Arc::clone(&lineage.host));
     for mut stored in recorded.into_values() {
         let cut_off = stored.state.is_none();
-        let owed = stored.owed || cut_off;
+        let latest = cut_off || stored.owed.last().is_some_and(|owed| !owed.continued);
         let (number, label) = (stored.number, stored.label.clone());
         let mut facts = Vec::new();
         let mut files = Vec::new();
@@ -689,46 +676,72 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         }
         // Closed already when it ended and nobody was told: closing it again changes
         // nothing and says what is there.
-        if owed && stored.spec.worktree.is_some() && !stored.unmade() {
+        if latest && stored.spec.worktree.is_some() && !stored.unmade() {
             let work = lineage.host.close_agent(&stored.spec).await;
             facts = work.facts;
             files = work.files;
         }
+        let session = stored.session.clone();
+        // What cannot be read has no words to tell, and is told as that.
+        let said = match &session {
+            Some(session) if cut_off || !stored.owed.is_empty() => {
+                stored_events(&lineage.host, session)
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
         if cut_off {
+            let turn = record::turn_since(&said, stored.turn.as_ref());
             stored.state = Some(AgentState::Interrupted);
             lineage.emitter.commit(CommittedPayload::AgentEnded {
                 id: number.to_string(),
                 state: AgentState::Interrupted,
-                child_id: stored.session.clone(),
-                turn: stored.turn.clone(),
+                child_id: session.clone(),
+                turn: turn.clone(),
                 reported: false,
             });
+            stored.owed.push(Owed {
+                state: AgentState::Interrupted,
+                turn: turn.clone(),
+                after: std::mem::replace(&mut stored.turn, turn),
+                continued: false,
+            });
         }
+        let owed = std::mem::take(&mut stored.owed);
         let agent = Arc::new(Agent::stored(&place.tree, stored));
         place.agents.insert(Arc::clone(&agent));
-        if !owed {
+        if owed.is_empty() {
             continue;
         }
-        let session = agent.cell().session.clone();
-        let answer = match &session {
-            Some(session) => stored_events(&lineage.host, session)
-                .await
-                .ok()
-                .and_then(|events| last_words(&events)),
-            None => None,
-        };
         let info = agent
             .describe(&lineage.host, &place.tree, number.to_string(), 0)
             .await;
-        agent.cell().answer.clone_from(&answer);
-        let reason = cut_off.then(|| Stop::Exiting.reason().to_owned());
         facts.insert(0, headline(&info, &label));
-        drop(place.agents.mail().post(Report {
-            agent: ReportedAgent::new(number.to_string(), session, agent.cell().turn.clone()),
-            facts,
-            words: words(reason.as_deref(), answer.as_deref(), &files),
-            wakes: false,
-        }));
+        for owed in owed {
+            let answer = record::words_for(&said, &owed);
+            let (facts, reason, files) = if owed.continued {
+                (
+                    vec![continued(number, &label, owed.state)],
+                    None,
+                    Vec::new(),
+                )
+            } else {
+                agent.cell().answer.clone_from(&answer);
+                let reason = cut_off.then(|| Stop::Exiting.reason());
+                (
+                    std::mem::take(&mut facts),
+                    reason,
+                    std::mem::take(&mut files),
+                )
+            };
+            drop(place.agents.mail().post(Report {
+                agent: ReportedAgent::new(number.to_string(), session.clone(), owed.turn),
+                facts,
+                words: words(reason, answer.as_deref(), &files),
+                wakes: false,
+            }));
+        }
     }
 }
 
@@ -1116,15 +1129,29 @@ fn name(label: &str) -> String {
     name
 }
 
-/// What Servo says about an ending, in facts it knows itself.
-fn headline(info: &AgentInfo, label: &str) -> String {
-    let verb = match info.state {
+/// How an ending is put after the agent's name.
+fn how(state: AgentState) -> &'static str {
+    match state {
         AgentState::Finished => "finished",
         AgentState::Failed => "failed",
         AgentState::Limited => "was stopped by a limit",
         AgentState::Interrupted => "was cut off when Servo exited",
         _ => "was stopped",
-    };
+    }
+}
+
+/// What Servo says about an ending that others followed. What it had used by then is
+/// not written down, so it is left out.
+fn continued(number: u64, label: &str, state: AgentState) -> String {
+    format!(
+        "agent {number} ({}) {} before it was given more to do",
+        name(label),
+        how(state)
+    )
+}
+
+/// What Servo says about an ending, in facts it knows itself.
+fn headline(info: &AgentInfo, label: &str) -> String {
     let plural = |count: u64, one: &str| {
         if count == 1 {
             format!("1 {one}")
@@ -1140,9 +1167,10 @@ fn headline(info: &AgentInfo, label: &str) -> String {
             format!(", costing {}", format_usd(micros as f64 / 1_000_000.0))
         });
     format!(
-        "agent {} ({}) {verb} after {} and {}{cost}",
+        "agent {} ({}) {} after {} and {}{cost}",
         info.id,
         name(label),
+        how(info.state),
         plural(info.requests, "request"),
         plural(info.tokens, "token"),
     )

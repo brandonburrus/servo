@@ -7,11 +7,12 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     AgentWorktree, BackgroundKind, BackgroundProcesses, BackgroundWake, CommandFilter,
-    Contributions, EventPayload, FinishReason, Input, ModelDelta, ModelRequest, ModelRequestAnswer,
-    ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv, Provider, RegisteredHook,
-    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionOps,
-    SpendLimits, TextDelta, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
+    Contributions, EventPayload, FinishReason, Input, Message, ModelDelta, ModelRequest,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv,
+    Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionHandle, SessionOps, SpendLimits, TextDelta, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger,
+    WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -1519,6 +1520,88 @@ async fn an_answer_that_ended_and_was_never_read_survives_a_crash() {
         top.report()
     );
     assert_eq!(top.told(1).await.len(), 1);
+}
+
+/// An agent that is given more to do before its first answer is read ends twice, and
+/// both answers are read after a crash.
+#[tokio::test]
+async fn every_answer_of_an_agent_that_ended_twice_survives_a_crash() {
+    let world = Arc::new(World::default());
+    {
+        let top = Top::over(Arc::clone(&world)).await;
+        // Waited for before the other starts, so that nothing reads what that one says.
+        top.start("hold:never").await;
+        let on = BackgroundWake::Job("1".to_owned());
+        assert_eq!(top.wake(on).await, [("1".to_owned(), true)]);
+        let agent = top.start("the first").await;
+        in_state(&agent, AgentState::Finished).await;
+        agent.send("the second").await.expect("sent");
+        in_state(&agent, AgentState::Finished).await;
+        world.crash();
+    }
+
+    let top = Top::over(Arc::clone(&world)).await;
+    top.session.send(Input::new("hello")).await.expect("sent");
+    top.session.wait_idle().await.expect("idle");
+    let told = top.told(3).await;
+    assert_eq!(
+        told.iter().map(|told| &*told.id).collect::<Vec<_>>(),
+        ["1", "2", "2"]
+    );
+    assert_ne!(told[1].turn, told[2].turn);
+    let report = top.report();
+    let at = |words: &str| {
+        report
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}: {report}"))
+    };
+    assert!(at("said the first") < at("said the second"), "{report}");
+    let notice = top.notices().pop().expect("a notice").0;
+    let first = "- agent 2 (agent) finished before it was given more to do\n";
+    assert!(notice.contains(first), "{notice}");
+    assert!(
+        notice.contains("- agent 2 (agent) finished after "),
+        "{notice}"
+    );
+
+    world.crash();
+    let top = Top::over(world).await;
+    top.session.send(Input::new("again")).await.expect("sent");
+    top.session.wait_idle().await.expect("idle");
+    assert_eq!(top.told(3).await.len(), 3, "nothing is told a second time");
+}
+
+/// What it said for the task before is not what it says about the one it was cut off in.
+#[tokio::test]
+async fn one_cut_off_after_it_was_continued_keeps_its_first_answer_apart() {
+    let world = Arc::new(World::default());
+    {
+        let top = Top::over(Arc::clone(&world)).await;
+        let agent = top.start("the first").await;
+        top.told(1).await;
+        in_state(&agent, AgentState::Finished).await;
+        agent.send("hold:never").await.expect("sent");
+        in_state(&agent, AgentState::Running).await;
+        eventually(|| {
+            world
+                .was_asked()
+                .contains(&"hold:never".to_owned())
+                .then_some(())
+        })
+        .await;
+        world.crash();
+    }
+    let top = Top::over(world).await;
+    top.session.send(Input::new("hello")).await.expect("sent");
+    top.session.wait_idle().await.expect("idle");
+    let told = top.told(2).await;
+    assert!(
+        told[1].turn.is_some() && told[0].turn != told[1].turn,
+        "{told:?}"
+    );
+    let report = top.report();
+    assert!(report.contains("It gave no answer."), "{report}");
+    assert!(!report.contains("said the first"), "{report}");
 }
 
 /// Its worktree was settled before the crash, and nobody was told what is in it.

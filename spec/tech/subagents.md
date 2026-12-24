@@ -523,8 +523,9 @@ use a definition with `worktree: true` without `--no-worktree`, as it cannot pas
   stored agent.
 - **Delivery is read from the log too.** `agent.report`, the message that carries results,
   names each agent and which of its turns ended. A result that is owed is delivered exactly
-  when such a message follows its `agent.ended` in the parent's log, so a crash can neither
-  lose nor repeat one.
+  when such a message follows its `agent.ended` in the parent's log and names the same turn, so a
+  crash can neither lose nor repeat one. An agent that was continued before its answer was read
+  can be owed several, and each is told.
 - These are new event kinds, so the log's schema version goes up. An older Servo refuses
   such a log and says to upgrade, as it does today.
 - **After a crash**, resuming the parent settles everything below it as ADR-0027 defines.
