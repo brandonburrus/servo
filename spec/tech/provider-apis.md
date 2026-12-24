@@ -110,7 +110,8 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **Thinking**: `thinking: { type: "adaptive", display: "summarized" }`, since newer models hide
   the text otherwise. Models that take only a token budget (Claude 4.5 and older, told by the model
   ID) run without thinking. `extra_body.thinking` wins over both, and `null` sends none.
-- **Effort**: `output_config.effort`.
+- **Effort**: `output_config.effort`, only ever the session's. One in `extra_body` is dropped, and a run
+  warns about it.
 - **Output limit**: `max_tokens` is required. It is `request.max_completion_tokens` if set, else
   the most the model allows as listed by the provider or the catalog, else 8,192. The number is
   chosen before encoding and recorded.

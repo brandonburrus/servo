@@ -199,6 +199,9 @@ The same settings apply as for `chat_completions`, with these differences:
 - **Request settings**: `seed`, and `temperature`, `top_p`, or `top_k` in
   `extra_body`, are refused, because the API does not take them. So is a
   `response_format` of `"json_object"`; use `json_schema`.
+- **Reasoning effort**: an `effort` in `extra_body.output_config` is never sent, and
+  Servo warns about one at startup. Declare the levels in
+  `capabilities.reasoning.efforts` instead.
 - **Files**: images and PDFs are sent. Audio is refused.
 - `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 

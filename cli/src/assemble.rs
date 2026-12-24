@@ -1000,23 +1000,36 @@ impl SessionRefresher for CliRefresher {
     }
 }
 
-/// The encoder sends `reasoning_effort` only from the session's level, so one a
-/// config still sets in `extra_body` is named rather than silently dropped.
+/// An encoder sends an effort only from the session's level, so one a config
+/// still sets in `extra_body` is named rather than silently dropped.
 pub(crate) fn ignored_effort_warnings(
     providers: &BTreeMap<String, ProviderConfig>,
 ) -> Vec<Warning> {
     providers
         .iter()
-        .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
-        .map(|(name, _)| {
+        .flat_map(|(name, provider)| {
+            let extra = &provider.extra_body;
+            let nested = provider.api == "messages"
+                && extra
+                    .get("output_config")
+                    .and_then(|output| output.get("effort"))
+                    .is_some_and(|effort| !effort.is_null());
+            [
+                (extra.contains_key("reasoning_effort"), "reasoning_effort"),
+                (nested, "output_config.effort"),
+            ]
+            .into_iter()
+            .filter_map(move |(set, key)| set.then_some((name, key)))
+        })
+        .map(|(name, key)| {
             Warning::new(
                 format!(
-                    "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels \
+                    "providers.{name}.extra_body.{key} is ignored: declare the levels \
                      in providers.{name}.capabilities.reasoning.efforts and the default in \
                      providers.{name}.models.<id>.default_reasoning_effort"
                 ),
                 format!(
-                    "remove providers.{name}.extra_body.reasoning_effort and set session \
+                    "remove providers.{name}.extra_body.{key} and set session \
                      reasoning effort or declare it in the provider's capabilities"
                 ),
             )
