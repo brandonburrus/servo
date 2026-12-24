@@ -291,6 +291,21 @@ fn a_quota_code_on_a_server_error_does_not_change_the_status_rule() {
     assert!(!status(503).is_quota());
 }
 
+/// Google has no credit left at a 402, which is never a rate limit.
+#[test]
+fn a_402_with_the_quota_code_is_an_exhausted_quota() {
+    let status = |api_error| Error::Status {
+        status: 402,
+        message: String::new(),
+        retry_after_ms: None,
+        api_error,
+    };
+    let quota = status(api_error(None, Some("insufficient_quota")));
+    assert!(quota.is_quota());
+    assert!(!quota.is_retryable());
+    assert!(!status(None).is_quota());
+}
+
 #[test]
 fn a_context_length_rejection_is_named_by_its_code() {
     let over = Error::Status {

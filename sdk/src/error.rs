@@ -195,12 +195,12 @@ impl Error {
 
     /// Whether the endpoint refused for want of quota or credit.
     ///
-    /// Only a 429 can say so: the code lives in the same error body as a plain
-    /// rate limit, and the status is what makes the difference between the two
-    /// worth reading.
+    /// Only a 429 or a 402 can say so: the code lives in the same error body as a
+    /// plain rate limit, and the status is what makes the difference between the
+    /// two worth reading.
     pub fn is_quota(&self) -> bool {
         const QUOTA: &str = "insufficient_quota";
-        self.status() == Some(429)
+        matches!(self.status(), Some(402 | 429))
             && self.api_error().is_some_and(|api_error| {
                 api_error.code.as_deref() == Some(QUOTA) || api_error.kind.as_deref() == Some(QUOTA)
             })
