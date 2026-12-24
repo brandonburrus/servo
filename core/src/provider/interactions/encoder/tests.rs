@@ -197,6 +197,27 @@ fn a_request_without_tools_sends_no_tool_choice() {
     assert!(body["generation_config"].get("tool_choice").is_none());
 }
 
+/// `context drop` can remove what stood before it.
+#[test]
+fn a_message_from_servo_can_open_the_conversation() {
+    let req = request(vec![
+        Message::Developer {
+            content: "a job finished".to_owned(),
+        },
+        assistant(vec![AssistantBlock::text("noted")]),
+        user("go on"),
+    ]);
+    let input = &body(&req)["input"];
+    assert_eq!(input[0]["type"], "user_input");
+    let text = input[0]["content"][0]["text"].as_str().expect("text");
+    assert!(
+        text.ends_with("not from the user.\n\na job finished"),
+        "{text}"
+    );
+    assert_eq!(input[1]["type"], "model_output");
+    assert_eq!(input[2]["type"], "user_input");
+}
+
 #[test]
 fn results_follow_their_calls_and_everything_else_comes_after_in_order() {
     let req = request(vec![
