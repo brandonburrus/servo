@@ -1393,6 +1393,13 @@ at the size of the band, so the two read as one kind of object.
   owner question is also open. The duration timers stay suppressed, the spinner
   turns even on an idle surface, and the row returns to the ordinary status when
   the keychain answers.
+  A wait of the surface's own takes the same row while the session is idle, so
+  nothing that takes a moment looks like nothing happening: `Running /<name>` for
+  a command, `Preparing the session` before a first prompt is sent, and `Closing
+  the previous session` after a switch, each once it has lasted 200 ms, so a
+  command that answers at once never flashes the row. A plugin's word, such as
+  `Creating new worktree`, is shown over it, and a list or a page on screen hides
+  it, because then the person is what the surface is waiting on.
   **The spinner is the point.** A word is a label that happens to be there; a
   word that is also turning is a surface at work, and it is the only thing that
   tells a person watching a turn which has produced nothing yet that nothing is

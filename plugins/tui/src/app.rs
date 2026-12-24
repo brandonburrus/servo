@@ -1109,6 +1109,10 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// What the surface itself is waiting on, such as a command or a session
+    /// being opened. Apart from [`Status`], which is the session's and decides
+    /// what a key does.
+    pub(crate) activity: Option<String>,
     /// A command that can be cancelled is running, and takes every other key.
     pub(crate) cancellable: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -1258,6 +1262,7 @@ impl App {
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            activity: None,
             cancellable: false,
             scroll: 0,
             bottom: 0,
@@ -1480,8 +1485,9 @@ impl App {
             changed = true;
         }
         if !self.status.busy() {
-            // A plugin's live status spins on an idle surface too.
-            if self.plugin_status.is_some() {
+            // A plugin's live status, or the surface's own wait, spins on an idle
+            // surface too.
+            if self.plugin_status.is_some() || self.activity.is_some() {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
             }

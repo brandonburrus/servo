@@ -13,8 +13,11 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The prefix of every branch Servo creates for a worktree.
-pub const BRANCH_PREFIX: &str = "servo/";
+use crate::activity::ACTIVITY;
+
+/// The prefix Servo's branches had before they were marked in git config, which
+/// still makes a branch one of Servo's.
+const LEGACY_BRANCH_PREFIX: &str = "servo/";
 
 /// The longest worktree name accepted, so a path stays short enough to read.
 const MAX_NAME: usize = 48;
@@ -307,8 +310,7 @@ fn parse_head(head: &str) -> Option<Head> {
 }
 
 /// Check a worktree name: lowercase letters, digits, `.`, `_`, and `-`, starting
-/// with a letter or digit, at most 48 characters, and a valid branch name once
-/// `servo/` is put in front of it.
+/// with a letter or digit, at most 48 characters, and a valid branch name.
 ///
 /// # Errors
 ///
@@ -342,6 +344,16 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// `name` under the configured `prefix`, which is both a worktree's directory
+/// below the repository's and its branch. An empty `prefix` leaves it as it is.
+#[must_use]
+pub fn prefixed(prefix: &str, name: &str) -> String {
+    match prefix {
+        "" => name.to_owned(),
+        prefix => format!("{prefix}/{name}"),
+    }
+}
+
 /// A fresh drawn name: an adjective, a noun, and `SUFFIX_LEN` lowercase hex
 /// characters, each joined by `-` (`mechanical-dragon-7d2`), under `prefix`
 /// (`agents/mechanical-dragon-7d2`) when `prefix` is not empty.
@@ -359,11 +371,7 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
         .iter()
         .map(|byte| std::char::from_digit(u32::from(byte % 16), 16).unwrap_or('0'))
         .collect();
-    let name = format!("{adjective}-{noun}-{suffix}");
-    Ok(match prefix {
-        "" => name,
-        prefix => format!("{prefix}/{name}"),
-    })
+    Ok(prefixed(prefix, &format!("{adjective}-{noun}-{suffix}")))
 }
 
 /// Read a pipe to EOF, or keep at most `limit` bytes and report that more
@@ -535,7 +543,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<bool, Refusal> {
 pub struct Created {
     /// Where it is.
     pub path: PathBuf,
-    /// The branch it is on: `servo/<name>`.
+    /// The branch it is on: its directory below the repository's.
     pub branch: String,
     /// The commit it branched from, abbreviated.
     pub base: String,
@@ -546,12 +554,11 @@ pub struct Created {
     pub left_changes: bool,
 }
 
-/// Create a worktree of `source`'s repository at `<root>/<repo>/<name>` on a
-/// new `servo/<name>` branch, from `source`'s HEAD.
+/// Create a worktree of `source`'s repository at `<root>/<repo>/<branch>` on a
+/// new branch from `source`'s HEAD, marked in git config as one of Servo's.
 ///
-/// With no `name`, one is drawn under `prefix` ([`drawn_name`]), trying again
-/// while the drawn one is taken; an empty `prefix` draws one with no leading
-/// segment. A name given explicitly ignores `prefix` entirely.
+/// The branch is `name` under `prefix` ([`prefixed`]). With no `name`, one is
+/// drawn ([`drawn_name`]), trying again while the drawn one is taken.
 ///
 /// # Errors
 ///
@@ -563,6 +570,7 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
+    let _busy = ACTIVITY.adding();
     let checkout = Checkout::detect(source).ok_or_else(|| {
         Refusal::hinted(
             format!("{} is not in a git checkout", source.display()),
@@ -590,19 +598,8 @@ pub fn add(
     let (path, branch) = match name {
         Some(name) => {
             validate_name(name)?;
-            // A name equal to the prefix a drawn name is given would make a
-            // branch (`servo/<name>`) that every later drawn branch
-            // (`servo/<prefix>/<drawn>`) collides with: git refuses a ref that is
-            // both a leaf and a directory of other refs.
-            if !prefix.is_empty() && name == prefix {
-                return Err(Refusal::hinted(
-                    format!("{name} is the configured worktree.default_prefix"),
-                    "choose a different name, or set worktree.default_prefix to \
-                     something else: a name drawn under this prefix would collide \
-                     with this branch",
-                ));
-            }
-            let (path, branch) = (group.join(name), format!("{BRANCH_PREFIX}{name}"));
+            let branch = prefixed(prefix, name);
+            let path = group.join(&branch);
             if path.exists() {
                 return Err(Refusal::hinted(
                     format!("{} already exists", path.display()),
@@ -638,6 +635,13 @@ pub fn add(
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
         ],
     )?;
+    // Marked only once this call has made the branch, so one that loses a race
+    // for the name never touches the winner's mark.
+    if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
+        let _ = remove(source, &path);
+        let _ = delete_branch(source, &branch);
+        return Err(refusal);
+    }
     Ok(Created {
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
@@ -651,8 +655,8 @@ pub fn add(
 
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
     for _ in 0..RANDOM_NAME_TRIES {
-        let name = drawn_name(prefix)?;
-        let (path, branch) = (group.join(&name), format!("{BRANCH_PREFIX}{name}"));
+        let branch = drawn_name(prefix)?;
+        let path = group.join(&branch);
         if !path.exists() && !branch_exists(source, &branch)? {
             return Ok((path, branch));
         }
@@ -661,6 +665,26 @@ fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, Stri
         format!("no free worktree name under {}", group.display()),
         "name the worktree yourself",
     ))
+}
+
+/// The config key that marks `branch` as one Servo created, holding the branch's
+/// own name: `git branch -c` and `-m` carry the key to another name, which the
+/// value then no longer matches. git removes it with the branch.
+fn marker(branch: &str) -> String {
+    format!("branch.{branch}.servo")
+}
+
+/// Whether Servo created `branch`, so removing its worktree may delete it.
+///
+/// # Errors
+///
+/// git could not be run at all.
+pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+    if branch.starts_with(LEGACY_BRANCH_PREFIX) {
+        return Ok(true);
+    }
+    Ok(run_git(dir, &["config", "--get", &marker(branch)])?
+        .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
@@ -939,6 +963,7 @@ pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, R
 ///
 /// git refused.
 pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
+    let _busy = ACTIVITY.removing();
     git(main, &["worktree", "remove", "--", &path.to_string_lossy()]).map(|_| ())
 }
 

@@ -18,7 +18,8 @@ pub struct ConfigError {
     source: Option<String>,
     problem: String,
     hint: String,
-    trust_gate: Option<ProjectTrustGate>,
+    /// Boxed, so every `Result` that carries this error stays small.
+    trust_gate: Option<Box<ProjectTrustGate>>,
 }
 
 /// The untrusted project config that stopped a load, or that a
@@ -27,12 +28,29 @@ pub struct ConfigError {
 pub struct ProjectTrustGate {
     root: ProjectRoot,
     keys: Vec<String>,
+    why: Option<String>,
 }
 
 impl ProjectTrustGate {
     /// A refusal or skip for `root` covering the configured gated `keys`.
     pub fn new(root: ProjectRoot, keys: Vec<String>) -> Self {
-        Self { root, keys }
+        Self {
+            root,
+            keys,
+            why: None,
+        }
+    }
+
+    /// The same gate, saying why a worktree of a trusted checkout is not trusted.
+    #[must_use]
+    pub fn because(mut self, why: Option<&str>) -> Self {
+        self.why = why.map(str::to_owned);
+        self
+    }
+
+    /// Why a worktree of a trusted checkout is not trusted, when that is the case.
+    pub fn why(&self) -> Option<&str> {
+        self.why.as_deref()
     }
 
     /// The canonical project root the decision applies to.
@@ -90,23 +108,26 @@ impl ConfigError {
     /// A project config that needs explicit trust before it can be loaded.
     pub fn trust_required(gate: ProjectTrustGate) -> Self {
         let listed = gate.keys().join(", ");
+        let why = gate
+            .why()
+            .map_or_else(String::new, |why| format!(" ({why})"));
         Self {
             source: None,
             problem: format!(
-                "project {} is not trusted, and its config sets {listed}",
+                "project {} is not trusted{why}, and its config sets {listed}",
                 gate.root()
             ),
             hint: format!(
                 "run servo trust grant in {} to trust this project's config",
                 gate.root()
             ),
-            trust_gate: Some(gate),
+            trust_gate: Some(Box::new(gate)),
         }
     }
 
     /// The typed trust refusal, when this error is one.
     pub fn trust_gate(&self) -> Option<&ProjectTrustGate> {
-        self.trust_gate.as_ref()
+        self.trust_gate.as_deref()
     }
 
     /// Whatever the message points the reader at, if anything.

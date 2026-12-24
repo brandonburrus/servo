@@ -839,3 +839,58 @@ fn a_stand_in_layer_with_no_file_parent_leaves_relative_paths_alone() {
         resolved.servers["github"]
     );
 }
+
+/// A linked worktree is handed its main checkout's approvals, which were given
+/// for paths under the checkout: a server with a relative command is approved
+/// there too, and runs the worktree's own copy. An approval the worktree was
+/// given itself is never read as the checkout would read the definition.
+#[test]
+fn an_approval_inherited_from_the_main_checkout_covers_relative_paths() {
+    let settings = json!({ "servers": { "local": { "command": "./bin/server", "cwd": "work" } } });
+    let resolve_in = |root: &str, host: servo_agent_sdk::HostContext| {
+        let layers = vec![layer(
+            ConfigScope::Project,
+            &format!("{root}/.servo.json"),
+            settings.clone(),
+        )];
+        resolve(
+            &PluginConfig::new(Map::new())
+                .with_extension(layers)
+                .with_host(host),
+        )
+        .expect("resolves")
+    };
+    let trusted = |root: &str| servo_agent_sdk::HostContext::new().with_project(root, true);
+    let digest = resolve_in("/main", trusted("/main")).servers["local"]
+        .def
+        .definition_sha256();
+    let given = servo_agent_sdk::ProjectApproval::new("mcp", "local", digest);
+
+    let inherited = resolve_in(
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone().given_in("/main")),
+    );
+    assert!(inherited.servers["local"].approved);
+    assert!(
+        matches!(&inherited.servers["local"].def.transport,
+                Transport::Stdio { command, .. } if command == "/worktree/bin/server"),
+        "{:?}",
+        inherited.servers["local"].def
+    );
+
+    // The same digest, recorded for the worktree itself, approves nothing: what
+    // would run is the worktree's file, which nobody approved.
+    let own = resolve_in(
+        "/worktree",
+        trusted("/worktree").with_approval(given.clone()),
+    );
+    assert!(!own.servers["local"].approved);
+
+    let untrusted = resolve_in(
+        "/worktree",
+        servo_agent_sdk::HostContext::new()
+            .with_project("/worktree", false)
+            .with_approval(given.given_in("/main")),
+    );
+    assert!(!untrusted.servers["local"].approved);
+}

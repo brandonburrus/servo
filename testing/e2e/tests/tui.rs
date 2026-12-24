@@ -4240,7 +4240,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         .expect("a name")
         .to_string_lossy()
         .into_owned();
-    surface.wait_for(&format!("servo/agents/{first}"));
+    surface.wait_for(&format!("agents/{first}"));
     let sessions = std::fs::read_dir(home.join(".servo/sessions"))
         .expect("the session store")
         .filter_map(|entry| {
@@ -4271,13 +4271,16 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // `/worktree new` opens a fresh session in another worktree.
     surface.type_at("/worktree new second\r");
     surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/second");
-    assert!(home.join(".servo/worktrees/proj/second/README").is_file());
+    surface.wait_for("agents/second");
+    assert!(
+        home.join(".servo/worktrees/proj/agents/second/README")
+            .is_file()
+    );
 
     // Bare `/worktree` names this checkout: a worktree of `proj`, on its branch.
     surface.type_at("/worktree\r");
     surface.wait_for("a worktree of");
-    surface.wait_for("servo/second");
+    surface.wait_for("agents/second");
 
     // `/branch main` is refused: `main` is checked out in the repository's main
     // checkout, which this worktree is not, whether or not a session holds it.
@@ -4291,7 +4294,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
 
     // `/worktree ls` lists the three checkouts.
     surface.type_at("/worktree ls\r");
-    surface.wait_for("servo/second");
+    surface.wait_for("agents/second");
 
     // The first worktree is free now but dirty: removing it is refused, naming
     // the file, until it is cleaned.
@@ -4305,7 +4308,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     std::fs::remove_file(made[0].join("scratch")).expect("cleaned");
 
     // Clean now: removing it asks, then removes it. `/branch feature` moved it
-    // off its `servo/*` name earlier, so the branch is kept as not Servo's own
+    // off the branch Servo made earlier, so the branch is kept as not Servo's own
     // to delete, merged or not.
     surface.type_at(&format!("/worktree rm {first}\r"));
     // "Remove " is the question's own first lead, always at the start of its
@@ -4322,7 +4325,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         !git_in(&repo, &["branch", "--list", "feature"])
             .trim()
             .is_empty(),
-        "a branch not named servo/* is kept however the removal went"
+        "a branch Servo did not create is kept however the removal went"
     );
 
     // A worktree with a commit nothing else reaches keeps its branch, named,
@@ -4330,24 +4333,24 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // another to free it, since a session cannot remove the one it is in.
     surface.type_at("/worktree new ahead\r");
     surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/ahead");
-    let ahead = home.join(".servo/worktrees/proj/ahead");
+    surface.wait_for("agents/ahead");
+    let ahead = home.join(".servo/worktrees/proj/agents/ahead");
     git_in(
         &ahead,
         &["commit", "--quiet", "--allow-empty", "-m", "ahead of main"],
     );
     surface.type_at("/worktree new elsewhere\r");
     surface.wait_for("Opened a new session in");
-    surface.wait_for("servo/elsewhere");
+    surface.wait_for("agents/elsewhere");
 
     surface.type_at("/worktree rm ahead\r");
     surface.wait_for("nothing else reaches");
     surface.wait_for("ahead of main");
     surface.type_at("yes\r");
-    surface.wait_for("branch servo/ahead is kept");
+    surface.wait_for("branch agents/ahead is kept");
     assert!(!ahead.exists(), "the worktree itself was still removed");
     assert!(
-        !git_in(&repo, &["branch", "--list", "servo/ahead"])
+        !git_in(&repo, &["branch", "--list", "agents/ahead"])
             .trim()
             .is_empty(),
         "its unmerged branch was kept"
@@ -5016,6 +5019,46 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     surface.wait_for("neither $VISUAL nor $EDITOR names an editor");
     surface.wait_for("set one, such as EDITOR=vi");
     surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// An automatic worktree that does not come out trusted says which file differs,
+/// as the one `/worktree new` makes does: here the checkout's skill has an edit
+/// that was trusted but never committed.
+#[test]
+fn an_automatic_worktree_that_is_not_trusted_says_why() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    let skill = repo.join(".agents/skills/hello");
+    for directory in [&home.join(".servo"), &skill] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    let write = |body: &str| {
+        let skill_file = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
+        std::fs::write(skill.join("SKILL.md"), skill_file).expect("a skill");
+    };
+    write("Say hello.");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git_in(&repo, &["add", ".agents"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    write("Say hello twice.");
+    let mock = Mock::start(vec![saying("answered in the worktree")]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "hello", "answered in the worktree");
+    // One word of the warning, which no wrap can split.
+    surface.wait_for("differs");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

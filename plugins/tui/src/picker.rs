@@ -201,7 +201,9 @@ pub(crate) fn boxed(area: Rect, picker: &Picker) -> Rect {
         .rows
         .iter()
         .map(needed)
-        .chain(std::iter::once(4 + list::cells(&picker.title)))
+        // The corners, the rule, and a space either side of the title: the five
+        // cells `top` takes off the width before it cuts one.
+        .chain(std::iter::once(5 + list::cells(&picker.title)))
         .max()
         .unwrap_or(0);
     let width = (widest as u16).min(area.width).max(area.width.min(8));

@@ -15,7 +15,7 @@ pub const ID: &str = "worktree";
 /// The directory under the Servo home that worktrees go in when `root` is unset.
 const DEFAULT_ROOT: &str = "worktrees";
 
-/// The leading path segment a drawn name gets when `default_prefix` is unset.
+/// The leading path segment a worktree's name gets when `default_prefix` is unset.
 const DEFAULT_PREFIX: &str = "agents";
 
 fn default_prefix() -> String {
@@ -27,15 +27,14 @@ fn default_prefix() -> String {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// Where worktrees are created, as `<root>/<repo>/<name>`: an absolute path
+    /// Where worktrees are created, as `<root>/<repo>/<branch>`: an absolute path
     /// or one starting with `~/`. Unset means `<SERVO_HOME>/worktrees`.
     pub root: Option<String>,
     /// Give every new top-level session a worktree of its own, on its first
     /// prompt. Off by default: a person who never asked for checkouts gets none.
     pub auto: bool,
-    /// The leading path segment a drawn name is given, as `<prefix>/<name>`.
-    /// Empty turns the prefix off. Read only when a worktree is made with no
-    /// name of its own; it does nothing to one you name yourself.
+    /// The leading path segment every new worktree's name is given, typed or
+    /// drawn, as `<prefix>/<name>`. Empty turns the prefix off.
     #[serde(default = "default_prefix")]
     pub default_prefix: String,
 }

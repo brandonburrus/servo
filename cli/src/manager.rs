@@ -649,7 +649,7 @@ impl Manager {
         let attachments = open.attachments.clone();
         let asked = open.clone();
         let at_once = self.at_once;
-        let (prepared, deferred, notes) = tokio::task::spawn_blocking(move || {
+        let (prepared, deferred, notes, warnings) = tokio::task::spawn_blocking(move || {
             // Refused while nothing is stored: the worktree's own config decides
             // for a session made in one, and a worktree refused here is discarded.
             let arranged = arranged(prepared, worktree, at_once, &asked, |path| {
@@ -697,7 +697,7 @@ impl Manager {
             rewrite,
             unsettled,
             descendants: Vec::new(),
-            warnings: Vec::new(),
+            warnings,
             deferred,
             open,
             notes,
@@ -943,9 +943,11 @@ impl Manager {
                 "set the reasoning effort again in the new worktree session, then retry",
             ));
         }
+        let note = made.lines().join("\n");
+        opened.warnings.extend(made.untrusted);
         Ok(Move::Moved {
             opened: Box::new(opened),
-            note: made.lines().join("\n"),
+            note,
         })
     }
 }
@@ -1376,17 +1378,21 @@ fn accepted(prepared: &app::Prepared, attachments: &[Attachment]) -> std::result
     )
 }
 
+/// What [`arranged`] settled: what the session is built from, a deferral the
+/// first send settles, and what to say and warn about where it works.
+type Arranged = (app::Prepared, Option<Deferred>, Vec<String>, Vec<Warning>);
+
 /// What a new session is built from, given where it was asked to work: the
 /// prepared source, with a deferral for `Auto` that the first send settles (or,
 /// `at_once`, the worktree made now), or a session `prepare_in` prepared again in
-/// the worktree `New` made, with what to say about where it works.
+/// the worktree `New` made, with what to say and warn about where it works.
 fn arranged(
     prepared: app::Prepared,
     choice: WorktreeChoice,
     at_once: bool,
     open: &OpenOptions,
     prepare_in: impl FnOnce(&str) -> std::result::Result<app::Prepared, Fail>,
-) -> std::result::Result<(app::Prepared, Option<Deferred>, Vec<String>), Fail> {
+) -> std::result::Result<Arranged, Fail> {
     let (worktrees, made) = match choice {
         WorktreeChoice::Auto => {
             let worktrees = Worktrees::of(&prepared)?;
@@ -1398,10 +1404,12 @@ fn arranged(
                     worktrees,
                     open: open.clone(),
                 });
-                return Ok((prepared, deferred, Vec::new()));
+                return Ok((prepared, deferred, Vec::new(), Vec::new()));
             }
             match worktrees.place(&prepared.cwd)? {
-                Placement::Kept(note) => return Ok((prepared, None, note.into_iter().collect())),
+                Placement::Kept(note) => {
+                    return Ok((prepared, None, note.into_iter().collect(), Vec::new()));
+                }
                 Placement::Made(made) => (worktrees, made),
             }
         }
@@ -1410,10 +1418,15 @@ fn arranged(
             let made = worktrees.create(&prepared.cwd, name.as_deref())?;
             (worktrees, made)
         }
-        _ => return Ok((prepared, None, Vec::new())),
+        _ => return Ok((prepared, None, Vec::new(), Vec::new())),
     };
     match made.workspace().and_then(prepare_in) {
-        Ok(next) => Ok((next, None, made.lines())),
+        Ok(next) => Ok((
+            next,
+            None,
+            made.lines(),
+            made.untrusted.into_iter().collect(),
+        )),
         Err(error) => {
             worktrees.discard(&prepared.cwd, &made.created);
             Err(error)

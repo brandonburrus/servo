@@ -9,7 +9,7 @@ use std::path::Path;
 
 use servo_agent_core::{
     ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources,
-    TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
+    Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
 use servo_agent_sdk::{StartupQuestion, Warning};
@@ -116,18 +116,19 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
             let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
             let root = content.root().clone();
             let store = TrustStore::for_env(&sources.env).map_err(trust_fail)?;
-            if store.status(&content).map_err(trust_fail)? {
+            let Standing::Untrusted(why) = store.standing(&content).map_err(trust_fail)? else {
                 return Ok(Inspection {
                     question: None,
                     loaded: Some(loaded),
                 });
-            }
+            };
+            let why = because(why.as_deref());
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
                     content,
                     ask: StartupQuestion::new(
-                        format!("Project {root} is not trusted."),
+                        format!("Project {root} is not trusted{why}."),
                         "Trust this project?",
                         vec!["Trust".to_owned(), "Decline".to_owned()],
                     ),
@@ -143,6 +144,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
             let root = gate.root().clone();
             let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
             let keys = gate.keys().join(", ");
+            let why = because(gate.why());
             let skipped_sources = sources
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
@@ -152,7 +154,7 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
                     sources: sources.clone(),
                     content,
                     ask: StartupQuestion::new(
-                        format!("Project {root} is not trusted, and its config sets {keys}."),
+                        format!("Project {root} is not trusted{why}, and its config sets {keys}."),
                         "Trust this project and load its config?",
                         vec!["Trust".to_owned(), "Decline".to_owned()],
                     ),
@@ -226,17 +228,22 @@ fn run_with(
     let store = TrustStore::for_env(env).map_err(trust_fail)?;
     match args {
         TrustArgs::Status { json } => {
-            let trusted = store.status(&content).map_err(trust_fail)?;
+            let standing = store.standing(&content).map_err(trust_fail)?;
             if json {
                 let line = serde_json::json!({
                     "root": root.as_path().to_string_lossy(),
-                    "trusted": trusted,
+                    "trusted": !matches!(standing, Standing::Untrusted(_)),
                 });
                 writeln!(out, "{line}").map_err(write_error)?;
             } else {
                 writeln!(out, "{}", style::stdout(format_args!("Project: {root}")))
                     .map_err(write_error)?;
-                let trusted = if trusted { "yes" } else { "no" };
+                let trusted = match standing {
+                    Standing::Granted => "yes".to_owned(),
+                    Standing::Inherited(main) => format!("yes, inherited from {main}"),
+                    Standing::Untrusted(why) => format!("no{}", because(why.as_deref())),
+                    _ => "no".to_owned(),
+                };
                 writeln!(out, "{}", style::stdout(format_args!("Trusted: {trusted}")))
                     .map_err(write_error)?;
             }
@@ -252,16 +259,24 @@ fn run_with(
         }
         TrustArgs::Revoke => {
             let changed = store.revoke(&root).map_err(trust_fail)?;
-            let line = if changed {
-                format!("Revoked trust for {root}.")
-            } else {
-                format!("{root} was not trusted.")
+            let line = match store.standing(&content).map_err(trust_fail)? {
+                // Saying it is revoked would be wrong: the project is still trusted.
+                Standing::Inherited(main) => format!(
+                    "{root} is still trusted: it inherits that from {main}. Run servo trust revoke there to end it."
+                ),
+                _ if changed => format!("Revoked trust for {root}."),
+                _ => format!("{root} was not trusted."),
             };
             writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
         }
     }
     out.flush().map_err(write_error)?;
     Ok(0)
+}
+
+/// `why` as it follows "not trusted" in a sentence.
+fn because(why: Option<&str>) -> String {
+    why.map_or_else(String::new, |why| format!(" ({why})"))
 }
 
 fn trust_fail(error: TrustError) -> Fail {

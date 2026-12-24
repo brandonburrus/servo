@@ -15,6 +15,9 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   path anchoring must stay before the digest. User-scope entries are always approved;
   project entries need `host.approves("mcp", name, &digest)` for trusted current
   content, and config secret references cannot start with the reserved `mcp/` prefix.
+  A worktree that inherits trust is handed its main checkout's approvals, whose
+  digests anchor relative paths in the checkout, so `approved_in_checkout` also
+  matches the definition anchored there. Changing anchoring changes both.
 - `plugin.rs` registers one `McpCommand` per effective approved server plus the
   `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
   command and starts nothing. `register` must stay passive (no connections): the host also

@@ -125,8 +125,12 @@ Accepting records the project's current files and loads its settings. Declining
 follows `trust.deny_behavior`: `quit` is the default and exits without a session;
 `no_config` starts with the project's settings skipped and a notice naming them.
 A child session inherits its parent's choice. Trusting a project never unlocks
-the user-only keys above. A worktree Servo creates inherits its source's trust
-when its `.servo.json` and `SKILL.md` files match, so it does not ask again.
+the user-only keys above.
+
+A git worktree of a trusted project is trusted too, without a second question,
+while each of its `.servo.json` and `SKILL.md` files matches the main checkout's.
+When one does not, Servo names it. See
+[`servo trust`](/reference/commands/trust/#worktrees).
 
 ### What trust unlocks
 

@@ -7,8 +7,8 @@ order: 25
 `worktree` gives a session its own linked git worktree on its own branch, so two
 sessions in one repository stop editing the same files and sharing one branch.
 Servo creates and removes these worktrees itself rather than through the agent's
-`bash` tool, and a new checkout takes the trust decision of the checkout it came
-from. The default build links the plugin. Setting `worktree.disabled: true` in
+`bash` tool, and a new checkout of a trusted project is trusted while its project
+files match. The default build links the plugin. Setting `worktree.disabled: true` in
 user config removes it.
 
 ## Contributions
@@ -18,35 +18,43 @@ user config removes it.
   repository's worktrees, and remove one Servo created.
 - The [`/branch`](/reference/slash-commands/branch/) slash command: report the
   session's branch, or switch it in place.
+- A live status in the terminal interface, `Creating new worktree` or
+  `Removing worktree`, while one is being made or removed.
 - The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
   read by [`servo run --worktree`](/reference/commands/run/#worktrees), by
   `/worktree new`, and by automatic worktrees.
 
 ## Where a worktree goes
 
-Every worktree Servo creates sits at `<worktree.root>/<repo>/<name>`, on a new
-branch `servo/<name>` branched from the HEAD of the directory it was created
-from. `worktree.root` defaults to `<SERVO_HOME>/worktrees`, which is
-`~/.servo/worktrees` when `SERVO_HOME` is unset.
+Every worktree Servo creates sits at `<worktree.root>/<repo>/<branch>`, on a new
+branch branched from the HEAD of the directory it was created from. The branch
+is the name under `worktree.default_prefix` (`agents/fix-login`), or the bare
+name when the prefix is empty. `worktree.root` defaults to
+`<SERVO_HOME>/worktrees`, which is `~/.servo/worktrees` when `SERVO_HOME` is
+unset.
+
+Servo marks each branch it creates with `branch.<branch>.servo` in the
+repository's git config, holding the branch's name, so removing the worktree
+deletes only its own branches: a copy or a renamed branch is yours. A branch
+starting `servo/`, from an earlier Servo, counts too.
 
 A name you choose must:
 
 - start with a lowercase letter or a digit, followed by up to 47 more lowercase
   letters, digits, dots (`.`), underscores (`_`), or hyphens (`-`), so 48
   characters at most;
-- make a branch name git accepts once `servo/` is in front of it, so a name
-  containing `..` or ending in `.lock` is refused;
-- not name a worktree directory or a `servo/<name>` branch that already exists.
+- make a branch name git accepts, so a name containing `..` or ending in `.lock`
+  is refused;
+- not name a worktree directory or a branch that already exists.
 
 Without a name, Servo draws one from a word list: an adjective, a noun, and
 three lowercase hex characters, joined by hyphens (`mechanical-dragon-7d2`).
-`worktree.default_prefix` (default `"agents"`) gives a drawn name a leading path
-segment, so the worktree lands at
-`<worktree.root>/<repo>/agents/mechanical-dragon-7d2` on branch
-`servo/agents/mechanical-dragon-7d2`; set it to `""` to drop the segment.
 
-It applies only to a name Servo draws itself and follows the same character
-rules as a name you choose, so it must be a single path segment (no `/`).
+`worktree.default_prefix` (default `"agents"`) goes in front of a drawn name and
+a chosen one alike, so the worktree lands at
+`<worktree.root>/<repo>/agents/mechanical-dragon-7d2` on branch
+`agents/mechanical-dragon-7d2`. It follows the same character rules as a name,
+so it is a single path segment (no `/`), and `""` drops it.
 
 A session started in a worktree records the worktree as its working directory.
 Resuming it reopens it there, and a resume never creates a second worktree.
@@ -97,21 +105,15 @@ The session stays where it is, with one note saying why, when its directory:
 
 ## Trust
 
-Trust is kept per project root and content digest, and a worktree is a root of
-its own (see [`servo trust`](/reference/commands/trust/)).
+A linked worktree is trusted when the repository's main checkout is trusted and
+every `.servo.json` and `SKILL.md` in the worktree matches the file at the same
+path there. This holds for a worktree Servo creates and for one you add with
+`git worktree add` (see [`servo trust`](/reference/commands/trust/#worktrees)).
 
-When Servo creates a worktree, it gives the new root a grant only when the
-source is trusted and the new worktree's `.servo.json` and `SKILL.md` content
-matches the source's digest; otherwise it revokes any trust entry for that root,
-replacing whatever an earlier worktree at the same path left in the store.
-
-A fresh worktree of a trusted project with tracked project config therefore
-loads that config without the terminal interface asking again, while an
-untracked `.servo.json` in the source leaves the worktree untrusted and asks.
-
-Removing a worktree with `/worktree rm` revokes its root. A worktree you create
-yourself with `git worktree add` gets no decision from Servo; trust it with
-`servo trust grant` like any other project.
+When one of those files differs, the worktree starts untrusted and Servo names
+the file. A branch that changes `.servo.json`, or an uncommitted edit to it in
+the main checkout, are the usual causes. Removing a worktree with `/worktree rm`
+drops any grant of its own.
 
 ## Seeing which checkout a session edits
 
@@ -145,9 +147,9 @@ or enable the plugin again and use `/worktree rm`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
+| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
 | `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
-| `default_prefix` | `"agents"` | The leading path segment a drawn name gets (`<prefix>/<adjective>-<noun>-<3 hex characters>`). Empty turns it off. Applies only to names Servo draws itself, never one you choose. |
+| `default_prefix` | `"agents"` | The segment every new branch goes under (`<prefix>/<name>`). Empty turns it off. |
 
 Any other key stops startup and names it. The host-owned `worktree.disabled`
 applies. A project `.servo.json` may set the entry only when the project root is
