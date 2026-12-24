@@ -12,6 +12,8 @@ use servo_agent_sdk::{
 use super::*;
 use crate::{NewSession, OpenSession, SessionStore};
 
+mod interactions;
+
 type Attempt = Vec<super::super::Result<ModelDelta>>;
 
 /// Encodes as the Messages API and answers from a script.
