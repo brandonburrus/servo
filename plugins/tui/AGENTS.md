@@ -9,8 +9,19 @@ gotcha there unless it spans files.
 
 ## Rules that span files
 
+- **The loop is the only reader of keys and the only drawer.** So it never waits for
+  the session. Ask through `Attended::call`, or `Monitor::send` for a prompt
+  (`calls.rs`): the call reaches the session at once and in order, and what it comes
+  to lands in `Attended::land`, which drops it when another session is on screen by
+  then. A wait with a limit is a state with a deadline that every pass looks at
+  (`Settling`, `Asked`), never a timeout the loop sits in. Slash commands, inline
+  skills, placement, a switch and `Ctrl+E` are not there yet: they are awaited, and
+  draw and read keys for themselves.
+- **A close outlives the switch.** `Calls::close` runs on its own task and is the one
+  answer still heard after a switch. A session holds its log until it is closed, so a
+  slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
 - **One crossterm `EventStream` for the process.** Never drop it or open a second:
-  a key typed at that moment is lost (`Shared::into_terminal` in `surface.rs`).
+  a key typed at that moment is lost (`Keyboard` in `terminal.rs`).
 - **Mention containment is the only guard** on host files that `@` sends to the
   model. Keep `mention.rs`'s order: canonicalize, check the workspace and
   `App::protected`, open once through `pinned`, check again. Loosening it shows
@@ -22,7 +33,8 @@ gotcha there unless it spans files.
 - **A held line holds the rest until its work says it went well** (`held.rs`);
   saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
   too, so a built-in whose only sign of success is a word calls `seen::done`, or
-  the lines behind it come back.
+  the lines behind it come back. Work whose outcome lands later has to hold what is
+  sent meanwhile (`Calls::hold_lines`, `Settling`) and give it back when it fails.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
@@ -55,9 +67,6 @@ gotcha there unless it spans files.
   belongs in its `Key`.
 - **The session runs on other threads.** A finished reply is on screen before
   its turn is over, and the session goes idle later still.
-- **Never await `session.send` in the loop.** Send through `Monitor::send`: the
-  answer waits for the turn to start, which a locked keychain holds back, and
-  awaiting it freezes the frame and the keys.
 - **`/agents` alone is a screen in the main loop, not a modal one**, because the
   agents and the session go on behind it. `agents/watch.rs` waits for what it
   needs, a key only returns `Action::Agents`, and what was asked goes on after it
@@ -67,7 +76,8 @@ gotcha there unless it spans files.
   `key` or `submit`: `/`, `!` and `@` are only text to an agent.
 - **Leaving is asked, not done.** Set `App.leave`, and `answer_leaving` quits or asks
   while a turn, a command, an agent or a job is going. Only `App.quit` ends the
-  loop, and a signal sets it directly.
+  loop, and a signal sets it directly. `leave` gives the terminal back before it
+  waits for anything, then waits until every session is closed.
 - **`answers` in `app.rs` splits `agent.report`** on the lines that
   `Delivery::answers` in `core/src/agents/mail.rs` writes. Change the two together.
 - **A link travels as an underline colour** (`links.rs`), which `link` turns into
@@ -93,7 +103,9 @@ one:
 
 ## Files
 
-- `frontend.rs`: the loop, turning each `Action` into a session call.
+- `opening.rs`: from the first frame until there is a session.
+  `frontend.rs`: the loop after that, turning each `Action` into a session call.
+  `calls.rs`: the calls that are out, and what each came to.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `view.rs`: draws a `View` of the app and decides nothing.
