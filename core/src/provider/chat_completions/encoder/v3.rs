@@ -113,7 +113,7 @@ fn wire_part(part: &ContentPart) -> Result<Value> {
     match part {
         ContentPart::Text { text } => Ok(json!({ "type": "text", "text": text })),
         ContentPart::Image { media_type, .. } => Err(Error::Invalid(format!(
-            "{media_type} image input is not supported by this encoder yet"
+            "{media_type} image input is not supported by this encoder"
         ))),
         _ => Err(Error::Invalid(
             "this kind of content is not supported by this encoder version".to_owned(),

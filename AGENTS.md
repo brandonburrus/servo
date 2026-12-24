@@ -58,6 +58,9 @@ Load the skill before the work, not after it goes wrong.
   that makes it false, and fix a stale line where you find it, whoever caused it.
   If the right resolution of a drift is unclear, stop and ask the owner.
   Feature work has a deliverable ID in `spec/roadmap/` before it reaches `main`.
+- **Feedback describes only what ships.** Errors, warnings, hints, help, and
+  other harness output never cite spec artifacts (roadmap IDs, ADRs, the spec) or
+  mention planned work.
 - **Docs describe only what ships.** `docs/content/latest/` never mentions
   planned or unimplemented behavior. Editions under `docs/content/versions/` are
   frozen.
