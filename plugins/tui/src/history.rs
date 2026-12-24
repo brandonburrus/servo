@@ -73,16 +73,19 @@ impl History {
         }
     }
 
-    /// Keep `entry`, and remember it for this session even if it cannot be stored.
+    /// Keep `entry`, and remember it for this session even if it cannot be stored. A walk
+    /// under way stays on the prompt it had recalled: what is kept is not always what the
+    /// person sent, and the draft they walked from is still theirs to walk back to.
     pub(crate) fn push(&mut self, entry: &str) -> Result<()> {
         let entry = entry.trim_end();
         if entry.is_empty() {
             return Ok(());
         }
+        let selected = self.recalled().map(str::to_owned);
         remember(&mut self.entries, entry);
         remember(&mut self.unsaved, entry);
         self.last_sent = Some(entry.to_owned());
-        self.cursor = None;
+        self.reseat(selected.clone());
         let Some(path) = self.path.as_deref() else {
             // Nothing will ever be written, so nothing is owed to the file.
             self.unsaved.clear();
@@ -102,6 +105,7 @@ impl History {
             return Ok(());
         };
         self.entries = merged;
+        self.reseat(selected);
         // The file took everything this session had typed and has not been
         // written over since, so a later write owes it nothing.
         self.unsaved.clear();
@@ -115,12 +119,15 @@ impl History {
     /// is gone with it unless it is carried: the file never took it, and recall
     /// is the person's rather than the session's.
     pub(crate) fn carried(self) -> Self {
+        let selected = self.recalled().map(str::to_owned);
         let mut next = Self::at(self.path);
         for entry in self.unsaved {
             remember(&mut next.entries, &entry);
             next.unsaved.push(entry);
         }
         next.last_sent = self.last_sent;
+        next.draft = self.draft;
+        next.reseat(selected);
         next
     }
 
@@ -185,7 +192,7 @@ impl History {
         // Still locked, or still unwritable, leaves the prompt owed for the next
         // flush rather than blocking this one.
         if let Ok(Some(merged)) = self.save(path, &sent) {
-            let selected = self.cursor.and_then(|at| self.entries.get(at).cloned());
+            let selected = self.recalled().map(str::to_owned);
             self.entries = merged;
             self.reseat(selected);
             self.unsaved.clear();
@@ -222,6 +229,11 @@ impl History {
     /// draft.
     pub(crate) fn walking(&self) -> bool {
         self.cursor.is_some()
+    }
+
+    /// The prompt a walk has reached, when one is under way.
+    pub(crate) fn recalled(&self) -> Option<&str> {
+        self.entries.get(self.cursor?).map(String::as_str)
     }
 
     /// The prompt before the one being typed, or `None` at the oldest.

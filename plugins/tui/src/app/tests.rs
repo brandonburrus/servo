@@ -8614,11 +8614,143 @@ fn a_walk_through_the_history_does_not_put_its_next_entry_over_what_came_back() 
     key(&mut app, KeyCode::Up);
 
     app.give_back(None);
-    let back = app.input.text().to_owned();
-    assert!(back.starts_with("held\n"), "{back:?}");
+    assert_eq!(app.input.text(), "held");
     key(&mut app, KeyCode::Down);
 
-    assert_eq!(app.input.text(), back);
+    assert_eq!(app.input.text(), "held");
+}
+
+/// A surface with `older` to recall, `lines` waiting to be sent, and `draft` half written
+/// in the field.
+fn drafting(lines: &[&str], draft: &str) -> App {
+    let mut app = app();
+    app.history.push("older").expect("kept");
+    app.waiting.bar();
+    for line in lines {
+        chars(&mut app, line);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{line}");
+    }
+    app.waiting.unbar();
+    chars(&mut app, draft);
+    app
+}
+
+#[test]
+fn a_line_that_goes_during_a_walk_leaves_the_draft_to_walk_back_to() {
+    let mut app = drafting(&["!touch x"], "half a thought");
+    key(&mut app, KeyCode::Up);
+
+    assert!(matches!(app.release(true), Some(Action::Shell(_))));
+    assert_eq!(app.input.text(), "older", "nothing moves under the person");
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.input.text(), "!touch x");
+    key(&mut app, KeyCode::Down);
+
+    assert_eq!(app.input.text(), "half a thought");
+}
+
+#[test]
+fn words_that_come_back_during_a_walk_go_ahead_of_the_draft() {
+    let mut app = drafting(&["held"], "half a thought");
+    key(&mut app, KeyCode::Up);
+
+    app.give_back(None);
+
+    assert_eq!(app.input.text(), "held\nhalf a thought");
+}
+
+/// The notice says Up brings the commands back, which it does from the draft.
+#[test]
+fn commands_that_come_back_during_a_walk_put_the_draft_back_first() {
+    let mut app = drafting(&["!false", "!touch two"], "half a thought");
+    assert!(matches!(app.release(true), Some(Action::Shell(_))));
+    key(&mut app, KeyCode::Up);
+
+    app.ended(Work::Shell, Ending::Exited);
+
+    assert_eq!(app.input.text(), "half a thought");
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.input.text(), "!touch two");
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.input.text(), "half a thought");
+}
+
+/// What the person typed into a recalled line is theirs as much as the draft is.
+#[test]
+fn text_typed_into_a_recalled_line_is_kept_under_the_draft() {
+    let mut app = drafting(&["held"], "half");
+    key(&mut app, KeyCode::Up);
+    chars(&mut app, " again");
+
+    app.give_back(None);
+
+    assert_eq!(app.input.text(), "held\nhalf\nolder again");
+}
+
+/// With no words to lead them, a draft and an edited line are not joined: the field is read
+/// by its first character, and a draft that is a command would take the line into it.
+#[test]
+fn commands_that_come_back_leave_an_edited_line_and_its_walk_alone() {
+    let mut app = drafting(&["!one", "!two"], "!half");
+    key(&mut app, KeyCode::Up);
+    chars(&mut app, " again");
+
+    app.give_back(None);
+
+    assert_eq!(app.input.text(), "older again");
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Down);
+    }
+    assert_eq!(app.input.text(), "!half");
+}
+
+/// A walk that turned round before the lines came back still has the draft as it was, what
+/// was pasted into it marked as pasted.
+#[test]
+fn the_draft_comes_back_whole_after_a_walk_that_turned_round() {
+    let mut app = drafting(&["held"], "");
+    app.history.push("newer").expect("kept");
+    app.paste("!make");
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Down);
+
+    app.give_back(None);
+
+    assert_eq!(app.input.text(), "held\n!make");
+    assert!(!app.input.typed_at(5), "a paste is still a paste");
+}
+
+/// Sending a recalled line ends its walk, as it did when keeping the line did.
+#[test]
+fn a_recalled_line_that_is_sent_ends_the_walk() {
+    let mut app = drafting(&[], "half");
+    key(&mut app, KeyCode::Up);
+
+    assert_eq!(
+        pressed(&mut app, KeyCode::Enter),
+        Action::Send("older".to_owned())
+    );
+    app.sent("older".to_owned());
+    key(&mut app, KeyCode::Down);
+
+    assert_eq!(app.input.text(), "");
+}
+
+/// A line `Enter` hands back was not sent, so the walk that recalled it goes on.
+#[test]
+fn a_recalled_line_that_is_handed_back_keeps_its_walk() {
+    let mut app = app();
+    app.history.push("!make").expect("kept");
+    app.status = Status::Thinking;
+    chars(&mut app, "half");
+    key(&mut app, KeyCode::Up);
+
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), "!make");
+    key(&mut app, KeyCode::Down);
+
+    assert_eq!(app.input.text(), "half");
 }
 
 /// A command can move the session, and the surface with it, before what it sends finds

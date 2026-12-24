@@ -2006,7 +2006,12 @@ impl App {
             return Action::None;
         }
         if !self.waiting.takes() {
-            return self.read_line(line);
+            let action = self.read_line(line);
+            // A line handed back to the field was not sent, and its walk goes on.
+            if self.input.is_empty() {
+                self.history.reset();
+            }
+            return action;
         }
         self.history.reset();
         if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
@@ -2191,7 +2196,7 @@ impl App {
         let back = self.waiting.take_back(failed, self.input.is_empty());
         if let Some(draft) = back.field {
             // A walk through the history left armed would put its next entry over this.
-            self.history.reset();
+            self.come_back_to_draft(true);
             self.input.restore_ahead(draft);
         }
         self.keep_to_recall(&back.history);
@@ -2203,8 +2208,34 @@ impl App {
         self.keep_to_recall(&commands);
     }
 
+    /// End a walk through the history where the draft is, for what is about to come back:
+    /// words go ahead of the draft in the field, and Up reaches the commands from there.
+    fn come_back_to_draft(&mut self, words_follow: bool) {
+        let Some(recalled) = self.history.recalled() else {
+            return;
+        };
+        let shown = self.input.draft();
+        // What was typed into a recalled line is the person's too, and stays under the draft.
+        // With no words to lead them the two are not joined, since the field is read by its
+        // first character: the walk is left as it is, and Down still reaches the draft.
+        let edited = shown.text != recalled;
+        if edited && !words_follow {
+            return;
+        }
+        self.history.reset();
+        let kept = [self.unsent.take(), edited.then_some(shown)];
+        let kept = kept.into_iter().flatten();
+        let kept = kept
+            .filter(|draft| !draft.text.is_empty())
+            .reduce(Draft::then);
+        self.input.restore(kept.unwrap_or_default());
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String]) {
+        if !commands.is_empty() {
+            self.come_back_to_draft(false);
+        }
         for command in commands {
             self.history.push(command).ok();
         }
@@ -2917,11 +2948,11 @@ impl App {
                     // pasted into it still marked as pasted, because text that was
                     // not typed is not a command or a mention for walking away from
                     // it. A prompt recalled from the history is plain text.
-                    match self.unsent.take() {
-                        Some(draft) if !self.history.walking() && draft.text == next => {
-                            self.input.restore(draft);
-                        }
-                        _ => self.input.replace(next),
+                    // Kept until the walk gets there: one that turns round goes on needing it.
+                    let arrived = !self.history.walking();
+                    match self.unsent.take_if(|draft| arrived && draft.text == next) {
+                        Some(draft) => self.input.restore(draft),
+                        None => self.input.replace(next),
                     }
                 }
             }

@@ -3988,6 +3988,41 @@ fn held_commands_behind_a_failed_turn_do_not_run() {
     leave_from(&mut surface, 1);
 }
 
+/// Lines can come back while the person is writing the next one and has gone to look at
+/// what they sent before. What they were writing is kept, under what came back.
+#[test]
+fn a_draft_is_kept_under_lines_that_come_back_during_a_walk_through_the_history() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        Reply {
+            status: Some(400),
+            delay_ms: 3_000,
+            ..Reply::default()
+        },
+        saying("understood"),
+    ]);
+
+    let lines = ["hello there", "explain more", "!touch one"];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() == 0 {
+        assert!(Instant::now() < deadline, "{}", surface.screen.text());
+        surface.settle(Duration::from_millis(20));
+    }
+    surface.type_at("half a thought");
+    surface.wait_for("half a thought");
+    surface.type_at("\u{1b}[A");
+    surface.wait_until_gone("half a thought");
+    surface.wait_for("1 command was not run");
+    surface.type_at("\r");
+    surface.wait_for("understood");
+    surface.wait_until_idle();
+
+    let sent = last_message(&mock.requests()[1]);
+    assert_eq!(sent.1, "explain more\nhalf a thought");
+    leave_from(&mut surface, 0);
+}
+
 /// A child session in the same untrusted workspace inherits the surface's
 /// `no_config` decision instead of demanding its own trust decision.
 #[test]

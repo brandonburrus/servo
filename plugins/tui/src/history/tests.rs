@@ -65,6 +65,49 @@ fn a_flush_keeps_a_walk_on_the_prompt_it_had_recalled() {
 /// A walk that is given up on is given up on whole: the draft it was started
 /// from is the text that just got thrown away, so putting it back is putting
 /// back what the user discarded.
+/// What is sent while a prompt is recalled is often not what the person sent: a line that
+/// waited goes, or one is put here to be recalled. The draft is still theirs to walk back to.
+#[test]
+fn a_prompt_kept_during_a_walk_leaves_the_walk_where_it_was() {
+    let mut history = History::at(None);
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+
+    history.push("three").expect("kept");
+
+    assert_eq!(history.next().as_deref(), Some("three"));
+    assert_eq!(history.next().as_deref(), Some("half"));
+}
+
+/// Kept again, the recalled prompt is the newest, and nothing lies between it and the draft.
+#[test]
+fn a_recalled_prompt_kept_again_leads_straight_to_the_draft() {
+    let mut history = History::at(None);
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+    assert_eq!(history.previous("half").as_deref(), Some("one"));
+
+    history.push("one").expect("kept");
+
+    assert_eq!(history.next().as_deref(), Some("half"));
+}
+
+/// A surface can be replaced while the person is walking, by a line that waited.
+#[test]
+fn a_walk_carries_over_to_the_history_that_replaces_this_one() {
+    let path = temporary();
+    let mut history = History::at(Some(path.clone()));
+    history.push("one").expect("kept");
+    history.push("two").expect("kept");
+    assert_eq!(history.previous("half").as_deref(), Some("two"));
+
+    let mut carried = history.carried();
+
+    assert_eq!(carried.next().as_deref(), Some("half"));
+}
+
 #[test]
 fn a_walk_that_is_given_up_forgets_the_prompt_it_started_from() {
     let mut history = History::at(None);
