@@ -136,14 +136,15 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **Thinking**: reasoning items come back with `encrypted_content`, and go back in their original
   place before the call or message they led to. One that led to nothing is left out. An endpoint
   that does not encrypt sends the thought itself in `content`, which goes back the same way.
-  `reasoning.summary` is `auto`. `extra_body.reasoning` is merged over that, and `null` sends no
-  `reasoning`, effort included, for a model that does not reason.
+  `reasoning.summary` is `auto`. `extra_body.reasoning` is merged over that, except for its
+  `effort`, and `null` sends no `reasoning`, effort included, for a model that does not reason.
 - **What is kept**: the item as it came, with each readable part's length in place of its text. The
   text is the block's own, where redaction finds it, and the encoder puts it back by length. An item
   whose text is not the one that was streamed is not kept.
 - **Phase**: assistant messages carry a `phase` of `commentary` or `final_answer`, which must go
   back unchanged.
-- **Effort**: `reasoning.effort`.
+- **Effort**: `reasoning.effort`, only ever the session's. One in `extra_body` is dropped, and a run
+  warns about it.
 - **Tool**: `function_call` and `function_call_output`, paired by `call_id`. `strict` is always
   stated, since the API may turn it on where it is not.
 - **Calls from another provider**: an ID is cut to 64 characters, and one that repeats gets a number,

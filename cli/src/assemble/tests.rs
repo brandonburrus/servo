@@ -18,9 +18,9 @@ use crate::args::Resume;
 use crate::plugins;
 
 use super::{
-    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-    models_dev_refresh, scan, settle_below, settle_descendants, settle_refresh_within, spec,
-    workspace,
+    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, ignored_effort_warnings,
+    lock, missing, models_dev_refresh, scan, settle_below, settle_descendants,
+    settle_refresh_within, spec, workspace,
 };
 
 fn id() -> SessionId {
@@ -205,6 +205,56 @@ async fn a_reasoning_effort_in_extra_body_is_warned_about() {
         "{:?}",
         built.warnings
     );
+}
+
+#[test]
+fn an_effort_is_warned_about_where_the_api_would_read_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let warned = |api: &str, extra_body: &str| {
+        let config = format!(
+            r#"{{"model": {{"default": "mine/m"}}, "providers": {{"mine": {{
+                "api": "{api}", "base_url": "http://localhost/v1", "api_key_env": "PATH",
+                "extra_body": {extra_body}}}}}}}"#
+        );
+        ignored_effort_warnings(&prepared_with(dir.path(), &config).config.providers)
+            .into_iter()
+            .map(|warning| {
+                let (key, _) = warning
+                    .message
+                    .split_once(" is ignored")
+                    .expect("what is ignored");
+                key.to_owned()
+            })
+            .collect::<Vec<String>>()
+    };
+    let nested = r#"{"reasoning": {"effort": "high"}}"#;
+    assert_eq!(
+        warned("responses", nested),
+        ["providers.mine.extra_body.reasoning.effort"]
+    );
+    assert_eq!(
+        warned(
+            "responses",
+            r#"{"reasoning_effort": "high", "reasoning": {"effort": "high"}}"#
+        ),
+        [
+            "providers.mine.extra_body.reasoning_effort",
+            "providers.mine.extra_body.reasoning.effort"
+        ]
+    );
+    // Sent as it is to an API that has no such field of its own.
+    assert!(warned("chat_completions", nested).is_empty());
+    for nothing_dropped in [
+        "{}",
+        r#"{"reasoning": null}"#,
+        r#"{"reasoning": {"summary": null}}"#,
+        r#"{"reasoning": {"effort": null}}"#,
+    ] {
+        assert!(
+            warned("responses", nothing_dropped).is_empty(),
+            "{nothing_dropped}"
+        );
+    }
 }
 
 /// A session that has already run, so a resume has a log to pick up.

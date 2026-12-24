@@ -232,7 +232,9 @@ as for `chat_completions`, with these differences:
 
 - **Thinking** goes back with later requests in the encrypted form it came in, and is
   shown as a summary. A `reasoning` object in `extra_body` is merged with Servo's
-  `"summary": "auto"`. `"reasoning": { "summary": null }` asks for no summary.
+  `"summary": "auto"`, except for an `effort` in it, which is never sent. Servo warns
+  about one at startup; declare the levels in `capabilities.reasoning.efforts`
+  instead. `"reasoning": { "summary": null }` asks for no summary.
   `"reasoning": null` sends no reasoning settings at all, effort included, for a model
   that does not reason.
 - **Switching models** leaves the earlier model's thinking out of requests until you
