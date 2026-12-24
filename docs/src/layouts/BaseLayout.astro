@@ -9,7 +9,7 @@ import TopographyBackdrop from '../components/TopographyBackdrop.astro';
 import SearchDialog from '../components/SearchDialog.astro';
 import { manifest } from '../lib/site';
 import type { VersionOption } from '../lib/nav';
-import type { NavGroup } from '../lib/versioning';
+import type { Crumb, NavGroup } from '../lib/versioning';
 
 interface Props {
   title: string;
@@ -22,6 +22,8 @@ interface Props {
   navGroups?: NavGroup[];
   activeSlug?: string;
   noindex?: boolean;
+  /** The path to this page below the home page, for search results. */
+  crumbs?: Crumb[];
   pagefind?: boolean;
   canonicalPath?: string;
   backdrop?: boolean;
@@ -39,6 +41,7 @@ const {
   navGroups,
   activeSlug,
   noindex = false,
+  crumbs = [],
   pagefind = true,
   canonicalPath,
   backdrop = true,
@@ -55,6 +58,16 @@ const pageTitle =
   title === 'Servo'
     ? 'Servo: AI coding agent for your terminal'
     : [title, parentTitle, 'Servo AI coding agent'].filter(Boolean).join(' | ');
+const breadcrumbList = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [{ name: 'Servo', href: '/' }, ...crumbs].map(({ name, href }, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    name,
+    item: new URL(href, site).toString(),
+  })),
+};
 const ogImage = new URL('/og/default.png', site).toString();
 ---
 
@@ -84,6 +97,13 @@ const ogImage = new URL('/og/default.png', site).toString();
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Servo, an agentic AI harness, beside a terminal session that finds and runs a project's todo tests" />
     <meta name="twitter:card" content="summary_large_image" />
+    {crumbs.length > 0 && (
+      <script
+        is:inline
+        type="application/ld+json"
+        set:html={JSON.stringify(breadcrumbList).replaceAll('<', '\\u003c')}
+      />
+    )}
     <script is:inline>
       try {
         var savedTheme = localStorage.getItem('servo-theme');

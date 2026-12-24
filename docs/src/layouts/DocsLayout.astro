@@ -8,12 +8,14 @@ import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
+  breadcrumbs,
   docsRsAvailable,
   docsRsUrl,
+  navPath,
   type NavGroup,
   type Section,
 } from '../lib/versioning';
-import { flattenedNav, neighbours, type VersionOption } from '../lib/nav';
+import { neighbours, type VersionOption } from '../lib/nav';
 
 interface Props {
   title: string;
@@ -43,9 +45,7 @@ const {
 
 const release = assertKnownVersion(manifest, version);
 const { previous, next } = neighbours(groups, slug);
-const parentTitle = flattenedNav(groups).find((page) =>
-  page.children?.some((child) => child.slug === slug),
-)?.title;
+const parentTitle = navPath(groups, slug).at(-2)?.title;
 const showPager = slug !== 'home';
 const showDocsRs =
   (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&
@@ -62,6 +62,7 @@ const showDocsRs =
   navGroups={groups}
   activeSlug={slug}
   noindex={archived}
+  crumbs={archived ? [] : breadcrumbs(groups, section, slug)}
 >
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} section={section} />

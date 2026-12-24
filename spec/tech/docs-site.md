@@ -135,6 +135,11 @@ when a current page keeps a component tag, so a new component needs both.
 - Search engines index the current edition only. Every archived page is `noindex`
   and absent from the sitemap, because near-copies would compete with the current
   page. Site search still covers the archives.
+- A sitemap entry's `lastmod` is the date of the last commit that changed the
+  page's source. The build reads it from git, so the deploy workflow checks out
+  full history; a shallow clone leaves the dates out.
+- Every current page the navigation lists, and the changelog, carries
+  `BreadcrumbList` structured data.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
