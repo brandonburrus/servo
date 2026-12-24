@@ -314,7 +314,7 @@ impl WorktreeCommand {
         };
         if dir.starts_with(&entry.path) {
             services.notice(NoticeKind::Feedback, &format!(
-                "This session works in {}, so it cannot remove it\n\nHint: switch to another session first, with /new or /resume",
+                "This session works in {}, so it cannot remove it\n\nHint: switch to a session outside it first, with /worktree new or /resume",
                 self.shown(&entry.path)
             ));
             return Ok(());

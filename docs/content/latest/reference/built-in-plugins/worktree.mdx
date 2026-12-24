@@ -34,8 +34,9 @@ name when the prefix is empty. `worktree.root` defaults to
 unset.
 
 Servo marks each branch it creates with `branch.<branch>.servo` in the
-repository's git config, so removing the worktree deletes only its own
-branches. A branch starting `servo/`, from an earlier Servo, counts too.
+repository's git config, holding the branch's name, so removing the worktree
+deletes only its own branches: a copy or a renamed branch is yours. A branch
+starting `servo/`, from an earlier Servo, counts too.
 
 A name you choose must:
 

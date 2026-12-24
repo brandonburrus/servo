@@ -909,7 +909,7 @@ async fn worktree_remove_refuses_a_held_worktree_and_this_sessions_own() {
         "{}",
         said.text()
     );
-    assert!(said.text().contains("/new"), "{}", said.text());
+    assert!(said.text().contains("/worktree new"), "{}", said.text());
     assert!(created.path.exists());
 }
 

@@ -205,6 +205,7 @@ fn add_refuses_a_taken_path_or_branch() {
     add(&repo, &root, Some("fix"), "agents").expect("add");
     let refused = add(&repo, &root, Some("fix"), "agents").unwrap_err();
     assert!(refused.problem.contains("already exists"), "{refused}");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
 
     run(&repo, &["branch", "agents/taken"]);
     let refused = add(&repo, &root, Some("taken"), "agents").unwrap_err();
@@ -381,6 +382,21 @@ fn a_deleted_branch_loses_its_mark() {
     remove(&repo, &created.path).unwrap();
     assert_eq!(delete_branch(&repo, "agents/fix").unwrap(), None);
     assert!(!is_servo_branch(&repo, "agents/fix").unwrap());
+}
+
+/// git carries a branch's config to a copy and to a new name, so the mark holds
+/// the name it was made for: a branch a person derived from Servo's is theirs.
+#[test]
+fn a_copied_or_renamed_branch_does_not_carry_the_mark() {
+    let (_temp, repo, root) = tree();
+    add(&repo, &root, Some("fix"), "agents").expect("add");
+    run(&repo, &["branch", "-c", "agents/fix", "feature"]);
+    assert!(!is_servo_branch(&repo, "feature").unwrap(), "a copy");
+    assert!(is_servo_branch(&repo, "agents/fix").unwrap());
+
+    let other = add(&repo, &root, Some("other"), "agents").expect("add");
+    run(&other.path, &["branch", "-m", "mine"]);
+    assert!(!is_servo_branch(&repo, "mine").unwrap(), "a rename");
 }
 
 #[test]

@@ -629,17 +629,17 @@ pub fn add(
         .to_owned();
     let left_changes = !dirty_files(source, false)?.is_empty();
     let target = path.to_string_lossy().into_owned();
-    // Marked before the worktree exists, so a config that cannot be written
-    // leaves nothing behind.
-    git(source, &["config", &marker(&branch), "true"])?;
-    let added = git(
+    git(
         source,
         &[
             "worktree", "add", "--quiet", "-b", &branch, "--", &target, &base,
         ],
-    );
-    if let Err(refusal) = added {
-        let _ = run_git(source, &["config", "--unset", &marker(&branch)]);
+    )?;
+    // Marked only once this call has made the branch, so one that loses a race
+    // for the name never touches the winner's mark.
+    if let Err(refusal) = git(source, &["config", &marker(&branch), &branch]) {
+        let _ = remove(source, &path);
+        let _ = delete_branch(source, &branch);
         return Err(refusal);
     }
     Ok(Created {
@@ -667,8 +667,9 @@ fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, Stri
     ))
 }
 
-/// The config key that marks `branch` as one Servo created. git removes it with
-/// the branch.
+/// The config key that marks `branch` as one Servo created, holding the branch's
+/// own name: `git branch -c` and `-m` carry the key to another name, which the
+/// value then no longer matches. git removes it with the branch.
 fn marker(branch: &str) -> String {
     format!("branch.{branch}.servo")
 }
@@ -682,10 +683,8 @@ pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
     if branch.starts_with(LEGACY_BRANCH_PREFIX) {
         return Ok(true);
     }
-    Ok(
-        run_git(dir, &["config", "--type=bool", "--get", &marker(branch)])?
-            .is_ok_and(|value| value.trim() == "true"),
-    )
+    Ok(run_git(dir, &["config", "--get", &marker(branch)])?
+        .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
