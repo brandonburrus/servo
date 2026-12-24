@@ -9,13 +9,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Terminal attachments
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 A session already stores and sends files (`F14`), and `servo run --attach` is the only way to give it
 one. Today the terminal sends text only: a pasted image arrives as nothing, and `@shot.png` is refused
 as not a text file. This adds three ways to attach a file while writing a prompt, and a placeholder
 in the field that shows what the next message carries.
+
+The owner approved the key, the path rule, the placeholders, and the SDK and connection additions below.
+A change to one goes back to the owner before it is built.
 
 ## What can be attached
 

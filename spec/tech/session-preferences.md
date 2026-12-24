@@ -9,13 +9,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Session preferences
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F94`: `S301`, `S302`) · **Decisions**: [ADR-0011](../adr/0011-config-shape-and-trust.md), [ADR-0017](../adr/0017-project-trust-store.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 A session's reasoning effort, model, and delivery can each come from a command, a flag, the
 environment, a config file, or a default. Today `/effort` and `/model` print the value and not where
 it came from, and `/reload` does not say which of them it moved. This design adds the source to each
 answer and says when a change applies. It adds no command and no screen.
+
+The owner approved the command wording, the `/effort clear` spelling, and the SDK fields below.
+A change to one goes back to the owner before it is built.
 
 ## Values and sources
 

@@ -9,13 +9,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Vim editing
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F93`, `S300`) · **Decisions**: [ADR-0011](../adr/0011-config-shape-and-trust.md)
 
 The prompt field today has a cursor and a few editing keys: no word motions, no undo, no register,
 and no modes. This adds an opt-in vim mode to it: INSERT and NORMAL, a fixed set of commands, one
 register, undo, and repeat. It applies to the prompt field, the one-line asks that reuse it, and
 the field of a conversation opened from `/agents`. With the setting off nothing below applies.
+
+The owner approved the config key, the commands, and what `Esc` does, as below.
+A change to one goes back to the owner before it is built.
 
 ## Turning it on
 

@@ -31,7 +31,7 @@
   [ADR-0050](adr/0050-accepted-review-risks.md) and [ADR-0063](adr/0063-provider-apis-and-thinking.md)
   say what the ruleset and the SDK now do, and golden log fixtures are stated as they exist, from
   0.9.0 and without 0.11.0.
-- Five terminal features have a design, as drafts for the owner's review; nothing is built.
+- Five terminal features have a design the owner approved; nothing is built.
   [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,

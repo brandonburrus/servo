@@ -9,13 +9,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Editing context from /inspect
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S332`, `S333`) · **Decisions**: [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)
 
 Today `/inspect` only shows the session's messages, and only the model can change what it is sent,
 with the [`context` command](plugin-system.md#context-command). This design lets a person mark
 messages on the `/inspect` page and drop, summarize, or pin them. Every change is one of the
 `context.edit` events that exist, stated with its effect on the next request before it is applied.
+
+The owner approved the keys, the refusals, and the SDK and connection additions below.
+A change to one goes back to the owner before it is built.
 
 ## The page
 

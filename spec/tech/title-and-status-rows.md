@@ -9,13 +9,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Title and status rows
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F155`) · **Decisions**: [ADR-0011](../adr/0011-config-shape-and-trust.md) · [ADR-0037](../adr/0037-modular-prompt-adornments.md) · [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)
 
 The terminal's title row and status row are fixed today: each draws the same pieces in the same
 order, and `tui.components` is refused with a hint. This spec makes both rows lists of named
 components that config arranges, adds six components, and lets the owner put a program's output in
 a row or hand a whole row to one program. The two rows beside the prompt field are not configured.
+
+The owner approved the config keys, the component names, and what a script reads and prints, as below.
+A change to one goes back to the owner before it is built.
 
 ## Configuration
 
