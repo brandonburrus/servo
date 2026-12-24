@@ -737,6 +737,16 @@ pub enum ProjectConfigPolicy {
     SkipUntrusted,
     /// Skip every project layer for an untrusted root and report its keys.
     IgnoreUntrusted,
+    /// Read only what the person configured: their config file, the environment, and `-c`.
+    ///
+    /// For what has to be ready before the project's trust is known, such as a surface's
+    /// first frame. No file of the project is opened and its trust is not decided, so it
+    /// is never walked and need not exist.
+    ///
+    /// Nothing is reported as skipped, because the read did not look. That does not say
+    /// there is nothing to trust: read again under another policy to learn that, or to
+    /// act on the project at all.
+    UserOnly,
 }
 
 /// The merged, validated, resolved configuration.
@@ -1351,6 +1361,16 @@ impl Sources {
         self
     }
 
+    /// The project files a read of these looks at, in merge order.
+    pub(super) fn project_files(&self) -> Vec<PathBuf> {
+        match self.project_config {
+            ProjectConfigPolicy::UserOnly => Vec::new(),
+            ProjectConfigPolicy::RequireTrust
+            | ProjectConfigPolicy::SkipUntrusted
+            | ProjectConfigPolicy::IgnoreUntrusted => files::project_files(&self.cwd),
+        }
+    }
+
     /// What the trust store says of the project `cwd` is in: the review these sources
     /// hold, or else one made now.
     ///
@@ -1364,7 +1384,8 @@ impl Sources {
     /// that read. Where what it says will be acted on, use [`LoadedConfig::read_reviewed`].
     ///
     /// `cwd` and `env` can be changed after a review was held, so a held one answers only
-    /// for the root and the store it was made from.
+    /// for the root and the store it was made from. Under
+    /// [`ProjectConfigPolicy::UserOnly`] this refuses, held or not.
     pub fn review(&self) -> Result<Arc<TrustReview>, TrustError> {
         self.current()?.outcome.clone()
     }
@@ -1378,6 +1399,14 @@ impl Sources {
     }
 
     fn current(&self) -> Result<Arc<Held>, TrustError> {
+        // Plugins are registered on what this answers, so a review would let a trusted
+        // project's own content in beside a config that left the project out.
+        if self.project_config == ProjectConfigPolicy::UserOnly {
+            return Err(TrustError::new(
+                "the project's trust was not checked, because only the user's config was read",
+                "this is a bug in servo",
+            ));
+        }
         let root = ProjectRoot::resolve(&self.cwd)?;
         let store = TrustStore::for_env(&self.env);
         let path = store_path(&store);

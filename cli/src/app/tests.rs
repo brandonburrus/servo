@@ -1680,6 +1680,32 @@ fn a_plugin_listing_and_what_is_asked_after_it_walk_each_checkout_once() {
     }
 }
 
+/// A surface is found before the project's trust is known, so the plugins that may have it
+/// are registered on nothing the project holds, trusted or not.
+#[test]
+fn plugins_registered_from_the_users_config_alone_walk_no_checkout() {
+    let checkouts = Checkouts::trusted();
+    for (cwd, _) in checkouts.each() {
+        let sources = checkouts
+            .sources(&cwd)
+            .with_project_config(ProjectConfigPolicy::UserOnly);
+        let (walks, plugins) = checkouts.walks(|| {
+            let loaded = LoadedConfig::read(&sources).expect("the user's config");
+            let settings = loaded.sandbox_setup().plugins;
+            plugins::register(
+                &settings,
+                &PriceTable::new(),
+                loaded.sources(),
+                Load::Listing,
+            )
+            .expect("the plugins register")
+        });
+
+        assert!(!has_project_skill(&plugins), "{}", cwd.display());
+        assert_eq!(walks, (0, 0), "{}", cwd.display());
+    }
+}
+
 #[test]
 fn a_verb_walks_the_project_once() {
     let checkouts = Checkouts::trusted();

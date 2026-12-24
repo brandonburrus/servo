@@ -151,7 +151,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
 
     let mut project_layers = Vec::new();
     let mut gated_keys: Vec<String> = Vec::new();
-    for path in files::project_files(&sources.cwd) {
+    for path in sources.project_files() {
         match files::read_project_layer(&path) {
             Ok(Some(layer)) => {
                 for key in &layer.gated {

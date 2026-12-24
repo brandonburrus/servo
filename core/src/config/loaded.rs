@@ -114,7 +114,9 @@ impl LoadedConfig {
     ///
     /// The project is walked after its files are read, so a file written while they were
     /// being read is not taken for the one that is trusted. A review `sources` held before
-    /// is let go of for the same reason.
+    /// is let go of for the same reason. Under
+    /// [`ProjectConfigPolicy::UserOnly`](super::ProjectConfigPolicy::UserOnly) no file of
+    /// the project is read, nothing is walked, and no review is held.
     pub fn read_reviewed(sources: &mut Sources) -> Result<Self, ConfigError> {
         sources.held = None;
         let layers = read_layers(sources)?;
@@ -144,7 +146,9 @@ impl LoadedConfig {
         &self.sources
     }
 
-    /// The trust-gated project config this read left out.
+    /// The trust-gated project config this read left out. Empty under
+    /// [`ProjectConfigPolicy::UserOnly`](super::ProjectConfigPolicy::UserOnly), which
+    /// looked for none.
     #[must_use]
     pub fn skipped(&self) -> &[ProjectTrustGate] {
         &self.layers.skipped

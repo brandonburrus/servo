@@ -11,7 +11,7 @@ const GATED: &str = r#"{"hello": {"mine": 1}}"#;
 
 impl Sources {
     /// These sources holding a review made before anything was read from them.
-    fn reviewed(mut self) -> Self {
+    pub(super) fn reviewed(mut self) -> Self {
         self.hold_review();
         self
     }

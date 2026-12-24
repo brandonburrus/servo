@@ -343,6 +343,25 @@ fn an_untrusted_root_can_be_told_to_ignore_every_project_key() {
 }
 
 #[test]
+fn a_diagnosis_of_the_users_own_config_names_no_project_layer() {
+    for project in [
+        "{ not json",
+        r#"{"hello": {"mine": 1}, "model": {"default": "main/small"}}"#,
+    ] {
+        let (_dir, mut sources) = checkout(TWO_PROVIDERS, Some(project));
+        sources.project_config = ProjectConfigPolicy::UserOnly;
+
+        let diagnosis = diagnose(&sources);
+
+        let scopes: Vec<_> = diagnosis.layers.iter().map(|layer| layer.scope).collect();
+        assert_eq!(scopes, [ConfigScope::User]);
+        assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+        assert!(diagnosis.skipped.is_empty(), "{:?}", diagnosis.skipped);
+        assert_eq!(diagnosis.model.expect("a model").id, "big");
+    }
+}
+
+#[test]
 fn a_trusted_root_has_its_gated_keys_read() {
     let (_dir, sources) = checkout(TWO_PROVIDERS, Some(r#"{"hello": {"mine": 1}}"#));
     let trust = ProjectTrust::resolve(
