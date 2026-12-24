@@ -339,12 +339,13 @@ fn an_error_inside_a_stream_is_the_same_kind_as_a_status() {
         assert!(error.to_string().contains("words"), "{error}");
     }
     assert!(error(json!({"code": 402, "status": "RESOURCE_EXHAUSTED"})).is_quota());
-    for unknown in [
-        json!({"message": "words"}),
-        json!({"code": "slow_down", "message": "words"}),
+    for (unknown, retryable) in [
+        (json!({"message": "words"}), true),
+        (json!({"code": "slow_down", "message": "words"}), false),
+        (json!({"status": "ODD", "message": "words"}), false),
     ] {
         let unknown = error(unknown);
-        assert!(!unknown.is_retryable());
+        assert_eq!(unknown.is_retryable(), retryable, "{unknown}");
         assert_eq!(unknown.status(), None);
         assert!(unknown.to_string().contains("words"), "{unknown}");
     }

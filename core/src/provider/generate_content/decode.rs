@@ -132,6 +132,8 @@ impl WireError {
                     param: None,
                 }
             }
+            // Nothing says it will not pass, and the attempt limit bounds a retry.
+            None if self.code.is_null() && self.status.is_none() => ProviderError::Stream(message),
             None => ProviderError::Decode(message),
         }
     }
