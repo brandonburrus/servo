@@ -226,6 +226,9 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         && let Some(answer) = asked.take()
                     {
                         since = Instant::now();
+                        if accept {
+                            doing = "Loading the project";
+                        }
                         let _ = answer.send(accept);
                     }
                     continue;

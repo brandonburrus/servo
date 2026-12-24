@@ -630,6 +630,32 @@ async fn nothing_is_said_of_waiting_while_the_question_is_up() {
     assert!(waited > Duration::from_millis(150), "{waited:?}");
 }
 
+/// A slow load after the project is trusted is not named as the check was, or the answer
+/// would seem to have been missed.
+#[tokio::test(start_paused = true)]
+async fn a_trusted_project_that_loads_slowly_is_said_to_be_loading() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.host.startup.comes_to(Ok(question()));
+    desk.shows("Trust this project?").await;
+    let before = desk.shared.drawn().len();
+
+    desk.shared.app().read_the_startup_question();
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Loading the project").await;
+    assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
+
+    desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
+    desk.shows("Opening the session").await;
+    let drawn = desk.shared.drawn();
+    assert!(
+        !drawn[before..]
+            .iter()
+            .any(|screen| screen.contains("Checking"))
+    );
+}
+
 /// What the project sets about how a session is shown, and what its plugins add, come
 /// with the answer; what the session itself says it has goes over that.
 #[tokio::test(start_paused = true)]
