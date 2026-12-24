@@ -95,3 +95,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Accepted | 2026-12-24 |
 | 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
 | 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Accepted, amends 0015 | 2026-12-24 |
+| 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Proposed, amends 0081 | 2026-12-24 |

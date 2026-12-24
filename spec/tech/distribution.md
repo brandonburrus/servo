@@ -65,6 +65,9 @@ Its second phase gets a new order. Today the crates are published first and the 
   which locks the files and the tag when a release is published. The skill refuses to publish while
   the setting is off.
 - **The page of the [web interface](web.md#how-it-is-built)** is planned to be built once, in a job of its own, for all four binaries.
+- **The apps add files to this.** The [Mac app](mac-app.md#getting-and-updating-it) is planned to add one and the
+  [Linux app](linux-app.md#getting-and-updating-it) two, built and checked in the same way. The skill then waits for
+  all of them.
 - **The workflow holds no secret.** Only its last job may write: `contents: write` for the upload,
   and `id-token: write` with `attestations: write` for the attestation. Every action is pinned to a
   commit.
@@ -121,7 +124,7 @@ their contents.
 | `servo update --check` | Reports the running and the newest version and changes nothing. Exits `0` when it is current and `7` when there is a newer one |
 | `servo update --version <v>` | Installs exactly that release, a release candidate included. An older one asks first |
 | `--yes` | Answers that question for a script |
-| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`), and `updated` |
+| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated` |
 
 1. It asks `github.com` for the newest release by the address that `releases/latest` leads to. That is
    never a draft or a release candidate. When the running version is the same or newer, as with a
@@ -149,6 +152,7 @@ their contents.
 | Installed by | How Servo knows | What it says |
 |---|---|---|
 | Cargo | The folder above the binary's has a `.crates.toml` that lists `servo-agent` | `Servo was installed with cargo. Update it with: cargo install servo-agent --locked`. The command names `--version` when one was given, and `--root` when the folder is not Cargo's own. A second line says to repeat any feature options used before |
+| The [Linux app](linux-app.md) (planned) | It is in the app's folder | `This servo belongs to the Servo app. Update the app` |
 | A build from source, or a copy of what Cargo installed | No release mark | `This servo was built from source, so there is nothing to update` |
 | Anything, in a folder Servo cannot write | The folder refuses a temporary file | `Servo cannot write to <folder>. Update it the way it was installed` |
 

@@ -27,8 +27,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S727** — Show sessions in widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
-- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`)
-  - [ ] **S730** — Put the web interface in a window of its own on Linux, with notifications, and package it.
+- [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
+  - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
+  - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
+  - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
+  - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
+  - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
+- [ ] **F167 — Browser canvas on Linux** (M18) (P3) (after `F160`, `F164`) ([spec](../../tech/linux-app.md#the-browser-canvas))
+  - [ ] **S756** — Drive the app's own Chromium with the `browser` command, with a store and a proxy for each profile.
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
 - [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))

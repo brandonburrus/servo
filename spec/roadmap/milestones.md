@@ -143,9 +143,13 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Have the model start a dev server in the sandbox, open it, find an error, and fix it, and take over once.
   - [ ] Use a panel of an MCP server and one of a plugin.
   - [ ] Show that a page that tries to send something away cannot, in the Mac app.
-- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`.
+- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`, `F167`.
+  The design is the [Linux app](../tech/linux-app.md), and its tests are the acceptance test. The window comes first and is released before the browser canvas.
   **Exit gate:**
-  - [ ] Install the app on Linux, and work in a session with notifications.
+  - [ ] Install the app on Ubuntu and Debian, and work in a session with notifications.
+  - [ ] Update it to the next version while a session works.
+  - [ ] Show that a page that tries to send something away cannot, in the Linux app.
+  - [ ] Have the model open its dev server in the app's browser.
 - [ ] **M19 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
   Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**

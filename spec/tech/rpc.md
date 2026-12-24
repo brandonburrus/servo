@@ -29,7 +29,8 @@ owner before it is built. That includes the additions for the [web interface](we
 
 ## The process
 
-- **One `servo rpc` serves a whole app**, with any number of sessions. It holds no session itself.
+- **One `servo rpc` serves a whole app**, with any number of sessions, or one window or page of it, as in
+  the [web interface](web.md) and the [Linux app](linux-app.md). It holds no session itself.
   Each runs in its own [host](detached-sessions.md), so a `servo rpc` that crashes stops no work.
   The app starts another and opens the same sessions again.
 - **It is a client like any other.** The terminal and an app can have one session open at once.

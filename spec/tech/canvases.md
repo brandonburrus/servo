@@ -46,6 +46,8 @@ can do.
 
 - **In the Mac app** each is a tab of [the panel](mac-app.md#the-window), beside `Changes` and
   `Agents`. A tab can be moved to a window of its own.
+- **In the [Linux app](linux-app.md#canvases)** they are as in the Mac app, each in a view of its
+  own with a proxy.
 - **In the web interface** they are in the same place on a wide screen, and a screen of their own on a
   phone, opened from the conversation.
 - **In the terminal** the conversation says `Page: Costs`. `/canvas` lists them, and opens the one

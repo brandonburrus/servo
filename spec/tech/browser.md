@@ -393,6 +393,7 @@ part is tested in the app.
 
 - **The owner's own browser**, with its sign-ins and tabs.
 - **A browser in the web interface**, and a live picture of one.
-- **Running it without the Mac app.** The Linux app (`F160`) can have it later.
+- **Running it without an app.** The [Linux app](linux-app.md#the-browser-canvas) gets it as a
+  second step (`F167`).
 - **Recording and replaying steps**, and making tests from them. The model can write a test.
 - **Other engines.**

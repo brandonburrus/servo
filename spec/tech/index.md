@@ -39,6 +39,7 @@ the topic that owns the contract you are changing.
 * [Automations](automations.md) - The planned automations: a file that says what starts a task and where it goes, checks that a model can write, dispatch between sessions, limits and permissions for runs nobody watches, and the small service that starts them.
 * [Canvases](canvases.md) - The planned canvases beside the conversation: pages the model makes and panels from plugins, the locked frame both run in, what a page may send and to whom, notes on a page, MCP Apps, and the contract for a plugin's own panel.
 * [Browser canvas](browser.md) - The planned browser canvas: embedded Chromium in the Mac app that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
+* [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, updates, and later the browser canvas.
 * [Mac app](mac-app.md) - The planned native Mac app: its window, how a conversation is shown and driven, approvals, notifications, the menu bar and quick window, and how it carries and updates Servo.
 * [Voice input](voice.md) - The planned voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.

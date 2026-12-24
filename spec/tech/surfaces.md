@@ -19,7 +19,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | Command | Behavior |
 |---|---|
 | `servo [--permissions all\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
-| `servo app` | Planned: open the [Mac app](mac-app.md) on the current folder, or say where to get it |
+| `servo app` | Planned: open the [Mac app](mac-app.md) or the [Linux app](linux-app.md) on the current folder, or say where to get it. Refused under `SERVO_BASH` |
 | `servo rpc` | Planned: serve an app over standard input and output, for every session ([servo rpc](rpc.md)). Refused under `SERVO_BASH` |
 | `servo web [start] [--port N] [--tailscale[=PORT]]`, `servo web stop`, `servo web status [--json]`, `servo web forget <browser>\|--all` | Planned: serve the [web interface](web.md) on loopback only until `Ctrl+C`, or keep it on with `start`, and print its address and a one-time sign-in link once it listens. Other devices come through Tailscale or SSH. Refused under `SERVO_BASH` |
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |

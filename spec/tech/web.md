@@ -14,8 +14,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
 release is for sessions and conversations: find one, follow it, steer it, and answer it. Changes and
-agents follow in the second. The Linux app, and later the Windows one, are this interface in a window
-of their own.
+agents follow in the second. The [Linux app](linux-app.md), and later the Windows one, are this page
+in a window of their own, without the server.
 
 **Whoever can use the page can run commands on the machine.** So the page is for the owner alone, and
 most of this design is about that.

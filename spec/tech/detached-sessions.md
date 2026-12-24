@@ -179,7 +179,8 @@ fixed wording of [notifications](visibility.md#notifications):
 
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
-  own.
+  own. While the [Mac app](mac-app.md) or the [Linux app](linux-app.md) runs, it does this instead: it
+  says so in the locked file that it keeps in `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session. Each terminal looks at the
   [host files](#finding-and-starting-a-host) every 5 seconds.
 - **By hooks**, as always.
