@@ -12,13 +12,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-The [session connection](protocols.md#session-connection) lets another process drive one session. An app
-needs more than that: it has to find sessions, start them, ask about trust, and turn a session's events into
-the conversation a person sees. Today all of that is Rust code in the command line and the terminal's crate.
-A Mac app, a web interface, and a Linux app would each write it again.
+The [session connection](protocols.md#session-connection) lets another process drive one session. An
+app needs more than that: it has to find sessions, start them, ask about trust, and turn a session's
+events into the conversation a person sees. Today all of that is Rust code in the command line and
+the terminal's crate. A Mac app, a web interface, and a Linux app would each write it again.
 
-`servo rpc` does it once. An app starts it, writes requests to its input, and reads answers and events from its
-output. It never opens a socket, tests a lock, or reads a file of Servo's.
+`servo rpc` does it once. An app starts it, writes requests to its input, and reads answers and
+events from its output. It never opens a socket, tests a lock, or reads a file of Servo's.
 
 ```
 app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -->  a host for each session
@@ -26,15 +26,19 @@ app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -
 
 ## The process
 
-- **One `servo rpc` serves a whole app**, with any number of sessions. It holds no session itself. Each runs in
-  its own [host](detached-sessions.md), so a `servo rpc` that crashes stops no work. The app starts another and
-  opens the same sessions again.
+- **One `servo rpc` serves a whole app**, with any number of sessions. It holds no session itself.
+  Each runs in its own [host](detached-sessions.md), so a `servo rpc` that crashes stops no work.
+  The app starts another and opens the same sessions again.
 - **It is a client like any other.** The terminal and an app can have one session open at once.
-- **When its input ends** after `bye`, the app left on purpose, as with `/detach`. Without `bye`, each open
-  session treats it as a [lost terminal](detached-sessions.md#when-the-terminal-is-lost).
-- **Standard error is for people**: one line for a fatal problem. Nothing there is part of the protocol.
-- **Over SSH** it works the same: `ssh host servo rpc`. That is how `F137` is meant to attach. A file path in an
-  answer is then a path on that machine.
+- **When its input ends** after a `bye` notification, the app left on purpose, as with `/detach`.
+  Without `bye`, each open session treats it as a [lost
+  terminal](detached-sessions.md#when-the-terminal-is-lost).
+- **Standard error is for people**: one line for a fatal problem. Nothing there is part of the
+  protocol.
+- **Over SSH** it works the same: `ssh host servo rpc`. That is how `F137` is meant to attach. A
+  file path in an answer is then a path on that machine, and hosts get the environment of that
+  login. A shell can print something before `servo rpc` starts, so an app skips up to 64 KiB before
+  the answer to `hello`.
 - **Refused for the agent** (`SERVO_BASH`), since whoever holds it can approve commands.
 
 ## Messages
@@ -47,13 +51,27 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo"}}
 ```
 
-- **The number changes only when it must**, by the rule of
-  [versions and updates](detached-sessions.md#versions-and-updates). It is apart from the session connection's.
-- **A session's own calls keep their names and shapes**, with `session.` in front and the session named in
-  `params`: `session.send`, `session.interrupt`, `session.answer`. So do the calls a host makes to its client:
-  `ui.ask`, `ui.pick`, and the rest arrive with `session`. `servo rpc` passes both on without reading them.
-- **The types are generated for other languages** from the schema that is checked in today. For that the schema
-  gains a name for each event and block, the side that calls each method, and the envelope and error shapes.
+- **The number changes only when it must**, by the rule of [versions and
+  updates](detached-sessions.md#versions-and-updates). It is apart from the session connection's.
+- **An open session has a handle**, such as `s1`, that is good for the life of this process. A
+  session's ID can change, when its first prompt moves it into a worktree. The handle does not.
+  `sessions.moved` then gives the new ID and folder.
+- **A session's own calls keep their names and shapes**, one level down, so that nothing in them can
+  clash:
+
+  ```json
+  {"jsonrpc":"2.0","id":7,"method":"session.send","params":{"handle":"s1","params":{"text":"Run the tests"}}}
+  ```
+
+  The calls a host makes to its client, such as `ui.ask`, arrive in the same form. `servo rpc` gives
+  each message a new number in both directions, since every host counts from 1, and joins and splits
+  large ones itself. It reads nothing else in them.
+- **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
+- **An error** has the envelope of the session connection. Its `code` is one of that session's, or
+  `not_open`, `too_many`, `needs_changed`, or `not_found`.
+- **The types are generated for other languages** from the schema that is checked in today. For that
+  the schema gains a name for each event and block, the side that calls each method, and the
+  envelope and error shapes.
 
 ### About sessions
 
@@ -61,24 +79,39 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 |---|---|---|
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`. Each has what `servo session ls --json` gives, and `state`, `line`, `agents`, and `since` when it runs |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, and `answers?` | `session`, `warnings`, or `needs` |
-| `sessions.close` | `session` | `{}`. Leaves it running, as `/detach` does |
-| `sessions.stop` | `session` | `{}` |
+| `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | Blocks of a stored session, from its log. It starts no host, asks no trust, and runs nothing |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, and `answers?` | `handle`, `id`, `warnings`, or `needs` |
+| `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
+| `sessions.stop` | `id` | `{}` |
 | `sessions.search` | as `servo session search` | The same results |
-| `sessions.archive`, `sessions.unarchive`, `sessions.keep` | `id` | `{}` |
+| `sessions.rename`, `sessions.seen`, `sessions.keep`, `sessions.archive`, `sessions.unarchive` | `id`, and the new name or `false` | `{}` |
 | `sessions.delete` | `id`, `confirm?` | Without `confirm`, what would go and what stays, with a token. With that token, `{}` |
 
-**`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again with the
-reply in `answers`:
+| Notification | When |
+|---|---|
+| `sessions.changed` | After `sessions.watch`, as above |
+| `sessions.moved` | `handle`, `id`, and `cwd` of a session that moved into a worktree |
+| `sessions.ended` | `handle` and why: it was stopped, it had nothing to do, or its host crashed |
+
+- **Looking at a session does not start it.** An app shows a stored one with `sessions.read`, and
+  calls `sessions.open` when the owner does something with it or when it runs already.
+- **`as` is `surface` or `preview`**, `surface` when left out. Only a surface counts as somebody
+  being there. An app that answers from a notification, or shows a session that the owner is not in
+  front of, opens it as a preview, so `session.on_ask_detached` keeps its meaning.
+
+**`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
+with the reply in `answers`:
 
 | `needs` | Holds | Reply |
 |---|---|---|
-| `trust` | The project's root, the files that ask for trust, and a digest of them | `trust`: `true` or `false`, with the digest. A digest that no longer matches asks again |
+| `trust` | The project's root, why it is asked, the files and keys that need trust, and a digest of them | `trust`: `true` or `false`, with the digest. A digest that no longer matches asks again. `false` follows `trust.deny_behavior`: the session is not opened, or opens without the project's config and says so |
 | `provider` | That no model is configured | None. The app sets one up with `providers.*` |
 | `stop_old` | A host too old to talk to, its version, and what it is doing | `stop_old`: `true` |
 | `locked` | The process that holds the session, when it is not a host | None |
 
 ### About Servo
+
+Each takes `cwd` or `handle` where the answer depends on the project.
 
 | Method | What it does |
 |---|---|
@@ -91,45 +124,63 @@ reply in `answers`:
 
 ## The conversation as blocks
 
-A session's log says what happened: a request was sent, a command ended, an agent reported. What a person reads
-is something else: a reply, three commands folded into one line, a note that a turn was stopped and why. The
-rules between the two move from the terminal into the host, so every surface shows the same conversation.
+A session's log says what happened: a request was sent, a command ended, an agent reported. What a
+person reads is something else: a reply, commands that belong together, a note that a turn was
+stopped and why. The rules between the two move from the terminal into the host, so every surface
+shows the same conversation.
 
 | Method or notification | Holds |
 |---|---|
-| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, `more`, and a `position` |
-| `session.view.history` | `before` (a block's ID), `limit?` |
+| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, `more`, the `queue` with each message's `queue_id`, and a `position` |
+| `session.view.history` | `before`, `after`, or `around`, as in `sessions.read`, and `limit?` |
 | `view.block` | One block, whole. A block with an ID that is known replaces it |
-| `view.text` | A block's ID and text to add to it, while a reply or an output is being written |
-| `view.gone` | IDs that are no longer part of the conversation, as after a message was taken back |
+| `view.text` | A block's ID, the `part` it adds to (`text`, `command`, or `output`), and what to add, while something is being written |
 
-Every block has `id`, `kind`, `turn`, `state` (`live` or `done`), `at`, and the `seq` of the first and last event
-it was made from, which is how an inspector finds the events behind it.
+| Field of every block | Meaning |
+|---|---|
+| `id` | Made from the event that starts it: the message's ID, or the request's ID with the place in its reply. It is the same live, after a resume, and when read from the log |
+| `order` | A number that says where it stands. It never changes. Numbers can have gaps |
+| `kind`, `turn`, `at` | What it is, its turn, and when it began |
+| `state` | `live` or `done` |
+| `seq` | The first and last event it was made from, once they are in the log. An inspector finds the events with it |
+| `text` | A plain line that says what it is. A surface that does not know a `kind` shows this |
+| `folds`, `counts` | Whether it may be folded together with its neighbors, and what it adds to their one line, such as 1 command or 1 file read |
 
 | Kind | Holds |
 |---|---|
 | `user` | What the owner sent: its text, files, skills by name, whether it steered, and where it came from |
+| `skill` | A skill that was loaded, by name |
 | `reply` | Markdown, and how it ended when that was not the ordinary way |
 | `thought` | Markdown, the time it took, and its tokens |
-| `command` | The description, the command, its folder and shell, state, exit code, time, the first and last lines of its output, and whether there is more. An MCP call has the server and tool, and a Servo command its name |
-| `group` | The IDs of the commands, thoughts, and skills that belong together, and one line that sums them up |
+| `command` | The description, the command, its folder and shell, its state (`writing`, `running`, `ok`, `failed`, `stopped`, or `refused`), exit code, time, the first and last lines of its output, and whether there is more. An MCP call has the server and tool, and a Servo command its name |
 | `shell` | A `!` command, as `command` |
 | `agents` | Agents that started or ended, with how each ended and what it said |
-| `question`, `permission`, `sandbox` | What is asked, the choices, and later the answer and who gave it |
+| `question`, `permission`, `sandbox` | The request's ID, what is asked, its folder, the agent and rule behind it, the choices, and later the answer. Who gave it is `user`, `policy`, or `hook`, and other clients are told the name of the surface |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again |
 | `turn_end` | How the turn ended, its time, tokens, and cost |
 
-- **Blocks carry meaning and no layout**: Markdown as written, never colors, widths, or marks. Each surface draws
-  them its own way. [DESIGN](../DESIGN.md) stays the terminal's.
-- **`group` leaves the choice to the surface.** Every member is sent too, so one that shows everything ignores
-  groups. `tui.transcript_verbosity` stays the terminal's setting.
-- **Every block has `text`**, a plain line that says what it is. A surface that does not know a `kind` shows that.
-- **Changes are sent as hunks**: each file with its status and its lines, each line with its kind and its old and
-  new number. [`/diff`](visibility.md) uses the same form for every view.
+- **The host folds the whole log once** and keeps an index of the blocks, not the blocks, because
+  how an agent ended or what a call was can be far back. A page is made from the log when it is
+  asked for. The index is at most 100 bytes for each block.
+- **A change to a block that a client has not loaded is ignored** by the client: its `order` is
+  before the oldest it has. The block arrives as it is then when the client pages back.
+- **Folding is the surface's.** Neighbors that say `folds` become one line, made from their
+  `counts`. When one fails, its `folds` turns false and the fold closes up around it. A surface that
+  shows everything ignores both fields, and `tui.transcript_verbosity` stays the terminal's setting.
+- **Blocks carry meaning and no layout**: Markdown as written, never colors, widths, or marks. Each
+  surface draws them its own way. [DESIGN](../DESIGN.md) stays the terminal's.
+- **What a slash command shows is not a block.** The line and what `ui.print` gave belong to the
+  client that typed it, which puts them after the newest block it had. They are gone when it opens
+  the session again, as today.
+- **A waiting message is not a block either.** It is in the queue, and becomes one when a turn reads
+  it.
+- **Changes are sent as hunks**: each file with its status and its lines, each line with its kind
+  and its old and new number. [`/diff`](visibility.md) uses the same form for every view.
 - **The raw events stay available** with `session.open`, for the inspector and for scripts.
-- **The terminal uses blocks too** once it is a client of a host. Until then both exist, and one set of recorded
-  sessions is run through both and has to agree.
+- **The terminal uses blocks too**, through a `view` method of the session's handle in the SDK,
+  which a session in the same process has as well. So `/btw` is covered. Until the terminal has
+  moved, both ways exist, and one set of recorded sessions is run through both and has to agree.
 
 ## What the session connection gains
 
@@ -140,26 +191,28 @@ it was made from, which is how an inspector finds the events behind it.
 | `blob.read` | An attached file or an image, to show it |
 | `ui.progress` | What a long slash command such as `/compact` is doing. It is dropped today |
 | `warnings` in the answer to `open` | What startup had to say |
+| `data` for changes, cost, and agents | What `Changes` and `Agents` show. They come with `F125` and `F136`, as [planned](detached-sessions.md#the-connection) |
 | `view.*` | The blocks above |
 
-A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`,
-`ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
+A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
+`ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
 
 ## Security
 
-- **`servo rpc` is the owner.** It can approve commands, read every session, and change config. It accepts only what
-  comes over its own input, and opens no port.
+- **`servo rpc` is the owner.** It can approve commands, read every session, and change config. It
+  accepts only what comes over its own input, and opens no port.
 - **An app that lets others in has to guard the door itself**, as the web interface does (`F71`).
-- **Nothing it answers holds a secret**: text is redacted before it leaves a host, and a key can be set and never
-  read back.
-- **Limits**: 64 sessions open at once, 16 calls waiting for each session. Past that a call is refused and can be
-  tried again.
+- **Text is redacted before it leaves a host**, and a key can be set and never read back. A picture
+  or a PDF is sent as it is, since redaction never reads a file.
+- **Limits**: 64 sessions open at once, 16 calls waiting for each. Past that a call fails with
+  `too_many`. `interrupt`, `answer`, `slash.cancel`, `sessions.stop`, and `sessions.close` are never
+  refused for this.
 
 ## Failure modes
 
 | What happens | What the app sees |
 |---|---|
-| A host crashes | `session.ended` with the reason. The app offers to open it again |
+| A host crashes | `sessions.ended` with the reason. The app offers to open it again |
 | The app is slow | Pieces of text are dropped and the block is sent whole later, by the rule for a [slow client](detached-sessions.md#the-connection) |
 | A line that is not JSON, or is too long | An error answer, and `servo rpc` ends with exit code `2` |
 | The protocol numbers differ | `hello` answers with both versions, and everything but `bye` is refused |
@@ -170,10 +223,14 @@ A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.a
 | Metric | Target | Measured by |
 |---|---|---|
 | `servo rpc` started to `hello` answered | p95 at most 100 ms | End-to-end test |
-| `sessions.list` with 2,000 stored sessions | p95 at most 300 ms | Criterion bench |
-| Opening a stored session of 10,000 messages to its newest 200 blocks | p95 at most 400 ms, the host's start included | End-to-end test |
+| The newest 200 of 5,000 stored sessions, with what runs | p95 at most 150 ms, as the [sessions screen](sessions-screen.md) needs | Criterion bench |
+| `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
+| `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
-| Memory with 10 sessions open | At most 40 MB, the hosts left out | End-to-end test |
+| Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB for each session | End-to-end test |
+
+None of these is measured yet. Listing 1,000 sessions takes 132 ms today, so the first needs an
+index of titles and times.
 
 ## Testing
 
@@ -182,11 +239,11 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Area | Cases |
 |---|---|
 | Process | `bye`, a closed input, and a kill, each with a turn running; two apps and a terminal on one session; refused for the agent; over a pipe that is slow |
-| Sessions | List, watch, open, new, close, stop; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
+| Sessions | List, watch, read, open, new, close, stop; a first prompt that moves the session, with calls under way; an answer from a preview leaves `on_ask_detached` running; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
-| Blocks | Every kind; a group that grows; a block replaced; a message taken back; history across a compaction and a resume; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
+| Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
 | Types | Swift and TypeScript types generated and compiled; every recorded message decoded in both; an unknown event, block, and field |
-| Limits | The 65th session; the 17th call; a line of more than 1 MiB; a slow reader |
+| Limits | The 65th session; the 17th call, and an interrupt after it; a line of more than 1 MiB; a slow reader |
 
 ## Decisions
 
@@ -195,12 +252,14 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | One command, `servo rpc`, for everything an app needs | The owner's choice, in place of one command that opens a session and another that watches them |
 | Standard input and output, not a socket or a port | Nothing to find, guard, or clean up, and it works through SSH |
 | It passes session messages on unread | One contract for a session. A new call needs no change here |
+| Folding is left to each surface | A group that Servo made would split and change its ID whenever a member failed |
+| A stored session is read without starting it | A click should not start a process or ask about trust |
 | Blocks are made in the host | The rules were in the terminal only, and three more surfaces would each have their own version |
 | Blocks carry a plain line of text | A new kind does not break an app that is a version behind |
 | The block rules live in core and their types in the SDK | The SDK is MIT and holds what plugins need. The rules are Servo's own |
 
 ## Out of scope
 
-- **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a version says
-  otherwise. Scripts have `servo run` and `servo session send`.
+- **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a
+  version says otherwise. Scripts have `servo run` and `servo session send`.
 - **Serving a network port.** That is the web interface (`F71`).

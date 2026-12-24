@@ -20,7 +20,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, and questions and approvals that no stray key can answer.
   - [ ] **S188** — Attach files by drop and paste, and show pictures.
   - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents.
-  - [ ] **S724** — Notify the owner with actions, where a short command that stays in the sandbox can be approved once.
+  - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
   - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
