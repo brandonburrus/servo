@@ -156,6 +156,8 @@ impl WireError {
     fn status(&self, code: Option<&str>) -> Option<u16> {
         Some(match (code, self.kind.as_deref()) {
             (Some("context_length_exceeded" | "invalid_thinking" | "invalid_prompt"), _) => 400,
+            // The API has over a dozen, all for an image it could not use.
+            (Some(code), _) if code.contains("image") => 400,
             (Some("misalignment_policy_violation"), _) => 403,
             (Some("insufficient_quota" | "rate_limit_exceeded" | "slow_down"), _)
             | (_, Some("insufficient_quota" | "rate_limit_error")) => 429,

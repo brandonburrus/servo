@@ -362,6 +362,13 @@ fn an_error_in_the_stream_is_what_it_would_be_as_a_response() {
         (event(json!("server_is_overloaded")), 503, true),
         (event(json!("context_length_exceeded")), 400, false),
         (event(json!("invalid_prompt")), 400, false),
+        (
+            failed(json!({"code": "unsupported_image_media_type", "message": "why"})),
+            400,
+            false,
+        ),
+        (event(json!("invalid_image")), 400, false),
+        (event(json!("image_too_large")), 400, false),
         (event(json!("misalignment_policy_violation")), 403, false),
         (event(json!("insufficient_quota")), 429, false),
         (event(json!("credit_balance_exhausted")), 429, false),
