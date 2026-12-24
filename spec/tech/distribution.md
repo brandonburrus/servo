@@ -1,0 +1,253 @@
+---
+type: Technical Spec
+title: Distribution and updates
+description: "The planned release binaries, install script, servo update command, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
+tags: [spec, tech, release, cli]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
+---
+
+# Distribution and updates
+
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
+
+Today `cargo install servo-agent` is the only way to get Servo. It needs a Rust toolchain and takes
+minutes to compile. This adds binaries to each release, a script that installs one, and a command
+that replaces it with a newer one. `cargo install` stays.
+
+The owner approved the file names, the release order, the commands, flags, and exit codes, the config
+key, and the messages below. A change to one goes back to the owner before it is built.
+
+## What a release holds
+
+| File | Holds |
+|---|---|
+| `servo-<version>-aarch64-apple-darwin.tar.gz` | `servo`, `LICENSE.md`, and `README.md`, for Apple silicon |
+| `servo-<version>-x86_64-apple-darwin.tar.gz` | The same, for Intel Macs |
+| `servo-<version>-aarch64-unknown-linux-musl.tar.gz` | The same, static, for Linux on arm64 |
+| `servo-<version>-x86_64-unknown-linux-musl.tar.gz` | The same, static, for Linux on x86_64 |
+| `SHA256SUMS` | One line for each archive, as `sha256sum` prints it |
+
+A binary has the default features and the `dist` profile. It also carries a mark that says it is a
+release binary, which the workflow sets with the variable `SERVO_RELEASE_BUILD` while it compiles, as
+Cargo sets `SERVO_TARGET`. A running Servo never reads it. A build from source has no mark.
+
+## How a release is made
+
+The [release skill](../adr/0014-local-releases-with-the-release-skill.md) still makes every release.
+Its second phase gets a new order. Today the crates are published first and the tag comes last:
+
+1. It checks that the crates can be packaged (`scripts/publish-crates.sh --preflight`).
+2. It creates the GitHub release as a **draft** on the release commit, then pushes the tag.
+3. The tag starts a workflow. Four jobs build one target each and run its `--version`. A last job
+   writes `SHA256SUMS`, attests the five files, and uploads them to the draft.
+4. The skill waits for the workflow, then checks that the draft holds exactly the five files, that
+   each archive matches its checksum, and that each has an attestation for this repository and
+   commit.
+5. It publishes the crates, as today.
+6. It publishes the release, which deploys the docs as today.
+
+- **Nobody sees a release without its files.** A draft is not public and is never the latest release.
+- **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
+  they come after the build. No pull request builds these targets this way, so this is where a fault
+  shows.
+- **A build that fails by accident is run again** on the same tag. A fault in the code or the
+  workflow needs a new version, since a tag is never moved. The draft is deleted, and that version
+  number is never published anywhere.
+- **`cargo install` gives the new version some minutes before `servo update` does**, while the
+  crates are published one after another.
+- **Resuming.** The skill looks at what is there. A public release is complete. A draft without all
+  five files waits for the workflow or runs it again. A draft with them goes on at step 5, which
+  skips crates that are already published. A tag with no release gets a draft, never a public
+  release, since an immutable one could not be given files later.
+- **Published files cannot be swapped.** The repository has GitHub's immutable releases turned on,
+  which locks the files and the tag when a release is published. The skill refuses to publish while
+  the setting is off.
+- **The page of the [web interface](web.md#how-it-is-built)** is planned to be built once, in a job of its own, for all four binaries.
+- **The apps add files to this.** The [Mac app](mac-app.md#getting-and-updating-it) is planned to add one and the
+  [Linux app](linux-app.md#getting-and-updating-it) two, built and checked in the same way. The skill then waits for
+  all of them.
+- **The workflow holds no secret** until the [Mac app](mac-app.md#getting-and-updating-it) ships.
+  From then on it signs the macOS files with the owner's certificate, which is in a protected
+  environment that opens only for a release tag, after the owner approved the run
+  ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
+- **Only its last job may write**: `contents: write` for the upload, and `id-token: write` with
+  `attestations: write` for the attestation. Every action is pinned to a commit.
+- **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
+  under Rosetta. Each Linux file on a runner of its own processor.
+- **The `dist` profile changes to thin LTO with 16 codegen units**, so that each job stays under the
+  10 minute cap of [quality](quality.md). Measured on 2026-12-24 on a 10-core M1 Pro, from nothing:
+
+  | Setting | Build | Binary | Archive |
+  |---|---|---|---|
+  | Full LTO, one unit, as today | 7m 26s | 25.2 MiB | 12.5 MiB |
+  | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
+
+  Hosted runners have fewer cores and are not measured yet. The first run of the workflow measures
+  them, and full LTO comes back if it stays under 8 minutes there.
+
+## The install script
+
+```
+curl -fsSL https://getservo.dev/install.sh | sh
+curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.13.0 --dir ~/bin
+```
+
+The script is in the repository and is served by the [docs site](docs-site.md). It is written for a
+plain POSIX `sh`.
+
+1. It finds the system and processor. A shell that runs under Rosetta gets the Apple silicon file.
+2. It downloads the archive and `SHA256SUMS` of the newest stable release, or of `--version`.
+3. It checks the archive with `sha256sum` or `shasum`, and unpacks only `servo` under a temporary
+   name in `--dir`, `~/.local/bin` by default.
+4. It runs the new binary's `--version`, then renames it into place, which is one step.
+
+- **It never uses `sudo` and edits no file but the binary.** When the folder is not on `PATH` it
+  prints the line to add, for the shell in use.
+- **It warns when another `servo` comes first on `PATH`**, and names it.
+- **It refuses a folder where Cargo installed Servo**, and says to run `cargo uninstall servo-agent`
+  first. Otherwise Cargo would go on claiming a file it did not make.
+- **It ends with** `Installed servo 0.13.0 to ~/.local/bin/servo. Run servo to start.` The first start
+  opens the [guided setup](provider-setup.md) when no model is configured.
+- **A download that is cut off runs nothing**, because the last line of the script starts it.
+
+**On macOS the binary has no Apple signature** until the [Mac app](mac-app.md#getting-and-updating-it) ships, which
+brings one for both. Neither the script nor `servo update` is affected,
+since macOS marks only what a browser or a similar app downloads. For a file from a browser the docs
+give the one command that removes the mark. macOS may also ask again for access to the keychain
+after an update, as it does after `cargo install` today, because it tells unsigned programs apart by
+their contents.
+
+## `servo update`
+
+| Command | What it does |
+|---|---|
+| `servo update` | Installs the newest stable release |
+| `servo update --check` | Reports the running and the newest version and changes nothing. Exits `0` when it is current and `7` when there is a newer one |
+| `servo update --version <v>` | Installs exactly that release, a release candidate included. An older one asks first |
+| `--yes` | Answers that question for a script |
+| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated` |
+
+1. It asks `github.com` for the newest release by the address that `releases/latest` leads to. That is
+   never a draft or a release candidate. When the running version is the same or newer, as with a
+   release candidate, it is current.
+2. It downloads `SHA256SUMS` and the archive for the target this binary was built for, checks the
+   archive, and reads the one regular file named `servo` out of it. Any other entry is ignored, and
+   one over 200 MiB is refused. The file is written next to the running binary under a random name
+   that must not exist yet, and only the owner can read, write, and run it.
+3. It runs the new binary's `--version` for at most 10 seconds and compares the answer.
+4. It gives the new file the old one's permissions and renames it into place.
+
+- **The old binary stays until the rename**, which is one step. Any failure before it removes the
+  temporary file and changes nothing else.
+- **A link is followed**, so the file it leads to is replaced and the link stays.
+- **Only HTTPS to GitHub.** A redirect anywhere but `github.com` and `githubusercontent.com` is
+  refused. A download is at most 100 MiB and 5 minutes. Proxy settings are honored as elsewhere.
+- **Open sessions go on** with the version they run ([detached
+  sessions](detached-sessions.md#versions-and-updates)). The command says how many there are.
+- **Refused for the agent** (`SERVO_BASH`), and left out of its help.
+- **Refused in a `!` command too**, with `Run servo update in another terminal`. There `servo` is the
+  session's own copy of the program, and the sandbox does not let it write to the real one.
+
+### What is not replaced
+
+| Installed by | How Servo knows | What it says |
+|---|---|---|
+| Cargo | The folder above the binary's has a `.crates.toml` that lists `servo-agent` | `Servo was installed with cargo. Update it with: cargo install servo-agent --locked`. The command names `--version` when one was given, and `--root` when the folder is not Cargo's own. A second line says to repeat any feature options used before |
+| The [Mac app](mac-app.md#carrying-servo) (planned) | The file that the links lead to is inside the app. Changing it would break the app's signature | `This servo belongs to the Servo app. Update the app` |
+| The [Linux app](linux-app.md) (planned) | It is in the app's folder | `This servo belongs to the Servo app. Update the app` |
+| A build from source, or a copy of what Cargo installed | No release mark | `This servo was built from source, so there is nothing to update` |
+| Anything, in a folder Servo cannot write | The folder refuses a temporary file | `Servo cannot write to <folder>. Update it the way it was installed` |
+
+Cargo is checked first. `--check` answers for all of them as it does for any other, and names what to
+run. Without it each exits `2` and changes nothing.
+
+## The daily check
+
+```jsonc
+"update": { "check": true }   // user config only
+```
+
+- **It runs only when a terminal starts**, in the background after the first frame, at most once in
+  24 hours. A terminal left open does not look again. It never runs in `servo run`, in a session
+  host, for the agent, or in a build from source.
+- **It makes one request**, for the same address as `servo update --check`. It sends the program
+  name `servo` and nothing about the owner, the version, or the session. GitHub sees the network
+  address, as it does for any visit. It waits at most 10 seconds.
+- **The result is kept** in `cache/update.json` in Servo's home: when it was tried, what was found,
+  and when the line was last shown. The time is written before the request and under a lock, so an
+  unreachable network is also tried once a day, and two terminals make one request. A time in the
+  future counts as none. Only a well-formed version is ever shown. Under the `macos` sandbox
+  commands cannot write there.
+- **When there is a newer version** the terminal shows one line, at most once a day: `Servo 0.13.0
+  is available. Update with servo update`, or with the cargo command when Cargo installed it. It is
+  not in the session's log, and the model never sees it.
+- **A check that fails says nothing.** `servo doctor` shows what the last one found and when, beside
+  its version line, and makes no request.
+
+## What this trusts
+
+- **A checksum proves the file is the one in the release, not who made it.** Both come from GitHub.
+  Someone who takes over the GitHub account can publish a release that every `servo update` accepts.
+  The owner chose this over a signing key. Immutable releases keep an existing version from being
+  changed, and an attestation lets anyone check by hand which commit and workflow built a file: `gh
+  attestation verify <file> --repo brandonburrus/servo`.
+- **The install script is trusted as the docs site is**, and is served over HTTPS only.
+- **No config key names where updates come from**, so neither a project nor a user file can redirect
+  them.
+
+## Failure modes
+
+| What happens | What Servo does |
+|---|---|
+| No network, or GitHub answers with an error | `servo update` says so and exits `1`. The daily check says nothing |
+| The checksum differs | Removes the download, exits `1`, and says that the file does not match the release |
+| The new binary does not start, or reports another version | Removes it and exits `1`. The old one stays |
+| No file for this system in that release, as for one made before `F75` | Says so and names the cargo command |
+| `--version` names a release that does not exist | Exits `2` and names it |
+| An older version, and nobody to ask | Exits `2` and names `--yes`. The question says that an older Servo cannot open sessions that a newer one wrote in a newer format, and does not start with a config key it does not know, such as `update.check` before `F76` |
+| Two updates at once | The second finds the lock, in Servo's home, and exits `1` |
+| The disk is full | The temporary file is removed and nothing else changes |
+
+## Performance targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| Checking, unpacking, and replacing, without the download | p95 at most 2 seconds | End-to-end test with a local server |
+| Added to the first frame by the daily check | 0 ms | The TUI bench |
+| An archive | At most 20 MiB | The release workflow |
+
+## Testing
+
+End-to-end tests must cover every row. They are the acceptance test for `F75` and `F76`. They use a
+local server in place of GitHub, through a build of the test binary and never through a setting.
+
+| Area | Cases |
+|---|---|
+| A release | The whole order on a release candidate; a resume at each step, also with a draft that lacks files; the workflow: five files, each checksum, each attestation, each static binary starting in a bare container; a job that fails and is run again; the skill refusing a draft that lacks a file, and publishing with immutable releases off |
+| The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
+| `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
+| Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
+| The daily check | Once in 24 hours, also when it fails, with two terminals, and after the clock went back; the line once a day; off in config; refused in a project file; none in `servo run`; `servo doctor` makes no request |
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| CI builds the binaries, from the tag | The owner's choice. A clean machine builds them, and an attestation ties each to its commit |
+| The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
+| The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
+| Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
+| Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
+| The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
+| `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
+| `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
+| Thin LTO for release binaries | Full LTO took 2.6 times as long for an archive 2.7 MiB smaller, and the job cap is not raised |
+| No Apple signature yet | It needs a paid developer account. [ADR-0081](../adr/0081-release-binaries-built-in-ci.md) says when to look again |
+
+## Out of scope
+
+- **Homebrew and other package managers** ([PRD](../PRD.md#out-of-scope)), and Windows (`F120`).
+- **Updating without being asked**, and an update from inside a session.
+- **Keeping the previous binary.** `servo update --version` brings it back.

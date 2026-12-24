@@ -22,7 +22,8 @@ one goes back to the owner before it is built.
 ## Using it
 
 1. The owner presses `Ctrl+T` or types `/voice`. Without the plugin the key does nothing.
-2. The status row shows that the microphone is on, for as long as it is on.
+2. The status row shows that the microphone is on, for as long as it is on, whatever the row's
+   [layout](title-and-status-rows.md) is.
 3. Text appears at the cursor as it is recognized. Words still being recognized are drawn
    apart from settled ones, and only settled text stays.
 4. The same key stops recording. Words still being recognized settle first, and the text stays. `Esc`

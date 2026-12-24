@@ -71,23 +71,23 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Approve commands in `manual`, and find a session's answers in force after a resume. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
   - [ ] Answer a child's question at the parent's surface.
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
-- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F136`, `F139`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. It comes before the screens for visibility and providers, so they are built once, over the session connection.
+- [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`), which are built, and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
   - [ ] Use one session from two terminals.
   - [ ] Start a run with `servo run --detach`, answer its question later, and read its result.
   - [ ] Send a message to a session from a script.
   - [ ] See which of several running sessions needs an answer, and answer it from the list.
-- [ ] **M10 — Agent visibility.** Show what running agents cost, changed, and need. **Requires:** `F91`, `F125`.
-  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test.
+  - [ ] Be told outside the terminal that a turn finished or needs an answer.
+  - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
+- [ ] **M10 — Agent visibility.** Show what running agents cost and changed. **Requires:** `F125`.
+  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test. Its screens are built over the session connection (`F136`).
   **Exit gate:**
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
-  - [ ] Be told outside the terminal that a turn finished or needs an answer.
-  - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
-  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), and [auto permissions](../tech/auto-permissions.md). Their end-to-end tests are the acceptance test. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
+  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), [auto permissions](../tech/auto-permissions.md), and [session preferences](../tech/session-preferences.md). Their end-to-end tests are the acceptance test. The provider APIs (`F9`) come first, then discovery (`F126`), then provider management (`F103`), so that every preset works and setup can list models on the day it ships. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
   **Exit gate:**
   - [ ] Run a session through each of the five APIs, with per-session preferences.
   - [ ] Edit the context and switch APIs in a session that holds thinking, with no request rejected.
@@ -97,7 +97,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Run in `auto`, with an ordinary model and with a decision model, and see which commands were held back or asked about and why.
   - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
 - [ ] **M12 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`, `F135`.
-  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), and the [session library](../tech/session-library.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it.
+  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), the [session library](../tech/session-library.md), [voice input](../tech/voice.md), [terminal attachments](../tech/terminal-attachments.md), [editing from `/inspect`](../tech/inspect-editing.md), and [vim-style editing](../tech/vim-editing.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it. Configurable [title and status rows](../tech/title-and-status-rows.md) (`F155`) are assigned here and do not gate it either.
   **Exit gate:**
   - [ ] Search past prompts and sessions, and export, archive, and delete a session.
   - [ ] Edit what the model sees from `/inspect`.
@@ -107,7 +107,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
   - [ ] Activate a virtual environment once in a named shell and use it in later commands.
 - [ ] **M13 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
-  Measuring the permission reviewer (`F133`) is assigned here and does not gate the milestone.
+  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
   - [x] Publish the versioned documentation site at getservo.dev.
@@ -115,19 +115,42 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Close every finding of the security review.
   - [ ] Record the first benchmark baseline.
   - [ ] Install a release binary, complete first run, and update it.
-- [ ] **M14 — Desktop and web.** Drive Servo from a desktop app and a browser over the session connection. **Requires:** `F27`, `F66`, `F67`, `F68`, `F69`, `F71`, `F86`.
-  The session connection (`F65`) ships earlier, with detached sessions. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
+- [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app. **Requires:** `F27`, `F66`, `F67`, `F86`, `F157`, `F158`.
+  The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
   **Exit gate:**
-  - [ ] Inspect and control a session through the shared session API.
-  - [ ] Send a turn, inspect the result, and interrupt it from the desktop app and from the browser.
-  - [ ] Share a desktop session with extensions and canvases.
-  - [ ] Use the unified surface entry points.
+  - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
+  - [ ] See every session that needs an answer, and answer one from a notification.
+  - [ ] Install a signed release, and update it.
+  - [ ] Start a session from Shortcuts and from Finder, and see what is working in a widget.
+  - [ ] Inspect a session's events and requests.
   - [x] Apply a theme.
 - [ ] **M15 — Automations.** Start or wake a session on a schedule or a trigger, inside the owner's limits. **Requires:** `F100`.
-  It needs its own ADR first. Triggers need a small service that listens. It may start sessions and never holds one, so running sessions do not depend on it. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
+  The design is [automations](../tech/automations.md). Its tests are the acceptance test. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Run a scheduled automation, review what it did, and stop it.
-- [ ] **M16 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
+  - [ ] Let the model write a check, approve it, and have it start a run.
+  - [ ] Answer a run that waits, and reach a day's limit.
+- [ ] **M16 — Web interface.** Use Servo from a browser. **Requires:** `F71`.
+  The design is the [web interface](../tech/web.md). Its tests are the acceptance test. It is built on `servo rpc` (`F157`), and the Linux and Windows apps share it. Changes and agents (`F163`) and passkeys (`F162`) follow and do not gate the milestone. Diff review with accept and reject (`F115`) is assigned here and does not gate the milestone.
+  **Exit gate:**
+  - [ ] Send a turn, inspect the result, and interrupt it from the browser.
+  - [ ] Answer a question from a phone.
+  - [ ] Refuse everyone else who can reach the address.
+- [ ] **M17 — Canvases.** Show pages, a browser, and panels beside the conversation. **Requires:** `F68`, `F164`, `F165`, `F166`.
+  The designs are [canvases](../tech/canvases.md) and the [browser canvas](../tech/browser.md). Their tests are the acceptance test. Pages come first, then the browser, then panels. Local servers in the sandbox (`F166`) and the prototype for Chromium (`S743`) need no app and can come at any time before.
+  **Exit gate:**
+  - [ ] Open a page the model made, point at something on it, and have the model change it.
+  - [ ] Have the model start a dev server in the sandbox, open it, find an error, and fix it, and take over once.
+  - [ ] Use a panel of an MCP server and one of a plugin.
+  - [ ] Show that a page that tries to send something away cannot, in the Mac app.
+- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`, `F167`.
+  The design is the [Linux app](../tech/linux-app.md), and its tests are the acceptance test. The window comes first and is released before the browser canvas.
+  **Exit gate:**
+  - [ ] Install the app on Ubuntu and Debian, and work in a session with notifications.
+  - [ ] Update it to the next version while a session works.
+  - [ ] Show that a page that tries to send something away cannot, in the Linux app.
+  - [ ] Have the model open its dev server in the app's browser.
+- [ ] **M19 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
   Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
@@ -135,15 +158,15 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Publish the Python SDK under the version-compatibility policy.
   - [ ] Publish the TypeScript SDK under the version-compatibility policy.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
-- [ ] **M17 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
+- [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
   Workflows, auto-merge, and web search each need a design before they are built.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
   - [ ] Search the web and read a page inside the network policy.
   - [ ] Resolve GitHub issue and PR mentions.
-- [ ] **M18 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
-  Cloud sessions (`F138`) are a proposal. Native Windows runtime (`F41`) and its distribution (`F120`) are optional, come last, and do not gate.
+- [ ] **M21 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
+  Cloud sessions (`F138`) are a proposal. Native Windows runtime (`F41`), its distribution (`F120`), and an app for it (`F161`) are optional, come last, and do not gate.
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Sign in to Bedrock and Vertex.

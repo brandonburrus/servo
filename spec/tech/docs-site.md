@@ -211,13 +211,17 @@ site is plain static HTML, CSS, and small scripts; there is no client framework.
 `task docs:check` is the local gate: `astro check`, the Node tooling tests, a
 production build with Pagefind, and `verify-site.mjs`.
 
-CI runs the same checks in a `Docs` job on every pull request and push.
-The ruleset on `main` does not require it, so a failure does not block a merge. The separate
+CI runs the current edition's checks (`npm run check:current`, the same steps
+without the archived editions) in a `Docs` job on every pull request and push to
+`main`. The ruleset on `main` requires it, so a failure blocks a merge. The full
+check, archives included, runs weekly and before a deployment. The separate
 `Deploy docs` workflow checks and deploys the site when a GitHub release is
 published, checking out the release tag, or on manual dispatch with a chosen
 ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
 `github-pages` environment. The custom domain comes from `docs/public/CNAME`;
 repository Pages settings must keep `getservo.dev` as the custom domain.
+
+The site will also serve `install.sh` (`F75`, [distribution and updates](distribution.md#the-install-script)).
 
 ## Out of scope
 

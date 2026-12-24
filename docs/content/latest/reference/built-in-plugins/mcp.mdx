@@ -27,9 +27,9 @@ setting `mcp.disabled: true` in user config removes its commands, hooks, and
   policy.
 
 The plugin reads each configuration file's own `mcp` block through
-`PluginConfig::layers()`, asks the host to write server entries through
-`PluginAdmin::edit_plugin_setting`, and reads stored secrets through
-`Registry::secrets()`. See the
+`PluginConfig::extension::<Vec<SettingsLayer>>()`, asks the host to write server
+entries through `PluginAdmin::edit_plugin_setting`, and reads stored secrets
+through `HostContext::secrets()`. See the
 [Plugin SDK](/reference/plugin-sdk/registration/).
 
 ## Settings

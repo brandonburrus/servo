@@ -549,19 +549,59 @@ async fn exit_two_reason_is_bounded_to_one_kib_without_splitting_characters() {
     assert!(reason.chars().all(|c| c == 'é'));
 }
 
-#[tokio::test]
-async fn closed_stdin_and_oversized_streams_are_errors() {
-    let huge = "x".repeat(1024 * 1024 + 100);
-    let mut payload = tool_before("bash");
-    payload.tool_output = Some(serde_json::Value::String(huge));
+/// `payload` with more in it than a pipe holds, so that writing it to a handler that
+/// closed its stdin always fails. A small one fits in the pipe and may not.
+fn larger_than_a_pipe(mut payload: HookPayload) -> HookPayload {
+    payload.tool_output = Some(Value::String("x".repeat(1024 * 1024 + 100)));
+    payload
+}
 
-    let closed = hook_for("tool_before", "exec 0<&-; exit 0");
-    assert!(closed.call(payload.clone(), &ctx()).await.is_err());
+#[tokio::test]
+async fn a_handler_that_never_reads_its_input_is_still_answered_for() {
+    let tool = larger_than_a_pipe(tool_before("bash"));
+    let asked = larger_than_a_pipe(permission());
+    let decision = |decision: &str| {
+        format!(r#"{{"hookSpecificOutput":{{"permissionDecision":"{decision}"}}}}"#)
+    };
+    for (event, payload, answer, expected) in [
+        (
+            "tool_before",
+            &tool,
+            r#"{"decision":"block","reason":"no"}"#.to_owned(),
+            HookOutcome::Block {
+                reason: "no".to_owned(),
+            },
+        ),
+        (
+            "permission_request",
+            &asked,
+            decision("deny"),
+            HookOutcome::Deny {
+                reason: "denied by hook".to_owned(),
+            },
+        ),
+        (
+            "permission_request",
+            &asked,
+            decision("allow"),
+            HookOutcome::Allow {
+                reason: "allowed by hook".to_owned(),
+            },
+        ),
+        ("tool_before", &tool, String::new(), HookOutcome::Continue),
+    ] {
+        let hook = hook_for(event, &format!("exec 0<&-; printf '%s' '{answer}'"));
+        assert_eq!(
+            hook.call(payload.clone(), &ctx()).await.expect("answers"),
+            expected,
+            "{event}: {answer}"
+        );
+    }
 
     let blocked = hook_for("tool_before", "exec 0<&-; echo blocked >&2; exit 2");
     assert_eq!(
         blocked
-            .call(payload.clone(), &ctx())
+            .call(tool.clone(), &ctx())
             .await
             .expect("exit 2 blocks"),
         HookOutcome::Block {
@@ -569,6 +609,23 @@ async fn closed_stdin_and_oversized_streams_are_errors() {
         }
     );
 
+    let failed = hook_for(
+        "permission_request",
+        &format!("exec 0<&-; printf '%s' '{}'; exit 7", decision("allow")),
+    );
+    let error = failed.call(asked, &ctx()).await.unwrap_err();
+    assert!(error.to_string().contains("status 7"), "{error}");
+
+    let invalid = hook_for(
+        "tool_before",
+        "exec 0<&-; printf '{\"decision\":\"maybe\"}'",
+    );
+    let error = invalid.call(tool, &ctx()).await.unwrap_err();
+    assert!(!error.to_string().contains("stdin"), "{error}");
+}
+
+#[tokio::test]
+async fn oversized_streams_are_errors() {
     let big_out = hook_for(
         "tool_before",
         "cat >/dev/null; head -c 1100000 /dev/zero | tr '\\0' x",

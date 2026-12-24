@@ -11,15 +11,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`) ([spec](../../tech/provider-setup.md))
+- [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
   - [ ] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
   - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
   - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
   - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
   - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
-  - [ ] **S361** — Give the surface the same operations with `/provider`, applying a change to the open session.
+  - [ ] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
-  - [ ] **S363** — Refuse provider definitions lacking a build implementation or colliding with configured names.
+  - [ ] **S363** — Refuse a scripted `servo provider add` whose API no enabled plugin implements or whose name is already configured, and offer `<name>-2` in the guided setup.
   - [ ] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
 - [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
   - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
@@ -33,11 +33,20 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/session keep`.
   - [ ] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
-- [ ] **F100 — Local automations (proposed)** (M15) (P3)
-  - [ ] **S337** — Define automations as inspectable schedule-plus-prompt data that wakes an existing session.
-  - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
-  - [ ] **S339** — Add `servo automation` and `/automation` lifecycle commands, recording every run as session events.
-  - [ ] **S340** — Bound automation permissions, limits, and missed-run reporting, requiring an ADR for timer-driven wakes.
-- [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`)
-  - [ ] **S269** — Route bare `servo`, `servo app`, and `servo web` to their surfaces, reporting unavailable surfaces with fixes.
-  - [ ] **S358** — Launch the desktop app from `servo app`, reusing the CLI session store and reporting missing dependencies.
+- [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [spec](../../tech/automations.md))
+  - [ ] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
+  - [ ] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.
+  - [ ] **S732** — Start a run for each new item that a check finds: a script, GitHub, a branch, files, or a session that ends.
+  - [ ] **S733** — Send a run to a new session or to one that goes on, or let a small model choose with `dispatch` among the automation's own.
+  - [ ] **S340** — Hold every run to the owner's rules and to limits for a run and a day, and wait or refuse when it asks, as the automation says.
+  - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
+  - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
+- [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
+  - [ ] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
+  - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.
+  - [ ] **S719** — Add what an app cannot read from files: completion of files and arguments, full output, attached files, progress, and startup warnings.
+  - [ ] **S720** — Offer config, providers, prompt history, usage, storage, and diagnosis over the same process.
+  - [ ] **S721** — Name every event, block, and call in the schema, and generate Swift and TypeScript types from it.
+- [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
+  - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
+  - [ ] **S358** — Open the Mac app on the current folder with `servo app`, and say where to get it when there is none.
