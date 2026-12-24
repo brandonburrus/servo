@@ -12,6 +12,9 @@ pub(crate) const MESSAGES_API: &str = "messages";
 /// The Google Interactions API.
 pub(crate) const INTERACTIONS_API: &str = "interactions";
 
+/// The OpenAI Responses API.
+pub(crate) const RESPONSES_API: &str = "responses";
+
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
 

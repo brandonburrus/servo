@@ -16,7 +16,9 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use crate::config::{CacheMode, Config, Endpoint, INTERACTIONS_API, KeySource, MESSAGES_API};
+use crate::config::{
+    CacheMode, Config, Endpoint, INTERACTIONS_API, KeySource, MESSAGES_API, RESPONSES_API,
+};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
@@ -51,6 +53,35 @@ pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
 /// Whether `api` refuses a request that states no output limit.
 pub(crate) fn requires_output_limit(api: &str) -> bool {
     api == MESSAGES_API
+}
+
+/// Which replies' thinking a request may send back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThinkingRule {
+    /// Those that still follow exactly what they were made from.
+    Conversation,
+    /// Those the same model of the same provider entry made.
+    Model,
+    /// Those any model of the same provider entry made.
+    Provider,
+}
+
+/// The rule for thinking on `api`, or `None` for an API whose thinking is neither
+/// signed nor encrypted.
+pub(crate) fn thinking_rule(api: &str) -> Option<ThinkingRule> {
+    match api {
+        MESSAGES_API => Some(ThinkingRule::Conversation),
+        RESPONSES_API | "generate_content" => Some(ThinkingRule::Model),
+        "interactions" => Some(ThinkingRule::Provider),
+        _ => None,
+    }
+}
+
+/// Whether the provider data on a reply's text vouches for its words. On
+/// `responses` it is the message's `phase`, a label that has to go back even when
+/// the words have changed.
+pub(crate) fn signs_text(api: &str) -> bool {
+    api != RESPONSES_API
 }
 
 /// How long the TCP/TLS connection may take to establish.

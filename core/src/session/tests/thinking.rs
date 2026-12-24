@@ -49,6 +49,46 @@ impl Provider for Signs {
     }
 }
 
+/// Writes what a request marks to go back, in the shape [`Run::signatures`] reads.
+/// It stands in for the encoders of the APIs whose thinking is tied to who made it.
+struct WritesMarked;
+
+#[async_trait]
+impl Provider for WritesMarked {
+    fn id(&self) -> &str {
+        "marked"
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    fn encode(&self, req: &ModelRequest) -> super::super::Result<WireRequest> {
+        let messages: Vec<Value> = req
+            .replay_thinking
+            .iter()
+            .map(|&index| {
+                let content: Vec<_> = req.messages[index]
+                    .blocks()
+                    .iter()
+                    .filter_map(|block| block.opaque().map(|opaque| opaque.value().clone()))
+                    .collect();
+                json!({ "content": content })
+            })
+            .collect();
+        let body = json!({ "messages": messages });
+        Ok(WireRequest::new(serde_json::to_vec(&body).expect("json")))
+    }
+
+    async fn send(
+        &self,
+        _wire: WireRequest,
+        _cancel: CancellationToken,
+    ) -> super::super::Result<BoxStream<'static, super::super::Result<ModelDelta>>> {
+        unreachable!("the script answers")
+    }
+}
+
 struct Run {
     dir: tempfile::TempDir,
     store: SessionStore,
@@ -121,6 +161,10 @@ fn fails_for_now() -> Attempt {
 
 impl Run {
     fn new(attempts: impl IntoIterator<Item = Attempt>) -> Self {
+        Self::on("messages", attempts)
+    }
+
+    fn on(api: &str, attempts: impl IntoIterator<Item = Attempt>) -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
         let store = SessionStore::at(dir.path().join("sessions"));
         let open = store
@@ -128,17 +172,21 @@ impl Run {
                 cwd: dir.path().display().to_string(),
                 model: "claude-opus-5-6".to_owned(),
                 provider: "anthropic".to_owned(),
-                api: "messages".to_owned(),
+                api: api.to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a session directory");
         let open = Arc::new(open);
-        let endpoint =
-            ProviderEndpoint::new("messages".to_owned()).with_api_key(Some("k".to_owned()));
-        let provider = Arc::new(Signs {
-            encoder: crate::MessagesFactory
+        let encoder: Arc<dyn Provider> = if api == "messages" {
+            let endpoint = ProviderEndpoint::new(api).with_api_key(Some("k".to_owned()));
+            crate::MessagesFactory
                 .create(&endpoint, "claude-opus-5-6")
-                .expect("builds"),
+                .expect("builds")
+        } else {
+            Arc::new(WritesMarked)
+        };
+        let provider = Arc::new(Signs {
+            encoder,
             attempts: Mutex::new(attempts.into_iter().collect()),
             bodies: Mutex::default(),
         });
@@ -166,7 +214,7 @@ impl Run {
             session_id: open.meta().id.clone(),
             model: "claude-opus-5-6".to_owned(),
             provider: "anthropic".to_owned(),
-            api: "messages".to_owned(),
+            api: open.meta().api.clone(),
             blobs: Some(Arc::clone(open) as Arc<dyn super::super::BlobStore>),
             ..settings(dir.path())
         }
@@ -549,4 +597,188 @@ async fn a_secret_learned_later_drops_the_thinking_after_the_place_it_was_in() {
         run.signatures(),
         [vec![], vec!["a"], vec!["a"], vec!["a", "c"]]
     );
+}
+
+/// The APIs that ask who made a thought, not what came before it.
+const BY_PRODUCER: [&str; 3] = ["responses", "generate_content", "interactions"];
+
+#[tokio::test]
+async fn thinking_tied_to_its_producer_survives_a_tool_loop_an_edit_and_a_resume() {
+    for api in BY_PRODUCER {
+        let mut run = Run::on(
+            api,
+            [
+                calls("a"),
+                says("b", "b"),
+                says("c", "c"),
+                says("d", "d"),
+                says("e", "e"),
+            ],
+        );
+        run.session
+            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        run.say("one").await;
+        run.say("two").await;
+        let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[1].clone()], None);
+        run.session
+            .emitter()
+            .commit(CommittedPayload::ContextEdit { edit });
+        run.say("three").await;
+        run.resume();
+        run.session
+            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        run.say("four").await;
+        assert_eq!(
+            run.signatures(),
+            [
+                vec![],
+                vec!["a"],
+                vec!["a", "b"],
+                vec!["a", "c"],
+                vec!["a", "c", "d"]
+            ],
+            "{api}"
+        );
+        let digests = run.events().iter().any(|event| {
+            matches!(
+                event.payload,
+                EventPayload::ModelRequest {
+                    thinking_digest: Some(_),
+                    ..
+                }
+            )
+        });
+        assert!(!digests, "{api} needs none");
+    }
+}
+
+#[tokio::test]
+async fn a_switch_of_model_leaves_thinking_out_only_where_the_model_has_to_match() {
+    for (api, on_the_other, back) in [
+        ("responses", vec![], vec!["a"]),
+        ("generate_content", vec![], vec!["a"]),
+        ("interactions", vec!["a"], vec!["a", "b"]),
+    ] {
+        let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
+        run.say("one").await;
+        run.session.settings.model = "another".to_owned();
+        run.say("two").await;
+        run.session.settings.model = "claude-opus-5-6".to_owned();
+        run.say("three").await;
+        assert_eq!(run.signatures(), [vec![], on_the_other, back], "{api}");
+    }
+}
+
+#[tokio::test]
+async fn thinking_never_goes_to_another_provider_entry_or_api() {
+    for api in BY_PRODUCER {
+        let mut run = Run::on(api, ["a", "b", "c", "d"].map(|name| says(name, name)));
+        run.say("one").await;
+        run.session.settings.provider = "work".to_owned();
+        run.say("two").await;
+        run.session.settings.provider = "anthropic".to_owned();
+        run.session.settings.api = "chat_completions".to_owned();
+        run.say("three").await;
+        run.session.settings.api = api.to_owned();
+        run.say("four").await;
+        assert_eq!(
+            run.signatures(),
+            [vec![], vec![], vec![], vec!["a"]],
+            "{api}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_secret_learned_later_leaves_out_only_the_reply_that_said_it() {
+    for api in BY_PRODUCER {
+        let mut run = Run::on(
+            api,
+            [
+                says("a", "the word is swordfish"),
+                says("b", "b"),
+                says("c", "c"),
+            ],
+        );
+        let redaction = test_redaction();
+        run.session.set_redaction(redaction.clone());
+        run.say("one").await;
+        run.say("two").await;
+        redaction.add_seeds(["swordfish"]);
+        run.say("three").await;
+        assert_eq!(run.signatures(), [vec![], vec!["a"], vec!["b"]], "{api}");
+    }
+}
+
+#[tokio::test]
+async fn a_rejection_drops_the_thinking_of_every_producer_rule_too() {
+    for api in BY_PRODUCER {
+        let mut run = Run::on(
+            api,
+            [says("a", "a"), rejects(), says("b", "b"), says("c", "c")],
+        );
+        run.say("one").await;
+        run.say("two").await;
+        run.resume();
+        run.say("three").await;
+        assert_eq!(
+            run.signatures(),
+            [vec![], vec!["a"], vec![], vec!["b"]],
+            "{api}"
+        );
+    }
+}
+
+/// A signature on a reply's text or call vouches for words the redaction changed.
+/// A `phase` on `responses` vouches for nothing and has to go back.
+#[tokio::test]
+async fn a_redacted_reply_keeps_only_provider_data_that_signs_nothing() {
+    let data = |name: &str| Some(ProviderOpaque::new(json!({ "signature": name })));
+    let reply = |secret: &str| {
+        vec![
+            Ok(thought("thought")),
+            Ok(ModelDelta::Text(
+                TextDelta::new(format!("it is {secret}"))
+                    .with_block(Some(1))
+                    .with_opaque(data("text")),
+            )),
+            Ok(ModelDelta::ToolCall {
+                index: 2,
+                id: Some(CallId::from("call_1")),
+                name: Some("bash".to_owned()),
+                arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                opaque: data("call"),
+            }),
+            Ok(finish(FinishReason::TOOL_CALLS)),
+        ]
+    };
+    for (api, kept) in [
+        ("messages", vec![]),
+        ("responses", vec!["text"]),
+        ("generate_content", vec![]),
+        ("interactions", vec![]),
+        ("chat_completions", vec!["thought", "text", "call"]),
+    ] {
+        for (secret, expected) in [
+            ("session-secret", kept),
+            ("nothing", vec!["thought", "text", "call"]),
+        ] {
+            let mut run = Run::on(api, [reply(secret), says("b", "b")]);
+            run.session.set_redaction(test_redaction());
+            run.say("one").await;
+            let recorded = run
+                .events()
+                .into_iter()
+                .find_map(|event| match event.payload {
+                    EventPayload::ModelResponse { blocks, .. } => Some(blocks),
+                    _ => None,
+                })
+                .expect("a reply");
+            let signatures: Vec<_> = recorded
+                .iter()
+                .filter_map(|block| block.opaque()?.value()["signature"].as_str())
+                .collect();
+            assert_eq!(signatures, expected, "{api} said {secret}");
+        }
+    }
 }
