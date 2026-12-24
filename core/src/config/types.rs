@@ -16,6 +16,9 @@ pub(crate) const RESPONSES_API: &str = "responses";
 /// Google's Generate Content API.
 pub(crate) const GENERATE_CONTENT_API: &str = "generate_content";
 
+/// Google's Interactions API.
+pub(crate) const INTERACTIONS_API: &str = "interactions";
+
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
 
@@ -43,6 +46,7 @@ pub const AVAILABLE_APIS: &[&str] = &[
     MESSAGES_API,
     RESPONSES_API,
     GENERATE_CONTENT_API,
+    INTERACTIONS_API,
 ];
 
 /// Headers that frame the connection. They belong to the transport, so no

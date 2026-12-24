@@ -744,7 +744,7 @@ fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
 /// marked, so it is an error wherever it is said.
 #[test]
 fn an_api_without_markers_refuses_the_mode() {
-    for api in ["responses", "generate_content"] {
+    for api in ["responses", "generate_content", "interactions"] {
         let load = |provider: serde_json::Value, model: serde_json::Value| {
             let mut endpoint = json!({"api": api, "base_url": "https://x.test/v1",
                 "api_key_env": "K", "models": {"m": model}});
@@ -6506,6 +6506,18 @@ fn a_generate_content_provider_may_not_set_the_headers_servo_sends() {
     }
     for header in ["authorization", "x-goog-user-project"] {
         provider_with_header("generate_content", header).expect(header);
+    }
+}
+
+/// The key goes in Google's own header, and a revision is the person's to pin.
+#[test]
+fn an_interactions_provider_may_pin_a_revision_and_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("interactions", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["api-revision", "authorization"] {
+        provider_with_header("interactions", header).expect(header);
     }
 }
 

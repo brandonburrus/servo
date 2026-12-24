@@ -1,12 +1,13 @@
 //! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
-//! dialect, the Anthropic Messages API, the OpenAI Responses API, and Google's Generate
-//! Content API.
+//! dialect, the Anthropic Messages API, the OpenAI Responses API, and Google's
+//! Generate Content and Interactions APIs.
 
 mod chat_completions;
 mod generate_content;
 #[cfg(test)]
 mod golden;
 mod http;
+mod interactions;
 mod messages;
 mod responses;
 
@@ -19,7 +20,8 @@ use servo_agent_sdk::{
 };
 
 use crate::config::{
-    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, KeySource, MESSAGES_API, RESPONSES_API,
+    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, MESSAGES_API,
+    RESPONSES_API,
 };
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
@@ -45,6 +47,7 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             generate_content::OWN_HEADERS,
             generate_content::OWN_HEADERS_HINT,
         ),
+        INTERACTIONS_API => (interactions::OWN_HEADERS, interactions::OWN_HEADERS_HINT),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -96,7 +99,7 @@ pub(crate) fn thinking_rule(api: &str) -> Option<ThinkingRule> {
     match api {
         MESSAGES_API => Some(ThinkingRule::Conversation),
         RESPONSES_API | GENERATE_CONTENT_API => Some(ThinkingRule::Model),
-        "interactions" => Some(ThinkingRule::Provider),
+        INTERACTIONS_API => Some(ThinkingRule::Provider),
         _ => None,
     }
 }
@@ -282,6 +285,37 @@ impl ProviderFactory for GenerateContentFactory {
     }
 }
 
+/// The built-in factory for the Google Interactions API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InteractionsFactory;
+
+impl ProviderFactory for InteractionsFactory {
+    fn api(&self) -> &str {
+        INTERACTIONS_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1".to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(interactions::Interactions::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(interactions::encoder::ENCODER_VERSION)
+    }
+}
+
 pub(crate) use chat_completions::EncodeError;
 #[cfg(test)]
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
@@ -326,6 +360,11 @@ pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
             current: generate_content::encoder::ENCODER_VERSION,
             supported: generate_content::encoder::SUPPORTED_ENCODER_VERSIONS,
             encode_at: generate_content::encoder::encode_body_at,
+        }),
+        INTERACTIONS_API => Some(FrozenEncoders {
+            current: interactions::encoder::ENCODER_VERSION,
+            supported: interactions::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: interactions::encoder::encode_body_at,
         }),
         _ => None,
     }
@@ -543,6 +582,9 @@ impl ConfiguredProviders {
         }
         if endpoint.api == GENERATE_CONTENT_API {
             generate_content::refuse_stored_or_discarded(&endpoint.extra_body)?;
+        }
+        if endpoint.api == INTERACTIONS_API {
+            interactions::refuse_params(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

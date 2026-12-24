@@ -13,6 +13,10 @@
   reports a wrong key as a 400, which Servo shows as a 401.
 - A 402 whose envelope says `insufficient_quota` is an exhausted quota, as a 429 already was
   ([providers](tech/providers.md)).
+- Core speaks the Google Interactions API (`interactions`, `S553`). It uses the stable `v1` URL and sends
+  no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
+  now also covers how files, endings, and calls from other providers are sent, checked against
+  Google's documentation, and which settings are refused.
 
 ## 2026-12-23
 

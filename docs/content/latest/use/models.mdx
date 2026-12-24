@@ -138,9 +138,13 @@ sends the whole conversation each time and asks OpenAI not to store it.
 
 ## Use Gemini with its own API
 
-Google's API carries Gemini's thinking from one step to the next, and it takes audio
-files as well as images and PDFs. Set `"api": "generate_content"` on the provider to
-use it, as [Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+Google's API carries Gemini's thinking from one step to the next and caches your
+conversation. Set `"api": "interactions"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+Compacting or editing the conversation keeps the thinking that is still in it.
+
+For a gateway that serves Gemini through Google's Generate Content API, set
+`"api": "generate_content"` instead.
 
 ## Understand reply warnings
 

@@ -55,9 +55,10 @@ Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
 its own.
 
 The `chat_completions` encoder sends a recording as an `input_audio` part with its
-format (`wav` or `mp3`) and the bytes in base64. The `messages` and `responses`
-encoders refuse a recording, because their APIs have no form for one, and the
-`generate_content` encoder sends it as an `inlineData` part. Whether the model can listen is up
+format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends
+it as an `inlineData` part and the `interactions` encoder as an `audio` part. The
+`messages` and `responses` encoders refuse a recording, because their APIs have no
+form for one. Whether the model can listen is up
 to the model; a model whose `capabilities.parts` leaves out `audio` is refused the
 file before anything is sent, and one with nothing declared is sent it.
 

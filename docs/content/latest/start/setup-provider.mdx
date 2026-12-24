@@ -125,8 +125,8 @@ prompt caching are on without further settings.
 
 ## Connect to Google
 
-To use Gemini models through Google's own API, name it with
-`"api": "generate_content"`:
+Google has its own API for Gemini models, so its provider entry names it with
+`"api": "interactions"`:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -135,10 +135,10 @@ To use Gemini models through Google's own API, name it with
   },
   "providers": {
     "google": {
-      "api": "generate_content",
-      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "api": "interactions",
+      "base_url": "https://generativelanguage.googleapis.com/v1",
       "api_key_env": "GEMINI_API_KEY",
-      // The levels /effort accepts for this model. Other models can have others.
+      // The levels /effort accepts for these models.
       "capabilities": {
         "reasoning": { "efforts": ["low", "medium", "high", "xhigh"] }
       }
@@ -147,8 +147,12 @@ To use Gemini models through Google's own API, name it with
 }
 ```
 
-Set `GEMINI_API_KEY`, then run the same check as above. The same entry works for a
-gateway that offers this API: change `base_url` to the gateway's address, up to the part
+Set `GEMINI_API_KEY`, then run the same check as above. Servo asks Google not to store
+your conversation. Gemini's thinking and prompt caching are on without further
+settings.
+
+A gateway may serve Gemini through Google's Generate Content API instead. For one, set
+`"api": "generate_content"` and make `base_url` the gateway's address up to the part
 before `/models`.
 
 ## Set up with environment variables only

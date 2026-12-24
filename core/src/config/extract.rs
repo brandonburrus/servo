@@ -25,11 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
-    GENERATE_CONTENT_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
-    ModelProfile, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API,
-    ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat, SandboxConfig,
-    SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
+    ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
+    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    RESPONSES_API, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
+    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -210,7 +210,9 @@ fn extract_caching(
             "a string",
         ));
     };
-    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API) && text == CacheMode::Markers.as_str() {
+    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
+        && text == CacheMode::Markers.as_str()
+    {
         return Err(located(
             origins,
             &mode_path,
@@ -996,6 +998,9 @@ fn refuse_undeclared_knobs(
 ///
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
+/// The one exception is a JSON `response_format` on `interactions`: that API takes
+/// it together with tools on only some models, so one of the two has to say so once
+/// there is a catalog to ask.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
@@ -1023,12 +1028,37 @@ pub(super) fn check_request_against_catalog(
                 } else {
                     None
                 };
-                let Some(lacks) = lacks.filter(|_| declared.is_none_or(|set| !set.contains(&knob)))
-                else {
+                let unstated = provider.api == INTERACTIONS_API
+                    && knob == RequestParam::ResponseFormat
+                    && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
+                    && facts.structured_output.is_none()
+                    && !catalog.is_empty();
+                if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
+                {
                     continue;
-                };
+                }
                 let token = knob.as_str();
                 let model = format!("providers.{provider_name}.models.{id}");
+                // Segments, not a dotted string: an id may hold a dot.
+                let path = ["providers", provider_name, "models", id, "request", token]
+                    .map(str::to_owned)
+                    .to_vec();
+                let Some(lacks) = lacks else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but only some models take it beside \
+                             tools on api {INTERACTIONS_API}, and the models.dev catalog does not \
+                             say that {provider_name}/{id} does"
+                        ),
+                        format!(
+                            "if the model takes it, list {token}, with the model's other request \
+                             knobs, in {model}.capabilities.request_params; otherwise remove \
+                             {model}.request.{token}"
+                        ),
+                    ));
+                };
                 let cached = cache
                     .map(|path| {
                         format!(
@@ -1040,10 +1070,7 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    // Segments, not a dotted string: an id may hold a dot.
-                    &["providers", provider_name, "models", id, "request", token]
-                        .map(str::to_owned)
-                        .to_vec(),
+                    &path,
                     format!(
                         "{model}.request.{token} is set, but the models.dev catalog lists \
                          {provider_name}/{id} without {lacks}"

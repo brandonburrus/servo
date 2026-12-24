@@ -4,7 +4,8 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::{Map, json};
 use servo_agent_core::{
-    ChatCompletionsFactory, GenerateContentFactory, MessagesFactory, ResponsesFactory,
+    ChatCompletionsFactory, GenerateContentFactory, InteractionsFactory, MessagesFactory,
+    ResponsesFactory,
 };
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, Media, Message, ModelRequest, ProviderEndpoint,
@@ -27,11 +28,12 @@ fn conversation(api: &str) -> Vec<Message> {
     for round in 0..BYTES / (thought.len() + output.len()) {
         let call_id = CallId::from(format!("toolu_{round}"));
         let mut reasoning = ReasoningBlock::new(thought.clone());
-        reasoning.opaque = Some(ProviderOpaque::new(if api == "responses" {
-            json!({"type": "reasoning", "id": "rs_1", "encrypted_content": "c2lnbmVk",
-                   "summary": [{"type": "summary_text", "text": thought.len()}]})
-        } else {
-            json!({"type": "thinking", "signature": "c2lnbmVk"})
+        reasoning.opaque = Some(ProviderOpaque::new(match api {
+            "responses" => json!({"type": "reasoning", "id": "rs_1",
+                "encrypted_content": "c2lnbmVk",
+                "summary": [{"type": "summary_text", "text": thought.len()}]}),
+            "interactions" => json!({"type": "thought", "signature": "c2lnbmVk"}),
+            _ => json!({"type": "thinking", "signature": "c2lnbmVk"}),
         }));
         messages.push(Message::Assistant {
             blocks: vec![
@@ -60,11 +62,12 @@ fn conversation(api: &str) -> Vec<Message> {
 
 fn encode(c: &mut Criterion) {
     let mut group = c.benchmark_group("encode");
-    let factories: [&dyn ProviderFactory; 4] = [
+    let factories: [&dyn ProviderFactory; 5] = [
         &ChatCompletionsFactory,
         &MessagesFactory,
         &ResponsesFactory,
         &GenerateContentFactory,
+        &InteractionsFactory,
     ];
     for factory in factories {
         let mut request = ModelRequest::new(

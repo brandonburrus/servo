@@ -8,7 +8,7 @@
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
 //! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
-//! and `generate_content` encoders, and the retry wrapper so far.
+//! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
 mod actor;
 pub mod admin;
@@ -108,7 +108,7 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    MessagesFactory, ResponsesFactory, create_provider, resolve_key,
+    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

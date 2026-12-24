@@ -8,7 +8,7 @@ the topic that owns the contract you are changing.
 
 * [Agent loop](agent-loop.md) - The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
 * [Providers](providers.md) - The Provider encoder contract, retry policy, prompt caching, and how a model id resolves to a named endpoint.
-* [Provider APIs](provider-apis.md) - The built-in messages, responses, and generate_content encoders and the planned interactions encoder: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back.
+* [Provider APIs](provider-apis.md) - The built-in messages, responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back.
 * [Provider setup and backup models](provider-setup.md) - The planned guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models.
 * [Executors and sandboxing](executors.md) - The Executor seam, the default `none` and `macos` executors, network policy and denial audit, and the planned Linux and Docker sandboxes.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.

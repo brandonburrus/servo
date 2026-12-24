@@ -102,7 +102,8 @@ Four more fields hold what the host decided for the encoder:
 - `cache_key` names the conversation whose prompt cache the request belongs to. The
   host fills it only for the built-in `responses` API.
 - `replay_thinking` lists the indexes in `messages` of the replies whose signed or
-  encrypted thinking may go back. The host fills it only for `messages`, `responses`, and `generate_content`.
+  encrypted thinking may go back. The host fills it for every
+  built-in API but `chat_completions`.
 
 Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
 `ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
@@ -162,8 +163,8 @@ command it starts and owns their signals.
 Providers are plugin contributions: a plugin registers a `ProviderFactory` under
 an `api` id, and the core refuses duplicate ids. `core` registers
 `ChatCompletionsFactory` for `chat_completions`, `MessagesFactory` for `messages`, and
-`ResponsesFactory` for `responses`, and `GenerateContentFactory` for `generate_content`;
-an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
+`ResponsesFactory` for `responses`, `GenerateContentFactory` for `generate_content`, and
+`InteractionsFactory` for `interactions`; an enabled plugin can register another dialect. The host validates every configured `providers.<name>.api`
 against the enabled registrations after plugin load, even when that provider is
 not selected.
 

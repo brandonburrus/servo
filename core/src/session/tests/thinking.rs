@@ -13,6 +13,7 @@ use super::*;
 use crate::{NewSession, OpenSession, SessionStore};
 
 mod generate_content;
+mod interactions;
 
 type Attempt = Vec<super::super::Result<ModelDelta>>;
 

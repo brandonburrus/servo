@@ -1,5 +1,5 @@
-//! The fake endpoint the scenarios script: Chat Completions, and Messages,
-//! Responses, and Generate Content at the paths those APIs have.
+//! The fake endpoint the scenarios script: Chat Completions, and Messages, Responses,
+//! Generate Content, and Interactions at the paths those APIs have.
 //!
 //! It replays `reply` one entry per request, asserts on each request *before*
 //! answering it, and remembers every request so a test can see what the wire
@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 use super::scenario::{Assert, Reply};
 
 pub mod generate_content;
+pub mod interactions;
 pub mod messages;
 pub mod responses;
 
@@ -71,6 +72,7 @@ impl Mock {
                     .route("/v1/messages", post(messages::serve))
                     .route("/v1/responses", post(responses::serve))
                     .route("/v1/models/{*call}", post(generate_content::serve))
+                    .route("/v1/interactions", post(interactions::serve))
                     .with_state(serving);
                 axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -171,12 +173,14 @@ fn asks_for_a_title(request: &Value) -> bool {
     let messages = &request["system"];
     let responses = &request["input"][0]["content"];
     let generate_content = &request["systemInstruction"]["parts"][0]["text"];
+    let interactions = &request["system_instruction"];
     let instructions = [
         chat_completions,
         messages,
         &messages[0]["text"],
         responses,
         generate_content,
+        interactions,
     ];
     instructions
         .into_iter()
