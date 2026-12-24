@@ -1245,6 +1245,112 @@ fn a_canary_never_writes_through_a_link_planted_at_its_name() {
     assert!(!victim.exists(), "the canary created {}", victim.display());
 }
 
+/// Prints the arguments and environment of the process `$1` as `ps eww` would,
+/// which cannot run under a sandbox at all. `$2` is the sysctl: 49 for
+/// `KERN_PROCARGS2`, 38 for the older `KERN_PROCARGS`. `sysctl(8)` reaches
+/// neither.
+#[cfg(target_os = "macos")]
+const PROCARGS: &str = r#"/usr/bin/perl -e '
+    my $mib = pack("i3", 1, $ARGV[1], $ARGV[0]);
+    my $buf = "\0" x 262144;
+    my $len = pack("J", length $buf);
+    syscall(202, $mib, 3, $buf, $len, 0, 0) == 0 or die "refused: $!\n";
+    print substr($buf, 0, unpack("J", $len)) =~ tr/\0/\n/r;
+' "$@""#;
+
+// No assertion below prints what was read: it would be this process's own
+// environment, with whatever secrets the shell that ran the tests holds.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_cannot_read_the_environment_of_a_process_outside_it() {
+    let root = home_scratch("outside");
+    let executor = executor_in(root.path(), root.path());
+    // This test process is outside the sandbox, and is not a system binary,
+    // whose environment the kernel hides from everyone.
+    let outside = std::process::id().to_string();
+
+    for which in ["49", "38"] {
+        let args = ["-c", PROCARGS, "sh", &outside, which];
+        let (status, output) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+        assert!(!status.success(), "sysctl {which} was answered");
+        assert!(
+            output.starts_with("refused: Operation not permitted"),
+            "sysctl {which} was not refused"
+        );
+    }
+}
+
+/// What another command holds, a `!` command's `SERVO_TOKEN` among it, is as
+/// far out of reach: each command has a sandbox of its own.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_cannot_read_the_environment_of_another_command() {
+    use tokio::io::AsyncBufReadExt as _;
+    let root = home_scratch("sibling");
+    let executor = executor_in(root.path(), root.path());
+    let mut spec = SpawnSpec::new("/bin/sh", root.path());
+    spec.args = vec!["-c".to_owned(), "echo $$; exec /bin/sleep 30".to_owned()];
+    let mut other = executor.spawn(spec).expect("spawn");
+    let mut pid = String::new();
+    tokio::io::BufReader::new(other.output())
+        .read_line(&mut pid)
+        .await
+        .expect("pid");
+
+    let args = ["-c", PROCARGS, "sh", pid.trim(), "49"];
+    let (status, _) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+    other.signal_group(Signal::Kill).expect("kill");
+    other.wait().await.expect("wait");
+    assert!(!status.success(), "the other command was read");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_reads_the_arguments_of_its_own_processes() {
+    let root = home_scratch("own");
+    let executor = executor_in(root.path(), root.path());
+    let command = format!(
+        "/usr/bin/perl -e 'sleep 30' own-process-marker & sleep 1; set -- $! 49; {PROCARGS}; kill $!"
+    );
+
+    let args = ["-c", command.as_str()];
+    let (_, output) = run(&executor, root.path(), "/bin/sh", &args, Vec::new()).await;
+
+    assert!(output.lines().any(|line| line == "own-process-marker"));
+}
+
+/// launchd prints the variables `launchctl setenv` stored, which is where some
+/// people keep a key for applications no shell starts.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn launchd_prints_no_domain_to_a_command() {
+    let root = home_scratch("launchd");
+    let executor = executor_in(root.path(), root.path());
+
+    let args = ["print", "system"];
+    let (status, output) = run(&executor, root.path(), "/bin/launchctl", &args, Vec::new()).await;
+
+    assert!(!status.success(), "launchd printed its system domain");
+    assert!(output.contains("Operation not permitted"), "{output}");
+}
+
+/// Silently, by choice: a rerun would have to be outside the sandbox, and tools
+/// look through processes as a matter of course.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_refused_process_lookup_raises_no_question() {
+    let root = home_scratch("silent");
+    let executor = executor_in(root.path(), root.path());
+    let command = format!("set -- {} 49; {PROCARGS}", std::process::id());
+
+    let (status, denials) = run_granted(&executor, root.path(), &command, None).await;
+
+    assert!(!status.success(), "the lookup was answered");
+    assert_eq!(denials, Vec::new());
+}
+
 /// Git as the host runs it, with nobody's own config.
 #[cfg(target_os = "macos")]
 fn git_env() -> Vec<(String, String)> {

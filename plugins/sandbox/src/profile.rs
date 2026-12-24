@@ -68,6 +68,15 @@ impl Profile {
              (allow signal (target same-sandbox))\n\
              (allow sysctl-read)\n"
         );
+        // Another process's arguments and environment hold keys Servo keeps out
+        // of a command's own. The kernel answers for them when either rule
+        // allows and `(deny default)` covers neither, so both are refused by
+        // name. `lsof` and the like then see only the command's own processes.
+        out.push_str(&format!(
+            "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\") {tagged})\n\
+             (deny process-info-pidinfo {tagged})\n\
+             (allow process-info-pidinfo (target same-sandbox))\n"
+        ));
         out.push_str("(allow mach-lookup\n");
         for service in MACH_SERVICES {
             out.push_str(&format!("  (global-name {})\n", quote(service)));

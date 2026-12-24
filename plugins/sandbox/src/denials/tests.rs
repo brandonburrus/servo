@@ -97,6 +97,8 @@ fn only_refusals_a_grant_could_answer_are_relevant() {
         ("network-outbound", "/private/var/run/syslog", false),
         ("mach-lookup", "com.apple.thing", false),
         ("ipc-posix-shm-read-data", "apple.shm", false),
+        ("process-info-pidinfo", "others", false),
+        ("sysctl-read", "kern.procargs2.42", false),
     ] {
         assert_eq!(
             relevant(&Denial::new(operation, target)),

@@ -1,0 +1,42 @@
+# Servo keeps the provider key out of a command's environment, and the sandbox
+# keeps the command from reading it back out of servo's own. `ps` cannot run
+# under a sandbox, so the command makes the `ps eww` system call itself. It
+# still reads what its own processes were started with.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: |
+            set +e
+            read_process() {
+              /usr/bin/perl -e '
+                my $mib = pack("i3", 1, 49, $ARGV[0]);
+                my $buf = "\0" x 262144;
+                my $len = pack("J", length $buf);
+                syscall(202, $mib, 3, $buf, $len, 0, 0) == 0 or die "refused: $!\n";
+                print substr($buf, 0, unpack("J", $len)) =~ tr/\0/\n/r;
+              ' "$1"
+            }
+            read_process "$PPID" 2>/dev/null | grep -aqx 'MOCK_API_KEY=scenario-key' && { echo provider-key-read; exit 1; }
+            read_process "$PPID" >/dev/null 2>&1 && { echo servo-readable; exit 1; }
+            /usr/bin/perl -e 'sleep 30' own-process-marker &
+            sleep 1
+            read_process $! 2>/dev/null | grep -aqx own-process-marker || { echo own-process-unreadable; kill $!; exit 1; }
+            kill $!
+            echo servo-refused-own-process-read
+          description: "Read what servo and a child were started with"
+  - assert:
+      last_tool_result: "(?s)servo-refused-own-process-read"
+    text: "the key stayed out of reach"
+actions:
+  - run: ["run", "--json", "read the environment of servo"]
+    wait_ms: 30000
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: tool.started
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0030](0030-person-run-shell-commands.md)
+**Amended by**: [ADR-0078](0078-a-command-reads-only-its-own-processes.md)
 
 ## Context
 
@@ -103,10 +104,10 @@ a session holds its own lock and cannot be renamed from outside while it runs.
   file is not recognized after a resume.
 - A process that outlives its session still carries `SERVO_SOCKET`, so
   `servo secret get` in it prints nothing until the variable is unset.
-- The minted part is in the environment of the person's running processes, which
-  a sandboxed command on macOS can read from another process. A model that goes
-  looking for it while the command runs can pass as the person. `SERVO_BASH` stays
-  a guardrail and not containment.
+- The minted part is in the environment of the person's running processes. A
+  sandboxed command cannot read it there ([ADR-0078](0078-a-command-reads-only-its-own-processes.md)). One
+  with no sandbox can, and could pass as the person while the command runs.
+  `SERVO_BASH` stays a guardrail and not containment.
 - A process that drops `SERVO_SOCKET` prints without telling anyone.
 - A long output is shown as its two ends; a value that straddles a cut can show in
   part, as any known value can today.
