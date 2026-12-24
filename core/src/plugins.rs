@@ -2317,8 +2317,8 @@ fn is_enabled(
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` and `messages` provider factories, `none` executor, and identity context
-/// policy through the same [`Registry`] path plugins use.
+/// `chat_completions`, `messages`, and `generate_content` provider factories, `none`
+/// executor, and identity context policy through the same [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
@@ -2340,6 +2340,7 @@ impl Plugin for CorePlugin {
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::GenerateContentFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));

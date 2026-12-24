@@ -1075,3 +1075,22 @@ fn a_catalog_refusal_names_the_layer_that_set_a_dotted_models_knob() {
 
     assert!(error.to_string().starts_with("Error: -c "), "{error}");
 }
+
+#[test]
+fn the_form_of_a_structured_answer_follows_the_host_of_the_base_url() {
+    let newer = |api: &str, base_url: &str| {
+        profile(&loaded(
+            json!({"api": api, "base_url": base_url}),
+            json!({}),
+        ))
+        .dialect
+        .google_response_format
+    };
+    let google = "https://generativelanguage.googleapis.com/v1beta";
+    assert!(newer("generate_content", google));
+    assert!(!newer(
+        "generate_content",
+        "https://gateway.example.com/v1beta"
+    ));
+    assert!(!newer("chat_completions", google));
+}

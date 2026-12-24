@@ -24,12 +24,12 @@ use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities, ModelProfile, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    GENERATE_CONTENT_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
+    ModelProfile, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -152,6 +152,13 @@ fn extract_providers(
             &field("caching"),
             &format!("providers.{name}"),
         )?;
+        refuse_unsent_markers(
+            caching,
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+            &api,
+        )?;
         let cache_ttl = extract_cache_ttl(
             value.get("caching"),
             origins,
@@ -218,6 +225,26 @@ fn extract_caching(
             ),
         )
     })
+}
+
+/// Refuse `markers` for an API that caches on its own and has nothing to mark: a
+/// mode that is never sent would read as one that is.
+fn refuse_unsent_markers(
+    mode: Option<CacheMode>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+    api: &str,
+) -> Result<(), ConfigError> {
+    if api != GENERATE_CONTENT_API || mode != Some(CacheMode::Markers) {
+        return Ok(());
+    }
+    Err(located(
+        origins,
+        &append(path, &["mode"]),
+        format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
+        "remove it or use prefix; google caches the start of a request on its own".to_owned(),
+    ))
 }
 
 /// Read a `caching` block's `ttl`. Only an API whose cache is marked by the
@@ -531,6 +558,7 @@ fn extract_model(
     )?;
     let caching_path = append(model_path, &["caching"]);
     let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    refuse_unsent_markers(caching, origins, &caching_path, &owner, api)?;
     let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {

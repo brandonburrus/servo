@@ -3,7 +3,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use serde_json::{Map, json};
-use servo_agent_core::{ChatCompletionsFactory, MessagesFactory};
+use servo_agent_core::{ChatCompletionsFactory, GenerateContentFactory, MessagesFactory};
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, Media, Message, ModelRequest, ProviderEndpoint,
     ProviderFactory, ProviderOpaque, ReasoningBlock, ToolCall,
@@ -66,7 +66,11 @@ fn encode(c: &mut Criterion) {
     );
     request.replay_thinking = (0..request.messages.len()).collect();
     let mut group = c.benchmark_group("encode");
-    let factories: [&dyn ProviderFactory; 2] = [&ChatCompletionsFactory, &MessagesFactory];
+    let factories: [&dyn ProviderFactory; 3] = [
+        &ChatCompletionsFactory,
+        &MessagesFactory,
+        &GenerateContentFactory,
+    ];
     for factory in factories {
         let mut endpoint = ProviderEndpoint::new(factory.api());
         endpoint.base_url = Some("http://127.0.0.1/v1".to_owned());

@@ -1,7 +1,8 @@
 //! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
-//! dialect and the Anthropic Messages API.
+//! dialect, the Anthropic Messages API, and Google's Generate Content API.
 
 mod chat_completions;
+mod generate_content;
 #[cfg(test)]
 mod golden;
 mod http;
@@ -15,7 +16,9 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use crate::config::{CacheMode, Config, Endpoint, KeySource, MESSAGES_API, RESPONSES_API};
+use crate::config::{
+    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, KeySource, MESSAGES_API, RESPONSES_API,
+};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
@@ -32,6 +35,10 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        GENERATE_CONTENT_API => (
+            generate_content::OWN_HEADERS,
+            generate_content::OWN_HEADERS_HINT,
+        ),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
@@ -49,6 +56,16 @@ pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
 /// Whether `api` refuses a request that states no output limit.
 pub(crate) fn requires_output_limit(api: &str) -> bool {
     api == MESSAGES_API
+}
+
+/// Whether the endpoint takes Google's newer form of a structured answer. Only
+/// Google's own hosts are known to: gateways may offer just the older one.
+pub(crate) fn takes_google_response_format(api: &str, base_url: &str) -> bool {
+    api == GENERATE_CONTENT_API
+        && reqwest::Url::parse(base_url).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com"))
+        })
 }
 
 /// Which replies' thinking a request may send back.
@@ -192,6 +209,37 @@ impl ProviderFactory for MessagesFactory {
     }
 }
 
+/// The built-in factory for Google's Generate Content API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GenerateContentFactory;
+
+impl ProviderFactory for GenerateContentFactory {
+    fn api(&self) -> &str {
+        GENERATE_CONTENT_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(generate_content::GenerateContent::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(generate_content::encoder::ENCODER_VERSION)
+    }
+}
+
 pub(crate) use chat_completions::EncodeError;
 #[cfg(test)]
 pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
@@ -226,6 +274,11 @@ pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
             current: messages::encoder::ENCODER_VERSION,
             supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
             encode_at: messages::encoder::encode_body_at,
+        }),
+        GENERATE_CONTENT_API => Some(FrozenEncoders {
+            current: generate_content::encoder::ENCODER_VERSION,
+            supported: generate_content::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: generate_content::encoder::encode_body_at,
         }),
         _ => None,
     }
@@ -405,7 +458,10 @@ impl ConfiguredProviders {
             model: model.id.clone(),
             api: endpoint.api.clone(),
         };
-        let reasoning = self.config.reasoning_profile(&model);
+        let mut reasoning = self.config.reasoning_profile(&model);
+        // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
+        reasoning.dialect.google_response_format =
+            takes_google_response_format(&endpoint.api, &endpoint.base_url);
         let provider = Arc::new(LazyProvider {
             providers: self.clone(),
             id: endpoint.api.clone(),
@@ -434,6 +490,9 @@ impl ConfiguredProviders {
         }
         if endpoint.api == MESSAGES_API {
             messages::refuse_removed_params(&endpoint.extra_body)?;
+        }
+        if endpoint.api == GENERATE_CONTENT_API {
+            generate_content::refuse_stored_or_discarded(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();

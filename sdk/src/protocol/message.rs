@@ -776,7 +776,7 @@ pub enum ReasoningField {
     Reasoning,
 }
 
-/// The places an OpenAI-compatible endpoint's wire format varies, as the encoder
+/// The places the wire format of one API varies between endpoints, as the encoder
 /// sees them.
 ///
 /// The default is the encoder's original behavior, so a request that sets none of
@@ -791,6 +791,10 @@ pub struct Dialect {
     /// Whether each tool schema is rewritten to the strict form the endpoint
     /// validates arguments against.
     pub strict_tools: bool,
+    /// Whether a structured answer is asked for with the `responseFormat` of
+    /// Google's own Generate Content API, and not the older `responseJsonSchema`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub google_response_format: bool,
 }
 
 impl Dialect {
@@ -809,6 +813,12 @@ impl Dialect {
     #[must_use]
     pub fn with_strict_tools(mut self, strict_tools: bool) -> Self {
         self.strict_tools = strict_tools;
+        self
+    }
+
+    #[must_use]
+    pub fn with_google_response_format(mut self, google_response_format: bool) -> Self {
+        self.google_response_format = google_response_format;
         self
     }
 

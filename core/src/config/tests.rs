@@ -740,6 +740,38 @@ fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
     assert_eq!(caching_mode(&model), CacheMode::Prefix);
 }
 
+#[test]
+fn a_generate_content_endpoint_sends_no_markers_and_refuses_to_be_told_to() {
+    let google = || json!({"api": "generate_content"});
+    let unset = caching_config(google(), json!({}));
+    assert_eq!(caching_mode(&unset), CacheMode::Prefix);
+    let off = caching_config(google(), json!({"caching": {"mode": "none"}}));
+    assert_eq!(caching_mode(&off), CacheMode::None);
+
+    let marked = json!({"caching": {"mode": "markers"}});
+    for (provider, model, key) in [
+        (marked.clone(), json!({}), "providers.google.caching.mode"),
+        (
+            json!({}),
+            marked,
+            "providers.google.models.gemini.caching.mode",
+        ),
+    ] {
+        let mut endpoint = json!({"api": "generate_content", "base_url": "https://x.test/v1",
+            "api_key_env": "K", "models": {"gemini": model}});
+        for (name, value) in provider.as_object().expect("an object") {
+            endpoint[name] = value.clone();
+        }
+        let error = config_from(json!({
+            "model": {"default": "google/gemini"},
+            "providers": {"google": endpoint}
+        }))
+        .expect_err("the mode is refused");
+        assert!(error.problem().contains(key), "{}", error.problem());
+        assert!(error.hint().contains("prefix"), "{}", error.hint());
+    }
+}
+
 fn cache_ttl(provider: serde_json::Value, model: serde_json::Value) -> Option<CacheTtl> {
     let config = caching_config(provider, model);
     config.reasoning_profile(&config.model).cache_ttl
@@ -6459,11 +6491,22 @@ fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
     }
 }
 
+#[test]
+fn a_generate_content_provider_may_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("generate_content", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["authorization", "x-goog-user-project"] {
+        provider_with_header("generate_content", header).expect(header);
+    }
+}
+
 /// A header that frames the connection belongs to the transport, whoever
 /// encodes the request.
 #[test]
 fn a_framing_header_is_refused_for_every_api() {
-    for api in ["house", "messages", "chat_completions"] {
+    for api in ["house", "messages", "generate_content", "chat_completions"] {
         for header in ["connection", "content-length", "host", "transfer-encoding"] {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(
