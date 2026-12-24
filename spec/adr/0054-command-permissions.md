@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md) · [ADR-0074](0074-person-commands-and-learned-secrets.md)
-**Amended by**: [ADR-0064](0064-auto-refuses-first.md)
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0064](0064-auto-refuses-first.md)
 
 ## Context
 

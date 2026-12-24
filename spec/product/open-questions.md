@@ -16,7 +16,7 @@ Open, not forgotten: each item below changes scope if answered the other way. An
 
 Only items the owner explicitly deferred or the interview left as assumptions to test.
 
-- **Desktop app details** (canvas and extension interfaces): deferred to desktop design, because they depend on how the plugin interface holds up.
+- **Whether Chromium can be kept beside the Mac app** (`S743`): the [browser canvas](../tech/browser.md#delivering-chromium) is designed. A prototype has to show that a Chromium that was downloaded later starts from the signed app with its own sandbox on, and how it feels. If not, the owner chose to put it inside the app.
 - **WASM plugins**: deferred; reconsider only if out-of-process plugins prove too slow or too hard to distribute.
 - **Programmatic tool calling** (`F132`): deferred, at the priority of cross-session memory. The model would write code, in Python or JavaScript, that calls Servo's commands and works on their results. It may mean a second tool, which would change [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), and it needs an answer for sandboxing. A script the model runs in `bash` can already call any hosted command through its shim on `PATH`, so the design starts from what that lacks, such as typed results.
 - **Cross-session memory** (`F131`): deferred until after the plugin RPC work. `AGENTS.md`, skills, and MCP servers cover it until then.

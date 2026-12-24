@@ -171,14 +171,16 @@ keychain that needs unlocking also counts as needing the owner.
 - **In [`auto`](auto-permissions.md#when-a-command-is-flagged)** it decides only what happens when the
   owner would be asked. A flagged command is still refused first with its reason.
 
-It is user-only. `--on-ask` overrides it for a detached run.
+It is user-only. `--on-ask` overrides it for a detached run. `--on-ask wait` without `--detach` is
+refused with exit `2`, because nobody could ever answer.
 
 **The owner is told** when the work ends, fails, or needs an answer, with the events, delays, and
 fixed wording of [notifications](visibility.md#notifications):
 
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
-  own.
+  own. While the [Mac app](mac-app.md) or the [Linux app](linux-app.md) runs, it does this instead: it
+  says so in the locked file that it keeps in `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session. Each terminal looks at the
   [host files](#finding-and-starting-a-host) every 5 seconds.
 - **By hooks**, as always.
@@ -239,7 +241,8 @@ the model as an [agent's answer](subagents.md#results) does: in its own message 
 delimiters with a random token, with the name. In `auto` it is never evidence that the owner asked
 for anything, and hooks are told that it is not the owner's. A name has at most 40 letters, digits,
 and `-_./#:`. `servo run` takes `--from` as well, so a trigger can start a session with outside text.
-Automations will use this for every trigger.
+[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes limits and whether to wait or refuse, which hold for the
+turns that message starts.
 
 ## The connection
 
@@ -259,11 +262,11 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
-| `@` files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate |
+| `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
-| Answering a question or an approval, and *later* a [permission question](permissions.md) | Host | `answer` |
+| Answering a question or a permission | Host | `answer`. *Later* (`F136`): the scope, glob, and reason of a [permission answer](permissions.md), which the built call does not carry yet. It has to before the first host ships |
 | Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
 | What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
@@ -376,7 +379,8 @@ running, so any client can at least say what a host is and end it.
   suddenly run the new one, or nothing. So each version of the program that is in use is kept once, as
   a copy in Servo's own folder, where the sandbox lets no command write, and sessions link to that. A
   copy is 33 MB and took 4 ms as a clone on macOS and 55 ms in full. Every process that uses one holds
-  a lock on it, and the [daily pass](storage.md#everything-else) removes those that nobody holds.
+  a lock on it, and a host that starts removes the copies that nobody holds. [Storage](storage.md#everything-else)
+  counts them.
 
 ### The environment
 

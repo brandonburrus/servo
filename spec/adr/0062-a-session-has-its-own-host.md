@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md)
+**Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0054](0054-command-permissions.md)
 
 ## Context
 
@@ -40,6 +40,9 @@ interrupt all of them, and one process would have access to everything.
    listening. It can start sessions and tell the owner about them. It never holds a conversation, a
    running command, or a provider key. If it stops, running sessions go on and can be attached to,
    and only new triggers wait. Without automations it is not installed.
+7. **A question waits for the owner while no surface is attached**, because the owner can come back.
+   [ADR-0054](0054-command-permissions.md) refuses it when there is nobody to ask, and that stays the rule
+   for a plain `servo run`. The user can also have a session's questions refused at once, or after a time.
 
 [Detached sessions](../tech/detached-sessions.md) is the full contract. "One process per session"
 stays true. What changes is that the process is no longer the surface.

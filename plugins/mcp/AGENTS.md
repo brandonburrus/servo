@@ -8,7 +8,7 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 
 - `config.rs` parses and validates the `mcp` block per file and applies precedence
   (nearest file wins whole, losers reported as shadowed). It reads
-  `PluginConfig::layers()`, never the merged settings, because core merges objects key
+  `PluginConfig::extension::<Vec<SettingsLayer>>()`, never the merged settings, because core merges objects key
   by key and would build a server neither file wrote. `ServerDef::definition_sha256()`
   hashes `servo-mcp-server-definition-v1\0` plus the compact JSON of the anchored
   `to_json()`, so every effective field invalidates a project approval when changed;

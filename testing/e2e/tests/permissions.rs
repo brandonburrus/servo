@@ -648,6 +648,7 @@ fn a_bad_entry_stops_the_start_and_names_its_key() {
 #[test]
 fn a_hook_can_refuse_or_allow_once_and_a_projects_cannot_allow() {
     let handler = |decision: &str| {
+        // It answers without reading its input, which must not cost it the answer.
         json!({"hooks": {"handlers": [{
             "event": "permission_request",
             "type": "command",

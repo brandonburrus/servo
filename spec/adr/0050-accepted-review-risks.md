@@ -12,7 +12,7 @@ generated: { by: "claude-code/claude-sonnet-5-6", at: "2026-12-22T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md)
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0091](0091-more-checks-are-required-on-main.md)
 
 ## Context
 
