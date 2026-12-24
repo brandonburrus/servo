@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -23,6 +23,9 @@ events from its output. It never opens a socket, tests a lock, or reads a file o
 ```
 app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -->  a host for each session
 ```
+
+The owner approved the command, its methods, and the form of a block, as below. A change to one goes back to the
+owner before it is built.
 
 ## The process
 

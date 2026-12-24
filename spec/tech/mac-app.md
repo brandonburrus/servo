@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Draft for review, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
@@ -18,6 +18,10 @@ complete enough to work in all day. The terminal stays, and both show the same s
 time.
 
 It is written in Swift for macOS 26 and later, and reaches Servo only through [`servo rpc`](rpc.md).
+
+The owner approved what the first release holds, how it asks, what a notification can do, and how it
+is released, as below. A change to one goes back to the
+owner before it is built.
 
 ## The window
 

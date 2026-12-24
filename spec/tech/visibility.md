@@ -173,6 +173,8 @@ savings are not. Every model without a price is named. A price of `0` is a known
 
 ## The `/usage` page
 
+The owner approved this page on 2026-12-24.
+
 `/cost` is about this session and what limits it. `/usage` (`S330`, in `F26`) is about what was spent over time, as
 `servo usage` tells it.
 

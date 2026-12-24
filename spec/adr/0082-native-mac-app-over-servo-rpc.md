@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0082: The Mac app is native, and every app reaches Servo through servo rpc"
 description: The desktop app on macOS is written in Swift instead of Tauri, Linux and Windows share the web interface, no app links Servo's crates, and the rules that turn events into a conversation move from the terminal into the session's host.
 tags: [spec, adr, desktop, protocol]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # ADR-0082: The Mac app is native, and every app reaches Servo through servo rpc
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0005](0005-process-per-session.md) · [ADR-0050](0050-accepted-review-risks.md) · [ADR-0081](0081-release-binaries-built-in-ci.md)
