@@ -5851,6 +5851,59 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
     assert_eq!(app.reply, None);
 }
 
+fn retried(retry_in_ms: u64, message: Option<&str>) -> StreamItem {
+    event(CommittedPayload::ModelRetry {
+        req_id: ReqId::from("r1".to_owned()),
+        attempt: 1,
+        max_attempts: Some(6),
+        error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+        status: Some(429),
+        retry_in_ms,
+        message: message.map(str::to_owned),
+    })
+}
+
+fn retry_of(app: &App) -> &Retry {
+    match &app.status {
+        Status::Retrying(retry) => retry,
+        other => panic!("a retry: {other:?}"),
+    }
+}
+
+/// The event names the attempt that failed. The row names the one to come, which
+/// is what the person is waiting for.
+#[test]
+fn a_retry_names_the_next_attempt_and_the_endpoints_own_reason() {
+    let mut app = app();
+    let before = Instant::now();
+    app.apply(retried(
+        43_000,
+        Some("HTTP 429: https://api.example/v1/chat/completions: slow\u{202e} down"),
+    ));
+    let retry = retry_of(&app);
+    assert_eq!((retry.attempt, retry.of), (2, Some(6)));
+    assert_eq!(retry.reason.as_deref(), Some("slow down"));
+    let at = retry.at.expect("the wait is counted");
+    assert!(at >= before + Duration::from_secs(43), "{at:?}");
+}
+
+/// A log says how long the wait was and not how much of it is left, one written
+/// before the reason was recorded has none, and a wait no clock can hold does not
+/// take the surface down.
+#[test]
+fn a_retry_with_nothing_to_count_or_say_is_only_named() {
+    let mut opened = app();
+    opened.replaying = true;
+    opened.apply(retried(43_000, None));
+    assert_eq!(retry_of(&opened).at, None);
+    assert_eq!(retry_of(&opened).reason, None);
+
+    let mut live = app();
+    live.apply(retried(u64::MAX, None));
+    let said = live.status.activity().expect("a retry is said");
+    assert!(said.contains("attempt 2 of 6"), "{said:?}");
+}
+
 /// An app whose title row has room for the counts at its right end.
 fn titled_app() -> App {
     let mut app = app();

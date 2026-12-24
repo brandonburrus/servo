@@ -592,6 +592,7 @@ impl Conversation {
                 }
             }
             EventPayload::ModelError { message, .. } => Self::safe(message),
+            EventPayload::ModelRetry { message, .. } => Self::safe_option(message),
             EventPayload::ToolStarted {
                 description,
                 command,
@@ -777,12 +778,28 @@ impl Conversation {
                 self.compaction_cancelled(Compactor::Session);
                 self.turn_started(turn_id)
             }
-            EventPayload::ModelRetry { attempt, .. } => {
+            EventPayload::ModelRetry {
+                attempt,
+                max_attempts,
+                retry_in_ms,
+                message,
+                ..
+            } => {
                 // Each attempt starts from nothing, the way the core resets its
                 // own partial reply: what the attempt before this one streamed is
                 // not part of the answer, so it goes with the block that held it.
                 self.restart_reply();
-                self.set_status(Status::Retrying(attempt));
+                // A wait read back from a log began before this surface did, so
+                // counting it from now would be wrong.
+                let at = (!self.replaying)
+                    .then(|| Instant::now().checked_add(Duration::from_millis(retry_in_ms)))
+                    .flatten();
+                self.set_status(Status::Retrying(Retry {
+                    attempt: attempt.saturating_add(1),
+                    of: max_attempts,
+                    at,
+                    reason: message.as_deref().map(crate::error_hint::reason),
+                }));
                 true
             }
             EventPayload::Transient(TransientPayload::ModelDelta {
@@ -794,7 +811,12 @@ impl Conversation {
             EventPayload::ModelResponse {
                 thought_ms, usage, ..
             } => self.model_response(change, thought_ms, usage),
-            EventPayload::ModelError { message, .. } => {
+            EventPayload::ModelError {
+                error_kind,
+                status,
+                message,
+                ..
+            } => {
                 // The attempt stopped streaming without a response. Close the
                 // open reply and its clock before recording the failure, and
                 // withdraw calls that never started: no later event finishes them.
@@ -804,7 +826,7 @@ impl Conversation {
                 self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
-                    hint: "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers".into(),
+                    hint: crate::error_hint::model_error(&error_kind, status).into(),
                 });
                 true
             }
