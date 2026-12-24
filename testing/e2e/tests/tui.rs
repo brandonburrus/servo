@@ -5779,6 +5779,92 @@ fn clear_starts_over_and_names_the_session_it_leaves() {
     );
 }
 
+/// Leaving a resume gives the terminal back at once, and the process does not end before
+/// what a killed servo left running has been stopped.
+#[test]
+fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running_for(
+        "while :; do echo beat >> beats.txt; sleep 0.1; done",
+        "Keep writing",
+    )]);
+    let beats = scratch.path().join("beats.txt");
+    let count = || std::fs::read_to_string(&beats).map_or(0, |text| text.lines().count());
+    let wait_past = |floor: usize| {
+        let deadline = Instant::now() + PATIENCE;
+        while count() <= floor {
+            assert!(Instant::now() < deadline, "the command is not writing");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let mut killed = Surface::start(scratch.path(), &mock);
+    killed.wait_until_ready();
+    killed.type_at("start\r");
+    wait_past(2);
+    // The pty's own kill is a hangup, which the surface answers by stopping what it
+    // started. Only a kill it cannot answer leaves the command behind.
+    let pid = killed.child.process_id().expect("the surface's pid");
+    let sent = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(pid.to_string())
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill -KILL {pid} failed");
+    killed.wait_for_exit();
+    wait_past(count());
+
+    // A `ps` that takes its time, so that what was left is still being stopped when the
+    // person leaves.
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let script = tools.path().join("ps");
+    std::fs::write(&script, "#!/bin/sh\nsleep 0.5\nexec /bin/ps \"$@\"\n").expect("a tool");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    }
+    // A new executable's first run is slow on macOS. Spend it where nothing is timing it.
+    let warmed = std::process::Command::new(&script)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("the tool runs");
+    assert!(warmed.success(), "the tool failed: {warmed}");
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut resumed = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume"],
+        &mock,
+        |command| command.env("PATH", path),
+    );
+    resumed.wait_for(SETTLED);
+    resumed.type_at("\u{3}");
+    let deadline = Instant::now() + PATIENCE;
+    while resumed.screen.alternate() {
+        assert!(Instant::now() < deadline, "the terminal was not given back");
+        resumed.settle(Duration::from_millis(10));
+    }
+    assert_eq!(
+        resumed
+            .child
+            .try_wait()
+            .expect("the child's status")
+            .map(|status| status.exit_code()),
+        None,
+        "it is still stopping what was left"
+    );
+    assert_eq!(resumed.wait_for_exit(), 0);
+
+    let stopped = count();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(count(), stopped, "the command outlived the process");
+}
+
 /// A fake clipboard tool on the path, named for the platform the test runs on.
 fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;

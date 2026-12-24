@@ -8,11 +8,13 @@ use std::pin::pin;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use servo_agent_sdk::{ConfigScope, SettingChange, SettingEdit};
+use servo_agent_sdk::{
+    ConfigScope, Frontend, FrontendHost, FrontendStart, SettingChange, SettingEdit,
+};
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::tests::in_throwaway_home;
+use crate::tests::{in_throwaway_home, store_session};
 use crate::worktree::testing::repository;
 
 /// A file that has stopped answering: a pipe in its place, which whatever reads it waits
@@ -494,6 +496,159 @@ fn a_start_nobody_waits_for_is_running_until_it_ends() {
             release.send(()).expect("still reading");
             tokio::task::spawn_blocking(|| ()).await.expect("the pool");
             assert!(!sessions.is_settling());
+        },
+    );
+}
+
+/// A frontend that is left once the start has got as far as `until`, or without having
+/// asked for the start at all.
+struct Left {
+    until: std::sync::Mutex<Option<oneshot::Receiver<()>>>,
+    gone: mpsc::Sender<()>,
+    with: fn() -> Result<u8>,
+}
+
+impl Left {
+    fn once(until: Option<oneshot::Receiver<()>>, with: fn() -> Result<u8>) -> Self {
+        Self {
+            until: std::sync::Mutex::new(until),
+            gone: mpsc::channel().0,
+            with,
+        }
+    }
+}
+
+#[async_trait]
+impl Frontend for Left {
+    fn id(&self) -> &str {
+        "tui"
+    }
+
+    async fn run(&self, host: FrontendHost, _: FrontendStart) -> Result<u8> {
+        let until = self.until.lock().expect("not poisoned").take();
+        if let Some(until) = until {
+            let control = host.control().expect("a surface's host");
+            tokio::select! {
+                biased;
+                _ = control.startup() => panic!("it ended with its read still waiting"),
+                begun = until => begun.expect("a read"),
+            }
+        }
+        let _ = self.gone.send(());
+        (self.with)()
+    }
+}
+
+const LEFTOVER: &str = "20261218-100000-abcd";
+
+/// A stored session with a record of a command in its `run/`, which the pass over what a
+/// killed servo left takes away. The record says nothing that could be signalled.
+fn leftover(root: &Path) -> PathBuf {
+    store_session(root, LEFTOVER, root.join("project").to_str().expect("utf8"));
+    let run = root.join("home/.servo/sessions").join(LEFTOVER).join("run");
+    fs::create_dir_all(&run).expect("run");
+    let record = run.join("5000-0.guard");
+    fs::write(&record, "not a record\n").expect("a record");
+    record
+}
+
+/// Run `frontend` over a resume of `resume`, as the command line does.
+fn attended(resume: Option<ResumeTarget>, frontend: &Left) -> Result<u8> {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let manager = Arc::new(for_surface(resume));
+    crate::attend(runtime, &manager, frontend, FrontendStart::default())
+}
+
+fn resuming() -> Option<ResumeTarget> {
+    Some(ResumeTarget::Id(LEFTOVER.to_owned()))
+}
+
+/// The surface can be left before the host has been asked for anything, by a person or by
+/// a terminal that will not draw, and the processes a killed servo left must not go on
+/// writing to the workspace once this one has ended.
+#[test]
+fn a_resume_left_before_the_host_was_asked_still_stops_what_was_left_running() {
+    in_throwaway_home(
+        "manager::tests::off_loop::a_resume_left_before_the_host_was_asked_still_stops_what_was_left_running",
+        &[],
+        |root| {
+            let ends: [fn() -> Result<u8>; 3] = [
+                || Ok(0),
+                || Err(Error::Other("the frame could not be drawn".to_owned())),
+                || panic!("the frontend panics"),
+            ];
+            for end in ends {
+                let record = leftover(root);
+                let frontend = Left::once(None, end);
+
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    attended(resuming(), &frontend)
+                }));
+
+                assert!(!record.exists(), "the pass did not run");
+            }
+        },
+    );
+}
+
+/// One under way holds the session's lock, so a second pass is turned away at once: it is
+/// the one under way that has to be waited for.
+#[test]
+fn a_resume_left_during_the_leftover_pass_waits_for_it() {
+    in_throwaway_home(
+        "manager::tests::off_loop::a_resume_left_during_the_leftover_pass_waits_for_it",
+        &[],
+        |root| {
+            let record = leftover(root);
+            let Stalled { reading, release } = stall(&record);
+            let (gone, left) = mpsc::channel();
+            let frontend = Left {
+                gone,
+                ..Left::once(Some(reading), || Ok(0))
+            };
+            let run = std::thread::spawn(move || attended(resuming(), &frontend));
+            left.recv_timeout(Duration::from_secs(5)).expect("left");
+
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!run.is_finished(), "it ended with the pass under way");
+
+            release.send(()).expect("still reading");
+            assert_eq!(run.join().expect("no panic"), Ok(0));
+            assert!(!record.exists(), "the pass did not finish");
+        },
+    );
+}
+
+/// The project can take as long to settle as it is large, and nobody who has left waits
+/// for that: only for what a killed servo left running, which there is only on a resume.
+#[test]
+fn a_surface_that_is_left_waits_for_no_more_than_the_leftover_pass() {
+    in_throwaway_home(
+        "manager::tests::off_loop::a_surface_that_is_left_waits_for_no_more_than_the_leftover_pass",
+        &[],
+        |root| {
+            let config = root.join("home/.servo/config.json");
+            fs::write(&config, crate::assemble::tests::CONFIG).expect("a config");
+            let record = leftover(root);
+            for resume in [None, resuming()] {
+                let Stalled { reading, release } = stall(&config);
+                let frontend = Left::once(Some(reading), || Ok(0));
+                let resumed = resume.is_some();
+                let run = std::thread::spawn(move || attended(resume, &frontend));
+
+                let began = std::time::Instant::now();
+                while !run.is_finished() {
+                    assert!(began.elapsed() < Duration::from_secs(5), "{resumed}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert_eq!(run.join().expect("no panic"), Ok(0));
+                assert_eq!(record.exists(), !resumed, "only a resume has leftovers");
+                release.send(()).expect("still reading");
+                // The config is back once the read it stalled has been answered.
+                while !fs::metadata(&config).expect("a file").is_file() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
         },
     );
 }

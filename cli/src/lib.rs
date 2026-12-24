@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
-    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable, ResumeTarget,
-    SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
+    ConfigAdmin, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
+    ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
@@ -404,6 +404,31 @@ fn surface(
         },
         overrides,
     ));
+    match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => match manager.unsettled_by(&error) {
+            Some(fail) => usage(fail),
+            None => missing(&error.to_string(), "the session could not be started"),
+        },
+    }
+}
+
+/// Sees to what a killed servo left running as it goes, which a panic does not skip.
+struct Leftovers<'a>(&'a manager::Manager);
+
+impl Drop for Leftovers<'_> {
+    fn drop(&mut self) {
+        self.0.settle_leftovers_once();
+    }
+}
+
+/// Run `frontend` on `manager` until the person leaves it, and end `runtime`.
+fn attend(
+    runtime: tokio::runtime::Runtime,
+    manager: &Arc<manager::Manager>,
+    frontend: &dyn Frontend,
+    start: FrontendStart,
+) -> servo_agent_sdk::Result<u8> {
     let sessions: Arc<dyn Sessions> = manager.clone();
     let control: Arc<dyn SessionControl> = manager.clone();
     let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
@@ -416,20 +441,20 @@ fn surface(
         .with_config(config)
         .with_plugins(plugins)
         .with_worktrees(worktrees);
-    let ran = runtime.block_on(chosen.frontend.run(host, start));
+    // A frontend can be left before it has asked the host for anything, or while the host
+    // is still stopping what a killed servo left running, and neither may end this process
+    // with that still going. The terminal has been given back by the time it is waited for.
+    let ran = {
+        let _leftovers = Leftovers(manager);
+        runtime.block_on(frontend.run(host, start))
+    };
     // Dropping the runtime waits for what is on its blocking pool, which a config write
     // still under way needs. A frontend that left before the project was settled has sent
     // nothing else there, and settling can take as long as the project is large.
     if manager.is_settling() {
         runtime.shutdown_background();
     }
-    match ran {
-        Ok(code) => ExitCode::from(code),
-        Err(error) => match manager.unsettled_by(&error) {
-            Some(fail) => usage(fail),
-            None => missing(&error.to_string(), "the session could not be started"),
-        },
-    }
+    ran
 }
 
 /// A usage or configuration problem: two lines, exit 2.

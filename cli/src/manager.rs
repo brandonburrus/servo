@@ -94,6 +94,9 @@ struct Inner {
     /// Where the surface's session settings come from, once startup has found that a
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
+    /// The one pass over what a killed servo left running, once made, and what it found:
+    /// where the session being brought back is stored.
+    leftovers: OnceLock<Option<String>>,
     /// What the surface this manager is for was started with, when it is for one.
     launch: Option<Launch>,
     /// The one run of startup there is, from when it was asked for.
@@ -283,6 +286,7 @@ impl Manager {
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
                 cwd: OnceLock::new(),
+                leftovers: OnceLock::new(),
                 launch,
                 settling: Mutex::new(None),
                 unsettled: Mutex::new(None),
@@ -324,12 +328,7 @@ impl Manager {
         // It also says where the session was stored, and that is where the settings
         // come from: a resume runs in the directory the session was started in, so
         // resuming project A from project B must read A's config and not B's.
-        let resume = self
-            .inner
-            .launch
-            .as_ref()
-            .and_then(|launch| launch.resume.as_ref());
-        if let Some(at) = resume.and_then(settle_leftovers) {
+        if let Some(at) = self.settle_leftovers_once() {
             let _ = self.inner.cwd.set(PathBuf::from(at));
         }
         app::sources_at(
@@ -347,6 +346,22 @@ impl Manager {
                 .unwrap_or_else(|poison| poison.into_inner()) = Some(fail);
             error
         })
+    }
+
+    /// Stop what a killed servo left running in the session this surface brings back, and
+    /// say where that session is stored.
+    ///
+    /// There is one pass, and a caller that finds it under way waits for it. Another pass
+    /// could not stand in for that: the one under way holds the session's lock, so a second
+    /// is turned away at once.
+    pub(crate) fn settle_leftovers_once(&self) -> Option<&str> {
+        self.inner
+            .leftovers
+            .get_or_init(|| {
+                let launch = self.inner.launch.as_ref()?;
+                settle_leftovers(launch.resume.as_ref()?)
+            })
+            .as_deref()
     }
 
     /// Decide what the project `sources` name may bring, and load it.
