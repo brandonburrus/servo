@@ -149,6 +149,65 @@ async fn a_spent_account_is_not_asked_again_and_a_busy_one_is() {
     }
 }
 
+#[tokio::test]
+async fn each_kind_of_refusal_is_told_apart_by_its_status() {
+    for (status, kind, code, retried) in [
+        (
+            "401 Unauthorized",
+            "invalid_request_error",
+            "invalid_api_key",
+            false,
+        ),
+        (
+            "400 Bad Request",
+            "invalid_request_error",
+            "context_length_exceeded",
+            false,
+        ),
+        (
+            "500 Internal Server Error",
+            "server_error",
+            "server_error",
+            true,
+        ),
+        (
+            "503 Service Unavailable",
+            "service_unavailable_error",
+            "server_is_overloaded",
+            true,
+        ),
+    ] {
+        let body = json!({"error": {"type": kind, "code": code, "message": "no"}});
+        let (base_url, _server) = serve_once(status, "application/json", body.to_string()).await;
+        let error = send(&subject(&base_url)).await.expect_err("refused");
+        assert_eq!(
+            error.status().map(|it| it.to_string()).as_deref(),
+            status.get(..3)
+        );
+        assert_eq!(error.is_retryable(), retried, "{code}");
+        assert_eq!(
+            error.is_context_length(),
+            code == "context_length_exceeded",
+            "{code}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_endpoint_that_does_not_answer_is_tried_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let address = listener.local_addr().expect("has an address");
+    drop(listener);
+    let error = send(&subject(&format!("http://{address}/v1")))
+        .await
+        .expect_err("nobody listens");
+    assert!(
+        matches!(error, servo_agent_sdk::Error::Connect(_)),
+        "{error:?}"
+    );
+    assert!(error.is_retryable());
+}
+
 #[test]
 fn what_would_store_the_conversation_or_be_discarded_is_refused_wherever_it_is_set() {
     for (key, value) in [

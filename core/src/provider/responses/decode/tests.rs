@@ -250,6 +250,26 @@ fn a_thought_is_kept_only_when_the_model_can_read_it_again() {
     assert_eq!(item.expect("kept")["content"][0]["text"], 3);
 }
 
+/// A phase outlives a redaction and a switch of provider, so it is not a place for
+/// an endpoint's own words.
+#[test]
+fn a_phase_the_api_does_not_have_is_not_kept() {
+    for (phase, kept) in [
+        (json!("final_answer"), true),
+        (json!("commentary"), true),
+        (json!("some other words"), false),
+        (json!(null), false),
+    ] {
+        let mut item = message("hi");
+        item["phase"] = phase.clone();
+        let (deltas, _) = stream(&[done(0, item), completed(json!({}))]);
+        let has_one = deltas
+            .iter()
+            .any(|delta| matches!(delta, ModelDelta::Text(text) if text.opaque.is_some()));
+        assert_eq!(has_one, kept, "{phase}");
+    }
+}
+
 #[test]
 fn an_item_of_an_unexpected_shape_is_read_for_what_it_has() {
     for item in [
@@ -346,6 +366,16 @@ fn an_error_in_the_stream_is_what_it_would_be_as_a_response() {
         (event(json!("insufficient_quota")), 429, false),
         (event(json!("credit_balance_exhausted")), 429, false),
         (event(json!("project_spend_limit_exceeded")), 429, false),
+        (
+            event(json!("organization_spend_limit_exceeded")),
+            429,
+            false,
+        ),
+        (
+            event(json!("organization_usage_limit_exceeded")),
+            429,
+            false,
+        ),
         (nested("insufficient_quota"), 429, false),
         (nested("rate_limit_error"), 429, true),
         (nested("invalid_request_error"), 400, false),

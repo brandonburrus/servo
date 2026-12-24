@@ -2334,8 +2334,8 @@ fn is_enabled(
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` and `messages` provider factories, `none` executor, and identity context
-/// policy through the same [`Registry`] path plugins use.
+/// `chat_completions`, `messages`, and `responses` provider factories, `none` executor, and
+/// identity context policy through the same [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 

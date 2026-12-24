@@ -320,6 +320,44 @@ fn a_developer_message_keeps_its_place_and_its_role() {
     );
 }
 
+/// Where Servo's own messages turn up: first once `context drop` took what was before
+/// them, in the middle of a turn, and opening one after a reply.
+#[test]
+fn a_developer_message_can_stand_anywhere() {
+    let note = |content: &str| Message::Developer {
+        content: content.to_owned(),
+    };
+    let req = request(vec![
+        note("dropped"),
+        user("a"),
+        assistant(vec![call("call_1", "bash", "{}")]),
+        result("call_1", "done"),
+        note("an agent finished"),
+        assistant(vec![phased("ok", "final_answer")]),
+        note("a job finished"),
+    ]);
+    let order: Vec<_> = input(&req)
+        .iter()
+        .map(|item| match item["role"].as_str() {
+            Some("developer") => item["content"].as_str().expect("text").to_owned(),
+            Some(role) => role.to_owned(),
+            None => item["type"].as_str().expect("a type").to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "dropped",
+            "user",
+            "function_call",
+            "function_call_output",
+            "an agent finished",
+            "assistant",
+            "a job finished",
+        ]
+    );
+}
+
 #[test]
 fn the_effort_joins_whatever_the_endpoint_already_asks_for() {
     let mut req = request(vec![user("hi")]);

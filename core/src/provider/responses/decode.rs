@@ -300,7 +300,7 @@ impl Decoder {
                 }
                 let rest = self.unsaid(index, &whole);
                 self.text(index, rest, out);
-                if let Some(phase) = item["phase"].as_str()
+                if let Some(phase @ ("commentary" | "final_answer")) = item["phase"].as_str()
                     && self.items.contains_key(&index)
                 {
                     let phase = ProviderOpaque::new(json!({ "phase": phase }));
