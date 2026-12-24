@@ -47,6 +47,7 @@ use model_round::ModelRound;
 pub(crate) use owner::OwnerRequests;
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
@@ -1468,6 +1469,11 @@ impl Session {
         self.turn.last_reply_refused
     }
 
+    /// What the model said last in the last turn, when it said anything.
+    pub(crate) fn last_reply(&self) -> Option<LastReply> {
+        self.turn.last_reply.clone()
+    }
+
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
@@ -1812,7 +1818,7 @@ impl Session {
     ///
     /// The live redaction boundary, shared with handles and the host.
     #[must_use]
-    pub fn redaction(&self) -> RedactionBoundary {
+    pub(crate) fn redaction(&self) -> RedactionBoundary {
         self.redaction.clone()
     }
 
@@ -2625,15 +2631,12 @@ impl Session {
                 matches!(reason, EndReason::Error) || self.emitter.failure().is_some(),
             )
             .await;
-        // After every step above, since each of them can still write an event.
-        if let Some(result) = answer {
-            self.emitter
-                .commit_durable(CommittedPayload::RunResult { result });
-        }
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
-        // session could not be resumed in this process.
-        self.emitter.release();
+        // session could not be resumed in this process. The result goes in with it,
+        // after every step above, since each of them can still write an event.
+        self.emitter
+            .release_after(answer.map(|result| CommittedPayload::RunResult { result }));
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),

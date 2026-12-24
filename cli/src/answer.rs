@@ -68,24 +68,23 @@ impl UrlLoader for NoLoader {
 
 impl AnswerSchema {
     pub(crate) fn read(source: &SchemaSource) -> Result<Self, Fail> {
-        let (name, text) = match source {
-            SchemaSource::File(path) => (path.display().to_string(), std::fs::read_to_string(path)),
-            SchemaSource::Stdin => {
-                let mut text = String::new();
-                let read = std::io::stdin().read_to_string(&mut text).map(|_| text);
-                ("the schema on stdin".to_owned(), read)
-            }
+        let (name, bytes) = match source {
+            SchemaSource::File(path) => (
+                path.display().to_string(),
+                std::fs::File::open(path).and_then(bounded),
+            ),
+            SchemaSource::Stdin => ("the schema on stdin".to_owned(), bounded(std::io::stdin())),
         };
-        let text = text.map_err(|error| {
+        let bytes = bytes.map_err(|error| {
             Fail::new(
                 format!("{name} could not be read: {error}"),
                 "--output-schema takes the path of a JSON Schema file, or - for stdin",
             )
         })?;
-        Self::parse(&name, &text)
+        Self::parse(&name, &bytes)
     }
 
-    fn parse(name: &str, text: &str) -> Result<Self, Fail> {
+    fn parse(name: &str, text: &[u8]) -> Result<Self, Fail> {
         const HINT: &str = "--output-schema takes a JSON Schema, such as \
                             {\"type\": \"object\", \"properties\": {}}";
         if text.len() > LARGEST_SCHEMA {
@@ -94,7 +93,7 @@ impl AnswerSchema {
                 HINT,
             ));
         }
-        let value: Value = serde_json::from_str(text)
+        let value: Value = serde_json::from_slice(text)
             .map_err(|error| Fail::new(format!("{name} is not JSON: {error}"), HINT))?;
         let Value::Object(schema) = value else {
             return Err(Fail::new(format!("{name} is not a JSON object"), HINT));
@@ -159,6 +158,15 @@ impl AnswerSchema {
             .ok()?;
         finished.recv_timeout(limit).ok()
     }
+}
+
+/// What `source` holds, or one byte more than a schema may have of something longer.
+fn bounded(source: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    source
+        .take(LARGEST_SCHEMA as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Whether `value` nests more than `levels` deep.

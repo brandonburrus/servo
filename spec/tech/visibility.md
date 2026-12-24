@@ -292,9 +292,11 @@ from standard input, when the task does not come from there.
   `6`, and stderr has the reasons and then the answer. With `--json` the answer is in
   `run.result` instead. There is no second try. A run that ends
   `1`, `3`, or `4` is not checked, so exit `0` always means that a fitting answer was printed.
+  When it could not be written to standard output, the run exits `1`.
 - **Standard output holds only the JSON**, as the model wrote it. Control and direction
-  characters are written as JSON escapes, so a terminal does not act on them.
-- **`run.result` is the last event** of the log and of `--json`: `valid`, then `value`, or
+  characters are written as JSON escapes, so a terminal does not act on them. `--json` leaves
+  out the `model.delta` events that have text, since a reply is redacted once it is whole.
+- **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
   `errors`, a list of a path and a message, and the `answer`
   ([protocols](protocols.md#event-schema)). The log has it so that
   [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
@@ -305,8 +307,10 @@ from standard input, when the task does not come from there.
   the schema, the run exits `2` with the provider's message: a 400 or 422 before any reply of
   this run that mentions `response_format` or `schema`.
 - The check has bounds, so that neither the model nor a schema from somewhere else can hang it:
-  a schema of at most 256 KiB, an answer that nests at most 64 levels, and 10 seconds. An answer
-  that has a secret Servo knows does not fit either, and is shown redacted.
+  a schema of at most 256 KiB, an answer that nests at most 64 levels, and 10 seconds.
+- **Secrets.** A schema that has a secret Servo knows exits `2`, because it would be sent and
+  logged as it is. An answer that had one does not fit, and is shown and logged redacted. A
+  secret counts in any spelling JSON has for it, such as `\u0061` for `a`.
 - The keys of the schema are sent in alphabetical order, because Servo sorts JSON to keep
   requests byte-identical. A model that should reason before it answers needs property names
   that sort that way.

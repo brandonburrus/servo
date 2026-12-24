@@ -238,3 +238,21 @@ fn a_limit_is_refused_by_its_flag_when_the_budgeting_plugin_is_off() {
     }
     assert!(check(&off, &OpenOptions::headless()).is_ok());
 }
+
+/// It would go to the provider and stay in the log.
+#[test]
+fn a_schema_with_a_secret_is_refused_without_showing_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let prepared = model(dir.path(), Some(json!(["response_format"])), None);
+    let open = |default: &str| {
+        let schema = json!({"properties": {"key": {"default": default}}});
+        OpenOptions::headless().with_output_schema(schema.as_object().expect("one").clone())
+    };
+    assert!(check(&prepared, &open("a word")).is_ok());
+    let secret = format!("ghp_{}", "a1B2".repeat(9));
+    let refused = check(&prepared, &open(&secret))
+        .expect_err("refused")
+        .message();
+    assert!(refused.contains("a secret"), "{refused}");
+    assert!(!refused.contains(&secret), "{refused}");
+}

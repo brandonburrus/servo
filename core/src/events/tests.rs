@@ -1501,3 +1501,28 @@ fn a_clock_that_is_set_back_takes_no_time_with_it() {
     let times = [100, 98, 99, 101].map(|now| no_earlier(&latest, now));
     assert_eq!(times, [100, 100, 100, 101]);
 }
+
+/// Something a plugin started can still commit while the session closes: it comes
+/// before the last event or not at all.
+#[test]
+fn nothing_is_committed_after_the_last_event() {
+    for _ in 0..50 {
+        let log = recorder();
+        let emitter = Emitter::new(Arc::clone(&log) as Arc<dyn EventSink>);
+        thread::scope(|scope| {
+            let late = scope.spawn(|| {
+                while emitter.failure().is_none() {
+                    emitter.commit(payload());
+                }
+            });
+            let last = CommittedPayload::RunResult {
+                result: servo_agent_sdk::protocol::AnswerResult::fits(true.into()),
+            };
+            emitter.release_after(Some(last));
+            late.join().expect("it ends");
+        });
+        let events = log.events();
+        let last = &events.last().expect("an event").payload;
+        assert!(matches!(last, EventPayload::RunResult { .. }), "{last:?}");
+    }
+}

@@ -3,11 +3,12 @@ use serde_json::json;
 use super::*;
 
 fn schema(value: &Value) -> AnswerSchema {
-    AnswerSchema::parse("s.json", &value.to_string()).unwrap_or_else(|fail| panic!("{fail}"))
+    AnswerSchema::parse("s.json", value.to_string().as_bytes())
+        .unwrap_or_else(|fail| panic!("{fail}"))
 }
 
 fn refused(value: &Value) -> String {
-    match AnswerSchema::parse("s.json", &value.to_string()) {
+    match AnswerSchema::parse("s.json", value.to_string().as_bytes()) {
         Ok(_) => panic!("{value} compiled"),
         Err(fail) => fail.to_string(),
     }
@@ -104,7 +105,7 @@ fn a_schema_that_is_not_one_is_refused() {
         invalid.contains("is not a valid JSON Schema: at /type"),
         "{invalid}"
     );
-    let text = AnswerSchema::parse("s.json", "{")
+    let text = AnswerSchema::parse("s.json", b"{")
         .err()
         .expect("not JSON")
         .to_string();
@@ -221,4 +222,19 @@ fn a_schema_is_only_as_large_as_its_check_can_follow() {
     assert!(longest.to_string().len() <= LARGEST_SCHEMA);
     assert_eq!(schema(&longest).check("\"a\""), Ok(json!("a")));
     assert!(refused(&chain(2 * links)).contains("s.json is larger than 256 KiB"));
+}
+
+/// `/dev/zero` and a pipe nobody closes have no end to read to.
+#[test]
+fn no_more_of_a_schema_is_read_than_one_may_have() {
+    assert_eq!(bounded(&b"{}"[..]).expect("read"), b"{}");
+    let read = bounded(std::io::repeat(b' ')).expect("read");
+    assert_eq!(read.len(), LARGEST_SCHEMA + 1);
+    let refused = AnswerSchema::read(&SchemaSource::File("/dev/zero".into()))
+        .err()
+        .expect("refused");
+    assert!(
+        refused.to_string().contains("larger than 256 KiB"),
+        "{refused}"
+    );
 }

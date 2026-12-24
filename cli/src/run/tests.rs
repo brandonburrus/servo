@@ -1,8 +1,8 @@
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
+use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
 use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
 use crate::args::{Access, Task};
@@ -22,10 +22,11 @@ use crate::sink::{Mode, StreamSink};
 
 use super::{
     AnswerError, AnswerResult, AnswerSchema, Conversation, CtrlC, Finished, Heard, Pending,
-    StoreError, check_declared_parts, checked, command_level, defined_worktree, encode_pending,
-    end_reason, exit_code, failure_lines, merge_verdict, misfit_lines, on_ctrl_c, pending_outcomes,
-    read_attachment, read_attachments, read_task, reconcile, report_teardown_failure, same_pid,
-    split_pending, stop_lines, torn_log_warning, worktree_choice,
+    StoreError, check_declared_parts, checked, command_level, defined_worktree, delivered,
+    encode_pending, end_reason, exit_code, failure_lines, merge_verdict, misfit_lines, on_ctrl_c,
+    pending_outcomes, read_attachment, read_attachments, read_task, reconcile,
+    report_teardown_failure, same_pid, split_pending, stop_lines, torn_log_warning,
+    unless_cancelled, worktree_choice, write_answer,
 };
 use servo_agent_sdk::TurnReason;
 
@@ -1188,7 +1189,7 @@ impl Held {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             self.conversation()
-                .hold(Input::new("do it"), hears, waiting, &mut String::new()),
+                .hold(Input::new("do it"), hears, waiting),
         )
         .await
         .expect("the conversation ends")
@@ -1670,7 +1671,7 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     let schema = schema_for(&serde_json::json!({"type": "integer"}));
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
-    assert!(checked(&schema, "12", &held.sink, |_| false).valid);
+    assert!(checked(&schema, &reply("12"), &held.sink).valid);
 
     let truncated = servo_agent_sdk::CommittedPayload::Warning {
         code: "truncated".to_owned(),
@@ -1680,27 +1681,67 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     held.sink
         .write(servo_agent_sdk::Event::committed(1, "now", truncated))
         .expect("written");
-    let result = checked(&schema, "12", &held.sink, |_| false);
+    let result = checked(&schema, &reply("12"), &held.sink);
     assert!(!result.valid);
     assert_eq!(result.answer.as_deref(), Some("12"));
 }
 
-/// The value is what the log and `--json` get, and there an escaped secret is plain.
+/// What is left of it fits, and is not what the model answered.
 #[tokio::test]
-async fn an_answer_with_a_secret_is_none_and_does_not_show_it() {
+async fn an_answer_that_had_a_secret_is_none() {
     let schema = schema_for(&serde_json::json!({"type": "object"}));
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
-    let redact = |value: &mut serde_json::Value| {
-        let had = value["key"] == "p\"w";
-        if had {
-            value["key"] = "[redacted]".into();
-        }
-        had
-    };
-    let result = checked(&schema, r#"{"key":"p\"w"}"#, &held.sink, redact);
+    let left = r#"{"key":"[redacted]"}"#;
+    assert!(checked(&schema, &reply(left), &held.sink).valid);
+    let result = checked(&schema, &LastReply::new(left, true), &held.sink);
     assert!(!result.valid);
-    assert_eq!(result.answer.as_deref(), Some(r#"{"key":"[redacted]"}"#));
+    assert_eq!(result.answer.as_deref(), Some(left));
     assert!(result.errors[0].message.contains("a secret"));
-    assert!(checked(&schema, r#"{"key":"plain"}"#, &held.sink, redact).valid);
+}
+
+fn reply(text: &str) -> LastReply {
+    LastReply::new(text, false)
+}
+
+/// Every write to it fails.
+struct Full;
+
+impl Write for Full {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("no space left"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An escape stands for the same character, so a parser reads what the model wrote.
+#[test]
+fn the_answer_is_printed_whole_and_safe_for_a_terminal() {
+    let mut out = Vec::new();
+    write_answer(&mut out, "\n{\"a\": \"x\u{202e}y\"}\n").expect("written");
+    let printed = String::from_utf8(out).expect("UTF-8");
+    assert_eq!(printed, "{\"a\": \"x\\u202ey\"}\n");
+}
+
+#[test]
+fn a_run_whose_answer_was_not_written_does_not_end_clean() {
+    let written = write_answer(&mut Full, "{}").map_err(|error| error.to_string());
+    assert_eq!(written, Err("no space left".to_owned()));
+    assert_eq!(delivered(written), 1);
+    assert_eq!(delivered(Ok(())), 0);
+}
+
+#[tokio::test]
+async fn a_write_nobody_reads_ends_when_the_run_is_interrupted() {
+    let cancel = CancellationToken::new();
+    let written = unless_cancelled(|| Ok(()), &cancel).await;
+    assert!(written.is_some_and(|written| written.is_ok()));
+
+    let (_held, never) = std::sync::mpsc::channel::<()>();
+    cancel.cancel();
+    let stuck = move || never.recv().map_err(std::io::Error::other);
+    assert!(unless_cancelled(stuck, &cancel).await.is_none());
 }

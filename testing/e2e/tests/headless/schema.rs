@@ -236,6 +236,96 @@ fn the_json_stream_ends_with_the_result() {
     }
 }
 
+/// A token Servo knows by its pattern, put together here so that no scanner takes this
+/// file for one that has it.
+fn token() -> String {
+    format!("ghp_{}", "a1B2".repeat(9))
+}
+
+/// JSON can spell a letter as an escape, and of two members with one name a parser keeps
+/// only the last.
+#[test]
+fn a_secret_in_an_answer_is_nowhere_however_it_is_spelled() {
+    let escaped = token().replacen('g', "\\u0067", 1);
+    for said in [
+        format!("{{\"severity\":\"{}\"}}", token()),
+        format!("{{\"severity\":\"{escaped}\"}}"),
+        format!("{{\"severity\":\"{escaped}\",\"severity\":\"low\"}}"),
+    ] {
+        for flags in [&[][..], &["--json"]] {
+            let mock = Mock::start(vec![says(&said)]);
+            let workspace = workspace();
+            let args = [&["run"], flags, &RUN[1..]].concat();
+            let output = workspace.servo(&mock, &args);
+            assert_eq!(output.status.code(), Some(6), "{said}: {output:?}");
+            assert!(stdout(&output).is_empty() == flags.is_empty());
+            let log = format!("{:?}", workspace.log_of("rate it"));
+            for text in [stdout(&output), stderr(&output), log] {
+                assert!(!text.contains("a1B2a1B2"), "{said}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_schema_with_a_secret_is_not_sent() {
+    let mock = Mock::start(Vec::new());
+    let workspace = workspace();
+    let mut schema = schema();
+    schema["description"] = token().into();
+    workspace.write("schema.json", &schema.to_string());
+    let output = workspace.servo(&mock, &RUN);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(stderr(&output).contains("a secret"), "{}", stderr(&output));
+    assert!(!stderr(&output).contains(&token()));
+    assert!(mock.requests().is_empty());
+}
+
+/// What the model wrote is the answer, also where a terminal would act on it.
+#[test]
+fn an_answer_keeps_the_characters_a_terminal_would_act_on() {
+    let mock = Mock::start(vec![says("{\"note\":\"a\u{202e}b\"}")]);
+    let workspace = workspace();
+    workspace.write("schema.json", "{\"type\":\"object\"}");
+    let output = workspace.succeeds(&mock, &RUN);
+    assert_eq!(stdout(&output), "{\"note\":\"a\\u202eb\"}\n");
+}
+
+/// Exit `0` says that the answer was printed.
+#[test]
+fn a_run_whose_answer_nobody_reads_does_not_end_clean() {
+    for flags in [&[][..], &["--json"]] {
+        let mock = Mock::start(vec![says("{\"severity\":\"low\"}")]);
+        let workspace = workspace();
+        let mut child = workspace
+            .command(&mock)
+            .args([&["run"], flags, &RUN[1..]].concat())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("servo starts");
+        drop(child.stdout.take());
+        let output = child.wait_with_output().expect("servo ends");
+        assert_eq!(output.status.code(), Some(1), "{flags:?}: {output:?}");
+        assert!(
+            stderr(&output).contains("the answer could not be written"),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
+
+/// The log on stdout has a reply once it is whole, so nothing of one is said before it
+/// was looked through.
+#[test]
+fn the_json_stream_says_no_piece_of_an_answer() {
+    let mock = Mock::start(vec![says("{\"severity\":\"low\"}")]);
+    let output = workspace().succeeds(&mock, &[&["run", "--json"], &RUN[1..]].concat());
+    let lines = stdout(&output);
+    assert!(lines.contains("\"model.response\""), "{lines}");
+    assert!(!lines.contains("\"model.delta\""), "{lines}");
+}
+
 #[test]
 fn a_run_that_did_not_finish_is_not_checked() {
     let workspace = workspace();

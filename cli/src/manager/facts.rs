@@ -3,6 +3,7 @@
 
 use std::time::SystemTime;
 
+use serde_json::Value;
 use servo_agent_sdk::{OpenOptions, SpendLimits};
 
 use crate::app::Prepared;
@@ -11,8 +12,19 @@ use crate::assemble::due_catalog;
 
 /// Refuse a flag the model is not known to be able to keep.
 pub(super) fn check(prepared: &Prepared, open: &OpenOptions) -> Result<(), Fail> {
-    if open.output_schema.is_some() {
+    if let Some(schema) = &open.output_schema {
         structured_output(prepared)?;
+        // It goes to the provider and into the log as it is: a redacted one would ask
+        // for something else.
+        if prepared
+            .redaction
+            .redact_json(&mut Value::Object(schema.clone()))
+        {
+            return Err(Fail::new(
+                "--output-schema cannot be used: it has what looks like a secret",
+                "take the secret out of the schema, then run it again",
+            ));
+        }
     }
     spending(prepared, open.limits)
 }

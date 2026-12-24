@@ -220,9 +220,7 @@ impl Emitter {
         }
     }
 
-    /// Commit an event and nothing on the back of it, for the one that has to be last:
-    /// [`Self::commit`] may follow it with a warning. Returns whether it was written.
-    pub(crate) fn commit_durable(&self, payload: CommittedPayload) -> bool {
+    fn commit_durable(&self, payload: CommittedPayload) -> bool {
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.
@@ -239,6 +237,11 @@ impl Emitter {
             .commit_gate
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.write_committed(payload)
+    }
+
+    /// Number and write one event. The caller holds the commit gate.
+    fn write_committed(&self, payload: CommittedPayload) -> bool {
         if self.failure().is_some() {
             return false;
         }
@@ -492,6 +495,20 @@ impl Emitter {
     /// process. A commit after this latches the same `the session has ended` a
     /// write through a released [`Fanout`] does, so a late writer still hears it.
     pub fn release(&self) {
+        self.release_after(None);
+    }
+
+    /// The same, with `last` committed first. Nothing is committed after it, because
+    /// the gate is held until the sink is gone.
+    pub(crate) fn release_after(&self, last: Option<CommittedPayload>) {
+        let _gate = self
+            .inner
+            .commit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(last) = last {
+            self.write_committed(last);
+        }
         let sink = self
             .inner
             .sink

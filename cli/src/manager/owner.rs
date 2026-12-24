@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, PoisonError};
 
-use servo_agent_core::{Background, SinkError, TuiConfig};
+use servo_agent_core::{Background, LastReply, SinkError, TuiConfig};
 use servo_agent_sdk::{
     AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning,
 };
@@ -104,14 +104,11 @@ impl Manager {
         self.registered(session, |registered| registered.background.upgrade())?
     }
 
-    /// Hide the secrets `session` knows in `value`, and say whether it had any.
-    pub(crate) fn redact_json(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-        value: &mut serde_json::Value,
-    ) -> bool {
-        self.registered(session, |registered| registered.redaction.clone())
-            .is_some_and(|redaction| redaction.redact_json(value))
+    /// What the model said last in the last turn of `session`, as the log has it.
+    pub(crate) fn last_reply(&self, session: &Arc<dyn SessionHandle>) -> LastReply {
+        self.registered(session, |registered| registered.closer.last_reply())
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Run the turn of `session` that reads what its agents answered.

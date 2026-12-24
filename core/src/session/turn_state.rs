@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// What the model said last in a turn, as the log has it.
+///
+/// [`TurnOutcome::text`](servo_agent_sdk::TurnOutcome) is made for a screen, so it is
+/// without the characters that steer a terminal. This has them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LastReply {
+    /// Its answer text, redacted.
+    pub text: String,
+    /// Whether the text had a secret, which it now has a marker for.
+    pub redacted: bool,
+}
+
+impl LastReply {
+    #[must_use]
+    pub fn new(text: impl Into<String>, redacted: bool) -> Self {
+        Self {
+            text: text.into(),
+            redacted,
+        }
+    }
+
+    pub(super) fn of(blocks: &[AssistantBlock], redacted: bool) -> Self {
+        let text: String = blocks
+            .iter()
+            .filter_map(|block| match block {
+                AssistantBlock::Text(block) => Some(block.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        Self::new(text, redacted)
+    }
+}
+
 /// Turn-scoped bookkeeping that is reset when a new turn begins.
 pub(super) struct TurnState {
     /// The turn that started and has not finished, when one is open.
@@ -21,6 +55,8 @@ pub(super) struct TurnState {
     /// Whether that reply was a refusal or one the endpoint's content filter
     /// ended, which a parent must not take for an answer to its task.
     pub(super) last_reply_refused: bool,
+    /// That reply itself.
+    pub(super) last_reply: Option<LastReply>,
     /// Where the task that drives this session leaves input for the running turn.
     pub(super) steering: Steering,
 }
@@ -33,6 +69,7 @@ impl TurnState {
             degrade_noted: AtomicBool::new(false),
             last_reply_truncated: false,
             last_reply_refused: false,
+            last_reply: None,
             steering: Steering::default(),
         }
     }
@@ -41,6 +78,7 @@ impl TurnState {
     pub(super) fn begin(&mut self) {
         self.last_reply_truncated = false;
         self.last_reply_refused = false;
+        self.last_reply = None;
         self.degrade_noted.store(false, Ordering::Relaxed);
     }
 }

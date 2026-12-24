@@ -1734,6 +1734,67 @@ impl RedactionPass {
         redaction.count
     }
 
+    /// Redact what a reply says, `blocks` being its text, and say whether any changed.
+    ///
+    /// The text is redacted as it reads, and so is what each JSON string in it decodes
+    /// to: a secret spelled `\u0061` for `a`, or one with a quote or a line break in it,
+    /// is not in the text as itself.
+    pub(crate) fn reply_text(&self, mut blocks: Vec<&mut String>) -> bool {
+        let changed = self.run_together(blocks.iter_mut().map(|block| &mut **block).collect());
+        let whole: String = blocks.iter().map(|block| block.as_str()).collect();
+        let Some(redacted) = self.escaped_strings(&whole) else {
+            return changed;
+        };
+        // A string can run from one block into the next.
+        for block in &mut blocks {
+            block.clear();
+        }
+        if let Some(first) = blocks.first_mut() {
+            **first = redacted;
+        }
+        true
+    }
+
+    /// `text` with each JSON string that holds a secret behind an escape redacted, or
+    /// `None` when there is none. It is read token by token, not parsed: a value keeps
+    /// only the last of two members with one name.
+    fn escaped_strings(&self, text: &str) -> Option<String> {
+        if !text.contains('\\') {
+            return None;
+        }
+        let known = self.known();
+        let (mut redacted, mut copied, mut at) = (String::new(), 0, 0);
+        while let Some(open) = text[at..].find('"').map(|offset| at + offset) {
+            let mut escaped = false;
+            let close = text[open + 1..].bytes().position(|byte| {
+                let ends = byte == b'"' && !escaped;
+                escaped = byte == b'\\' && !escaped;
+                ends
+            });
+            let Some(end) = close.map(|offset| open + 1 + offset + 1) else {
+                break;
+            };
+            // The closing quote may open the next one: a lone quote in the words around
+            // some JSON would otherwise turn every string after it inside out.
+            at = end - 1;
+            let token = &text[open..end];
+            if !token.contains('\\') {
+                continue;
+            }
+            let Ok(decoded) = serde_json::from_str::<String>(token) else {
+                continue;
+            };
+            let found = self.redactor.redact(&decoded, &known);
+            if found.count > 0 {
+                redacted.push_str(&text[copied..open]);
+                redacted
+                    .push_str(&serde_json::Value::String(without_notices(&found.text)).to_string());
+                (copied, at) = (end, end);
+            }
+        }
+        (copied > 0).then(|| redacted + &text[copied..])
+    }
+
     /// Redact an optional string in place.
     pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
         text.as_mut().is_some_and(|text| self.text(text))

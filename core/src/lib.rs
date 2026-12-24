@@ -128,8 +128,8 @@ pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, Turn,
+    BlobStore, Identity, Ids, LastReply, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION,
+    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

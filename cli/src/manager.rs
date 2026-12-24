@@ -13,8 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use async_trait::async_trait;
 use servo_agent_core::{
     Background, Closer, ConfigOverride, DiscardEvents, NewSession, OpenSession,
-    ProjectConfigPolicy, RedactionBoundary, SessionStore, Started, StoreError, StoredLog,
-    TuiConfig,
+    ProjectConfigPolicy, SessionStore, Started, StoreError, StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome,
@@ -131,7 +130,6 @@ struct Registered {
     deferred: Option<Deferred>,
     /// Weak like the session: only an owner that is still driving it asks.
     background: Weak<Background>,
-    redaction: RedactionBoundary,
 }
 
 /// A session created with `WorktreeChoice::Auto`, whose place `worktree.auto`
@@ -418,7 +416,6 @@ impl Manager {
         let background = session
             .background()
             .map_or_else(Weak::new, |background| Arc::downgrade(&background));
-        let redaction = session.redaction();
         let Started {
             session, closer, ..
         } = servo_agent_core::start(session, hosted, children, fanout);
@@ -431,7 +428,6 @@ impl Manager {
                 installed,
                 deferred,
                 background,
-                redaction,
             },
         );
         // Only a session that opened has said them: an open that failed leaves them

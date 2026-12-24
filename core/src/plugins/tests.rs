@@ -3581,3 +3581,52 @@ async fn a_learned_value_is_scrubbed_whether_or_not_the_store_remembers_it() {
     let shown = boundary.redact_text("plum orchard 1, then plum orchard 2");
     assert!(!shown.contains("orchard"), "{shown}");
 }
+
+/// The text of a reply as [`RedactionPass::reply_text`] leaves it, when it changed any.
+fn redacted_reply(blocks: &[&str]) -> Option<Vec<String>> {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
+        .with_seeds(["a\"quoted\"\nsecret"]);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let mut blocks: Vec<String> = blocks.iter().map(|&block| block.to_owned()).collect();
+    pass.reply_text(blocks.iter_mut().collect())
+        .then_some(blocks)
+}
+
+#[test]
+fn a_secret_spelled_with_escapes_is_redacted_in_a_reply() {
+    let cases = [
+        // Spelled with an escape it did not need, and one it did.
+        (r#"{"k":"p\u0061ttern-secret"}"#, r#"{"k":"[redacted]"}"#),
+        (r#"{"k":"a\"quoted\"\nsecret"}"#, r#"{"k":"[redacted]"}"#),
+        // A name, and a member a parser drops for the one after it.
+        (r#"{"p\u0061ttern-secret":1}"#, r#"{"[redacted]":1}"#),
+        (
+            r#"{"k":"p\u0061ttern-secret", "k":"x\ty", "n":[1]}"#,
+            r#"{"k":"[redacted]", "k":"x\ty", "n":[1]}"#,
+        ),
+        // Words around it, with a quote that opens nothing.
+        (
+            r#"a 5" one: {"k":"p\u0061ttern-secret"} and "p\u0061ttern-secret""#,
+            r#"a 5" one: {"k":"[redacted]"} and "[redacted]""#,
+        ),
+    ];
+    for (said, kept) in cases {
+        assert_eq!(redacted_reply(&[said]), Some(vec![kept.to_owned()]));
+    }
+}
+
+#[test]
+fn an_escaped_secret_across_two_blocks_is_redacted() {
+    let kept = redacted_reply(&[r#"{"k":"p\u0061tt"#, r#"ern-secret"}"#]);
+    let whole = r#"{"k":"[redacted]"}"#.to_owned();
+    assert_eq!(kept, Some(vec![whole, String::new()]));
+}
+
+#[test]
+fn a_reply_without_a_secret_is_left_as_it_is() {
+    for said in ["", "\\", "\"\\", r#"{"k":"a\"b\\"}"#, r#""\ud800""#] {
+        assert_eq!(redacted_reply(&[said]), None, "{said}");
+    }
+    let plain = redacted_reply(&["pattern-secret"]).expect("changed");
+    assert!(plain[0].starts_with("[redacted]"), "{plain:?}");
+}

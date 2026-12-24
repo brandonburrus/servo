@@ -35,7 +35,7 @@ use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Emitter, Fanout, SinkError};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
-use crate::session::{Ids, Session, check_attachments, keep_attachments};
+use crate::session::{Ids, LastReply, Session, check_attachments, keep_attachments};
 use crate::steer::{Accepted, Steering};
 
 /// What a frontend asks the task that owns the session.
@@ -161,6 +161,12 @@ impl Closer {
     #[must_use]
     pub fn log_failure(&self) -> Option<SinkError> {
         self.idle.state().lost.clone()
+    }
+
+    /// What the model said last in the turn that ended last, as the log has it.
+    #[must_use]
+    pub fn last_reply(&self) -> Option<LastReply> {
+        self.idle.state().reply.clone()
     }
 
     /// Whether `error`, from [`close`](Self::close), says nothing but what
@@ -1163,6 +1169,8 @@ struct IdleState {
     last: Option<Arc<TurnOutcome>>,
     /// Why that turn failed, when it did.
     error: Option<String>,
+    /// What the model said last in it.
+    reply: Option<LastReply>,
     /// The session has ended and will run no more turn.
     ended: bool,
     /// The first write the log refused, kept where an owner can still read it
@@ -1213,6 +1221,10 @@ impl Idle {
 
     fn note_error(&self, error: Option<String>) {
         self.state().error = error;
+    }
+
+    fn note_reply(&self, reply: Option<LastReply>) {
+        self.state().reply = reply;
     }
 
     /// Nothing more will run if nothing is running and `quiet` agrees, both looked
@@ -1774,6 +1786,7 @@ async fn run(
     // Before the count is released: an owner woken by it reads this next.
     idle.note_failure(session.log_failure());
     idle.note_error(outcome.as_ref().err().map(ToString::to_string));
+    idle.note_reply(session.last_reply());
     idle.finish(Some(match stopped_by {
         Some(stopped_by) => finished.with_stopped_by(stopped_by),
         None => finished,

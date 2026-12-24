@@ -79,6 +79,9 @@ pub(crate) struct StreamSink {
     /// What this run's stream is for, which is what decides whether a delta is a
     /// piece of the answer or a line of the log.
     mode: Mode,
+    /// Whether the pieces of a reply are kept back, because the run's answer is checked
+    /// once it is whole. The log still says all of it, in `model.response`.
+    whole: bool,
     /// Whether the reply is being drawn as it arrives. `--no-stream` fetches the
     /// whole reply, so its deltas are the answer arriving in one piece behind the
     /// turn rather than a line being written, and none of it is drawn here.
@@ -93,7 +96,12 @@ pub(crate) struct StreamSink {
     /// Jobs the writer has finished, so settling can tell a slow reader from a
     /// stalled one.
     written: Arc<AtomicUsize>,
+    /// Why the log on stdout is short, once a write to it has failed.
+    lost: Lost,
 }
+
+/// The first write to the log on stdout that failed, as the writer leaves it.
+type Lost = Arc<Mutex<Option<String>>>;
 
 impl StreamSink {
     pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
@@ -102,7 +110,8 @@ impl StreamSink {
         let written = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
         let progressed = Arc::clone(&written);
-        let writer = Writer::new(mode, stream, context, theme);
+        let lost = Lost::default();
+        let writer = Writer::new(mode, stream, context, theme, Arc::clone(&lost));
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue, &reached, &progressed))
@@ -115,11 +124,19 @@ impl StreamSink {
             schema_refused: AtomicBool::new(false),
             streamed: AtomicBool::new(false),
             mode,
+            whole: false,
             stream,
             jobs,
             behind,
             written,
+            lost,
         }
+    }
+
+    /// The same, saying nothing of a reply before it is whole.
+    pub(crate) fn whole_replies(mut self, whole: bool) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// Hand the turn's answer to the writer, behind everything already queued.
@@ -149,7 +166,23 @@ impl StreamSink {
         // Waited for, not just queued: whatever the run says next — a failure in
         // words, the exit — goes to a different stream, and a line still open
         // there would put the first word of it on the end of the reply.
-        settle(&self.jobs, &self.behind, &self.written);
+        self.settle();
+    }
+
+    /// Wait for the writer to finish what it has, unless it gets nowhere.
+    pub(crate) fn settle(&self) -> bool {
+        settle(&self.jobs, &self.behind, &self.written)
+    }
+
+    /// Whether the whole log reached stdout, or why not.
+    pub(crate) fn delivered(&self) -> Result<(), String> {
+        let settled = self.settle();
+        let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*lost {
+            Some(why) => Err(why.clone()),
+            None if settled => Ok(()),
+            None => Err("nothing reads it".to_owned()),
+        }
     }
 
     /// Whether the sink has already told the person what went wrong.
@@ -226,7 +259,7 @@ impl StreamSink {
 /// unwritten would have dropped the end of its own stream.
 impl Drop for StreamSink {
     fn drop(&mut self) {
-        settle(&self.jobs, &self.behind, &self.written);
+        self.settle();
     }
 }
 
@@ -241,22 +274,23 @@ const SETTLE_STALL: Duration = Duration::from_secs(1);
 /// turn's last committed event: the process would otherwise exit having drawn
 /// everything but the end of its own stream. A closed reader makes the write
 /// fail promptly, and a slow reader is waited for as long as it keeps writing;
-/// only a writer with no progress at all is left behind.
-fn settle(jobs: &Sender<Job>, behind: &AtomicUsize, written: &AtomicUsize) {
+/// only a writer with no progress at all is left behind. Returns whether it finished.
+fn settle(jobs: &Sender<Job>, behind: &AtomicUsize, written: &AtomicUsize) -> bool {
     let (ack, settled) = sync_channel(1);
     behind.fetch_add(1, Ordering::Relaxed);
     if jobs.send(Job::Flush(ack)).is_err() {
         behind.fetch_sub(1, Ordering::Relaxed);
-        return;
+        return false;
     }
     let mut last = written.load(Ordering::Relaxed);
     loop {
         match settled.recv_timeout(SETTLE_STALL) {
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(()) => return true,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 let now = written.load(Ordering::Relaxed);
                 if now == last {
-                    break;
+                    return false;
                 }
                 last = now;
             }
@@ -269,6 +303,9 @@ impl EventSink for StreamSink {
     /// durably, and a closed stdout is the operator's problem, not the session's.
     /// Reporting it here would stop a turn because a pipe went away.
     fn write(&self, event: Event) -> std::io::Result<()> {
+        if self.whole && is_text(&event) {
+            return Ok(());
+        }
         if matches!(&event.payload, EventPayload::ModelError { .. }) {
             self.told.store(true, Ordering::Relaxed);
         }
@@ -310,17 +347,22 @@ impl StreamSink {
     /// mode it stays what it already was, a line of the log, and nothing here is
     /// owed.
     fn is_streamed_text(&self, event: &Event) -> bool {
-        let streamed = match &event.payload {
-            EventPayload::Transient(TransientPayload::ModelDelta { text, .. }) => {
-                text.as_deref().is_some_and(|text| !text.is_empty())
-            }
-            _ => false,
-        };
+        let streamed = is_text(event);
         if streamed && self.stream && matches!(self.mode, Mode::Human { .. }) {
             self.streamed.store(true, Ordering::Relaxed);
             return true;
         }
         streamed && matches!(self.mode, Mode::Jsonl)
+    }
+}
+
+/// Whether an event is a piece of a reply's text.
+fn is_text(event: &Event) -> bool {
+    match &event.payload {
+        EventPayload::Transient(TransientPayload::ModelDelta { text, .. }) => {
+            text.as_deref().is_some_and(|text| !text.is_empty())
+        }
+        _ => false,
     }
 }
 
@@ -364,6 +406,9 @@ struct Writer<O: Write, E: Write, A: Write> {
     open: bool,
     /// The narrow grant last asked about, said when it is allowed.
     offered: Option<Capabilities>,
+    /// Whether the run's result is written, which is the last line of the log.
+    closed: bool,
+    lost: Lost,
 }
 
 impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>> {
@@ -371,7 +416,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
     /// — a failure, a command a dead process left behind — on stderr, so a reader
     /// parsing the log never has to skip a line of prose. A person's view is
     /// stderr entirely, and the answer alone is what reaches stdout.
-    fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
+    fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme, lost: Lost) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
@@ -390,6 +435,8 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             answer: Box::new(std::io::stdout()),
             open: false,
             offered: None,
+            closed: false,
+            lost,
         }
     }
 }
@@ -403,7 +450,8 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 Job::Answer(text) => self.answer(&text),
                 Job::Break => self.break_line(),
                 Job::Flush(ack) => {
-                    let _ = self.out.flush();
+                    let flushed = self.out.flush();
+                    self.note_lost(flushed);
                     let _ = self.answer.flush();
                     let _ = ack.send(());
                 }
@@ -415,9 +463,13 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
 
     fn event(&mut self, event: &Event) {
         match self.mode {
+            // Output on its way to a screen has no number and can come late.
+            Mode::Jsonl if self.closed => {}
             Mode::Jsonl => {
+                self.closed = matches!(&event.payload, EventPayload::RunResult { .. });
                 if let Ok(line) = serde_json::to_string(event) {
-                    let _ = writeln!(self.out, "{}", printable_json(line));
+                    let written = writeln!(self.out, "{}", printable_json(line));
+                    self.note_lost(written);
                 }
                 // The log goes to stdout; a failure, and a command a dead
                 // process left in the workspace, still deserve a line in words.
@@ -434,6 +486,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             // record of why is not drawn as a second account of it.
             Mode::Human { .. } if turn_failure(event).is_some() => {}
             Mode::Human { .. } => self.human(event),
+        }
+    }
+
+    /// Keep why a write to the log failed, when it is the first one.
+    fn note_lost(&self, written: std::io::Result<()>) {
+        if let Err(error) = written
+            && self.mode == Mode::Jsonl
+        {
+            let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+            lost.get_or_insert_with(|| error.to_string());
         }
     }
 

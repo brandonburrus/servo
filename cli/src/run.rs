@@ -5,14 +5,14 @@
 //! flags, its stream, its lines, and its exit code.
 
 use std::future::Future;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{ConfigOverride, TuiConfig};
+use servo_agent_core::{ConfigOverride, LastReply, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
@@ -190,7 +190,8 @@ pub(crate) async fn run(
     };
     // An answer that has to be checked is not drawn before it has been.
     let stream = !no_stream && schema.is_none();
-    let sink = Arc::new(StreamSink::new(mode, stream, hint, &tui.theme));
+    let sink = StreamSink::new(mode, stream, hint, &tui.theme).whole_replies(schema.is_some());
+    let sink = Arc::new(sink);
     relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
@@ -225,30 +226,44 @@ pub(crate) async fn run(
         draws: !json && schema.is_none(),
         saved: !no_session,
     };
-    let mut answer = String::new();
     let mut finished = conversation
         .hold(
             Input::new(task).with_attachments(attachments),
             &mut hears,
             || background.as_ref().is_some_and(|b| b.has_more_to_say()),
-            &mut answer,
         )
         .await;
     let result = match &schema {
         Some(schema) if finished.code == 0 => {
-            let result = checked(schema, &answer, &sink, |value| {
-                manager.redact_json(&session, value)
-            });
-            if !json && result.valid {
-                sink.answer(printable_json(answer.trim().to_owned()));
-            }
+            let reply = manager.last_reply(&session);
+            let result = checked(schema, &reply, &sink);
             for line in misfit_lines(&result, json) {
                 eprintln!("{line}");
             }
             if !result.valid {
                 finished.code = MISFIT;
+                Some(result)
+            } else if json {
+                Some(result)
+            } else {
+                // Progress goes to stderr, and may still be on its way there.
+                sink.settle();
+                let write = move || write_answer(&mut std::io::stdout().lock(), &reply.text);
+                match unless_cancelled(write, &cancel).await {
+                    Some(written) => {
+                        finished.code = delivered(written.map_err(|error| error.to_string()));
+                        Some(result)
+                    }
+                    None => {
+                        finished = Finished {
+                            code: 3,
+                            reason: EndReason::Interrupted,
+                            named: false,
+                        };
+                        None
+                    }
+                }
             }
-            Some(result)
         }
         Some(_) if finished.code == 1 && sink.schema_refused() => {
             eprintln!(
@@ -284,7 +299,11 @@ pub(crate) async fn run(
     // would not stop is this run's record being short too. `end` writes as well,
     // so a sink that took everything until now can still fail here, and the exit
     // code is the last place a run can say its record is short.
+    let answered = json && result.as_ref().is_some_and(|result| result.valid);
     let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
+    if answered {
+        finished.code = delivered(sink.delivered());
+    }
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
     Ok(report_teardown_failure(
@@ -396,14 +415,12 @@ const LOOK_AGAIN: Duration = Duration::from_millis(100);
 impl Conversation<'_> {
     /// Hold the task's turn, then a developer turn for each settled job and each agent's
     /// answer that `hears` brings, until a turn does not finish of its own accord or
-    /// nothing the session started is `waiting` to be heard. `answer` is left with what
-    /// the last of them said.
+    /// nothing the session started is `waiting` to be heard.
     async fn hold(
         &self,
         task: Input,
         hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
-        answer: &mut String,
     ) -> Finished {
         let mut next = Some(task);
         let mut finished = Finished {
@@ -447,7 +464,6 @@ impl Conversation<'_> {
             if self.draws {
                 print_answer(&turn.text, self.sink);
             }
-            answer.clone_from(&turn.text);
             for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
                 eprintln!("{line}");
             }
@@ -962,29 +978,58 @@ fn print_answer(answer: &str, sink: &StreamSink) {
 const MISFIT: u8 = 6;
 
 /// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
-/// text happens to parse as.
-///
-/// The text went through redaction as the model wrote it, where a secret can be spelled
-/// with escapes. `redact` hides those in the value and says whether there were any.
-fn checked(
-    schema: &AnswerSchema,
-    answer: &str,
-    sink: &StreamSink,
-    redact: impl Fn(&mut serde_json::Value) -> bool,
-) -> AnswerResult {
-    if let Ok(mut value) = serde_json::from_str(answer)
-        && redact(&mut value)
-    {
-        let why = "it has a secret, which Servo does not print";
-        return AnswerResult::misfit(vec![AnswerError::new("", why)], value.to_string());
-    }
-    let checked = match sink.cut_short() {
+/// text happens to parse as, and neither is one that had a secret: what is left of it is
+/// not what the model answered.
+fn checked(schema: &AnswerSchema, reply: &LastReply, sink: &StreamSink) -> AnswerResult {
+    let secret = reply
+        .redacted
+        .then_some("it has a secret, which Servo does not print");
+    let checked = match sink.cut_short().or(secret) {
         Some(why) => Err(vec![AnswerError::new("", why)]),
-        None => schema.check(answer),
+        None => schema.check(&reply.text),
     };
     match checked {
         Ok(value) => AnswerResult::fits(value),
-        Err(errors) => AnswerResult::misfit(errors, answer),
+        Err(errors) => AnswerResult::misfit(errors, reply.text.as_str()),
+    }
+}
+
+/// Write an answer that fits as the model wrote it, safe to read on a terminal.
+fn write_answer(out: &mut impl Write, answer: &str) -> std::io::Result<()> {
+    writeln!(out, "{}", printable_json(answer.trim().to_owned()))?;
+    out.flush()
+}
+
+/// What `write` came to, or `None` when the run was interrupted first. It has a thread of
+/// its own, since a pipe nobody reads holds it for good.
+async fn unless_cancelled(
+    write: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    cancel: &CancellationToken,
+) -> Option<std::io::Result<()>> {
+    let (done, written) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(write());
+    });
+    tokio::select! {
+        written = written => {
+            Some(written.unwrap_or_else(|_| Err(std::io::Error::other("the write did not end"))))
+        }
+        () = cancel.cancelled() => None,
+    }
+}
+
+/// The exit code of a run whose answer fits. It says that the answer was printed, so it
+/// is not `0` when that failed.
+fn delivered(written: Result<(), String>) -> u8 {
+    match written {
+        Ok(()) => 0,
+        Err(why) => {
+            eprintln!(
+                "{}",
+                style::error(format_args!("the answer could not be written: {why}"))
+            );
+            1
+        }
     }
 }
 
