@@ -625,6 +625,7 @@ impl Session {
         // arguments so a command that needs a credential can still use it.
         let mut reply = reply;
         let original_calls = reply.calls();
+        let mut redacted = false;
         if let Some(pass) = self.redaction.pass() {
             let (mut thoughts, mut words) = (Vec::new(), Vec::new());
             for block in &mut reply.blocks {
@@ -635,7 +636,7 @@ impl Session {
                 }
             }
             pass.run_together(thoughts);
-            pass.run_together(words);
+            redacted = pass.reply_text(words);
             pass.details(&mut reply.reasoning_details);
             // Who served it and why it ended are the endpoint's own strings too.
             if let Some(served) = &mut reply.served {
@@ -676,6 +677,7 @@ impl Session {
         // these calls with no transcript behind them is what `abandon_turn` has to
         // answer for.
         let blocks = reply.blocks();
+        self.turn.last_reply = Some(LastReply::of(&blocks, redacted));
         self.turn.announcing = Some(calls.clone());
         let payload = CommittedPayload::ModelResponse {
             req_id: reply.req_id,

@@ -63,3 +63,14 @@ fn json_with_nothing_to_spell_is_left_as_it_is() {
     let pretty = "{\n  \"a\": 1\n}".to_owned();
     assert_eq!(printable_json(pretty.clone()), pretty);
 }
+
+/// JSON takes DEL and the C1 controls as they are inside a string, and a terminal may
+/// act on them.
+#[test]
+fn json_spells_the_controls_it_would_leave_in_a_string() {
+    let line = "{\r\n\t\"a\": \"\u{7f}\u{9b}31m\"}".to_owned();
+    let printed = printable_json(line.clone());
+    assert_eq!(printed, "{\r\n\t\"a\": \"\\u007f\\u009b31m\"}");
+    let value = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("JSON");
+    assert_eq!(value(&printed), value(&line));
+}

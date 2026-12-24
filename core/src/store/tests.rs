@@ -6,6 +6,9 @@ use super::*;
 use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
+mod deleting;
+mod unsaved;
+
 fn store() -> (tempfile::TempDir, SessionStore) {
     let home = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(home.path());

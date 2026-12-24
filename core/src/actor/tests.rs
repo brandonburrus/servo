@@ -150,6 +150,7 @@ fn a_close_left_in_the_mailbox_is_a_close_the_turn_holds() {
     calls
         .send(Call::End {
             reason: EndReason::Completed,
+            answer: None,
             reply,
         })
         .expect("the mailbox is open");
@@ -2140,6 +2141,70 @@ mod through_a_driver {
             .close(EndReason::Completed)
             .await
             .expect("the session closes");
+    }
+
+    /// Warns as the session ends, which is as late as a plugin can write an event.
+    struct LastWords;
+
+    #[async_trait]
+    impl servo_agent_sdk::SessionEndHook for LastWords {
+        async fn call(
+            &self,
+            _: servo_agent_sdk::SessionEndInput,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::SessionEndAnswer> {
+            ctx.warn("one more thing", "nothing to do");
+            Ok(servo_agent_sdk::SessionEndAnswer::Continue)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_checked_answer_is_the_last_event_of_the_session() {
+        let last_words = servo_agent_sdk::RegisteredHook::session_end("late", Arc::new(LastWords));
+        for answer in [
+            Some(servo_agent_sdk::protocol::AnswerResult::fits(
+                serde_json::json!({"ok": true}),
+            )),
+            None,
+        ] {
+            let driven = driven_with_hooks(
+                Scripted::new([Reply::Answers]),
+                Arc::new(Ended::default()),
+                // One of its own, or what the log keeps would hold every event twice.
+                Some(Arc::new(Kept::default())),
+                crate::config::ReasoningProfile::default(),
+                vec![last_words.clone()],
+            );
+            driven
+                .session
+                .send(Input::new("hello"))
+                .await
+                .expect("queued");
+            driven.session.wait_idle().await.expect("the turn ends");
+            driven
+                .closer
+                .close_with(EndReason::Completed, answer.clone())
+                .await
+                .expect("the session closes");
+            let events = driven.keeps.events();
+            let results: Vec<usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| matches!(event.payload, EventPayload::RunResult { .. }))
+                .map(|(at, _)| at)
+                .collect();
+            match answer {
+                Some(_) => assert_eq!(results, [events.len() - 1]),
+                None => assert!(results.is_empty(), "a session without one has none"),
+            }
+            assert!(
+                events.iter().any(|event| matches!(
+                    &event.payload,
+                    EventPayload::Warning { message, .. } if message == "one more thing"
+                )),
+                "the hook had its say"
+            );
+        }
     }
 
     /// A turn that failed or finished has no plugin behind it, so a frontend

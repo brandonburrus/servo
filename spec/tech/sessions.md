@@ -95,6 +95,7 @@ How later features map onto the API (validation of "zero loop changes"):
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600
+  deleted/<ulid>/                 # a session on its way out, which nothing lists
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version
@@ -105,6 +106,8 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # a resume records them
     reaped                        # what a resume found running in run/, until it
                                   # records it (ADR-0009)
+    unsaved                       # only in a run that is not saved: the id of its top
+                                  # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the
                                   # files a person attached to a message
     outputs/bash-<n>.txt          # saved bash outputs (model-readable), counted from 1

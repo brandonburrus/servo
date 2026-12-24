@@ -7,11 +7,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect, Escalation,
-    FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision,
-    PermissionId, PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId,
-    QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField, ServedBy, ToolCall, Usage,
-    id_type,
+    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect,
+    Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess,
+    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
+    ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort, ReasoningField,
+    ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -1663,6 +1663,12 @@ event_payload! {
     Notice("session.notice") {
         kind: NoticeKind,
         message: String,
+    },
+    /// Whether the answer of a run fits the schema the run was given. It is the last
+    /// event of the run, and a run without a schema has none.
+    RunResult("run.result") {
+        @serde(flatten)
+        result: AnswerResult,
     },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The
     /// data is opaque to the core and must carry metadata only.

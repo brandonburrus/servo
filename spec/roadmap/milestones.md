@@ -72,7 +72,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Answer a child's question at the parent's surface.
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`), which are built, and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
   - [ ] Use one session from two terminals.
@@ -80,7 +80,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Send a message to a session from a script.
   - [ ] See which of several running sessions needs an answer, and answer it from the list.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
-  - [ ] Limit a headless run, get a structured answer from one, and leave nothing behind.
+  - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M10 — Agent visibility.** Show what running agents cost and changed. **Requires:** `F125`.
   The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test. Its screens are built over the session connection (`F136`).
   **Exit gate:**

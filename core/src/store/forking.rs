@@ -1,5 +1,14 @@
 use super::*;
 
+/// Where a copy goes when it is a child of the session it is copied from.
+struct Below {
+    parent: SessionId,
+    depth: u8,
+    /// The top session of the run that is not saved and has `parent` in it, which
+    /// the copy is then marked with.
+    unsaved: Option<SessionId>,
+}
+
 impl SessionStore {
     /// Copy `source` up to the end of a finished turn into a new session.
     ///
@@ -26,6 +35,10 @@ impl SessionStore {
         if !from_dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
+        // The fork would be a saved copy of what was not to be saved.
+        if is_unsaved(&from_dir) {
+            return Err(StoreError::Unsaved(source.clone()));
+        }
         let read = read_log_for_fork(&from_dir)?;
         match read.events.iter().find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
@@ -47,12 +60,14 @@ impl SessionStore {
     /// from. The parent is in the middle of the turn that starts it, so the copy ends
     /// before the reply whose calls are still running, which a request could not
     /// carry. It is recorded as a fork, so nothing counts what the copied requests
-    /// cost a second time, and as a child, because it is one.
+    /// cost a second time, and as a child, because it is one. The copy of a session
+    /// that is not saved is not saved either.
     pub fn fork_below(&self, source: &SessionId, depth: u8) -> Result<Forked, StoreError> {
         let from_dir = self.dir(source)?;
         if !from_dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
+        let unsaved = unsaved_top(&from_dir)?;
         let read = read_log_for_fork(&from_dir)?;
         if !read
             .events
@@ -71,8 +86,12 @@ impl SessionStore {
             turn: u32::try_from(turns).unwrap_or(u32::MAX),
             reason: TurnReason::Interrupted,
         };
-        let child = Some((source.clone(), depth));
-        self.copy(source, &from_dir, &read, cut, child)
+        let child = Below {
+            parent: source.clone(),
+            depth,
+            unsaved,
+        };
+        self.copy(source, &from_dir, &read, cut, Some(child))
     }
 
     /// Write what `read` holds up to `cut` as a new session, below `child`'s session when
@@ -83,7 +102,7 @@ impl SessionStore {
         from_dir: &Path,
         read: &codec::Read,
         cut: Cut,
-        child: Option<(SessionId, u8)>,
+        child: Option<Below>,
     ) -> Result<Forked, StoreError> {
         let refuse = |refusal| StoreError::Fork {
             source: source.clone(),
@@ -150,6 +169,9 @@ impl SessionStore {
         self.make_dirs(&dir)?;
         let lock = self.lock(&id, &dir)?;
         let discard = Discard::made(dir.clone());
+        if let Some(top) = child.as_ref().and_then(|below| below.unsaved.as_ref()) {
+            mark_unsaved(&dir, top)?;
+        }
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
         }
@@ -187,9 +209,9 @@ impl SessionStore {
                     depth,
                     ..
                 } if !named => {
-                    if let Some((parent, below)) = &child {
-                        *parent_id = Some(parent.clone());
-                        *depth = *below;
+                    if let Some(below) = &child {
+                        *parent_id = Some(below.parent.clone());
+                        *depth = below.depth;
                     }
                     named = true;
                     changed = true;

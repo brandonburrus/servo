@@ -125,7 +125,8 @@ says so once a day, naming the largest sessions, and goes on working.
 
 - **One lock for the whole store** covers the pass. A resume that meets it waits for the session being
   trimmed, for a moment, instead of failing.
-- **A deleted session is moved first**, to a folder beside `sessions/` where nothing lists it, and then
+- **A deleted session is moved first**, to `deleted/` beside `sessions/`, where nothing lists it, as
+  [`--no-session`](visibility.md#runs-that-are-not-saved) does already, and then
   removed. A session with agents is several folders, so all that will go is
   [written down first](session-library.md#deleting). After taking a lock, a process checks that the
   session is still where it was.

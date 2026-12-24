@@ -106,7 +106,7 @@ fn inside_a_session_the_default_is_that_session_and_outside_it_is_all() {
 fn every_stored_session_is_reported_on_children_and_all() {
     let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None), ("01CCC", Some("01AAA"))]);
 
-    let gathered = gather(&store, None).unwrap();
+    let gathered = gather(&store, None, None).unwrap();
 
     assert_eq!(
         sources(&gathered),
@@ -125,7 +125,7 @@ fn every_stored_session_is_reported_on_children_and_all() {
 fn a_unique_prefix_names_one_session_with_its_title_and_log() {
     let (_home, store) = store_with(&[("01AAA1", None), ("01BBB2", None)]);
 
-    let gathered = gather(&store, Some("01B")).unwrap();
+    let gathered = gather(&store, Some("01B"), None).unwrap();
 
     let Scope::Session(source) = &gathered.scope else {
         panic!("one session");
@@ -139,7 +139,9 @@ fn a_unique_prefix_names_one_session_with_its_title_and_log() {
 fn a_prefix_that_names_two_sessions_is_refused_with_the_id_hint() {
     let (_home, store) = store_with(&[("01AAA1", None), ("01AAA2", None)]);
 
-    let fail = gather(&store, Some("01AAA")).err().expect("ambiguous");
+    let fail = gather(&store, Some("01AAA"), None)
+        .err()
+        .expect("ambiguous");
 
     assert!(fail.to_string().contains("01AAA"), "{fail}");
     assert!(
@@ -154,7 +156,7 @@ fn a_prefix_that_names_two_sessions_is_refused_with_the_id_hint() {
 fn an_id_nothing_has_is_refused_pointing_at_the_listing() {
     let (_home, store) = store_with(&[("01AAA1", None)]);
 
-    let fail = gather(&store, Some("01ZZZ")).err().expect("unknown");
+    let fail = gather(&store, Some("01ZZZ"), None).err().expect("unknown");
 
     assert!(
         fail.message()
@@ -164,12 +166,65 @@ fn an_id_nothing_has_is_refused_pointing_at_the_listing() {
     );
 }
 
+/// Mark a stored session as one of the run that started with `top`.
+fn mark_unsaved(store: &SessionStore, id: &str, top: &str) {
+    let marker = store.root().join(id).join(servo_agent_sdk::UNSAVED_FILE);
+    std::fs::write(marker, top).unwrap();
+}
+
+#[test]
+fn a_run_that_is_not_saved_counts_in_no_total() {
+    let (_home, store) = store_with(&[("01AAA", None), ("01RUN", None), ("01SUB", Some("01RUN"))]);
+    mark_unsaved(&store, "01RUN", "01RUN");
+    mark_unsaved(&store, "01SUB", "01RUN");
+
+    let gathered = gather(&store, None, None).unwrap();
+
+    assert_eq!(sources(&gathered), [("01AAA", Some("task for 01AAA"))]);
+    assert!(gathered.warnings.is_empty());
+    assert!(gathered.skipped.is_empty());
+}
+
+#[test]
+fn inside_a_run_that_is_not_saved_its_own_session_is_reported_on() {
+    let (_home, store) = store_with(&[("01RUN", None), ("01SUB", Some("01RUN"))]);
+    mark_unsaved(&store, "01RUN", "01RUN");
+    mark_unsaved(&store, "01SUB", "01RUN");
+
+    for id in ["01RUN", "01SUB"] {
+        let gathered = gather(&store, requested(None, Some(id)), Some(id)).unwrap();
+        let Scope::Session(source) = &gathered.scope else {
+            panic!("one session");
+        };
+        assert_eq!(source.id, id);
+        assert_eq!(source.title.as_deref(), Some(&*format!("task for {id}")));
+        assert_eq!(source.log, store.root().join(id).join("events.jsonl"));
+    }
+}
+
+#[test]
+fn a_run_that_is_not_saved_is_refused_to_everyone_outside_it() {
+    let (_home, store) = store_with(&[("01AAA", None), ("01RUN", None)]);
+    mark_unsaved(&store, "01RUN", "01RUN");
+
+    for inside in [None, Some("01AAA")] {
+        let fail = gather(&store, Some("01RUN"), inside)
+            .err()
+            .expect("refused");
+        assert!(
+            fail.to_string()
+                .contains("session 01RUN is from a run that is not saved"),
+            "{fail}"
+        );
+    }
+}
+
 #[test]
 fn a_store_with_no_sessions_reports_on_none() {
     let home = tempfile::tempdir().unwrap();
     let store = SessionStore::new(home.path());
 
-    let gathered = gather(&store, None).unwrap();
+    let gathered = gather(&store, None, None).unwrap();
 
     assert_eq!(sources(&gathered), []);
     assert!(gathered.warnings.is_empty());
@@ -185,7 +240,7 @@ fn a_directory_with_no_readable_log_is_named_in_a_warning_and_the_rest_report() 
     )
     .unwrap();
 
-    let gathered = gather(&store, None).unwrap();
+    let gathered = gather(&store, None, None).unwrap();
 
     assert_eq!(sources(&gathered), [("01AAA", Some("task for 01AAA"))]);
     assert_eq!(gathered.warnings.len(), 1, "{:?}", gathered.warnings);
@@ -206,7 +261,9 @@ fn the_session_asked_for_by_name_that_cannot_be_read_is_an_error_not_a_skip() {
     )
     .unwrap();
 
-    let fail = gather(&store, Some("01BAD")).err().expect("unreadable");
+    let fail = gather(&store, Some("01BAD"), None)
+        .err()
+        .expect("unreadable");
 
     assert!(fail.to_string().contains("01BAD"), "{fail}");
 }
@@ -354,7 +411,10 @@ fn said_to(
     say(
         store,
         prices,
-        requested,
+        Asked {
+            session: requested,
+            inside: None,
+        },
         since.map(|day| Day::parse(day).unwrap()),
         json,
         access,
@@ -767,9 +827,19 @@ fn the_json_names_every_session_it_left_out_and_why_whichever_side_could_not_rea
 fn the_one_session_asked_for_whose_log_the_report_cannot_read_is_an_error() {
     let (_home, store) = store_with_a_log_the_report_cannot_read();
 
-    let fail = say(&store, &priced(), Some("01BBB"), None, false, Access::Human)
-        .err()
-        .expect("an error, not an empty report");
+    let fail = say(
+        &store,
+        &priced(),
+        Asked {
+            session: Some("01BBB"),
+            inside: None,
+        },
+        None,
+        false,
+        Access::Human,
+    )
+    .err()
+    .expect("an error, not an empty report");
 
     assert!(fail.to_string().contains("01BBB"), "{fail}");
     assert!(fail.to_string().contains("could not be read"), "{fail}");

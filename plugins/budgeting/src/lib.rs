@@ -1,15 +1,18 @@
-//! Session budgets: stop further turns and model requests once a limit the owner
-//! configured is reached.
+//! Session budgets: stop further turns and model requests once a limit the owner set
+//! is reached.
 //!
 //! A limit on requests, tokens, or cost covers the session and everything below it, so
 //! an agent is held to its own limits and to those of each session above it. Turns are
 //! counted for each session alone. A resumed session carries what it had used, because
-//! the totals are rebuilt from the event logs. The reply recorder runs even with no
-//! limit configured, so live usage and cache counts stay recorded and a surface can
-//! read them. The request and turn-start gates are registered only when the config sets
-//! a limit, and for every session another one started: a limit above it can come with a
-//! reload while it runs, and without one the gates let everything through and read no
-//! log.
+//! the totals are rebuilt from the event logs. A limit on one run counts only what that
+//! run spends, so a session it resumes brings nothing toward it.
+//!
+//! The reply recorder runs even with no limit configured, so live usage and cache counts
+//! stay recorded and a surface can read them. The request and turn-start gates are
+//! registered only when the config sets a limit, and otherwise only for the sessions a
+//! host asks them for: every one that another session started, because a limit above it
+//! can come with a reload while it runs, and one whose run is limited. Without a limit
+//! the gates let everything through and read no log.
 //!
 //! The model is never told its budget: budgets are the owner's concern, and a stop
 //! ends the turn without adding anything to the conversation.
@@ -45,6 +48,9 @@ const UNPRICED_COST_SUFFIX: &str = "for budgeting.limits.cost";
 
 /// The same, when the cap is one an agent was started with.
 const UNPRICED_GIVEN_SUFFIX: &str = "for the cost limit the agent was started with";
+
+/// The same, when the cap is on the run.
+const UNPRICED_RUN_SUFFIX: &str = "for --max-cost";
 
 /// Settings a project layer may only keep or tighten.
 const NARROW_RULES: &[NarrowRule] = &[

@@ -24,6 +24,9 @@ pub const THEMES_DIR: &str = "themes";
 pub const WORKTREES_DIR: &str = "worktrees";
 /// Session state under the servo home.
 pub const SESSIONS_DIR: &str = "sessions";
+/// Where a session's directory is moved before its files are removed, beside
+/// [`SESSIONS_DIR`] so nothing lists what is on its way out.
+pub const DELETED_DIR: &str = "deleted";
 /// Command history under the servo home.
 pub const HISTORY_DIR: &str = "history";
 /// Logs under the servo home.
@@ -60,6 +63,8 @@ pub const LOCK_FILE: &str = "lock";
 pub const DROPPED_FILE: &str = "dropped";
 /// Pending reap accounting sidecar.
 pub const REAPED_FILE: &str = "reaped";
+/// Marks a session of a run that is not saved, and names the run's top session.
+pub const UNSAVED_FILE: &str = "unsaved";
 
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
@@ -71,6 +76,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     CREDENTIALS_FILE,
     TRUST_FILE,
     SESSIONS_DIR,
+    DELETED_DIR,
     HISTORY_DIR,
     LOGS_DIR,
     RUN_DIR,
@@ -100,6 +106,7 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     "dropped.tmp",
     REAPED_FILE,
     "reaped.tmp",
+    UNSAVED_FILE,
 ];
 
 /// Relative paths under the user's home that hold credentials or shell history

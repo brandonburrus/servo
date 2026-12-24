@@ -78,6 +78,15 @@
   from then on, because browsers send a `localhost` cookie to every port, the owner's dev servers included. Changes
   and agents (`F163`) come in a second release, which the Linux app waits for, and passkeys (`F162`) are planned
   as the later default. [`servo rpc`](tech/rpc.md) gains `folders.list` and a way to change how a session is open.
+- `servo run --no-session` keeps no session of the run or its agents, also after a crash
+  (`S291`), which completes the headless flags (`F91`). Servo deletes a session by moving it to
+  `<servo home>/deleted/` first ([visibility](tech/visibility.md#runs-that-are-not-saved)).
+- `servo run` takes `--max-requests`, `--max-tokens`, and `--max-cost`, which cover what that run
+  spends and nothing from before it (`S290`,
+  [visibility](tech/visibility.md#limits)).
+- `servo run --output-schema` returns an answer that fits a JSON Schema, or exits `6` (`S292`).
+  The new `run.result` event ends the log and `--json`, with its sequence and time like every
+  committed event ([visibility](tech/visibility.md#structured-answers)).
 
 ## 2026-12-23
 

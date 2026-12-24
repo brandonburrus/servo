@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput, ModelResponseInput,
-    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
-    TurnStartInput, UserMessageInput,
+    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
+    ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
+    ToolBeforeInput, TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
@@ -54,6 +54,7 @@ use permission::{Asked, Permitted, Settled};
 pub(crate) use permission::{Checkpoint, Refusal, checkout_of};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
@@ -1489,6 +1490,11 @@ impl Session {
         self.turn.last_reply_refused
     }
 
+    /// What the model said last in the last turn, when it said anything.
+    pub(crate) fn last_reply(&self) -> Option<LastReply> {
+        self.turn.last_reply.clone()
+    }
+
     /// Hand the hooks the handle a command running in this session is given, so a
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionOps>) {
@@ -2639,6 +2645,16 @@ impl Session {
     /// any one caller, so a frontend that ends a session by driving one turn and a
     /// driver that ends a child both leave the same record behind.
     pub async fn end(&mut self, reason: EndReason) -> Result<()> {
+        self.end_with(reason, None).await
+    }
+
+    /// [`end`](Self::end), with the checked answer of the run that ends with the session
+    /// as its last event.
+    pub async fn end_with(
+        &mut self,
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+    ) -> Result<()> {
         // Only an announced session is finished for good: one that is closed
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
@@ -2707,8 +2723,10 @@ impl Session {
             .await;
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
-        // session could not be resumed in this process.
-        self.emitter.release();
+        // session could not be resumed in this process. The result goes in with it,
+        // after every step above, since each of them can still write an event.
+        self.emitter
+            .release_after(answer.map(|result| CommittedPayload::RunResult { result }));
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),

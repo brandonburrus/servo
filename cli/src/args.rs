@@ -16,8 +16,9 @@ use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
-use servo_agent_sdk::{CommandLevel, ReasoningEffort};
+use servo_agent_sdk::{CommandLevel, ReasoningEffort, SpendLimits};
 
+use crate::answer::SchemaSource;
 use crate::style;
 use crate::verbs;
 
@@ -439,6 +440,12 @@ pub(crate) struct RunArgs {
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
+    /// `--output-schema`: the JSON Schema the answer has to fit.
+    pub output_schema: Option<SchemaSource>,
+    /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
+    pub limits: SpendLimits,
+    /// `--no-session`: nothing of the session is kept once the run ends.
+    pub no_session: bool,
 }
 
 /// Which session `--resume` continues.
@@ -705,6 +712,33 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
     }
 }
 
+/// The value of the limit `name`, as `parse` reads it.
+fn limit(
+    parser: &mut lexopt::Parser,
+    name: &'static str,
+    parse: fn(&str, &str) -> Result<u64, String>,
+) -> Result<u64, Fail> {
+    let hint = if name == "--max-cost" {
+        "pass US dollars, such as --max-cost 0.50".to_owned()
+    } else {
+        format!("pass a whole number, such as {name} 20")
+    };
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new(format!("{name} takes an amount"), hint.clone()))?;
+    parse(name, &value.to_string_lossy()).map_err(|problem| Fail::new(problem, hint))
+}
+
+fn set_limit(limit: &mut Option<u64>, name: &str, value: u64) -> Result<(), Fail> {
+    if limit.replace(value).is_some() {
+        return Err(Fail::new(
+            "a run has one limit of each kind",
+            format!("pass {name} only once"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = RunArgs {
@@ -722,10 +756,14 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         end_on_ask: false,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
+        output_schema: None,
+        limits: SpendLimits::default(),
+        no_session: false,
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("no-session") => args.no_session = true,
             Long("attach") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -734,6 +772,37 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?;
                 args.attach.push(PathBuf::from(value));
+            }
+            Long("output-schema") => {
+                let value = parser.value().map_err(|_| {
+                    Fail::new(
+                        "--output-schema takes a file",
+                        "pass the path of a JSON Schema, or - to read it from stdin",
+                    )
+                })?;
+                let source = if value == "-" {
+                    SchemaSource::Stdin
+                } else {
+                    SchemaSource::File(PathBuf::from(value))
+                };
+                if args.output_schema.replace(source).is_some() {
+                    return Err(Fail::new(
+                        "an answer is held to one schema",
+                        "pass --output-schema only once",
+                    ));
+                }
+            }
+            Long("max-requests") => {
+                let requests = limit(parser, "--max-requests", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.requests, "--max-requests", requests)?;
+            }
+            Long("max-tokens") => {
+                let tokens = limit(parser, "--max-tokens", SpendLimits::parse_count)?;
+                set_limit(&mut args.limits.tokens, "--max-tokens", tokens)?;
+            }
+            Long("max-cost") => {
+                let micros = limit(parser, "--max-cost", SpendLimits::parse_cost)?;
+                set_limit(&mut args.limits.cost_micros, "--max-cost", micros)?;
             }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -884,6 +953,18 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         return Err(Fail::new(
             "--worktree cannot be used with --resume",
             "a resumed session keeps the directory it was started in; drop --worktree",
+        ));
+    }
+    if args.resume.is_some() && args.no_session {
+        return Err(Fail::new(
+            "--no-session cannot be used with --resume",
+            "a resumed session is already saved; drop one of the two",
+        ));
+    }
+    if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
+        return Err(Fail::new(
+            "the task and the schema cannot both come from stdin",
+            "pass the task as an argument, or the schema as a file",
         ));
     }
     Ok(Command::Run(args))
@@ -1818,6 +1899,17 @@ Options:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
+  --output-schema <file|->
+                        Hold the answer to a JSON Schema, read from a file or
+                        stdin: the model is asked to follow it, and the answer
+                        is checked and printed as JSON. The model has to support
+                        structured output
+      --max-requests <n>
+                        Stop after this many model requests
+      --max-tokens <n>  Stop after this many input and output tokens
+      --max-cost <usd>  Stop after this many US dollars, such as 0.50. The limits
+                        cover this run and the agents it starts, and nothing the
+                        session used before
       --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)
@@ -1832,6 +1924,8 @@ Options:
                         started in this directory by a person, not a child
                         session (a child resumes by its id while the session
                         that started it is still stored)
+      --no-session      Delete the session and those of its agents when the run
+                        ends, so that it is never listed or resumed
       --worktree[=<name>]
                         Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
@@ -1852,7 +1946,8 @@ Options:
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
 on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
-4 when a budget limit stopped the turn, and 5 when `--on-ask fail` did.
+4 when a budget limit stopped the turn, 5 when `--on-ask fail` did, and 6 when
+the answer does not fit --output-schema.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\

@@ -623,6 +623,128 @@ fn what_an_agent_started_from_outlives_its_branch() {
 }
 
 #[test]
+fn a_deleted_session_lets_go_of_what_a_branch_a_tag_or_a_remote_has() {
+    for holder in ["branch", "tag", "remote"] {
+        let world = World::new();
+        world.write("draft", "not committed\n");
+        let held = world.start("parser");
+        let holding = match holder {
+            "branch" => format!("refs/heads/{}", held.branch),
+            "tag" => "refs/tags/drafts".to_owned(),
+            _ => "refs/remotes/origin/drafts".to_owned(),
+        };
+        // The agent's own branch is one that has the commit, until it is deleted.
+        if holder != "branch" {
+            run(&world.repo, &["update-ref", &holding, &held.start]);
+            run(&world.repo, &["branch", "-D", &held.branch]);
+        }
+        let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+        assert_eq!(kept, []);
+        assert_eq!(world.kept(), "", "{holder}");
+        assert_eq!(
+            run(&world.repo, &["rev-parse", &holding]).trim(),
+            held.start
+        );
+    }
+}
+
+#[test]
+fn a_deleted_session_keeps_the_only_copy_and_names_it() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let held = world.start("parser");
+    world.write("draft", "more of it\n");
+    let committed = world.start("lexer");
+    run(&world.repo, &["branch", "-D", &held.branch]);
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(
+        kept,
+        [Kept {
+            reference: "refs/servo/agents/ses_1/parser".to_owned(),
+            only_copy: true,
+        }]
+    );
+    assert_eq!(world.kept().lines().count(), 1, "{}", world.kept());
+    assert!(world.has_branch(&committed.branch));
+}
+
+#[test]
+fn the_command_that_deletes_a_kept_ref_deletes_it_and_does_nothing_else() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let held = world.start("parser");
+    run(&world.repo, &["branch", "-D", &held.branch]);
+    let odd = "refs/servo/agents/ses_1/a;touch${IFS}'ran'";
+    run(&world.repo, &["update-ref", odd, &held.start]);
+    for kept in let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers") {
+        sandboxed(&format!(
+            "cd {} && {}",
+            quoted(&world.repo.to_string_lossy()),
+            kept.deletion()
+        ))
+        .expect("deleted");
+    }
+    assert_eq!(world.kept(), "");
+    assert!(!world.repo.join("ran").exists());
+}
+
+/// `git update-ref` follows such a link unless it is told not to.
+#[test]
+fn a_ref_that_is_a_link_goes_without_what_it_leads_to() {
+    let world = World::new();
+    run(&world.repo, &["update-ref", "refs/stash", "HEAD"]);
+    for (name, target) in [("a", "refs/heads/main"), ("b", "refs/stash")] {
+        let link = format!("refs/servo/agents/ses_1/{name}");
+        run(&world.repo, &["symbolic-ref", &link, target]);
+    }
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(kept, []);
+    assert_eq!(world.kept(), "");
+    for target in ["refs/heads/main", "refs/stash"] {
+        run(&world.repo, &["rev-parse", "--verify", target]);
+    }
+
+    let link = "refs/servo/agents/ses_1/a";
+    run(&world.repo, &["symbolic-ref", link, "refs/stash"]);
+    let kept = Kept {
+        reference: link.to_owned(),
+        only_copy: true,
+    };
+    let repo = quoted(&world.repo.to_string_lossy());
+    sandboxed(&format!("cd {repo} && {}", kept.deletion())).expect("deleted");
+    assert_eq!(world.kept(), "");
+    run(&world.repo, &["rev-parse", "--verify", "refs/stash"]);
+}
+
+#[test]
+fn more_refs_than_agents_leave_are_not_gone_through() {
+    let world = World::new();
+    let head = run(&world.repo, &["rev-parse", "HEAD"]);
+    let packed: String = (0..=MOST_KEPT)
+        .map(|n| format!("{} refs/servo/agents/ses_1/{n:04}\n", head.trim()))
+        .collect();
+    fs::write(world.repo.join(".git/packed-refs"), packed).expect("written");
+    let refusal = let_go(&world.repo, &["ses_1"], &sandboxed).expect_err("too many");
+    assert!(
+        refusal.problem.contains("more than 500 refs are under"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_deleted_session_leaves_the_refs_of_others_and_says_what_git_would_not_delete() {
+    let world = World::new();
+    world.start("parser");
+    let let_go = |sessions: &[&str], refs| let_go(&world.repo, sessions, refs);
+    // Not one whose id only starts the same.
+    assert_eq!(let_go(&["ses_", "ses_2"], &sandboxed), Ok(Vec::new()));
+    assert_eq!(world.kept().lines().count(), 1);
+    let kept = let_go(&["ses_1"], &broken).expect("git answers");
+    assert!(matches!(&kept[..], [kept] if !kept.only_copy), "{kept:?}");
+    assert!(super::let_go(&world.base, &["ses_1"], &sandboxed).is_err());
+}
+
+#[test]
 fn an_agent_is_not_started_where_there_is_nothing_whole_to_start_from() {
     let world = World::new();
     let refused = |source: &Path| {

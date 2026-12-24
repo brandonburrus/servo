@@ -135,6 +135,8 @@ struct Manager {
     root: PathBuf,
     created: Mutex<Vec<CreateOpts>>,
     sessions: Vec<(String, PathBuf)>,
+    /// The same for sessions of runs that are not saved.
+    unsaved: Vec<(String, PathBuf)>,
     held: HashMap<String, u32>,
     removed: Mutex<Vec<PathBuf>>,
     forced: Mutex<Vec<bool>>,
@@ -153,6 +155,7 @@ impl Manager {
             root: root.to_path_buf(),
             created: Mutex::new(Vec::new()),
             sessions: Vec::new(),
+            unsaved: Vec::new(),
             held: HashMap::new(),
             removed: Mutex::new(Vec::new()),
             forced: Mutex::new(Vec::new()),
@@ -170,6 +173,12 @@ impl Manager {
 
     fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
         self.sessions.push((id.to_owned(), cwd.to_path_buf()));
+        self.held.insert(id.to_owned(), pid);
+        self
+    }
+
+    fn holding_unsaved(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
+        self.unsaved.push((id.to_owned(), cwd.to_path_buf()));
         self.held.insert(id.to_owned(), pid);
         self
     }
@@ -217,13 +226,16 @@ impl Sessions for Manager {
         Err(Error::Invalid("not here".to_owned()))
     }
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
-        Ok(Listing::default().with_entries(
-            self.sessions
+        let listed = |sessions: &[(String, PathBuf)]| {
+            sessions
                 .iter()
                 .filter(|(_, cwd)| filter.cwd.as_deref().is_none_or(|dir| *cwd == dir))
                 .map(|(id, cwd)| meta(id, cwd))
-                .collect(),
-        ))
+                .collect()
+        };
+        Ok(Listing::default()
+            .with_entries(listed(&self.sessions))
+            .with_unsaved(listed(&self.unsaved)))
     }
     fn models(&self) -> Vec<String> {
         Vec::new()
@@ -676,6 +688,28 @@ async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
 }
 
 #[tokio::test]
+async fn worktree_ls_and_status_name_a_live_run_that_is_not_saved_and_no_other() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let mut manager = Manager::new(&root).holding_unsaved("run", &created.path, 77);
+    // One that ended and is about to be deleted: nobody holds it.
+    manager
+        .unsaved
+        .push(("ended".to_owned(), created.path.clone()));
+    let said = Said::new(manager);
+    let session = Session::at("me", &created.path);
+    for arguments in ["ls", ""] {
+        worktree(&root)
+            .run(arguments, &said, session.clone())
+            .await
+            .unwrap();
+        let text = said.text();
+        assert!(text.contains("run (process 77)"), "{text}");
+        assert!(!text.contains("ended"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn worktree_ls_outside_a_repository_is_refused() {
     let temp = tempfile::tempdir().unwrap();
     let said = Said::new(Manager::new(temp.path()));
@@ -970,6 +1004,27 @@ async fn worktree_remove_refuses_a_worktree_held_by_a_session_in_a_subdirectory_
         said.text()
     );
     assert!(said.titles().is_empty());
+    assert!(created.path.exists());
+}
+
+/// The removal would be refused later all the same, but only after this session had
+/// been left for one in the main checkout.
+#[tokio::test]
+async fn worktree_remove_of_this_sessions_own_worktree_stays_while_an_unsaved_run_is_in_it() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let manager = Manager::new(&root)
+        .holding("me", &created.path, 1)
+        .holding_unsaved("run", &created.path, 9);
+    let said = Said::new(manager).confirming();
+    worktree(&root)
+        .run("rm fix", &said, Session::at("me", &created.path))
+        .await
+        .unwrap();
+    let text = said.text();
+    assert!(text.contains("Session run (process 9) is open"), "{text}");
+    assert!(said.titles().is_empty(), "nothing was asked");
+    assert!(said.manager.steps.lock().unwrap().is_empty());
     assert!(created.path.exists());
 }
 

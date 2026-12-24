@@ -911,7 +911,8 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
 /// Listed with no limit and matched by prefix rather than exact equality:
 /// `ListFilter::in_dir` would exclude a session started in a subdirectory of
 /// `dir`, and the manager's own default page could leave a holder past its
-/// edge out of a safety check this cannot afford to get wrong.
+/// edge out of a safety check this cannot afford to get wrong. A run that is not
+/// saved is in no list a person sees, but it works in its directory all the same.
 async fn holders(
     sessions: &dyn Sessions,
     control: Option<&dyn SessionControl>,
@@ -925,7 +926,7 @@ async fn holders(
     let Some(control) = control else {
         return Ok(held);
     };
-    for meta in listing.entries {
+    for meta in listing.entries.into_iter().chain(listing.unsaved) {
         let cwd = canonicalize(Path::new(&meta.cwd));
         let matching: Vec<_> = canonical
             .iter()

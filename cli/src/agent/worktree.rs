@@ -4,12 +4,14 @@
 //! The git work is the `worktree` plugin's library, which says what has to run in the
 //! sandbox and what does not.
 
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
-    ShellCall, ShellSettings, Standing,
+    AgentWork, ConfigOverride, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot,
+    SandboxConfig, Shell, ShellCall, ShellSettings, Standing, load_sandbox_config,
 };
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
@@ -122,6 +124,53 @@ impl Drop for Unclaimed {
 }
 
 impl Ground {
+    /// What working on a worktree of the checkout at `source` takes, in the sandbox and
+    /// under the permissions of a session, or for work on refs alone, which guards no
+    /// files, in the sandbox the config there asks for.
+    fn of(
+        source: &Path,
+        overrides: &[ConfigOverride],
+        bounds: Option<(SandboxConfig, Arc<Permissions>)>,
+    ) -> Result<Self, Fail> {
+        // Read the same way whenever it is, so a project whose files changed since it
+        // was trusted does not keep an agent from ending.
+        let (sources, setup, plugins) = app::load_at(
+            Some(source),
+            ProjectConfigPolicy::IgnoreUntrusted,
+            Load::Listing,
+            overrides,
+        )?;
+        let paths = SandboxPaths::of(&sources)?;
+        let enabled = plugins
+            .enabled()
+            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
+        let worktrees = Worktrees::read(
+            &setup.plugins,
+            enabled,
+            &sources.env,
+            paths.servo_home.clone(),
+        )?;
+        let (sandbox, permissions) = match bounds {
+            Some(bounds) => bounds,
+            None => {
+                let setup = load_sandbox_config(&sources).map_err(app::fail_from)?;
+                (setup.sandbox, Arc::default())
+            }
+        };
+        Ok(Self {
+            worktrees,
+            plugins,
+            sandbox,
+            permissions,
+            paths,
+            env: sources
+                .env
+                .into_iter()
+                .filter(|(_, value)| !setup.sensitive_values.contains(value))
+                .collect(),
+        })
+    }
+
     /// A shell whose commands can write what those of a session in `workspace` can, and
     /// what is at or below each of `more`. Without a workspace they can write only that
     /// and temporary files. `files` is what the owner's entries guard from them, and an
@@ -398,6 +447,68 @@ impl Ground {
     }
 }
 
+/// Say what git still has of the agents of `sessions`, which are being deleted: the
+/// worktrees of `held`, which stay, and the refs in the repositories `sources` are in
+/// that could not go.
+pub(crate) fn release(
+    held: &[AgentWorktree],
+    sources: &[PathBuf],
+    sessions: &[&str],
+    overrides: &[ConfigOverride],
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for held in held {
+        let root = Ground::of(Path::new(&held.source), overrides, None)
+            .and_then(|ground| ground.worktrees.root())
+            .ok();
+        let tree = agent::Tree::find(held, root.as_deref()).ok().flatten();
+        if let Some(path) = tree.as_ref().and_then(agent::Tree::path) {
+            said.push(format!(
+                "an agent's worktree stays at {}, for branch {}",
+                path.display(),
+                held.branch
+            ));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for source in sources {
+        let Some(checkout) = Checkout::detect(source) else {
+            continue;
+        };
+        if !seen.insert(checkout.common_dir) {
+            continue;
+        }
+        // Only a repository that has something to delete needs a sandbox.
+        let refs = OnceCell::new();
+        let sandbox = |line: &str| {
+            let refs = refs.get_or_init(|| {
+                Ground::of(source, overrides, None).and_then(|ground| ground.refs(source))
+            });
+            ran(refs, line)
+        };
+        let source = source.display();
+        match agent::let_go(&checkout.root, sessions, &sandbox) {
+            Ok(kept) => said.extend(kept.into_iter().map(|kept| {
+                if kept.only_copy {
+                    format!(
+                        "{} stays in {source}, because nothing else has the uncommitted \
+                         changes an agent started from; {} deletes it",
+                        kept.reference,
+                        kept.deletion()
+                    )
+                } else {
+                    format!("{} could not be deleted from {source}", kept.reference)
+                }
+            })),
+            Err(refusal) => said.push(format!(
+                "what agents started from stays in {source}: {}",
+                refused(refusal)
+            )),
+        }
+    }
+    said
+}
+
 /// Where git keeps what it writes about the checkout of `branch` at `path`. The
 /// repository's filters run as it does, so no other branch is among these.
 fn git_files(path: &Path, branch: &str) -> Vec<PathBuf> {
@@ -435,36 +546,8 @@ fn gone(source: &str) -> Fail {
 impl ChildSessions {
     /// What working on a worktree of the checkout at `source` takes.
     fn ground(&self, source: &Path) -> Result<Ground, Fail> {
-        // Read the same way whenever it is, so a project whose files changed since it
-        // was trusted does not keep an agent from ending.
-        let (sources, setup, plugins) = app::load_at(
-            Some(source),
-            ProjectConfigPolicy::IgnoreUntrusted,
-            Load::Listing,
-            &self.overrides,
-        )?;
-        let paths = SandboxPaths::of(&sources)?;
-        let enabled = plugins
-            .enabled()
-            .any(|manifest| manifest.id == servo_agent_plugin_worktree::ID);
-        let worktrees = Worktrees::read(
-            &setup.plugins,
-            enabled,
-            &sources.env,
-            paths.servo_home.clone(),
-        )?;
-        Ok(Ground {
-            worktrees,
-            plugins,
-            sandbox: self.run_sandbox(),
-            permissions: Arc::clone(&self.permissions),
-            paths,
-            env: sources
-                .env
-                .into_iter()
-                .filter(|(_, value)| !setup.sensitive_values.contains(value))
-                .collect(),
-        })
+        let bounds = (self.run_sandbox(), Arc::clone(&self.permissions));
+        Ground::of(source, &self.overrides, Some(bounds))
     }
 
     /// Make what an agent with a worktree of its own starts from.

@@ -87,7 +87,9 @@ brush-parser = "=0.5.0"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
 base64 = "0.23"
-# Checks sample configs against the published config schema, in tests only.
+# Checks the answer of `servo run --output-schema`, and sample configs against the
+# published config schema in tests. The full drafts are supported, so a schema that
+# a provider takes is one this can check.
 boon = "0.6"
 # The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
 # the drawing, and the two are versioned together: `ratatui`'s backend and the

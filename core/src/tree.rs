@@ -171,6 +171,13 @@ impl Tree {
         self.state().accounts.configure(session, cap, prices);
     }
 
+    /// Limit what `session` and everything below it spend in this process to `cap`.
+    /// What their logs say they had used before does not count toward it, so it is a
+    /// limit on one run and not on the session.
+    pub fn limit_run(&self, session: &SessionId, cap: SpendCap) {
+        self.state().accounts.limit_run(session, cap);
+    }
+
     /// Add what `session`'s log says it had used before this process opened it, once.
     pub(crate) fn restore(&self, session: &SessionId, history: History) {
         self.state().accounts.restore(session, history);

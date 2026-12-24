@@ -1471,7 +1471,7 @@ impl Sessions for FakeManager {
             .collect();
         Ok(Listing {
             entries,
-            warnings: Vec::new(),
+            ..Listing::default()
         })
     }
 
