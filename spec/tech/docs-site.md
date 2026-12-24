@@ -132,6 +132,9 @@ when a current page keeps a component tag, so a new component needs both.
   Archived pages whose target is current point at the current section path.
 - Section roots are static redirect pages, so `/docs/`, `/reference/`, and
   archived `/v/<version>/<section>/` all resolve to real HTML files in `dist/`.
+- Search engines index the current edition only. Every archived page is `noindex`
+  and absent from the sitemap, because near-copies would compete with the current
+  page. Site search still covers the archives.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
@@ -159,7 +162,10 @@ release lacks archived pages.
   `/v/<version>/index.html` for an archived older release;
 - `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
   index;
-- a missing `llms.txt`, or a link in it to a page that was not built.
+- a missing `llms.txt`, or a link in it to a page that was not built;
+- an archived page that is not `noindex`, or one listed in the sitemap;
+- two indexable pages with the same `<title>`. A nested page's `<title>` carries
+  its parent's title, which tells the Hooks plugin page from the SDK's.
 
 `docs/scripts/*.test.mjs` cover the pure versioning rules and the archive,
 release, and verification tools under Node's test runner.

@@ -555,7 +555,7 @@ function initPage() {
 
     const title = document.createElement('span');
     title.className = 'search-result-title';
-    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo docs$/, '');
+    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo AI coding agent$/, '');
 
     const versionValue = data.meta?.version ?? '';
     head.append(title);
