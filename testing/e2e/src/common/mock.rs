@@ -1,5 +1,5 @@
-//! The fake endpoint the scenarios script: Chat Completions, and Messages at the
-//! path that API has.
+//! The fake endpoint the scenarios script: Chat Completions, and Messages and
+//! Responses at the paths those APIs have.
 //!
 //! It replays `reply` one entry per request, asserts on each request *before*
 //! answering it, and remembers every request so a test can see what the wire
@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 use super::scenario::{Assert, Reply};
 
 pub mod messages;
+pub mod responses;
 
 /// A running fake endpoint. Dropping it stops the server.
 #[derive(Debug)]
@@ -67,6 +68,7 @@ impl Mock {
                 let app = Router::new()
                     .route("/v1/chat/completions", post(chat_completions))
                     .route("/v1/messages", post(messages::serve))
+                    .route("/v1/responses", post(responses::serve))
                     .with_state(serving);
                 axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -165,7 +167,8 @@ const TITLE_REQUEST: &str = "You write short titles for conversations";
 fn asks_for_a_title(request: &Value) -> bool {
     let chat_completions = &request["messages"][0]["content"];
     let messages = &request["system"];
-    [chat_completions, messages, &messages[0]["text"]]
+    let responses = &request["input"][0]["content"];
+    [chat_completions, messages, &messages[0]["text"], responses]
         .into_iter()
         .filter_map(Value::as_str)
         .any(|content| content.starts_with(TITLE_REQUEST))
