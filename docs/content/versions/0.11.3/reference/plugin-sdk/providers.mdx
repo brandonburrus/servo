@@ -1,0 +1,275 @@
+---
+title: Providers
+description: "The Provider and Executor traits that connect Servo to model endpoints and process execution."
+order: 60
+---
+
+The `Provider` and `Executor` traits are the seams between the core loop and the
+model and process implementations. Providers are registered by plugins through a
+`ProviderFactory` and selected by `providers.*.api`. Executors are registered
+through an `ExecutorFactory` and selected by `sandbox.mode`. A `ContextPolicy`
+shapes the messages sent to the model and is selected internally by the host.
+
+## Provider and executor seams
+
+```rust
+pub trait ProviderFactory: Send + Sync {
+    fn api(&self) -> &str;
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+}
+
+pub trait ContextPolicy: Send + Sync {
+    fn id(&self) -> &str;
+    fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message>;
+}
+
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn id(&self) -> &str;
+    fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
+    fn encoder_version(&self) -> u32;
+    fn accepts_reasoning_effort(&self, effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
+    async fn send(&self, wire: WireRequest, cancel: CancellationToken)
+        -> Result<BoxStream<'static, Result<ModelDelta>>>;
+}
+
+pub trait Executor: Send + Sync {
+    fn id(&self) -> &str;
+    fn info(&self) -> ExecutorInfo;
+    fn posture(&self) -> SandboxPosture { /* from id and info */ }
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
+    fn reap(&self, guard: &Path) -> Result<Reaped> { Ok(Reaped::Gone) }
+    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> { None }
+}
+
+pub trait ProcessSignal: Send + Sync {
+    fn signal_group(&self, sig: Signal) -> Result<()>;
+}
+
+#[async_trait]
+pub trait ExecChild: Send {
+    fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
+    fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;
+    fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> { None }
+    fn guard(&self, path: &Path) -> Result<()> { Ok(()) }
+    async fn wait(&mut self) -> Result<ExitStatus>;
+    async fn denials(&mut self) -> Vec<Denial> { Vec::new() }
+}
+```
+
+`encode` must be deterministic: the same request and `encoder_version` produce
+identical bytes so stored `body_sha256` hashes re-verify. Bump `encoder_version`
+in the same change that alters encoding. `send` ends after a
+`ModelDelta::Finish`; cancelling the token stops it promptly.
+
+`ModelRequest.messages` holds attachments as references: a user message's
+`ContentPart::Image`, `ContentPart::Document`, or `ContentPart::Audio` names a blob in the session's
+store, and the bytes ride beside the messages in `ModelRequest.media`, which the
+host fills in last and never serializes. An encoder reads what it sends from
+`media`, and refuses a part it cannot send instead of writing the reference.
+
+`ContentPart` is non-exhaustive, so a provider's `match` on it needs a wildcard
+arm, which is the place to report a kind of part the dialect has no form for.
+
+`ModelRequest.dialect` carries the choices the model's `capabilities` and `request`
+settings make for the encoder: `system_role` (`system` or `developer`),
+`reasoning_echo` (`undeclared`, `reasoning_content`, `reasoning`,
+`reasoning_details`, or `none`), and `strict_tools`. `undeclared` sends back only the
+assistant reasoning whose `reasoning_field` is unset, under `reasoning_content`; the
+others send every thought in the shape they name. Its default is the original behavior and it is recorded
+on `model.request` when it is not, so an encoder reads the request and never your
+config. The request knobs of a model's `request` object other than `strict_tools`
+arrive in `ModelRequest.params` under their wire names. A request on the summarizer
+role (a compaction summary's, and the session title's) carries
+`"response_format": null` there: send no format for it, including one your endpoint
+configuration would add. An assistant message can carry
+`reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
+assistant message can carry a `name`.
+
+Text and reasoning arrive as `ModelDelta::Text(TextDelta)` and
+`ModelDelta::Reasoning(ReasoningDelta)`, built with `new(text)`. An endpoint that
+splits a reply into numbered blocks passes the number with `with_block`: pieces of
+one kind with the same number join into one block, even when they are not
+adjacent, and a new number starts a block. An unnumbered piece joins the newest
+block when it is of the same kind.
+
+`with_opaque` carries provider data, such as a
+signature, which stays with its block as `TextBlock::opaque` or
+`ReasoningBlock::opaque` and comes back on the next request.
+
+A provider reports what served a reply with one `ModelDelta::Served(ServedBy)` before
+`Finish`, carrying the `model`, `system_fingerprint`, and `service_tier` the
+endpoint named, each optional. A `ReasoningDelta` can carry the `details` a
+fragment streamed beside its text, and `field: Some(ReasoningField::Reasoning)` for
+text that arrived under `reasoning` rather than `reasoning_content`, and `Usage` has a `reasoning_tokens` that is a
+part of `output_tokens`, left `None` when the endpoint reports none. A reply that
+ended in a refusal carries the refusal as its text and `FinishReason::REFUSAL`.
+
+`ModelRequest.reasoning_effort` carries the canonical effort a session asks for.
+`accepts_reasoning_effort` defaults to accepting every level; a dialect without
+the knob returns an error so the session refuses the effort before a request is
+built. The session validates the post-hook effort with this method and against
+the model's declared levels before encoding and sending.
+
+The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`.
+`posture` reports the paths, network policy, broker, and hosted-boundary caveat
+that [`servo sandbox status`](/reference/commands/sandbox/) and `/sandbox` show.
+`reap` reconciles a process group a dead Servo left behind and must prove the
+group is the one it recorded before signalling; when it cannot, it returns
+`Reaped::Unverified` and sends nothing.
+
+`prepare` is awaited before the first spawn that waits for something, so an
+executor can do asynchronous setup off the caller's thread; its default does
+nothing. `guard` records a running child's process group so a later resume can
+stop it; its default writes nothing, matching `reap` 's default for an executor
+whose children cannot outlive the harness.
+
+`ExecChild::signal_handle` hands out a cloneable handle for signalling a child's
+process group after ownership of `wait` moves to another task. A `ProcessSignal`
+sends the whole group the same way `signal_group` does. An executor that cannot
+signal after the spawn leaves it `None`; its background jobs can still be
+observed and reaped, and `job kill` reports that the job has no process group to
+signal rather than falling back to another path.
+
+Background jobs run through the same executor as foreground commands. The host
+awaits `prepare`, spawns the exact argv with null stdin and no escalation grant,
+calls `guard` with a path under the session's `jobs/run/`, and keeps the
+`signal_handle` for `job kill`. Its output is merged into the session's job log,
+and a guard left by a dead process is reconciled through `Executor::reap` on
+resume.
+
+A sandbox therefore gives background jobs the same confinement as any other
+command it starts and owns their signals.
+
+Providers are plugin contributions: a plugin registers a `ProviderFactory` under
+an `api` id, and the core refuses duplicate ids. `core` registers
+`ChatCompletionsFactory` for `chat_completions`; an enabled plugin can register
+another dialect. The host validates every configured `providers.<name>.api`
+against the enabled registrations after plugin load, even when that provider is
+not selected.
+
+The factory receives the resolved `ProviderEndpoint` (base URL, resolved key,
+`extra_body`, and headers) and model name; keys are passed to the factory and
+never logged. Its `Debug` output shows header and `extra_body` names and redacts
+their values, the key, and the userinfo, query, and fragment of the base URL.
+
+`ProviderFactory::create` may be called again for a different selected model or
+after `/reload`, so it must not assume once-per-process setup. An error `create`
+returns is shown to the person with the key, header and `extra_body` values, and
+base URL credentials it was handed replaced by `[redacted]`; very short values
+are left as written.
+
+Context policies are plugin contributions too: `core` registers
+`IdentityContextPolicy` under `identity`. The host selects the highest-priority
+registered policy and uses `identity` only when no other is registered; there is
+no config key for choosing one and the agent loop stays fixed.
+
+Executors are plugin contributions: a plugin registers an `ExecutorFactory`
+under an id, and the core refuses duplicate ids. `core` registers
+`LocalExecutorFactory` for `none`, and the `sandbox` plugin registers `macos`.
+Configured `sandbox.mode` is validated against enabled factories after load. On
+`/reload`, the provider, executor, context policy, and model are rebuilt from
+refreshed config and plugins; failure leaves the previous wiring in place.
+
+Three members support
+[rerun approvals](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
+, and an executor that denies nothing can leave the defaults:
+
+- `ExecChild::denials` reports what the sandbox refused a child, as
+  `Denial { operation, target }`. It is asked once, after a command fails.
+- `Executor::grant_for` returns the narrowest `Capabilities` (writable paths,
+  network access) that would get past all of those denials while every
+  protection stays in force, or `None` when no such grant exists.
+- `SpawnSpec::grant` carries an approved `Grant` to one spawn:
+  `Grant::Capabilities` or `Grant::Unsandboxed`. `Grant` is non-exhaustive, and
+  an executor that cannot honor a grant must stay confined.
+
+The executor only detects and enforces. The core tool path asks and reruns.
+
+`ProcessExecutor` in the SDK starts children in their own process group, hands
+out a `ProcessSignal` handle, and reaps a guarded group. A sandbox plugin wraps
+or rewrites `SpawnSpec` and delegates to it. The `sandbox` plugin uses it with
+`sandbox-exec` and a generated profile; the shared guard format means a resume
+can reap a group recorded by a different executor id.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [Configuration](/reference/configuration/)
+
+## Example
+
+An in-memory provider that encodes the request as JSON and echoes the wire body
+as its reply:
+
+```rust
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream};
+use servo_agent_sdk::{
+    Error, FinishReason, ModelDelta, ModelRequest, Provider, Result, TextDelta, Usage,
+    WireRequest,
+};
+use tokio_util::sync::CancellationToken;
+
+struct EchoProvider;
+
+#[async_trait]
+impl Provider for EchoProvider {
+    fn id(&self) -> &str {
+        "echo"
+    }
+
+    fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
+        let body = serde_json::to_vec(request)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        Ok(WireRequest::new(body))
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    async fn send(
+        &self,
+        wire: WireRequest,
+        _cancel: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
+        let text = String::from_utf8_lossy(&wire.body).into_owned();
+        Ok(Box::pin(stream::iter([
+            Ok(ModelDelta::Text(TextDelta::new(text))),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage::default(),
+            }),
+        ])))
+    }
+}
+```
+
+Register it through a `ProviderFactory`, whose `create` returns the provider:
+
+```rust
+struct EchoFactory;
+
+impl ProviderFactory for EchoFactory {
+    fn api(&self) -> &str { "echo" }
+
+    fn create(&self, _endpoint: &ProviderEndpoint, _model: &str)
+        -> Result<Arc<dyn Provider>>
+    {
+        Ok(Arc::new(EchoProvider))
+    }
+}
+```
+
+Then register `registry.provider(Arc::new(EchoFactory));` and configure a
+provider with `"api": "echo"`. Executors go through `Registry::executor`, and
+context policies through `Registry::context_policy`, as shown in
+[Registration](/reference/plugin-sdk/registration/#registry).
